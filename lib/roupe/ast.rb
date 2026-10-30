@@ -1,0 +1,300 @@
+module Roupe
+  # The syntax tree of Roupe programs.
+  #
+  # The nodes follow Prism's, without the ones for Ruby features Roupe does not support, and with the ones for Roupe's
+  # declarations. Prism's wrapper nodes (`ArgumentsNode`, `ElseNode`, ...) become arrays and fields, and the
+  # operator assignments for each kind of target become one `OperatorWriteNode`.
+  #
+  # Every node has its whole `location`, and declarations and calls have the `name_location` that diagnostics point at.
+  # The tree keeps the meaning but not the layout, such as parentheses of calls or `do ... end` versus `{ }`;
+  # the formatter decides how to print it. Names are Symbols. Types are in `Roupe::AST::Types`.
+  module AST
+    # The whole file
+    ProgramNode = ::Data.define(:statements, :location)
+
+    # A sequence of statements: the body of a class, a method, a block, or a branch
+    StatementsNode = ::Data.define(:body, :location)
+
+    # --- Literals
+
+    NilNode = ::Data.define(:location)
+    TrueNode = ::Data.define(:location)
+    FalseNode = ::Data.define(:location)
+    SelfNode = ::Data.define(:location)
+
+    # `1`, `0x1F`, `1_000`
+    IntegerNode = ::Data.define(:value, :location)
+
+    # `1.5`, `1e3`
+    FloatNode = ::Data.define(:value, :location)
+
+    # `"foo"`, `'foo'`, `?a`, `%q(foo)`, and the literal parts of interpolated strings. `value` is unescaped.
+    StringNode = ::Data.define(:value, :location)
+
+    # `"a#{b}c"` and `"a" "b"`. `parts` are `StringNode`s and `EmbeddedStatementsNode`s.
+    InterpolatedStringNode = ::Data.define(:parts, :location)
+
+    # `#{...}` in an interpolated literal
+    EmbeddedStatementsNode = ::Data.define(:statements, :location)
+
+    # `:foo`, `:"foo bar"`, and the elements of `%i[]`
+    SymbolNode = ::Data.define(:value, :location)
+
+    # `:"a#{b}"`
+    InterpolatedSymbolNode = ::Data.define(:parts, :location)
+
+    # `/a+/i`. `source` is the pattern as written, and `options` the flags (`"i"`).
+    RegularExpressionNode = ::Data.define(:source, :options, :location)
+
+    # `/a#{b}/i`
+    InterpolatedRegularExpressionNode = ::Data.define(:parts, :options, :location)
+
+    # `[1, 2]`, `%w[a b]`
+    ArrayNode = ::Data.define(:elements, :location)
+
+    # `{ a: 1, "b" => 2, **opts }`. `elements` are `AssocNode`s and `AssocSplatNode`s.
+    HashNode = ::Data.define(:elements, :location)
+
+    # The keyword arguments of a call without braces: `f(a: 1, **opts)`
+    KeywordHashNode = ::Data.define(:elements, :location)
+
+    # `a: 1`, `"a" => 1`, and `a:` that stands for `a: a`
+    AssocNode = ::Data.define(:key, :value, :location)
+
+    # `**opts` in a hash
+    AssocSplatNode = ::Data.define(:value, :location)
+
+    # `1..2`, `1...n`, `1..`
+    RangeNode = ::Data.define(:left, :right, :exclude_end, :location)
+
+    # `->(x :: Integer) { x + 1 }`
+    LambdaNode = ::Data.define(:parameters, :body, :location)
+
+    # --- Variables and constants
+
+    # `x`
+    LocalVariableReadNode = ::Data.define(:name, :location)
+
+    # `x = 1`, which assigns to a `var`
+    LocalVariableWriteNode = ::Data.define(:name, :value, :location)
+
+    # `x` in `let x = 1`, `a, b = pair`, `x += 1`, and `rescue => e`
+    LocalVariableTargetNode = ::Data.define(:name, :location)
+
+    # `let x = 1`, `var count = 0`, `let a, b = pair`. `kind` is `:let` or `:var`, and `target` is a
+    # `LocalVariableTargetNode` or a `MultiTargetNode`.
+    LocalVariableDeclarationNode = ::Data.define(:kind, :target, :value, :location)
+
+    # `@x`
+    InstanceVariableReadNode = ::Data.define(:name, :location)
+
+    # `@x = 1`
+    InstanceVariableWriteNode = ::Data.define(:name, :value, :location)
+
+    # `@x` in `@x += 1`
+    InstanceVariableTargetNode = ::Data.define(:name, :location)
+
+    # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`.
+    InstanceVariableDeclarationNode = ::Data.define(:kind, :name, :type, :location)
+
+    # `Foo`
+    ConstantReadNode = ::Data.define(:name, :location)
+
+    # `Foo::Bar`, and `::Foo` whose `parent` is nil
+    ConstantPathNode = ::Data.define(:parent, :name, :location)
+
+    # `MAX_ITEMS = 100 :: Integer`
+    ConstantWriteNode = ::Data.define(:name, :value, :location)
+
+    # `VERSION :: String` in `extern`
+    ConstantDeclarationNode = ::Data.define(:name, :type, :location)
+
+    # --- Assignments
+
+    # `a, b = pair`, `first, *rest = list`, `cond, *whens, last = list`. Only local variables are assigned:
+    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`.
+    MultiWriteNode = ::Data.define(:lefts, :rest, :rights, :value, :location)
+
+    # `a, b` in `let a, b = pair`, and `(a, b)` nested in a multiple assignment or in block parameters
+    # (`|(key, value), index|`). The variables are `RequiredParameterNode`s in block parameters, and
+    # `LocalVariableTargetNode`s elsewhere.
+    MultiTargetNode = ::Data.define(:lefts, :rest, :rights, :location)
+
+    # `a.b` in `a.b ||= c`
+    CallTargetNode = ::Data.define(:receiver, :name, :safe_navigation, :location)
+
+    # `a[i]` in `a[i] += 1`
+    IndexTargetNode = ::Data.define(:receiver, :arguments, :location)
+
+    # `x += 1`, `@cache ||= {}`, `h[k] ||= []`, `a.b &&= c`. `operator` is `:+`, `:"||"`, `:"&&"`, and so on.
+    OperatorWriteNode = ::Data.define(:target, :operator, :value, :location)
+
+    # --- Calls
+
+    # `foo.bar(1) { ... }`, `a + b`, `-x` (`:-@`), `!x`, `a[i]` (`:[]`), `a.b = c` (`:b=`), `a[i] = v` (`:[]=`),
+    # `xs.map⟨Integer⟩ { ... }`. `block` is a `BlockNode` or a `BlockArgumentNode`.
+    CallNode = ::Data.define(
+      :receiver, :name, :name_location, :type_arguments, :arguments, :block, :safe_navigation, :location
+    )
+
+    # `{ |x| ... }` and `do |x| ... end`. `body` is a `BeginNode` when the block has `rescue`.
+    BlockNode = ::Data.define(:parameters, :body, :location)
+
+    # `&blk`, `&:price`
+    BlockArgumentNode = ::Data.define(:expression, :location)
+
+    # `*args` in a call or an array
+    SplatNode = ::Data.define(:expression, :location)
+
+    # `super(x)`. Roupe has no `super` without arguments.
+    SuperNode = ::Data.define(:arguments, :block, :location)
+
+    # `yield x, y`
+    YieldNode = ::Data.define(:arguments, :location)
+
+    # `new Point(x: 1, y: 2)`, `new Hash⟨String, Integer⟩`, and `new self(...)` whose `type` is `Types::Self`
+    NewNode = ::Data.define(:type, :arguments, :block, :location)
+
+    # `e :: T`
+    AnnotationNode = ::Data.define(:expression, :type, :location)
+
+    # `a && b`, `a and b`
+    AndNode = ::Data.define(:left, :right, :location)
+
+    # `a || b`, `a or b`
+    OrNode = ::Data.define(:left, :right, :location)
+
+    # `(a)`, `(a; b)`
+    ParenthesesNode = ::Data.define(:body, :location)
+
+    # --- Control flow
+
+    # `if`, `elsif`, `x if c`, and `c ? a : b`. `subsequent` is the `IfNode` of `elsif`, or the `StatementsNode` of `else`.
+    IfNode = ::Data.define(:predicate, :statements, :subsequent, :location)
+
+    # `unless c ... else ... end`, `x unless c`
+    UnlessNode = ::Data.define(:predicate, :statements, :else_clause, :location)
+
+    # `case x when A then ... else ... end`
+    CaseNode = ::Data.define(:predicate, :conditions, :else_clause, :location)
+
+    # `when A, B then ...`
+    WhenNode = ::Data.define(:conditions, :statements, :location)
+
+    # `while c ... end`, `x while c`
+    WhileNode = ::Data.define(:predicate, :statements, :location)
+
+    # `until c ... end`, `x until c`
+    UntilNode = ::Data.define(:predicate, :statements, :location)
+
+    # `break`, `break x`
+    BreakNode = ::Data.define(:value, :location)
+
+    # `next`, `next x`
+    NextNode = ::Data.define(:value, :location)
+
+    # `return`, `return x`
+    ReturnNode = ::Data.define(:value, :location)
+
+    # `begin ... rescue ... else ... ensure ... end`, and the body of a method or a block that has `rescue` or `ensure`
+    BeginNode = ::Data.define(:statements, :rescue_clauses, :else_clause, :ensure_clause, :location)
+
+    # `rescue A, B => e`. `reference` is a `LocalVariableTargetNode`.
+    RescueNode = ::Data.define(:exceptions, :reference, :statements, :location)
+
+    # `x rescue y`
+    RescueModifierNode = ::Data.define(:expression, :rescue_expression, :location)
+
+    # `dynamic { ... }`
+    DynamicNode = ::Data.define(:statements, :location)
+
+    # --- Declarations
+
+    # `class Box⟨T⟩ < Base ... end`. `superclass` is a `Types::Name`.
+    ClassNode = ::Data.define(
+      :name, :name_location, :type_parameters, :superclass, :visibility, :body, :location
+    )
+
+    # `module Shop ... end`
+    ModuleNode = ::Data.define(:name, :name_location, :type_parameters, :visibility, :body, :location)
+
+    # `interface Each⟨T⟩ ... end`
+    InterfaceNode = ::Data.define(:name, :name_location, :type_parameters, :visibility, :body, :location)
+
+    # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
+    # and `constraints` are the `TypeConstraintNode`s after `where`.
+    ExtensionNode = ::Data.define(:type, :constraints, :body, :location)
+
+    # `T < Comparable⟨T⟩` after `where` of `extension`
+    TypeConstraintNode = ::Data.define(:name, :upper_bound, :location)
+
+    # `data Point(x :: Integer, y :: Integer) ... end`. `new_visibility` is `:private` with `private new`.
+    DataNode = ::Data.define(
+      :name, :name_location, :type_parameters, :fields, :visibility, :new_visibility, :body, :location
+    )
+
+    # `x :: Integer` and `private note :: String?` in the header of `data`
+    DataFieldNode = ::Data.define(:name, :type, :visibility, :location)
+
+    # `type cents = Integer`, `type pair⟨A, B⟩ = [A, B]`
+    TypeAliasNode = ::Data.define(:name, :name_location, :type_parameters, :type, :visibility, :location)
+
+    # `T`, `out T`, `U < Comparable` in `⟨ ⟩`. `variance` is nil, `:out`, or `:in`.
+    TypeParameterNode = ::Data.define(:name, :variance, :upper_bound, :location)
+
+    # `private overridable def foo(x :: Integer) → Integer ... end`, `def self.parse(s :: String) → Email?`
+    #
+    # - `singleton` is true for `def self.foo`.
+    # - `visibility` is `:public`, `:private`, or `:protected`.
+    # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
+    # - `final` and `pure` are for `extern`.
+    # - `raises` are the `Types::Name`s of the checked exceptions: `raises Errno::ENOENT, ParseError`.
+    # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    DefNode = ::Data.define(
+      :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters, :parameters,
+      :return_type, :raises, :body, :location
+    )
+
+    # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
+    ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location)
+
+    # `id :: Integer`, and `item` in `|item|` whose `type` is nil
+    RequiredParameterNode = ::Data.define(:name, :type, :location)
+
+    # `limit = 10 :: Integer`
+    OptionalParameterNode = ::Data.define(:name, :value, :type, :location)
+
+    # `*tags :: Array⟨String⟩`. `type` is the type of the variable.
+    RestParameterNode = ::Data.define(:name, :type, :location)
+
+    # `sku: :: String`
+    RequiredKeywordParameterNode = ::Data.define(:name, :type, :location)
+
+    # `quantity: 1 :: Integer`
+    OptionalKeywordParameterNode = ::Data.define(:name, :value, :type, :location)
+
+    # `**opts :: Hash⟨Symbol, String⟩`
+    KeywordRestParameterNode = ::Data.define(:name, :type, :location)
+
+    # `&blk :: λ(String) → void`, `escaping &blk :: λ() → void`
+    BlockParameterNode = ::Data.define(:name, :type, :escaping, :location)
+
+    # `import A::B`, `import A::{B, C}`, `import A::B as X`. `namespace` is `A`, and `names` are the `ImportedNameNode`s.
+    ImportNode = ::Data.define(:namespace, :names, :location)
+
+    # `B` and `B as X` in `import`. `alias_name` is nil without `as`.
+    ImportedNameNode = ::Data.define(:name, :alias_name, :location)
+
+    # `implements Each⟨Todo⟩`
+    ImplementsNode = ::Data.define(:type, :location)
+
+    # `mix M`, `mix append: M`, `mix prepend: M`. `kind` is `:mix`, `:append`, or `:prepend`.
+    MixNode = ::Data.define(:kind, :type, :location)
+
+    # `self :: T` in a module
+    SelfTypeNode = ::Data.define(:type, :location)
+
+    # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`. `feature` is nil for core.
+    ExternNode = ::Data.define(:feature, :statements, :location)
+  end
+end

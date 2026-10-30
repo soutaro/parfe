@@ -28,6 +28,12 @@ bundle exec ruby -Itest test/cli_test.rb # run one test file
 bundle exec exe/roupe                    # run the CLI
 ```
 
+## Code layout
+
+- `lib/roupe/lexer.rb`: reads one token at a time in the mode the parser passes (`:expr_beg`, `:expr_end`, `:type`, `:spec`).
+- `lib/roupe/parser.rb`: a recursive descent parser that decides the mode of each token. It accepts missing type annotations, which later checks report.
+- `lib/roupe/ast.rb`, `lib/roupe/ast/types.rb`: the syntax tree, which follows Prism's nodes.
+
 ## Writing the compiler (stage0)
 
 The compiler is written in Ruby now (stage0) and will be rewritten in Roupe later (stage1).
