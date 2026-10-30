@@ -78,7 +78,7 @@ module Roupe
     # `x = 1`, which assigns to a `var`
     LocalVariableWriteNode = ::Data.define(:name, :value, :location)
 
-    # `x` in `let x = 1`, `a, b = pair`, and `rescue => e`
+    # `x` in `let x = 1`, `a, b = pair`, `x += 1`, and `rescue => e`
     LocalVariableTargetNode = ::Data.define(:name, :location)
 
     # `let x = 1`, `var count = 0`, `let a, b = pair`. `kind` is `:let` or `:var`, and `target` is a
@@ -91,7 +91,7 @@ module Roupe
     # `@x = 1`
     InstanceVariableWriteNode = ::Data.define(:name, :value, :location)
 
-    # `@x` in `@a, @b = pair`
+    # `@x` in `@x += 1`
     InstanceVariableTargetNode = ::Data.define(:name, :location)
 
     # `let @id :: Integer`, `var @note :: String?` in a class body. `kind` is `:let` or `:var`.
@@ -111,16 +111,19 @@ module Roupe
 
     # --- Assignments
 
-    # `a, b = pair`, `a, *rest = list`. `targets` and `rest` are the target nodes.
-    MultiWriteNode = ::Data.define(:targets, :rest, :value, :location)
+    # `a, b = pair`, `first, *rest = list`, `cond, *whens, last = list`. Only local variables are assigned:
+    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`.
+    MultiWriteNode = ::Data.define(:lefts, :rest, :rights, :value, :location)
 
-    # `(a, b)` nested in a multiple assignment or in block parameters: `|(key, value), index|`
-    MultiTargetNode = ::Data.define(:targets, :rest, :location)
+    # `a, b` in `let a, b = pair`, and `(a, b)` nested in a multiple assignment or in block parameters
+    # (`|(key, value), index|`). The variables are `RequiredParameterNode`s in block parameters, and
+    # `LocalVariableTargetNode`s elsewhere.
+    MultiTargetNode = ::Data.define(:lefts, :rest, :rights, :location)
 
     # `a.b` in `a.b ||= c`
     CallTargetNode = ::Data.define(:receiver, :name, :safe_navigation, :location)
 
-    # `a[i]` in `a[i] += 1` and `a[i], b = pair`
+    # `a[i]` in `a[i] += 1`
     IndexTargetNode = ::Data.define(:receiver, :arguments, :location)
 
     # `x += 1`, `@cache ||= {}`, `h[k] ||= []`, `a.b &&= c`. `operator` is `:+`, `:"||"`, `:"&&"`, and so on.
@@ -218,8 +221,12 @@ module Roupe
     # `interface Each⟨T⟩ ... end`
     InterfaceNode = ::Data.define(:name, :name_location, :type_parameters, :visibility, :body, :location)
 
-    # `extension Array⟨T⟩ ... end`. `type` is a `Types::Name`.
-    ExtensionNode = ::Data.define(:type, :body, :location)
+    # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
+    # and `constraints` are the `TypeConstraintNode`s after `where`.
+    ExtensionNode = ::Data.define(:type, :constraints, :body, :location)
+
+    # `T < Comparable⟨T⟩` after `where` of `extension`
+    TypeConstraintNode = ::Data.define(:name, :upper_bound, :location)
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `new_visibility` is `:private` with `private new`.
     DataNode = ::Data.define(
@@ -241,10 +248,11 @@ module Roupe
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
     # - `final` and `pure` are for `extern`.
+    # - `raises` are the `Types::Name`s of the checked exceptions: `raises Errno::ENOENT, ParseError`.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     DefNode = ::Data.define(
       :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters, :parameters,
-      :return_type, :body, :location
+      :return_type, :raises, :body, :location
     )
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
