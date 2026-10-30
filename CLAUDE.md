@@ -11,6 +11,8 @@ Verification conditions are discharged by an SMT solver (Z3).
 The design memo is kept outside this repository.
 When a design question comes up, ask the user for it and follow it over anything guessed from the code.
 
+Write everything that goes into the repository in English: code, comments, documentation, tests, and commit messages.
+
 ## Environment
 
 - Ruby 4.0.9 (`.ruby-version`). If `ruby -v` shows another version, put rbenv's shims first: `export PATH="$(rbenv root)/shims:$PATH"`.
