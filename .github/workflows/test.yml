@@ -1,0 +1,28 @@
+name: Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Install Z3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install "z3-solver==$(cat .z3-version).*"
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+      - name: Setup
+        run: bin/setup
+      - name: Run test
+        run: bundle exec rake test

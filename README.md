@@ -1,0 +1,33 @@
+# Roupe
+
+Roupe is a typed language that compiles to plain Ruby.
+It is designed for code that AI agents write and humans review: types, refinement types, and contracts are written explicitly and verified with an SMT solver, so humans can read the specifications instead of the implementation.
+
+Roupe is in early development and is not usable yet.
+
+## Development
+
+Requirements:
+
+- Ruby 4.0.9 (see `.ruby-version`)
+- Z3, the version in `.z3-version`, available as `z3` on `PATH`
+
+The PyPI package `z3-solver` ships the `z3` binary, so one way to install the pinned version is:
+
+```sh
+python3 -m venv /opt/z3
+/opt/z3/bin/pip install "z3-solver==$(cat .z3-version).*"
+ln -s /opt/z3/bin/z3 /usr/local/bin/z3
+```
+
+Then:
+
+```sh
+bin/setup                 # bundle install, and check Z3
+bundle exec rake test     # run the tests
+bundle exec exe/roupe     # run the CLI
+```
+
+## License
+
+MIT
