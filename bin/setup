@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+
+bundle install
+
+z3_version="$(cat .z3-version)"
+
+if ! command -v z3 >/dev/null; then
+  echo "z3 is not found on PATH. Install Z3 ${z3_version}, for example:" >&2
+  echo "  python3 -m venv /opt/z3 && /opt/z3/bin/pip install 'z3-solver==${z3_version}.*' && ln -s /opt/z3/bin/z3 /usr/local/bin/z3" >&2
+  exit 1
+fi
+
+actual="$(z3 --version)"
+case "$actual" in
+  "Z3 version ${z3_version} "*) ;;
+  *) echo "warning: .z3-version says ${z3_version}, but found: ${actual}" >&2 ;;
+esac
+
+if ! echo '(declare-const x Int) (assert (< x x)) (check-sat)' | z3 -in | grep -qx unsat; then
+  echo "z3 did not answer unsat to a trivial query" >&2
+  exit 1
+fi
+
+echo "${actual} is ready"
