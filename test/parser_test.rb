@@ -110,9 +110,9 @@ class ParserTest < Minitest::Test
     assert_equal(
       call(:update, arguments: [[:KeywordHashNode, { elements: [
         [:AssocNode, { key: [:SymbolNode, { value: :block }], value: int(1) }],
-        [:AssocNode, { key: [:SymbolNode, { value: :type }], value: call(:type) }]
+        [:AssocNode, { key: [:SymbolNode, { value: :kind }], value: call(:kind) }]
       ] }]]),
-      statement("update(\n  block:\n    1,\n  type:\n)")
+      statement("update(\n  block:\n    1,\n  kind:\n)")
     )
   end
 
@@ -524,6 +524,25 @@ class ParserTest < Minitest::Test
       ] }],
       type
     )
+  end
+
+  def test_keywords_as_names
+    # Keywords are method names after `.` and `def`
+    assert_equal call(:type, receiver: call(:token)), statement("token.type")
+    assert_equal :new, statement("def self.new → void\nend")[1][:name]
+    # and the names of keyword arguments, keyword parameters, hash keys, and data fields
+    assert_equal(
+      [:KeywordHashNode, { elements: [[:AssocNode, { key: [:SymbolNode, { value: :type }], value: int(1) }]] }],
+      statement("foo(type: 1)")[1][:arguments][0]
+    )
+    assert_equal [:RequiredKeywordParameterNode, { name: :type, type: named(:Symbol) }], statement("def foo(type: :: Symbol) → void\nend")[1][:parameters][1][:keywords][0]
+    assert_equal(
+      [[:DataFieldNode, { name: :type, type: named(:Symbol) }], [:DataFieldNode, { name: :private, type: [:Bool] }]],
+      statement("data Token(type :: Symbol, private :: bool)\nend")[1][:fields]
+    )
+    # but not the names of variables
+    assert_syntax_error "expected a name, but found `type`", "let type = 1"
+    assert_syntax_error "`type:` cannot stand for `type: type` because `type` is a keyword", "foo(type:)"
   end
 
   def test_comments

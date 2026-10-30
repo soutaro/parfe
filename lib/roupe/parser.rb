@@ -8,6 +8,9 @@ module Roupe
   #
   # The parser accepts missing type annotations, and later checks report them. Ruby features that Roupe does not
   # support are syntax errors.
+  #
+  # Keywords are reserved, except as method names (after `.` and `def`) and as the names of keyword arguments,
+  # keyword parameters, hash keys, record fields, and `data` fields.
   class Parser
     # The local variables of a method, a class body, or a block. A block sees the variables of its parent.
     class Scope
@@ -1073,6 +1076,9 @@ module Roupe
         else
           peek.type == :"," || ::Roupe::Parser::EXPRESSION_END.include?(peek.type)
         end
+      if shorthand && ::Roupe::Lexer::KEYWORDS.include?(name.to_s)
+        raise_error("`#{name}:` cannot stand for `#{name}: #{name}` because `#{name}` is a keyword", token)
+      end
       value =
         if shorthand
           if @scope.include?(name)
@@ -2181,10 +2187,15 @@ module Roupe
       until peek.type == :")"
         field_start = peek.location.start_pos
         field_visibility = :public
-        if peek.type == :private || peek.type == :protected
+        if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
           field_visibility = advance.type
         end
-        field_name = expect(:identifier)
+        # A field name may be a keyword, because it is the name of a keyword argument and a method
+        field_name = peek
+        unless field_name.type == :identifier || (::Roupe::Lexer::KEYWORDS.include?(field_name.value) && field_name.value.match?(/\A[a-z_]/))
+          raise_expected("a field name")
+        end
+        advance(:expr_end)
         unless peek.type == :annotation
           raise_expected("`::` and the type of the field")
         end
