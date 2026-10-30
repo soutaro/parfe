@@ -1,0 +1,580 @@
+require_relative "test_helper"
+
+class ParserTest < Minitest::Test
+  def parse(text)
+    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: "test.roupe"))
+  end
+
+  # The statements of the text, as nested arrays without locations and empty fields
+  def statements(text)
+    parse(text).program.statements.body.map { |node| dump(node) }
+  end
+
+  def statement(text)
+    statements(text).last
+  end
+
+  def dump(node)
+    case node
+    when ::Data
+      fields = node.to_h.reject do |key, value|
+        key == :location || key == :name_location || value.nil? || value == [] || value == false || value == :public
+      end
+      fields = fields.transform_values { |value| dump(value) }
+      name = node.class.name.split("::").last.to_sym
+      fields.empty? ? [name] : [name, fields]
+    when ::Array
+      node.map { |element| dump(element) }
+    else
+      node
+    end
+  end
+
+  def assert_syntax_error(message, text)
+    error = assert_raises(::Roupe::SyntaxError) { parse(text) }
+    assert_equal message, error.message
+  end
+
+  def int(value)
+    [:IntegerNode, { value: value }]
+  end
+
+  def call(name, **fields)
+    [:CallNode, { **fields.slice(:receiver), name: name, **fields.except(:receiver) }]
+  end
+
+  def lvar(name)
+    [:LocalVariableReadNode, { name: name }]
+  end
+
+  def named(*path, arguments: nil)
+    arguments ? [:Name, { path: path, arguments: arguments }] : [:Name, { path: path }]
+  end
+
+  def test_operators
+    assert_equal call(:+, receiver: int(1), arguments: [call(:*, receiver: int(2), arguments: [int(3)])]), statement("1 + 2 * 3")
+    assert_equal call(:-@, receiver: call(:**, receiver: int(2), arguments: [int(2)])), statement("-2 ** 2")
+    assert_equal call(:abs, receiver: int(-2)), statement("-2.abs")
+    assert_equal(
+      [:OrNode, { left: [:AndNode, { left: call(:!, receiver: call(:a)), right: call(:b) }], right: call(:c) }],
+      statement("!a && b || c")
+    )
+    assert_equal(
+      [:AndNode, { left: call(:a), right: call(:!, receiver: call(:b)) }],
+      statement("a and not b")
+    )
+    assert_equal(
+      [:IfNode, {
+        predicate: call(:a),
+        statements: [:StatementsNode, { body: [call(:b)] }],
+        subsequent: [:StatementsNode, { body: [call(:c)] }]
+      }],
+      statement("a ? b : c")
+    )
+    assert_equal(
+      [:AndNode, { left: call(:a), right: [:LocalVariableWriteNode, { name: :b, value: call(:c) }] }],
+      statement("a && b = c")
+    )
+  end
+
+  def test_command_arguments
+    # A space and `-1` or `[1]` after a method name is an argument, but not after a local variable
+    assert_equal call(:foo, arguments: [int(-1)]), statement("foo -1")
+    assert_equal call(:-, receiver: lvar(:x), arguments: [int(1)]), statement("x = 1\nx -1")
+    assert_equal call(:foo, arguments: [[:ArrayNode, { elements: [int(1)] }]]), statement("foo [1]")
+    assert_equal call(:[], receiver: lvar(:x), arguments: [int(0)]), statement("x = []\nx [0]")
+    assert_equal call(:-, receiver: call(:foo), arguments: [int(1)]), statement("foo - 1")
+    assert_equal call(:puts, arguments: [call(:x), call(:y)]), statement("puts x, y")
+    assert_equal call(:!~, receiver: call(:a), arguments: [call(:b)]), statement("a !~ b")
+  end
+
+  def test_calls
+    assert_equal(
+      call(:foo,
+        arguments: [int(1), [:KeywordHashNode, { elements: [[:AssocNode, { key: [:SymbolNode, { value: :a }], value: int(2) }]] }]],
+        block: [:BlockArgumentNode, { expression: call(:b) }]),
+      statement("foo(1, a: 2, &b)")
+    )
+    assert_equal call(:b, receiver: call(:a), safe_navigation: true), statement("a&.b")
+    assert_equal call(:b=, receiver: call(:a), arguments: [int(1)]), statement("a.b = 1")
+    assert_equal call(:[]=, receiver: call(:a), arguments: [int(1), int(2)]), statement("a[1] = 2")
+    assert_equal call(:class, receiver: call(:x)), statement("x.class")
+    assert_equal call(:[], receiver: call(:a), arguments: [int(1)], safe_navigation: true), statement("a&.[](1)")
+    assert_equal call(:call, receiver: [:ConstantReadNode, { name: :Test }], arguments: [int(1)]), statement("Test::call(1)")
+    assert_equal call(:Integer, arguments: [[:StringNode, { value: "1" }]]), statement('Integer("1")')
+    assert_equal call(:baz, receiver: call(:bar, receiver: call(:foo))), statement("foo\n  .bar\n  # comment.\n  .baz")
+    assert_equal [call(:foo), call(:bar)], statements("foo\n# comment. with a dot\nbar")
+  end
+
+  def test_keyword_arguments_on_the_next_line
+    assert_equal(
+      call(:update, arguments: [[:KeywordHashNode, { elements: [
+        [:AssocNode, { key: [:SymbolNode, { value: :block }], value: int(1) }],
+        [:AssocNode, { key: [:SymbolNode, { value: :type }], value: call(:type) }]
+      ] }]]),
+      statement("update(\n  block:\n    1,\n  type:\n)")
+    )
+  end
+
+  def test_type_arguments
+    block = [:BlockNode, { body: [:StatementsNode] }]
+    assert_equal call(:map, receiver: call(:xs), type_arguments: [named(:Integer)], block: block), statement("xs.map⟨Integer⟩ { }")
+    assert_equal call(:map, receiver: call(:xs), type_arguments: [named(:Integer)], block: block), statement("xs.map::<Integer> { }")
+  end
+
+  def test_blocks
+    parameters = [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :x }]] }]
+    body = [:StatementsNode, { body: [lvar(:x)] }]
+    assert_equal(
+      call(:map, receiver: call(:xs), block: [:BlockNode, { parameters: parameters, body: body }]),
+      statement("xs.map { |x| x }")
+    )
+    # `do` belongs to the call without parentheses
+    assert_equal(
+      call(:puts, arguments: [call(:map, receiver: call(:xs))], block: [:BlockNode, { parameters: parameters, body: body }]),
+      statement("puts xs.map do |x| x end")
+    )
+    assert_equal(
+      [:ParametersNode, { requireds: [
+        [:MultiTargetNode, { lefts: [[:RequiredParameterNode, { name: :k }], [:RequiredParameterNode, { name: :v }]] }],
+        [:RequiredParameterNode, { name: :i, type: named(:Integer) }]
+      ] }],
+      statement("x.each { |(k, v), i :: Integer| k }")[1][:block][1][:parameters]
+    )
+    assert_equal(
+      [:LambdaNode, {
+        parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :x, type: named(:Integer) }]] }],
+        body: [:StatementsNode, { body: [call(:+, receiver: lvar(:x), arguments: [int(1)])] }]
+      }],
+      statement("->(x :: Integer) { x + 1 }")
+    )
+  end
+
+  def test_literals
+    assert_equal(
+      [:InterpolatedStringNode, { parts: [
+        [:StringNode, { value: "a\n" }],
+        [:EmbeddedStatementsNode, { statements: [:StatementsNode, { body: [call(:b)] }] }],
+        [:StringNode, { value: "c" }]
+      ] }],
+      statement('"a\n#{b}c"')
+    )
+    assert_equal [:StringNode, { value: "it's\\n" }], statement("'it\\'s\\n'")
+    assert_equal [:StringNode, { value: "ab" }], statement('"a" "b"')[1][:parts].then { |parts| [:StringNode, { value: parts.map { |p| p[1][:value] }.join }] }
+    assert_equal [:ArrayNode, { elements: [[:StringNode, { value: "a" }], [:StringNode, { value: "b c" }]] }], statement('%w[a b\ c]')
+    assert_equal [:ArrayNode, { elements: [[:SymbolNode, { value: :a }], [:SymbolNode, { value: :b }]] }], statement("%i[a b]")
+    assert_equal [:SymbolNode, { value: :"a b" }], statement(':"a b"')
+    assert_equal [:RegularExpressionNode, { source: "a\\/+", options: "i" }], statement('/a\/+/i')
+    assert_equal [:StringNode, { value: "a" }], statement("?a")
+    assert_equal [:FloatNode, { value: 1.5 }], statement("1.5")
+    assert_equal int(0x1F), statement("0x1F")
+    assert_equal(
+      [:HashNode, { elements: [
+        [:AssocNode, { key: [:SymbolNode, { value: :a }], value: int(1) }],
+        [:AssocNode, { key: [:StringNode, { value: "b" }], value: int(2) }],
+        [:AssocSplatNode, { value: call(:h) }],
+        [:AssocNode, { key: [:SymbolNode, { value: :c }], value: int(3) }],
+        [:AssocNode, { key: [:SymbolNode, { value: :d }], value: call(:d) }]
+      ] }],
+      statement('{a: 1, "b" => 2, **h, "c": 3, d:}')
+    )
+    assert_equal [:RangeNode, { left: int(1), right: int(2) }], statement("1..2")
+    assert_equal [:RangeNode, { left: int(1), exclude_end: true }], statement("(1...)")[1][:body][1][:body][0]
+  end
+
+  def test_assignments
+    assert_equal(
+      [:MultiWriteNode, {
+        lefts: [[:LocalVariableTargetNode, { name: :a }]],
+        rest: [:LocalVariableTargetNode, { name: :b }],
+        rights: [[:LocalVariableTargetNode, { name: :c }]],
+        value: call(:list)
+      }],
+      statement("a, *b, c = list")
+    )
+    assert_equal(
+      [:MultiWriteNode, {
+        lefts: [[:LocalVariableTargetNode, { name: :a }], [:LocalVariableTargetNode, { name: :b }]],
+        value: [:ArrayNode, { elements: [lvar(:b), lvar(:a)] }]
+      }],
+      statement("a = b = nil\na, b = b, a")
+    )
+    assert_equal(
+      [:OperatorWriteNode, { target: [:InstanceVariableTargetNode, { name: :@a }], operator: :"||", value: [:ArrayNode] }],
+      statement("@a ||= []")
+    )
+    assert_equal(
+      [:OperatorWriteNode, {
+        target: [:IndexTargetNode, { receiver: call(:h), arguments: [call(:k)] }],
+        operator: :+,
+        value: int(1)
+      }],
+      statement("h[k] += 1")
+    )
+    assert_equal(
+      [:OperatorWriteNode, { target: [:CallTargetNode, { receiver: call(:a), name: :b }], operator: :"&&", value: call(:c) }],
+      statement("a.b &&= c")
+    )
+    assert_equal(
+      [:LocalVariableWriteNode, { name: :x, value: [:RescueModifierNode, { expression: call(:y), rescue_expression: call(:z) }] }],
+      statement("x = y rescue z")
+    )
+  end
+
+  def test_declarations_of_variables
+    assert_equal(
+      [:LocalVariableDeclarationNode, { kind: :let, target: [:LocalVariableTargetNode, { name: :items }], value: [:AnnotationNode, {
+        expression: [:ArrayNode],
+        type: named(:Array, arguments: [named(:Item)])
+      }] }],
+      statement("let items = [] :: Array⟨Item⟩")
+    )
+    assert_equal(
+      [:LocalVariableDeclarationNode, {
+        kind: :var,
+        target: [:MultiTargetNode, { lefts: [[:LocalVariableTargetNode, { name: :a }], [:LocalVariableTargetNode, { name: :b }]] }],
+        value: call(:pair)
+      }],
+      statement("var a, b = pair")
+    )
+    assert_equal lvar(:a), statement("let a, b = pair\na")
+    assert_equal(
+      [:InstanceVariableDeclarationNode, { kind: :var, name: :@note, type: [:Optional, { type: named(:String) }] }],
+      statement("var @note :: String?")
+    )
+    assert_equal(
+      [:ConstantWriteNode, { name: :MAX, value: [:AnnotationNode, { expression: int(100), type: named(:Integer) }] }],
+      statement("MAX = 100 :: Integer")
+    )
+  end
+
+  def test_control_flow
+    assert_equal(
+      [:IfNode, {
+        predicate: call(:a),
+        statements: [:StatementsNode, { body: [int(1)] }],
+        subsequent: [:IfNode, {
+          predicate: call(:b),
+          statements: [:StatementsNode, { body: [int(2)] }],
+          subsequent: [:StatementsNode, { body: [int(3)] }]
+        }]
+      }],
+      statement("if a\n  1\nelsif b then 2\nelse\n  3\nend")
+    )
+    assert_equal(
+      [:UnlessNode, { predicate: call(:c), statements: [:StatementsNode, { body: [call(:x)] }] }],
+      statement("x unless c")
+    )
+    assert_equal(
+      [:WhileNode, { predicate: call(:c), statements: [:StatementsNode, { body: [[:BreakNode, { value: int(1) }]] }] }],
+      statement("while c do\n  break 1\nend")
+    )
+    assert_equal(
+      [:CaseNode, {
+        predicate: call(:s),
+        conditions: [
+          [:WhenNode, { conditions: [[:ConstantReadNode, { name: :Circle }]], statements: [:StatementsNode, { body: [int(1)] }] }],
+          [:WhenNode, {
+            conditions: [[:ConstantReadNode, { name: :Rect }], [:SplatNode, { expression: call(:others) }]],
+            statements: [:StatementsNode, { body: [int(2)] }]
+          }]
+        ],
+        else_clause: [:StatementsNode, { body: [int(3)] }]
+      }],
+      statement("case s\nwhen Circle then 1\nwhen Rect, *others\n  2\nelse\n  3\nend")
+    )
+    assert_equal(
+      [:BeginNode, {
+        statements: [:StatementsNode, { body: [call(:foo)] }],
+        rescue_clauses: [[:RescueNode, {
+          exceptions: [[:ConstantReadNode, { name: :IOError }], [:SplatNode, { expression: call(:errors) }]],
+          reference: [:LocalVariableTargetNode, { name: :e }],
+          statements: [:StatementsNode, { body: [lvar(:e)] }]
+        }]],
+        else_clause: [:StatementsNode, { body: [int(1)] }],
+        ensure_clause: [:StatementsNode, { body: [int(2)] }]
+      }],
+      statement("begin\n  foo\nrescue IOError, *errors => e\n  e\nelse\n  1\nensure\n  2\nend")
+    )
+    assert_equal [:ReturnNode], statement("return if x")[1][:statements][1][:body][0]
+    assert_equal [:YieldNode, { arguments: [int(1), int(2)] }], statement("yield 1, 2")
+    assert_equal call(:add_error, receiver: call(:typing), arguments: [[:YieldNode]]), statement("typing.add_error yield")
+    assert_equal [:SuperNode, { arguments: [int(1)] }], statement("super(1)")
+  end
+
+  def test_def
+    assert_equal(
+      [:DefNode, {
+        name: :add,
+        visibility: :private,
+        modifier: :overridable,
+        type_parameters: [[:TypeParameterNode, { name: :U }]],
+        parameters: [:ParametersNode, {
+          requireds: [[:RequiredParameterNode, { name: :sku, type: named(:String) }]],
+          optionals: [[:OptionalParameterNode, { name: :count, value: int(1), type: named(:Integer) }]],
+          rest: [:RestParameterNode, { name: :tags, type: named(:Array, arguments: [named(:String)]) }],
+          keywords: [
+            [:OptionalKeywordParameterNode, { name: :note, value: [:NilNode], type: [:Optional, { type: named(:String) }] }],
+            [:RequiredKeywordParameterNode, { name: :key, type: named(:Symbol) }]
+          ],
+          keyword_rest: [:KeywordRestParameterNode, { name: :opts, type: named(:Hash, arguments: [named(:Symbol), named(:String)]) }],
+          block: [:BlockParameterNode, { name: :blk, type: [:Function, { return_type: [:Void] }], escaping: true }]
+        }],
+        return_type: named(:Integer),
+        raises: [named(:Errno, :ENOENT), named(:ParseError)],
+        body: [:StatementsNode, { body: [lvar(:count)] }]
+      }],
+      statement(<<~ROUPE)
+        private overridable def add⟨U⟩(sku :: String, count = 1 :: Integer, *tags :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, String⟩, escaping &blk :: λ() → void) → Integer
+          raises Errno::ENOENT, ParseError
+          count
+        end
+      ROUPE
+    )
+
+    assert_equal(
+      [:DefNode, {
+        name: :map,
+        type_parameters: [[:TypeParameterNode, { name: :U }]],
+        parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, {
+          name: :f,
+          type: [:Function, { parameters: [named(:T)], return_type: named(:U) }]
+        }]] }],
+        return_type: named(:Box, arguments: [named(:U)]),
+        body: [:StatementsNode, { body: [[:NewNode, { type: [:Self], arguments: [lvar(:f)] }]] }]
+      }],
+      statement("def map<U>(f :: ^(T) -> U) -> Box<U>\n  new self(f)\nend")
+    )
+
+    assert_equal(
+      [:DefNode, {
+        name: :parse,
+        singleton: true,
+        parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :s, type: named(:String) }]] }],
+        return_type: [:Optional, { type: named(:Email) }],
+        body: [:StatementsNode, { body: [[:NilNode]] }]
+      }],
+      statement("def self.parse(s :: String) → Email? = nil")
+    )
+
+    assert_equal [:status=, :==, :[], :[]=, :<=>, :-, :class], statements(<<~ROUPE).map { |node| node[1][:name] }
+      def status=(value :: Symbol) → void
+      end
+      def ==(other :: unknown) → bool
+      end
+      def [](i :: Integer) → Integer?
+      end
+      def []=(i :: Integer, v :: Integer) → void
+      end
+      def <=>(other :: unknown) → Integer
+      end
+      def -(other :: Integer) → Integer
+      end
+      def class → void
+      end
+    ROUPE
+  end
+
+  def test_class_and_module
+    assert_equal(
+      [:ClassNode, {
+        name: :Box,
+        type_parameters: [[:TypeParameterNode, { name: :T, variance: :out }], [:TypeParameterNode, { name: :U, upper_bound: named(:Comparable) }]],
+        superclass: named(:Base, arguments: [named(:T)]),
+        body: [:StatementsNode, { body: [[:InstanceVariableDeclarationNode, { kind: :let, name: :@value, type: named(:T) }]] }]
+      }],
+      statement("class Box⟨out T, U < Comparable⟩ < Base⟨T⟩\n  let @value :: T\nend")
+    )
+    assert_equal(
+      [:ClassNode, { name: :Box, type_parameters: [[:TypeParameterNode, { name: :T }]], visibility: :private, body: [:StatementsNode] }],
+      statement("private class Box<T>\nend")
+    )
+    assert_equal(
+      [:ModuleNode, { name: :Shop, body: [:StatementsNode, { body: [
+        [:SelfTypeNode, { type: named(:Base) }],
+        [:MixNode, { kind: :mix, type: named(:Enumerable, arguments: [named(:Item)]) }],
+        [:MixNode, { kind: :prepend, type: named(:Logging) }],
+        [:ImportNode, {
+          namespace: [:ConstantPathNode, { parent: [:ConstantReadNode, { name: :Shop }], name: :Base }],
+          names: [[:ImportedNameNode, { name: :Item }], [:ImportedNameNode, { name: :Order, alias_name: :O }]]
+        }],
+        [:ImportNode, { namespace: [:ConstantReadNode, { name: :Shop }], names: [[:ImportedNameNode, { name: :Item }]] }]
+      ] }] }],
+      statement("module Shop\n  self :: Base\n  mix Enumerable⟨Item⟩\n  mix prepend: Logging\n  import Shop::Base::{Item, Order as O}\n  import Shop::Item\nend")
+    )
+  end
+
+  def test_interface_and_extension
+    assert_equal(
+      [:InterfaceNode, {
+        name: :Each,
+        type_parameters: [[:TypeParameterNode, { name: :T }]],
+        body: [:StatementsNode, { body: [[:DefNode, {
+          name: :each,
+          modifier: :abstract,
+          parameters: [:ParametersNode, { block: [:BlockParameterNode, { name: :blk, type: [:Function, { parameters: [named(:T)], return_type: [:Void] }] }] }],
+          return_type: [:Void]
+        }]] }]
+      }],
+      statement("interface Each⟨T⟩\n  abstract def each(&blk :: λ(T) → void) → void\nend")
+    )
+    assert_equal(
+      [:ExtensionNode, {
+        type: named(:Array, arguments: [named(:T)]),
+        constraints: [[:TypeConstraintNode, { name: :T, upper_bound: named(:Comparable, arguments: [named(:T)]) }]],
+        body: [:StatementsNode, { body: [[:ImplementsNode, { type: named(:Sortable, arguments: [named(:T)]) }]] }]
+      }],
+      statement("extension Array⟨T⟩ where T < Comparable⟨T⟩\n  implements Sortable⟨T⟩\nend")
+    )
+  end
+
+  def test_data_and_type_alias
+    assert_equal(
+      [:DataNode, {
+        name: :Point,
+        fields: [
+          [:DataFieldNode, { name: :x, type: named(:Integer) }],
+          [:DataFieldNode, { name: :y, type: named(:Integer), visibility: :private }]
+        ],
+        visibility: :private,
+        new_visibility: :private,
+        body: [:StatementsNode, { body: [[:DefNode, {
+          name: :sum,
+          return_type: named(:Integer),
+          body: [:StatementsNode, { body: [call(:+, receiver: call(:x), arguments: [call(:y)])] }]
+        }]] }]
+      }],
+      statement("private data Point(x :: Integer, private y :: Integer)\n  private new\n  def sum → Integer\n    x + y\n  end\nend")
+    )
+    assert_equal(
+      [:TypeAliasNode, {
+        name: :pair,
+        type_parameters: [[:TypeParameterNode, { name: :A }], [:TypeParameterNode, { name: :B }]],
+        type: [:Tuple, { types: [named(:A), named(:B)] }]
+      }],
+      statement("type pair⟨A, B⟩ = [A, B]")
+    )
+  end
+
+  def test_extern
+    assert_equal(
+      [:ExternNode, {
+        feature: "json",
+        statements: [:StatementsNode, { body: [[:ModuleNode, { name: :JSON, body: [:StatementsNode, { body: [
+          [:ConstantDeclarationNode, { name: :VERSION, type: named(:String) }],
+          [:DefNode, {
+            name: :parse,
+            singleton: true,
+            parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :source, type: named(:String) }]] }],
+            return_type: [:Unknown],
+            raises: [named(:ParserError)]
+          }],
+          [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
+        ] }] }]] }]
+      }],
+      statement(<<~ROUPE)
+        extern "json"
+          module JSON
+            VERSION :: String
+            def self.parse(source :: String) → unknown
+              raises ParserError
+            pure def size → Integer
+          end
+        end
+      ROUPE
+    )
+    assert_equal(
+      [:ExternNode, { statements: [:StatementsNode, { body: [[:ClassNode, {
+        name: :Array,
+        type_parameters: [[:TypeParameterNode, { name: :T }]],
+        body: [:StatementsNode, { body: [[:DefNode, { name: :first, return_type: [:Optional, { type: named(:T) }] }]] }]
+      }]] }] }],
+      statement("extern class Array⟨T⟩\n  def first → T?\nend")
+    )
+  end
+
+  def test_new_and_dynamic
+    assert_equal(
+      [:NewNode, { type: named(:Point), arguments: [[:KeywordHashNode, { elements: [
+        [:AssocNode, { key: [:SymbolNode, { value: :x }], value: int(1) }]
+      ] }]] }],
+      statement("new Point(x: 1)")
+    )
+    assert_equal [:NewNode, { type: named(:Hash, arguments: [named(:String), named(:Integer)]) }], statement("new Hash<String, Integer>")
+    assert_equal call(:raise, arguments: [[:NewNode, { type: named(:Error), arguments: [[:StringNode, { value: "x" }]] }]]), statement('raise new Error("x")')
+    assert_equal(
+      [:DynamicNode, { statements: [:StatementsNode, { body: [call(:send, receiver: call(:obj), arguments: [[:SymbolNode, { value: :foo }]])] }] }],
+      statement("dynamic { obj.send(:foo) }")
+    )
+  end
+
+  def test_types
+    type = statement("type t = ::Shop::Order | String? | :paid | \"a\" | -1 | true | { name: String } | λ(A) [self: B] → void raises E | nil")[1][:type]
+    assert_equal(
+      [:Union, { types: [
+        [:Name, { path: [:Shop, :Order], absolute: true }],
+        [:Optional, { type: named(:String) }],
+        [:Literal, { value: :paid }],
+        [:Literal, { value: "a" }],
+        [:Literal, { value: -1 }],
+        [:Literal, { value: true }],
+        [:Record, { fields: [[:RecordField, { name: :name, type: named(:String) }]] }],
+        [:Function, { parameters: [named(:A)], self_type: named(:B), return_type: [:Void], raises: [named(:E)] }],
+        [:Nil]
+      ] }],
+      type
+    )
+  end
+
+  def test_comments
+    result = parse("# a\nfoo # b\n")
+    assert_equal ["# a", "# b"], result.comments.map(&:text)
+  end
+
+  def test_locations
+    node = parse("let x = foo(1)\n").program.statements.body[0]
+    assert_equal "let x = foo(1)", node.location.text
+    assert_equal "foo(1)", node.value.location.text
+    assert_equal "foo", node.value.name_location.text
+  end
+
+  def test_unsupported_ruby
+    assert_syntax_error "`alias` is not supported", "alias foo bar"
+    assert_syntax_error "`defined?` is not supported", "defined?(x)"
+    assert_syntax_error "`for` is not supported; use `each`", "for x in xs\nend"
+    assert_syntax_error "`retry` is not supported", "retry"
+    assert_syntax_error "`class << self` is not supported; use `def self.name`", "class << self\nend"
+    assert_syntax_error "`class A::B` is not supported; nest the declarations", "class A::B\nend"
+    assert_syntax_error "only `def self.name` can define a singleton method", "def obj.foo\nend"
+    assert_syntax_error "`super` without arguments is not supported; pass the arguments explicitly", "def foo\n  super\nend"
+    assert_syntax_error "argument forwarding (`...`) is not supported", "def foo(...)\nend"
+    assert_syntax_error "anonymous parameters are not supported", "def foo(*)\nend"
+    assert_syntax_error "an implicit rest (`a, = x`) is not supported", "a, = x"
+    assert_syntax_error "an anonymous `*` is not supported; name the variable", "a, * = x"
+    assert_syntax_error "only local variables can be assigned in a multiple assignment", "@a, @b = 1, 2"
+    assert_syntax_error "a trailing comma in block parameters is not supported; write `|a, _|`", "xs.each { |a,| a }"
+    assert_syntax_error "`begin ... end while` is not supported", "begin\n  x\nend while y"
+    assert_syntax_error "pattern matching is not supported", "case x\nin Integer then 1\nend"
+    assert_syntax_error "`return` with more than one value is not supported; use an array", "def foo\n  return a, b\nend"
+    assert_syntax_error "`__FILE__` is not supported", "__FILE__"
+    assert_syntax_error "`private` must be followed by a declaration, such as `private def`", "class Foo\n  private\nend"
+    assert_syntax_error "write the parameters in parentheses", "def foo x\nend"
+    assert_syntax_error(
+      "the superclass must be a class name, such as `Base` or `Box⟨Integer⟩`; use `data` instead of `Struct.new`",
+      "class Foo < Struct.new(:a)\nend"
+    )
+  end
+
+  def test_not_supported_yet
+    assert_syntax_error "`requires` is not supported yet", "def foo(x :: Integer) → Integer\n  requires x > 0\n  x\nend"
+    assert_syntax_error "refinement types are not supported yet", "type cents = { n :: Integer where n ≥ 0 }"
+    assert_syntax_error "refinements are not supported yet", "let @balance :: Integer where @balance ≥ 0"
+  end
+
+  def test_syntax_errors
+    assert_syntax_error "expected `end`, but found end of file", "def foo\n  1\n"
+    assert_syntax_error "unexpected `)`", "foo )"
+    assert_syntax_error "expected a name, but found `1`", "let 1 = 2"
+    assert_syntax_error "the name of a type alias must start with a lowercase letter: `type shape = ...`", "type Shape = Circle | Rect"
+  end
+end

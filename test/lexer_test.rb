@@ -379,6 +379,17 @@ class LexerTest < Minitest::Test
     assert_equal "imaginary literals are not supported", error.message
   end
 
+  def test_save_and_restore
+    # The parser lexes a token again in another mode
+    lexer = lexer("a < b")
+    lexer.next_token(:expr_beg)
+    state = lexer.save
+    assert_equal :"⟨", lexer.next_token(:type).type
+    lexer.restore(state)
+    assert_equal :<, lexer.next_token(:expr_end).type
+    assert lexer.looking_at?(/ b/)
+  end
+
   def test_invalid_source
     error = assert_raises(::Roupe::SyntaxError) { lexer("\xFF".dup.force_encoding(::Encoding::UTF_8)) }
     assert_equal "source is not valid UTF-8", error.message

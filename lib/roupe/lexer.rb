@@ -15,6 +15,9 @@ module Roupe
     InterpolationFrame = ::Data.define(:start_pos, :depth)
     RubyExprFrame = ::Data.define(:start_pos)
 
+    # What `save` returns, so that the parser can lex a token again in another mode
+    State = ::Data.define(:pos, :frames, :last_type, :comment_count)
+
     MODES = [:expr_beg, :expr_end, :type, :spec]
 
     RUBY_KEYWORDS = [
@@ -88,7 +91,7 @@ module Roupe
 
     RUBY_OPERATOR = /\*\*=|<=>|===|\.\.\.|<<=|>>=|&&=|\|\|=|\*\*|==|!=|!~|=~|>=|<=|&&|\|\||<<|>>|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|->|=>|&\.|\.\.|[+\-*\/%=<>!&|^~.,;()\[\]{}?]/
 
-    TYPE_OPERATOR = /->|\*\*|[\^<>|&?*()\[\]{},=\-]/
+    TYPE_OPERATOR = /->|\*\*|[\^<>|&?*()\[\]{},=;.\-]/
     TYPE_ALIASES = { "->" => :"→", "^" => :"λ", "<" => :"⟨", ">" => :"⟩" }
 
     SPEC_OPERATOR = /<==>|==>|\.\.\.|==|!=|<=|>=|&&|\|\||\[\||\|\]|\.\.|[=<>!+\-*\/%.,()\[\]{}|]/
@@ -155,6 +158,24 @@ module Roupe
       end
 
       make_token(type, start, space)
+    end
+
+    def save
+      ::Roupe::Lexer::State.new(pos: @scanner.pos, frames: @frames.dup, last_type: @last_type, comment_count: @comments.size)
+    end
+
+    def restore(state)
+      @scanner.pos = state.pos
+      @frames = state.frames.dup
+      @last_type = state.last_type
+      if @comments.size > state.comment_count
+        @comments = @comments.first(state.comment_count)
+      end
+    end
+
+    # Whether the source right after the last token matches `pattern`, without reading it
+    def looking_at?(pattern)
+      @scanner.check(pattern) != nil
     end
 
     private def make_token(type, start, space)
