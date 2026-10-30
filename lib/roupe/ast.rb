@@ -2,7 +2,7 @@ module Roupe
   # The syntax tree of Roupe programs.
   #
   # The nodes follow Prism's, without the ones for Ruby features Roupe does not support, and with the ones for Roupe's
-  # declarations. Prism's wrapper nodes (`ArgumentsNode`, `ElseNode`, ...) become arrays and fields, and the
+  # declarations. Prism's wrapper nodes (`ArgumentsNode`, `BlockParametersNode`, ...) become arrays and fields, and the
   # operator assignments for each kind of target become one `OperatorWriteNode`.
   #
   # Every node has its whole `location`, and declarations and calls have the `name_location` that diagnostics point at.
@@ -235,9 +235,10 @@ module Roupe
     TypeConstraintNode = ::Data.define(:name, :upper_bound, :location)
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`
-    # with `private new`.
+    # with `private new`, whose location is `new_visibility_location`.
     DataNode = ::Data.define(
-      :name, :name_location, :type_parameters, :fields, :fields_location, :visibility, :new_visibility, :body, :location
+      :name, :name_location, :type_parameters, :fields, :fields_location, :visibility, :new_visibility,
+      :new_visibility_location, :body, :location
     )
 
     # `x :: Integer` and `private note :: String?` in the header of `data`

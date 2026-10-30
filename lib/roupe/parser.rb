@@ -2230,15 +2230,18 @@ module Roupe
       fields_location = location_from(fields_start)
 
       new_visibility = :public
+      new_visibility_location = nil
       body = with_scope(::Roupe::Parser::Scope.new(nil)) do
         skip_separators
         body_start = peek.location.start_pos
         statements = []
         until peek.type == :end
           if peek.type == :private && peek_second(:expr_beg).type == :new
+            private_start = peek.location.start_pos
             advance
             advance
             new_visibility = :private
+            new_visibility_location = location_from(private_start)
           else
             statements << parse_statement
           end
@@ -2260,6 +2263,7 @@ module Roupe
         fields_location: fields_location,
         visibility: visibility,
         new_visibility: new_visibility,
+        new_visibility_location: new_visibility_location,
         body: body,
         location: location_from(start)
       )
@@ -2489,7 +2493,8 @@ module Roupe
         advance(:type)
         type = parse_type
         expect(:")", :type)
-        type
+        # The location includes the parentheses, so that erasing the type erases them too
+        type.with(location: location_from(start))
       when :"["
         advance(:type)
         types = []
