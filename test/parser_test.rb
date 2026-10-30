@@ -18,7 +18,7 @@ class ParserTest < Minitest::Test
     case node
     when ::Data
       fields = node.to_h.reject do |key, value|
-        key == :location || key == :name_location || value.nil? || value == [] || value == false || value == :public
+        key.end_with?("location") || value.nil? || value == [] || value == false || value == :public
       end
       fields = fields.transform_values { |value| dump(value) }
       name = node.class.name.split("::").last.to_sym
@@ -67,7 +67,7 @@ class ParserTest < Minitest::Test
       [:IfNode, {
         predicate: call(:a),
         statements: [:StatementsNode, { body: [call(:b)] }],
-        subsequent: [:StatementsNode, { body: [call(:c)] }]
+        subsequent: [:ElseNode, { statements: [:StatementsNode, { body: [call(:c)] }] }]
       }],
       statement("a ? b : c")
     )
@@ -256,7 +256,7 @@ class ParserTest < Minitest::Test
         subsequent: [:IfNode, {
           predicate: call(:b),
           statements: [:StatementsNode, { body: [int(2)] }],
-          subsequent: [:StatementsNode, { body: [int(3)] }]
+          subsequent: [:ElseNode, { statements: [:StatementsNode, { body: [int(3)] }] }]
         }]
       }],
       statement("if a\n  1\nelsif b then 2\nelse\n  3\nend")
@@ -279,7 +279,7 @@ class ParserTest < Minitest::Test
             statements: [:StatementsNode, { body: [int(2)] }]
           }]
         ],
-        else_clause: [:StatementsNode, { body: [int(3)] }]
+        else_clause: [:ElseNode, { statements: [:StatementsNode, { body: [int(3)] }] }]
       }],
       statement("case s\nwhen Circle then 1\nwhen Rect, *others\n  2\nelse\n  3\nend")
     )
@@ -291,8 +291,8 @@ class ParserTest < Minitest::Test
           reference: [:LocalVariableTargetNode, { name: :e }],
           statements: [:StatementsNode, { body: [lvar(:e)] }]
         }]],
-        else_clause: [:StatementsNode, { body: [int(1)] }],
-        ensure_clause: [:StatementsNode, { body: [int(2)] }]
+        else_clause: [:ElseNode, { statements: [:StatementsNode, { body: [int(1)] }] }],
+        ensure_clause: [:EnsureNode, { statements: [:StatementsNode, { body: [int(2)] }] }]
       }],
       statement("begin\n  foo\nrescue IOError, *errors => e\n  e\nelse\n  1\nensure\n  2\nend")
     )

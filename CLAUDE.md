@@ -26,6 +26,7 @@ bin/setup                                # bundle install, and check Z3
 bundle exec rake test                    # run all tests (Minitest, test/**/*_test.rb)
 bundle exec ruby -Itest test/cli_test.rb # run one test file
 bundle exec exe/roupe                    # run the CLI
+bundle exec exe/roupe format FILE        # print the formatted source
 ```
 
 ## Code layout
@@ -33,6 +34,7 @@ bundle exec exe/roupe                    # run the CLI
 - `lib/roupe/lexer.rb`: reads one token at a time in the mode the parser passes (`:expr_beg`, `:expr_end`, `:type`, `:spec`).
 - `lib/roupe/parser.rb`: a recursive descent parser that decides the mode of each token. It accepts missing type annotations, which later checks report.
 - `lib/roupe/ast.rb`, `lib/roupe/ast/types.rb`: the syntax tree, which follows Prism's nodes.
+- `lib/roupe/formatter.rb`: prints a syntax tree in the canonical layout, with the comments. `lib/roupe/formatter/doc.rb` is the pretty printer (Wadler's), which breaks lines longer than 100 characters.
 
 ## Writing the compiler (stage0)
 

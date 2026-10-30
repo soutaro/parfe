@@ -321,12 +321,13 @@ module Roupe
         if rescue_clauses.empty?
           raise_error("`else` without `rescue`", peek)
         end
-        advance
-        else_clause = parse_statements([:ensure, :end])
+        else_clause = parse_else([:ensure, :end])
       end
       ensure_clause = nil
-      if accept(:ensure)
-        ensure_clause = parse_statements([:end])
+      if peek.type == :ensure
+        keyword = advance
+        ensure_statements = parse_statements([:end])
+        ensure_clause = ::Roupe::AST::EnsureNode.new(statements: ensure_statements, location: clause_location(keyword, ensure_statements))
       end
       ::Roupe::AST::BeginNode.new(
         statements: statements,
@@ -335,6 +336,18 @@ module Roupe
         ensure_clause: ensure_clause,
         location: location_from(start)
       )
+    end
+
+    # `else` and the statements until one of `terminators`
+    private def parse_else(terminators)
+      keyword = advance
+      statements = parse_statements(terminators)
+      ::Roupe::AST::ElseNode.new(statements: statements, location: clause_location(keyword, statements))
+    end
+
+    # From the keyword to the end of the statements
+    private def clause_location(keyword, statements)
+      location(keyword.location.start_pos, statements.body.empty? ? keyword.location.end_pos : statements.location.end_pos)
     end
 
     private def parse_rescue_clause
@@ -744,13 +757,14 @@ module Roupe
       skip_newlines
       then_node = parse_arg
       skip_newlines
-      expect(:":")
+      colon = expect(:":")
       skip_newlines
       else_node = parse_arg
+      else_statements = ::Roupe::AST::StatementsNode.new(body: [else_node], location: else_node.location)
       ::Roupe::AST::IfNode.new(
         predicate: predicate,
         statements: ::Roupe::AST::StatementsNode.new(body: [then_node], location: then_node.location),
-        subsequent: ::Roupe::AST::StatementsNode.new(body: [else_node], location: else_node.location),
+        subsequent: ::Roupe::AST::ElseNode.new(statements: else_statements, location: clause_location(colon, else_statements)),
         location: location_from(start)
       )
     end
@@ -1606,8 +1620,7 @@ module Roupe
           advance
           parse_if_rest(elsif_start)
         when :else
-          advance
-          parse_statements([:end])
+          parse_else([:end])
         end
       ::Roupe::AST::IfNode.new(predicate: predicate, statements: statements, subsequent: subsequent, location: location_from(start))
     end
@@ -1619,8 +1632,8 @@ module Roupe
       parse_then
       statements = parse_statements([:else, :end])
       else_clause = nil
-      if accept(:else)
-        else_clause = parse_statements([:end])
+      if peek.type == :else
+        else_clause = parse_else([:end])
       end
       expect(:end)
       ::Roupe::AST::UnlessNode.new(predicate: predicate, statements: statements, else_clause: else_clause, location: location_from(start))
@@ -1677,8 +1690,8 @@ module Roupe
         raise_expected("`when`")
       end
       else_clause = nil
-      if accept(:else)
-        else_clause = parse_statements([:end])
+      if peek.type == :else
+        else_clause = parse_else([:end])
       end
       expect(:end)
       ::Roupe::AST::CaseNode.new(predicate: predicate, conditions: conditions, else_clause: else_clause, location: location_from(start))
@@ -2182,6 +2195,7 @@ module Roupe
       unless peek.type == :"(" && !peek.space_before
         raise_expected("`(` and the fields")
       end
+      fields_start = peek.location.start_pos
       advance
       skip_newlines
       until peek.type == :")"
@@ -2213,6 +2227,7 @@ module Roupe
         skip_newlines
       end
       expect(:")")
+      fields_location = location_from(fields_start)
 
       new_visibility = :public
       body = with_scope(::Roupe::Parser::Scope.new(nil)) do
@@ -2242,6 +2257,7 @@ module Roupe
         name_location: name_token.location,
         type_parameters: type_parameters,
         fields: fields,
+        fields_location: fields_location,
         visibility: visibility,
         new_visibility: new_visibility,
         body: body,

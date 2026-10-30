@@ -1,0 +1,162 @@
+module Roupe
+  class Formatter
+    # The documents of the pretty printer, after Wadler's "A prettier printer".
+    #
+    # `hard` tells whether the document has a hard line break, which breaks every group around it.
+    module Doc
+      Text = ::Data.define(:text, :hard)
+
+      # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
+      Line = ::Data.define(:kind, :hard)
+
+      Concat = ::Data.define(:parts, :hard)
+
+      Nest = ::Data.define(:indent, :doc, :hard)
+
+      # Its lines break together, if the document does not fit in the rest of the line
+      Group = ::Data.define(:doc, :hard)
+
+      # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
+      Choice = ::Data.define(:flat, :broken, :hard)
+
+      def self.text(text)
+        ::Roupe::Formatter::Doc::Text.new(text: text, hard: false)
+      end
+
+      def self.line
+        ::Roupe::Formatter::Doc::Line.new(kind: :space, hard: false)
+      end
+
+      def self.softline
+        ::Roupe::Formatter::Doc::Line.new(kind: :soft, hard: false)
+      end
+
+      def self.hardline
+        ::Roupe::Formatter::Doc::Line.new(kind: :hard, hard: true)
+      end
+
+      def self.concat(parts)
+        ::Roupe::Formatter::Doc::Concat.new(parts: parts, hard: parts.any? { |part| part.hard })
+      end
+
+      def self.nest(doc)
+        ::Roupe::Formatter::Doc::Nest.new(indent: 2, doc: doc, hard: doc.hard)
+      end
+
+      def self.group(doc)
+        ::Roupe::Formatter::Doc::Group.new(doc: doc, hard: doc.hard)
+      end
+
+      def self.choice(flat, broken)
+        # When `flat` has a hard line break, `broken` is always taken
+        ::Roupe::Formatter::Doc::Choice.new(flat: flat, broken: broken, hard: flat.hard && broken.hard)
+      end
+
+      def self.join(docs, separator)
+        parts = []
+        docs.each_with_index do |doc, index|
+          if index > 0
+            parts << separator
+          end
+          parts << doc
+        end
+        ::Roupe::Formatter::Doc.concat(parts)
+      end
+
+      # Prints a document, breaking the lines longer than `width`
+      class Renderer
+        def initialize(width)
+          @width = width
+        end
+
+        def render(doc)
+          output = +""
+          column = 0
+          # The indentation is written with the next text, so that empty lines have no spaces
+          pending_indent = nil
+          stack = [[0, :break, doc]]
+
+          until stack.empty?
+            indent, mode, current = stack.pop
+            case current
+            when ::Roupe::Formatter::Doc::Text
+              if pending_indent
+                output << " " * pending_indent
+                column = pending_indent
+                pending_indent = nil
+              end
+              output << current.text
+              column += current.text.length
+            when ::Roupe::Formatter::Doc::Line
+              if mode == :flat && current.kind != :hard
+                if current.kind == :space
+                  output << " "
+                  column += 1
+                end
+              else
+                output << "\n"
+                pending_indent = indent
+                column = indent
+              end
+            when ::Roupe::Formatter::Doc::Concat
+              current.parts.reverse_each { |part| stack.push([indent, mode, part]) }
+            when ::Roupe::Formatter::Doc::Nest
+              stack.push([indent + current.indent, mode, current.doc])
+            when ::Roupe::Formatter::Doc::Group
+              if mode == :flat || (!current.hard && fits?([indent, :flat, current.doc], stack, @width - column))
+                stack.push([indent, :flat, current.doc])
+              else
+                stack.push([indent, :break, current.doc])
+              end
+            when ::Roupe::Formatter::Doc::Choice
+              if mode == :flat || (!current.flat.hard && fits?([indent, :flat, current.flat], stack, @width - column))
+                stack.push([indent, :flat, current.flat])
+              else
+                stack.push([indent, :break, current.broken])
+              end
+            end
+          end
+
+          output
+        end
+
+        # Whether `item` and what follows it fit in `remaining` columns, up to the next line break
+        private def fits?(item, rest, remaining)
+          stack = [item]
+          rest_index = rest.size - 1
+          while remaining >= 0
+            if stack.empty?
+              if rest_index < 0
+                return true
+              end
+              stack.push(rest[rest_index])
+              rest_index -= 1
+            end
+            indent, mode, current = stack.pop
+            case current
+            when ::Roupe::Formatter::Doc::Text
+              remaining -= current.text.length
+            when ::Roupe::Formatter::Doc::Line
+              if mode == :flat && current.kind != :hard
+                if current.kind == :space
+                  remaining -= 1
+                end
+              else
+                return true
+              end
+            when ::Roupe::Formatter::Doc::Concat
+              current.parts.reverse_each { |part| stack.push([indent, mode, part]) }
+            when ::Roupe::Formatter::Doc::Nest
+              stack.push([indent, mode, current.doc])
+            when ::Roupe::Formatter::Doc::Group
+              stack.push([indent, current.hard ? :break : mode, current.doc])
+            when ::Roupe::Formatter::Doc::Choice
+              stack.push([indent, mode, mode == :flat ? current.flat : current.broken])
+            end
+          end
+          false
+        end
+      end
+    end
+  end
+end

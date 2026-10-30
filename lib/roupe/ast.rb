@@ -169,8 +169,11 @@ module Roupe
 
     # --- Control flow
 
-    # `if`, `elsif`, `x if c`, and `c ? a : b`. `subsequent` is the `IfNode` of `elsif`, or the `StatementsNode` of `else`.
+    # `if`, `elsif`, `x if c`, and `c ? a : b`. `subsequent` is the `IfNode` of `elsif`, or the `ElseNode`.
     IfNode = ::Data.define(:predicate, :statements, :subsequent, :location)
+
+    # `else ...` of `if`, `unless`, `case`, and `begin`, from `else`, and `: b` of `c ? a : b`
+    ElseNode = ::Data.define(:statements, :location)
 
     # `unless c ... else ... end`, `x unless c`
     UnlessNode = ::Data.define(:predicate, :statements, :else_clause, :location)
@@ -198,6 +201,9 @@ module Roupe
 
     # `begin ... rescue ... else ... ensure ... end`, and the body of a method or a block that has `rescue` or `ensure`
     BeginNode = ::Data.define(:statements, :rescue_clauses, :else_clause, :ensure_clause, :location)
+
+    # `ensure ...` of `begin`, from `ensure`
+    EnsureNode = ::Data.define(:statements, :location)
 
     # `rescue A, B => e`. `reference` is a `LocalVariableTargetNode`.
     RescueNode = ::Data.define(:exceptions, :reference, :statements, :location)
@@ -228,9 +234,10 @@ module Roupe
     # `T < Comparable⟨T⟩` after `where` of `extension`
     TypeConstraintNode = ::Data.define(:name, :upper_bound, :location)
 
-    # `data Point(x :: Integer, y :: Integer) ... end`. `new_visibility` is `:private` with `private new`.
+    # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`
+    # with `private new`.
     DataNode = ::Data.define(
-      :name, :name_location, :type_parameters, :fields, :visibility, :new_visibility, :body, :location
+      :name, :name_location, :type_parameters, :fields, :fields_location, :visibility, :new_visibility, :body, :location
     )
 
     # `x :: Integer` and `private note :: String?` in the header of `data`
