@@ -53,7 +53,13 @@ module Roupe
       # Its members are not unions, and are different
       data Union(types :: Array⟨t⟩)
         override def to_s → String
-          types.map { |member| member.is_a?(Function) ? "(#{member})" : member.to_s }.join(" | ")
+          types.map do |member|
+            if member.is_a?(Function)
+              "(#{member})"
+            else
+              member.to_s
+            end
+          end.join(" | ")
         end
       end
 
@@ -73,7 +79,12 @@ module Roupe
       data Function(parameters :: Array⟨t⟩, self_type :: t?, return_type :: t, raises :: Array⟨t⟩)
         override def to_s → String
           let binding = self_type ? " [self: #{self_type}]" : ""
-          let exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
+          let exceptions =
+            if self.raises.empty?
+              ""
+            else
+              " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
+            end
           "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ")})#{binding} → #{return_type}#{exceptions}"
         end
       end
@@ -149,7 +160,11 @@ module Roupe
       # Written without the leading `::`, as in the source
       def self.name_with_arguments(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩) → String
         let path = name.join("::")
-        arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
+        if arguments.empty?
+          path
+        else
+          "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
+        end
       end
 
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
@@ -158,47 +173,41 @@ module Roupe
         types.each do |each_type|
           let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
           flattened.each do |member|
-            unless member.is_a?(Bottom) || members.include?(member)
-              members << member
-            end
+            members << member unless member.is_a?(Bottom) || members.include?(member)
           end
         end
-        if members.any? { |member| member.is_a?(Invalid) }
-          return new Invalid()
-        end
-        if members.any? { |member| member.is_a?(Unknown) }
-          return new Unknown()
-        end
+        return new Invalid if members.any? { |member| member.is_a?(Invalid) }
+        return new Unknown if members.any? { |member| member.is_a?(Unknown) }
         case members.size
-        when 0
-          new Bottom()
-        when 1
-          members.fetch(0)
+        when 0 then new Bottom
+        when 1 then members.fetch(0)
         else
           new Union(types: members)
         end
       end
 
       def self.optional(subject :: t) → t
-        union([subject, new Nil()])
+        union([subject, new Nil])
       end
 
       # Replaces the type variables
       def self.substitute(subject :: t, mapping :: Hash⟨Symbol, t⟩) → t
-        if mapping.empty?
-          return subject
-        end
+        return subject if mapping.empty?
         case subject
-        when Variable
-          mapping.fetch(subject.name, subject)
+        when Variable then mapping.fetch(subject.name, subject)
         when ClassInstance
-          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+          subject.with(
+            arguments: subject.arguments.map { |argument| substitute(argument, mapping) }
+          )
         when Interface
-          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+          subject.with(
+            arguments: subject.arguments.map { |argument| substitute(argument, mapping) }
+          )
         when Alias
-          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
-        when Union
-          union(subject.types.map { |member| substitute(member, mapping) })
+          subject.with(
+            arguments: subject.arguments.map { |argument| substitute(argument, mapping) }
+          )
+        when Union then union(subject.types.map { |member| substitute(member, mapping) })
         when Tuple
           subject.with(types: subject.types.map { |member| substitute(member, mapping) })
         when Record
@@ -221,23 +230,37 @@ module Roupe
       # Replaces `self` and `instance` with the types of the receiver
       def self.bind_self(subject :: t, receiver :: t, instance_type :: t) → t
         case subject
-        when SelfType
-          receiver
-        when InstanceType
-          instance_type
+        when SelfType then receiver
+        when InstanceType then instance_type
         when ClassInstance
-          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+          subject.with(
+            arguments: subject.arguments.map do |argument|
+              bind_self(argument, receiver, instance_type)
+            end
+          )
         when Interface
-          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+          subject.with(
+            arguments: subject.arguments.map do |argument|
+              bind_self(argument, receiver, instance_type)
+            end
+          )
         when Alias
-          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+          subject.with(
+            arguments: subject.arguments.map do |argument|
+              bind_self(argument, receiver, instance_type)
+            end
+          )
         when Union
           union(subject.types.map { |member| bind_self(member, receiver, instance_type) })
         when Tuple
-          subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
+          subject.with(
+            types: subject.types.map { |member| bind_self(member, receiver, instance_type) }
+          )
         when Function
           subject.with(
-            parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
+            parameters: subject.parameters.map do |parameter|
+              bind_self(parameter, receiver, instance_type)
+            end,
             return_type: bind_self(subject.return_type, receiver, instance_type)
           )
         else
@@ -248,16 +271,15 @@ module Roupe
       # The type variables in the type
       def self.variables(subject :: t) → Array⟨Symbol⟩
         case subject
-        when Variable
-          [subject.name]
+        when Variable then [subject.name]
         when ClassInstance, Interface, Alias
           subject.arguments.flat_map { |argument| variables(argument) }
-        when Union, Tuple
-          subject.types.flat_map { |member| variables(member) }
-        when Record
-          subject.fields.values.flat_map { |field| variables(field) }
+        when Union, Tuple then subject.types.flat_map { |member| variables(member) }
+        when Record then subject.fields.values.flat_map { |field| variables(field) }
         when Function
-          subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
+          subject.parameters.flat_map { |parameter| variables(parameter) } + variables(
+            subject.return_type
+          )
         else
           []
         end

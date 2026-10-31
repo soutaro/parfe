@@ -15,13 +15,21 @@ module Roupe
       end
 
       def declare(name :: Symbol, kind :: :let | :var, declared :: Types::t) → Locals
-        with(variables: variables.merge({ name => new Local(kind: kind, declared: declared, current: declared) }))
+        with(
+          variables: variables.merge(
+            { name => new Local(kind: kind, declared: declared, current: declared) }
+          )
+        )
       end
 
       # The variable has `current` until it is assigned again
       def narrow(name :: Symbol, current :: Types::t) → Locals
         let local = variables[name]
-        local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
+        if local
+          with(variables: variables.merge({ name => local.with(current: current) }))
+        else
+          self
+        end
       end
 
       # The variables have their declared types again, as after a loop or a block that can assign them
@@ -29,9 +37,7 @@ module Roupe
         let reset_variables = variables.dup
         names.each do |name|
           let local = variables[name]
-          if local
-            reset_variables[name] = local.with(current: local.declared)
-          end
+          reset_variables[name] = local.with(current: local.declared) if local
         end
         with(variables: reset_variables)
       end
