@@ -3,39 +3,68 @@ extern "roupe"
     # The syntax tree of Roupe programs. See `lib/roupe/ast.rb`.
     module AST
       # A statement or an expression
-      type node = expression | statement
-
-      type expression = literal | text | regexp | collection | local_variable | instance_variable | constant
-
-      type statement = assignment | call | branch | loop | exception | declaration | member
-
-      type literal = NilNode | TrueNode | FalseNode | SelfNode | IntegerNode | FloatNode
-
-      type text = StringNode | InterpolatedStringNode | SymbolNode | InterpolatedSymbolNode
-
-      type regexp = RegularExpressionNode | InterpolatedRegularExpressionNode
-
-      type collection = ArrayNode | HashNode | KeywordHashNode | RangeNode | LambdaNode
-
-      type local_variable = LocalVariableReadNode | LocalVariableWriteNode | LocalVariableDeclarationNode
-
-      type instance_variable = InstanceVariableReadNode | InstanceVariableWriteNode | InstanceVariableDeclarationNode
-
-      type constant = ConstantReadNode | ConstantPathNode | ConstantWriteNode | ConstantDeclarationNode
-
-      type assignment = MultiWriteNode | OperatorWriteNode
-
-      type call = CallNode | SplatNode | SuperNode | YieldNode | NewNode | AnnotationNode
-
-      type branch = AndNode | OrNode | ParenthesesNode | IfNode | UnlessNode | CaseNode
-
-      type loop = WhileNode | UntilNode | BreakNode | NextNode | ReturnNode
-
-      type exception = BeginNode | RescueModifierNode | DynamicNode
-
-      type declaration = ClassNode | ModuleNode | InterfaceNode | ExtensionNode | DataNode | TypeAliasNode | DefNode
-
-      type member = ImportNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode
+      type node =
+        NilNode
+        | TrueNode
+        | FalseNode
+        | SelfNode
+        | IntegerNode
+        | FloatNode
+        | StringNode
+        | InterpolatedStringNode
+        | SymbolNode
+        | InterpolatedSymbolNode
+        | RegularExpressionNode
+        | InterpolatedRegularExpressionNode
+        | ArrayNode
+        | HashNode
+        | KeywordHashNode
+        | RangeNode
+        | LambdaNode
+        | LocalVariableReadNode
+        | LocalVariableWriteNode
+        | LocalVariableDeclarationNode
+        | InstanceVariableReadNode
+        | InstanceVariableWriteNode
+        | InstanceVariableDeclarationNode
+        | ConstantReadNode
+        | ConstantPathNode
+        | ConstantWriteNode
+        | ConstantDeclarationNode
+        | MultiWriteNode
+        | OperatorWriteNode
+        | CallNode
+        | SplatNode
+        | SuperNode
+        | YieldNode
+        | NewNode
+        | AnnotationNode
+        | AndNode
+        | OrNode
+        | ParenthesesNode
+        | IfNode
+        | UnlessNode
+        | CaseNode
+        | WhileNode
+        | UntilNode
+        | BreakNode
+        | NextNode
+        | ReturnNode
+        | BeginNode
+        | RescueModifierNode
+        | DynamicNode
+        | ClassNode
+        | ModuleNode
+        | InterfaceNode
+        | ExtensionNode
+        | DataNode
+        | TypeAliasNode
+        | DefNode
+        | ImportNode
+        | ImplementsNode
+        | MixNode
+        | SelfTypeNode
+        | ExternNode
 
       # The parts of interpolated literals
       type part = StringNode | EmbeddedStatementsNode
@@ -50,7 +79,11 @@ extern "roupe"
       type multi_target = LocalVariableTargetNode | RequiredParameterNode | MultiTargetNode
 
       # What `x += 1` assigns
-      type operator_target = LocalVariableTargetNode | InstanceVariableTargetNode | CallTargetNode | IndexTargetNode
+      type operator_target =
+        LocalVariableTargetNode
+        | InstanceVariableTargetNode
+        | CallTargetNode
+        | IndexTargetNode
 
       type visibility = :public | :private | :protected
 
@@ -102,7 +135,11 @@ extern "roupe"
       data RegularExpressionNode(source :: String, options :: String, location :: Location)
       end
 
-      data InterpolatedRegularExpressionNode(parts :: Array⟨part⟩, options :: String, location :: Location)
+      data InterpolatedRegularExpressionNode(
+        parts :: Array⟨part⟩,
+        options :: String,
+        location :: Location
+      )
       end
 
       data ArrayNode(elements :: Array⟨node⟩, location :: Location)
@@ -155,7 +192,12 @@ extern "roupe"
       data InstanceVariableTargetNode(name :: Symbol, location :: Location)
       end
 
-      data InstanceVariableDeclarationNode(kind :: :let | :var, name :: Symbol, type :: Types::t, location :: Location)
+      data InstanceVariableDeclarationNode(
+        kind :: :let | :var,
+        name :: Symbol,
+        type :: Types::t,
+        location :: Location
+      )
       end
 
       data ConstantReadNode(name :: Symbol, location :: Location)
@@ -190,13 +232,23 @@ extern "roupe"
       )
       end
 
-      data CallTargetNode(receiver :: node, name :: Symbol, safe_navigation :: bool, location :: Location)
+      data CallTargetNode(
+        receiver :: node,
+        name :: Symbol,
+        safe_navigation :: bool,
+        location :: Location
+      )
       end
 
       data IndexTargetNode(receiver :: node, arguments :: Array⟨node⟩, location :: Location)
       end
 
-      data OperatorWriteNode(target :: operator_target, operator :: Symbol, value :: node, location :: Location)
+      data OperatorWriteNode(
+        target :: operator_target,
+        operator :: Symbol,
+        value :: node,
+        location :: Location
+      )
       end
 
       # --- Calls
@@ -223,14 +275,23 @@ extern "roupe"
       data SplatNode(expression :: node, location :: Location)
       end
 
-      data SuperNode(arguments :: Array⟨node⟩, block :: (BlockNode | BlockArgumentNode)?, location :: Location)
+      data SuperNode(
+        arguments :: Array⟨node⟩,
+        block :: (BlockNode | BlockArgumentNode)?,
+        location :: Location
+      )
       end
 
       data YieldNode(arguments :: Array⟨node⟩, location :: Location)
       end
 
       # `type` is a `Types::Self` in `new self(...)`
-      data NewNode(type :: Types::t, arguments :: Array⟨node⟩, block :: (BlockNode | BlockArgumentNode)?, location :: Location)
+      data NewNode(
+        type :: Types::t,
+        arguments :: Array⟨node⟩,
+        block :: (BlockNode | BlockArgumentNode)?,
+        location :: Location
+      )
       end
 
       data AnnotationNode(expression :: node, type :: Types::t, location :: Location)
@@ -247,16 +308,31 @@ extern "roupe"
 
       # --- Control flow
 
-      data IfNode(predicate :: node, statements :: StatementsNode, subsequent :: (IfNode | ElseNode)?, location :: Location)
+      data IfNode(
+        predicate :: node,
+        statements :: StatementsNode,
+        subsequent :: (IfNode | ElseNode)?,
+        location :: Location
+      )
       end
 
       data ElseNode(statements :: StatementsNode, location :: Location)
       end
 
-      data UnlessNode(predicate :: node, statements :: StatementsNode, else_clause :: ElseNode?, location :: Location)
+      data UnlessNode(
+        predicate :: node,
+        statements :: StatementsNode,
+        else_clause :: ElseNode?,
+        location :: Location
+      )
       end
 
-      data CaseNode(predicate :: node?, conditions :: Array⟨WhenNode⟩, else_clause :: ElseNode?, location :: Location)
+      data CaseNode(
+        predicate :: node?,
+        conditions :: Array⟨WhenNode⟩,
+        else_clause :: ElseNode?,
+        location :: Location
+      )
       end
 
       data WhenNode(conditions :: Array⟨node⟩, statements :: StatementsNode, location :: Location)
@@ -300,7 +376,12 @@ extern "roupe"
       data RescueModifierNode(expression :: node, rescue_expression :: node, location :: Location)
       end
 
-      data DynamicNode(statements :: StatementsNode, opening_location :: Location, closing_location :: Location, location :: Location)
+      data DynamicNode(
+        statements :: StatementsNode,
+        opening_location :: Location,
+        closing_location :: Location,
+        location :: Location
+      )
       end
 
       # --- Declarations
@@ -339,7 +420,12 @@ extern "roupe"
       )
       end
 
-      data ExtensionNode(type :: Types::Name, constraints :: Array⟨TypeConstraintNode⟩, body :: StatementsNode, location :: Location)
+      data ExtensionNode(
+        type :: Types::Name,
+        constraints :: Array⟨TypeConstraintNode⟩,
+        body :: StatementsNode,
+        location :: Location
+      )
       end
 
       data TypeConstraintNode(name :: Symbol, upper_bound :: Types::t, location :: Location)
@@ -360,7 +446,12 @@ extern "roupe"
       )
       end
 
-      data DataFieldNode(name :: Symbol, type :: Types::t, visibility :: visibility, location :: Location)
+      data DataFieldNode(
+        name :: Symbol,
+        type :: Types::t,
+        visibility :: visibility,
+        location :: Location
+      )
       end
 
       data TypeAliasNode(
@@ -374,7 +465,12 @@ extern "roupe"
       )
       end
 
-      data TypeParameterNode(name :: Symbol, variance :: (:out | :in)?, upper_bound :: Types::t?, location :: Location)
+      data TypeParameterNode(
+        name :: Symbol,
+        variance :: (:out | :in)?,
+        upper_bound :: Types::t?,
+        location :: Location
+      )
       end
 
       data DefNode(
@@ -407,10 +503,21 @@ extern "roupe"
       )
       end
 
-      data RequiredParameterNode(name :: Symbol, name_location :: Location, type :: Types::t?, location :: Location)
+      data RequiredParameterNode(
+        name :: Symbol,
+        name_location :: Location,
+        type :: Types::t?,
+        location :: Location
+      )
       end
 
-      data OptionalParameterNode(name :: Symbol, name_location :: Location, value :: node, type :: Types::t?, location :: Location)
+      data OptionalParameterNode(
+        name :: Symbol,
+        name_location :: Location,
+        value :: node,
+        type :: Types::t?,
+        location :: Location
+      )
       end
 
       data RestParameterNode(
@@ -422,7 +529,12 @@ extern "roupe"
       )
       end
 
-      data RequiredKeywordParameterNode(name :: Symbol, name_location :: Location, type :: Types::t?, location :: Location)
+      data RequiredKeywordParameterNode(
+        name :: Symbol,
+        name_location :: Location,
+        type :: Types::t?,
+        location :: Location
+      )
       end
 
       data OptionalKeywordParameterNode(
@@ -453,7 +565,11 @@ extern "roupe"
       )
       end
 
-      data ImportNode(namespace :: ConstantReadNode | ConstantPathNode, names :: Array⟨ImportedNameNode⟩, location :: Location)
+      data ImportNode(
+        namespace :: ConstantReadNode | ConstantPathNode,
+        names :: Array⟨ImportedNameNode⟩,
+        location :: Location
+      )
       end
 
       data ImportedNameNode(name :: Symbol, alias_name :: Symbol?, location :: Location)

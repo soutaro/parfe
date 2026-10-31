@@ -2,13 +2,25 @@ module Roupe
   module TypeChecker
     # The types the checker works on. The names of classes, interfaces, and type aliases are absolute paths.
     module Types
-      type t = named | structure | base
-
-      type named = ClassInstance | ClassSingleton | Interface | Alias | Variable
-
-      type structure = Union | Tuple | Record | Function | Literal
-
-      type base = Nil | Bool | Void | Unknown | Bottom | SelfType | InstanceType | Invalid
+      type t =
+        ClassInstance
+        | ClassSingleton
+        | Interface
+        | Alias
+        | Variable
+        | Union
+        | Tuple
+        | Record
+        | Function
+        | Literal
+        | Nil
+        | Bool
+        | Void
+        | Unknown
+        | Bottom
+        | SelfType
+        | InstanceType
+        | Invalid
 
       # `Array⟨Integer⟩`
       data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩)
