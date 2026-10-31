@@ -14,7 +14,7 @@ module Roupe
     end
 
     # The `extern` declarations of Ruby's core, which every project reads
-    CORE = ::File.expand_path("../../extern/core.roupe", __dir__)
+    CORE = ::File.expand_path("prelude/core.roupe", __dir__)
 
     def self.load(path)
       settings = ::YAML.safe_load(::File.read(path))

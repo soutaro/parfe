@@ -45,7 +45,8 @@ module Roupe
       unless result.diagnostics.empty?
         return 1
       end
-      @stdout.puts "Wrote #{result.files.size} files to #{project.relative(project.output)}"
+      count = result.files.size
+      @stdout.puts "Wrote #{count} #{count == 1 ? "file" : "files"} to #{project.relative(project.output)}"
       0
     rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
       @stderr.puts error.message
