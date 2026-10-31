@@ -1871,7 +1871,7 @@ module Roupe
         advance(:expr_end)
         expect(:".", :expr_end)
         singleton = true
-      elsif peek_second(:expr_end).type == :"." && (peek.type == :identifier || peek.type == :constant)
+      elsif (peek.type == :identifier || peek.type == :constant) && peek_second(:expr_end).type == :"."
         raise_error("only `def self.name` can define a singleton method", peek)
       end
 
@@ -1975,6 +1975,11 @@ module Roupe
 
       if ::Roupe::Parser::OPERATOR_METHOD_NAMES.include?(token.type)
         advance(:expr_end)
+        # `def -@` and `def +@` are the unary operators
+        if (token.type == :"-" || token.type == :"+") && looking_at?(/@/)
+          @lexer.skip(/@/)
+          return :"#{token.type}@"
+        end
         return token.type
       end
 

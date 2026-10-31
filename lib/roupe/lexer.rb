@@ -178,6 +178,11 @@ module Roupe
       @scanner.check(pattern) != nil
     end
 
+    # Reads the source matching `pattern` right after the last token, as the `@` of `def -@`
+    def skip(pattern)
+      !@scanner.skip(pattern).nil?
+    end
+
     private def make_token(type, start, space)
       @last_type = type
       ::Roupe::Token.new(

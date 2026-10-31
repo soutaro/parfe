@@ -578,6 +578,10 @@ class ParserTest < Minitest::Test
     assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
   end
 
+  def test_unary_operator_methods
+    assert_equal [:-@, :+@, :-], statements("class A\n  def -@ → A\n  end\n  def +@ → A\n  end\n  def -(x :: A) → A\n  end\nend")[0][1][:body][1][:body].map { |method| method[1][:name] }
+  end
+
   def test_extern_data
     node = statement("extern\n  data Point(x :: Integer)\n    def self.origin → Point\n\n    # The sum\n    def sum → Integer\n  end\nend")
     assert_equal [:origin, :sum], node[1][:statements][1][:body][0][1][:body][1][:body].map { |method| method[1][:name] }
