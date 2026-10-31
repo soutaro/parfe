@@ -1,0 +1,7 @@
+extern "roupe"
+  module Roupe
+    class SyntaxError < StandardError
+      def location → Location
+    end
+  end
+end

@@ -2287,7 +2287,8 @@ module Roupe
           else
             statements << parse_statement
           end
-          unless peek.type == :end || peek.type == :newline || peek.type == :";"
+          # A method without body has read the newlines after it
+          unless peek.type == :end || separator?(peek) || separator?(@previous)
             raise_unexpected
           end
           skip_separators
