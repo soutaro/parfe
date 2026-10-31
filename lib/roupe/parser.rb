@@ -2331,7 +2331,7 @@ module Roupe
       type_parameters, type_parameters_location = parse_declaration_type_parameters
       switch_mode(:type)
       expect(:"=", :type)
-      type = parse_type
+      type = parse_alias_type
       switch_mode(:expr_end)
       ::Roupe::AST::TypeAliasNode.new(
         name: name_token.value.to_sym,
@@ -2342,6 +2342,48 @@ module Roupe
         visibility: visibility,
         location: location_from(start)
       )
+    end
+
+    # The type of an alias, whose union can continue in the next lines that start with `|`:
+    #
+    # ```
+    # type shape =
+    #   Circle
+    #   | Rect
+    # ```
+    private def parse_alias_type
+      skip_type_newlines
+      start = peek.location.start_pos
+      types = [parse_optional_type(true)]
+      while true
+        if peek.type == :newline && bar_after_newlines?
+          skip_type_newlines
+        end
+        unless accept(:"|", :type)
+          break
+        end
+        skip_type_newlines
+        types << parse_optional_type(true)
+      end
+      types.size == 1 ? types[0] : ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
+    end
+
+    private def skip_type_newlines
+      while peek.type == :newline
+        advance(:type)
+      end
+    end
+
+    # Whether the token after the newlines is `|`
+    private def bar_after_newlines?
+      peek
+      state = @lexer.save
+      token = @lexer.next_token(:type)
+      while token.type == :newline
+        token = @lexer.next_token(:type)
+      end
+      @lexer.restore(state)
+      token.type == :"|"
     end
 
     # `⟨T⟩` or `<T>` right after the name of a declaration, and the location of the brackets

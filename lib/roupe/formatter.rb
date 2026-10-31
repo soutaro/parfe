@@ -935,7 +935,14 @@ module Roupe
       when ::Roupe::AST::DataNode
         data_doc(node)
       when ::Roupe::AST::TypeAliasNode
-        concat(visibility_doc(node.visibility), "type ", node.name.to_s, type_parameters_doc(node.type_parameters), " = ", type_doc(node.type, false))
+        header = concat(visibility_doc(node.visibility), "type ", node.name.to_s, type_parameters_doc(node.type_parameters), " =")
+        aliased = node.type
+        if aliased.is_a?(::Roupe::AST::Types::Union)
+          # A long union has a member in each line
+          group(header, nest(line, join(union_member_docs(aliased), concat(line, "| "))))
+        else
+          concat(header, " ", type_doc(aliased, false))
+        end
       when ::Roupe::AST::ImportNode
         imported = node.names.map do |name|
           name.alias_name ? text("#{name.name} as #{name.alias_name}") : text(name.name.to_s)
@@ -1103,6 +1110,14 @@ module Roupe
 
     # --- Types
 
+    # A function or a union in a union needs parentheses
+    private def union_member_docs(union)
+      union.types.map do |member|
+        doc = type_doc(member, false)
+        member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) ? concat("(", doc, ")") : doc
+      end
+    end
+
     # With `no_union`, a union needs parentheses, as in block parameters
     private def type_doc(type, no_union)
       case type
@@ -1117,11 +1132,7 @@ module Roupe
         end
         concat(doc, "?")
       when ::Roupe::AST::Types::Union
-        members = type.types.map do |member|
-          doc = type_doc(member, false)
-          member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) ? concat("(", doc, ")") : doc
-        end
-        doc = join(members, " | ")
+        doc = join(union_member_docs(type), " | ")
         no_union ? concat("(", doc, ")") : doc
       when ::Roupe::AST::Types::Tuple
         concat("[", join(type.types.map { |member| type_doc(member, false) }, ", "), "]")

@@ -398,6 +398,12 @@ class FormatterTest < Minitest::Test
     ROUPE
   end
 
+  def test_type_aliases
+    assert_format "type shape = Circle | Rect\n", "type shape =\n  Circle\n  | Rect"
+    long = (1..10).map { |index| "LongNodeName#{index}" }
+    assert_format "type node =\n  #{long.join("\n  | ")}\n", "type node = #{long.join(" | ")}"
+  end
+
   def test_types
     assert_format "type pair⟨A, B⟩ = [A, B] | { first: A, second: B }\n", "type pair<A, B> = [A, B] | { first: A, second: B }"
     assert_format "type f = (λ(A) [self: B] → void raises E) | nil\n", "type f = ^(A) [self: B] -> void raises E | nil"

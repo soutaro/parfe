@@ -578,6 +578,13 @@ class ParserTest < Minitest::Test
     assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
   end
 
+  def test_multiline_type_alias
+    union = [:Union, { types: [named(:A), named(:B), named(:C)] }]
+    assert_equal union, statement("type t =\n  A\n  | B\n  | C")[1][:type]
+    assert_equal union, statement("type t = A\n  | B\n\n  | C")[1][:type]
+    assert_equal [[:TypeAliasNode, { name: :t, type: named(:A) }], lvar(:x)], statements("type t =\n  A\n\nlet x = 1\nx").values_at(0, 2)
+  end
+
   # A method without body ends before the newlines and the comments after it
   def test_bodyless_method_location
     body = parse("extern\n  class A\n    def a → void\n\n    # b\n    def b → void\n      raises E\n\n  end\nend\n").program.statements.body[0].statements.body[0].body.body
