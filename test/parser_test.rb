@@ -578,6 +578,12 @@ class ParserTest < Minitest::Test
     assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
   end
 
+  # A method without body ends before the newlines and the comments after it
+  def test_bodyless_method_location
+    body = parse("extern\n  class A\n    def a → void\n\n    # b\n    def b → void\n      raises E\n\n  end\nend\n").program.statements.body[0].statements.body[0].body.body
+    assert_equal ["def a → void", "def b → void\n      raises E"], body.map { |node| node.location.text }
+  end
+
   def test_unary_operator_methods
     assert_equal [:-@, :+@, :-], statements("class A\n  def -@ → A\n  end\n  def +@ → A\n  end\n  def -(x :: A) → A\n  end\nend")[0][1][:body][1][:body].map { |method| method[1][:name] }
   end

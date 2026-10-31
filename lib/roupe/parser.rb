@@ -1905,6 +1905,8 @@ module Roupe
         raises = []
         raises_location = nil
         body = nil
+        # A method without body ends at its signature or its last `raises`, before the newlines after them
+        signature_end = @previous.location.end_pos
         if peek.type == :"="
           # `def foo = expr`
           advance(:expr_beg)
@@ -1925,6 +1927,7 @@ module Roupe
             advance(:type)
             raises.concat(parse_type_list)
             raises_location = location_from(raises_start)
+            signature_end = raises_location.end_pos
             switch_mode(:expr_beg)
             skip_separators
           end
@@ -1952,7 +1955,7 @@ module Roupe
           raises: raises,
           raises_location: raises_location,
           body: body,
-          location: location_from(start)
+          location: body ? location_from(start) : location(start, signature_end)
         )
       end
     end
