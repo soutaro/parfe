@@ -19,6 +19,10 @@ module Roupe
       # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
       Choice = ::Data.define(:flat, :broken, :hard)
 
+      # Its groups never break, even if the document does not fit in the rest of the line. Its hard line breaks still
+      # break.
+      Flat = ::Data.define(:doc, :hard)
+
       def self.text(text)
         ::Roupe::Formatter::Doc::Text.new(text: text, hard: false)
       end
@@ -50,6 +54,10 @@ module Roupe
       def self.choice(flat, broken)
         # When `flat` has a hard line break, `broken` is always taken
         ::Roupe::Formatter::Doc::Choice.new(flat: flat, broken: broken, hard: flat.hard && broken.hard)
+      end
+
+      def self.flat(doc)
+        ::Roupe::Formatter::Doc::Flat.new(doc: doc, hard: doc.hard)
       end
 
       def self.join(docs, separator)
@@ -114,6 +122,8 @@ module Roupe
               else
                 stack.push([indent, :break, current.broken])
               end
+            when ::Roupe::Formatter::Doc::Flat
+              stack.push([indent, :flat, current.doc])
             end
           end
 
@@ -152,6 +162,8 @@ module Roupe
               stack.push([indent, current.hard ? :break : mode, current.doc])
             when ::Roupe::Formatter::Doc::Choice
               stack.push([indent, mode, mode == :flat ? current.flat : current.broken])
+            when ::Roupe::Formatter::Doc::Flat
+              stack.push([indent, :flat, current.doc])
             end
           end
           false

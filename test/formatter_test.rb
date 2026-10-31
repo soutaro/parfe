@@ -94,6 +94,31 @@ class FormatterTest < Minitest::Test
     ROUPE
   end
 
+  # A line break in `#{ }` would be in the string, so the code in it stays in one line even if it is long
+  def test_long_interpolations
+    assert_formatted(<<~ROUPE)
+      "λ(\#{parameters.map { |parameter| parameter.to_s }.join(", ")})\#{binding} → \#{return_type}\#{exceptions}"
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      x = "\#{xs.map { |x| x.to_s }.join(", ")} \#{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ? bbbbbbbbbbbbbbbbbbbbb : c}"
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      s = :"\#{foooooooooooooooooooooooooooooooooooooooooooooooooo(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbb)}"
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      r = /\#{foooooooooooooooooooooooooooooooooooooooooooooooooo(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbb)}/
+    ROUPE
+
+    # The code around the string still breaks
+    assert_format(<<~ROUPE, "foo(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"\#{bar(bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccccc)}\", dddddddddddd)")
+      foo(
+        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+        "\#{bar(bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccccc)}",
+        dddddddddddd
+      )
+    ROUPE
+  end
+
   def test_blocks
     assert_format "xs.map { |x| x * 2 }\n", "xs.map do |x| x * 2 end"
     assert_format(<<~ROUPE, "xs.each { |x|\n  puts x\n  puts x * 2\n}")
@@ -156,6 +181,23 @@ class FormatterTest < Minitest::Test
         y
       end
     ROUPE
+
+    # `return if` would be a modifier, so the value of `return` stays a ternary even if it is long
+    assert_format(<<~ROUPE, "def foo\n  return body ? statements(body, locals, context, expected) : check_type(nil_type, expected, locals, location)\nend")
+      def foo
+        return body ? statements(body, locals, context, expected) : check_type(
+          nil_type,
+          expected,
+          locals,
+          location
+        )
+      end
+    ROUPE
+    assert_format(<<~ROUPE, "xs.each do |x|\n  next a ? # why\n    b : c\nend")
+      xs.each do |x|
+        next a ? b : c # why
+      end
+    ROUPE
   end
 
   def test_case
@@ -190,6 +232,80 @@ class FormatterTest < Minitest::Test
     assert_format "let a, b = [1, 2]\n", "let a, b = 1, 2"
     assert_formatted "let items = [] :: Array⟨Item⟩\n"
     assert_formatted "var count = 0\n"
+  end
+
+  # A value that ends with `end` starts on the line after `=`, so that its `end` lines up with its keyword
+  def test_assignments_of_conditionals
+    assert_format(<<~ROUPE, "let exceptions = errors.empty? ? \"\" : \" raises \#{errors.map { |exception| exception.to_s }.join(\" | \")} and more\"")
+      let exceptions =
+        if errors.empty?
+          ""
+        else
+          " raises \#{errors.map { |exception| exception.to_s }.join(" | ")} and more"
+        end
+    ROUPE
+    assert_format "let x = a ? b : c\n", "let x = if a then b else c end"
+    assert_format "x ||= a ? b : c\n", "x ||= if a then b else c end"
+    assert_format "a, b = c ? [1, 2] : [3, 4]\n", "a, b = if c then [1, 2] else [3, 4] end"
+
+    assert_format(<<~ROUPE, "x = if a then b end")
+      x =
+        if a
+          b
+        end
+    ROUPE
+    assert_format(<<~ROUPE, "inferred[name] = if existing.nil?\n  argument\nelsif subtype?(argument, existing)\n  existing\nelse\n  nil\nend")
+      inferred[name] =
+        if existing.nil?
+          argument
+        elsif subtype?(argument, existing)
+          existing
+        else
+          nil
+        end
+    ROUPE
+    assert_format(<<~ROUPE, "let name = case value\nwhen ::Integer then :Integer\nelse :Object\nend")
+      let name =
+        case value
+        when ::Integer then :Integer
+        else
+          :Object
+        end
+    ROUPE
+    assert_format(<<~ROUPE, "item.count = unless c then 1 else 2 end")
+      item.count =
+        unless c
+          1
+        else
+          2
+        end
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      @value =
+        begin
+          parse
+        rescue ParseError
+          nil
+        end
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      x =
+        if a # why
+          b
+        else
+          c
+        end
+    ROUPE
+    assert_format(<<~ROUPE, "foo(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = if aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa then bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb else c end)")
+      foo(
+        xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx =
+          if aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          else
+            c
+          end
+      )
+    ROUPE
   end
 
   def test_blank_lines
@@ -437,5 +553,34 @@ class FormatterTest < Minitest::Test
         end
       end
     ROUPE
+  end
+
+  # The syntax tree without the locations
+  def shape(value)
+    case value
+    when ::Roupe::Location
+      nil
+    when ::Array
+      value.map { |element| shape(element) }
+    when ::Data
+      [value.class, value.to_h.transform_values { |element| shape(element) }]
+    else
+      value
+    end
+  end
+
+  # Formatting the Roupe files of the repository keeps their trees and their comments, and formatting again keeps it
+  def test_sources
+    root = ::File.expand_path("..", __dir__)
+    paths = ::Dir.glob(["src/**/*.roupe", "extern/**/*.roupe", "lib/**/*.roupe"], base: root).sort
+    refute_empty paths
+    paths.each do |path|
+      original = ::Roupe::Parser.parse(::Roupe::Source.from_string(::File.read(::File.join(root, path)), name: path))
+      formatted = ::Roupe::Formatter.format(original)
+      result = ::Roupe::Parser.parse(::Roupe::Source.from_string(formatted, name: path))
+      assert_equal shape(original.program), shape(result.program), path
+      assert_equal original.comments.map { |comment| comment.text }, result.comments.map { |comment| comment.text }, path
+      assert_equal formatted, ::Roupe::Formatter.format(result), path
+    end
   end
 end

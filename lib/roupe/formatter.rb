@@ -2,9 +2,11 @@ module Roupe
   # Prints a syntax tree as Roupe source in one canonical layout.
   #
   # Symbols are printed in Unicode. A block is `{ }` and a short `if` is a modifier when they fit in a line, and
-  # parentheses are added where the precedence needs them. Comments are printed between the statements they were
-  # between, and a comment between the elements of a list, as in `[a, # comment`, stays after its element. Another
-  # comment inside an expression moves to the end of its statement. One empty line between statements is kept.
+  # parentheses are added where the precedence needs them. A value of an assignment that ends with `end`, as `if` and
+  # `case`, starts on the line after `=`, and the code in `#{ }` stays in one line. Comments are printed between the
+  # statements they were between, and a comment between the elements of a list, as in `[a, # comment`, stays after its
+  # element. Another comment inside an expression moves to the end of its statement. One empty line between statements
+  # is kept.
   class Formatter
     WIDTH = 100
 
@@ -109,6 +111,10 @@ module Roupe
 
     private def choice(flat, broken)
       ::Roupe::Formatter::Doc.choice(flat, broken)
+    end
+
+    private def flat(doc)
+      ::Roupe::Formatter::Doc.flat(doc)
     end
 
     private def join(docs, separator)
@@ -486,7 +492,7 @@ module Roupe
       when ::Roupe::AST::OperatorWriteNode
         assignment(target_doc(node.target), "#{node.operator}=", node.value, min)
       when ::Roupe::AST::MultiWriteNode
-        doc = concat(targets_doc(node.lefts, node.rest, node.rights), " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
+        doc = assigned_doc(targets_doc(node.lefts, node.rest, node.rights), "=", node.value)
         parenthesize(doc, ::Roupe::Formatter::STATEMENT, min)
       when ::Roupe::AST::LocalVariableDeclarationNode
         target =
@@ -495,7 +501,7 @@ module Roupe
           else
             target_doc(node.target)
           end
-        concat("#{node.kind} ", target, " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
+        assigned_doc(concat("#{node.kind} ", target), "=", node.value)
       when ::Roupe::AST::InstanceVariableDeclarationNode
         concat("#{node.kind} #{node.name} :: ", type_doc(node.type, false))
       when ::Roupe::AST::ConstantDeclarationNode
@@ -543,7 +549,7 @@ module Roupe
           when ::Roupe::AST::BreakNode then "break"
           else "next"
           end
-        doc = node.value ? concat(keyword, " ", expression(node.value, ::Roupe::Formatter::ANNOTATION)) : text(keyword)
+        doc = node.value ? concat(keyword, " ", keyword_value_doc(node.value)) : text(keyword)
         parenthesize(doc, ::Roupe::Formatter::STATEMENT, min)
       when ::Roupe::AST::RescueModifierNode
         doc = concat(expression(node.expression, ::Roupe::Formatter::ANNOTATION), " rescue ", condition(node.rescue_expression))
@@ -562,7 +568,8 @@ module Roupe
       when ::Roupe::AST::EmbeddedStatementsNode
         statements = part.statements
         body = statements ? join(statements.body.map { |statement| expression(statement, ::Roupe::Formatter::STATEMENT) }, "; ") : text("")
-        concat("\#{", body, "}")
+        # A line break would be in the string, so the code stays in one line even if it is long
+        concat("\#{", flat(body), "}")
       else
         raise ::ArgumentError.new("unexpected part: #{part.class}")
       end
@@ -609,8 +616,35 @@ module Roupe
     end
 
     private def assignment(target, operator, value, min)
-      doc = concat(target, " #{operator} ", expression(value, ::Roupe::Formatter::RESCUE))
-      parenthesize(doc, ::Roupe::Formatter::ASSIGNMENT, min)
+      parenthesize(assigned_doc(target, operator, value), ::Roupe::Formatter::ASSIGNMENT, min)
+    end
+
+    # `target = value`. A value that ends with `end`, as `if` and `case`, starts on the next line and is indented, so
+    # that its `end` lines up with its keyword. An `if` that fits in the line as a ternary stays after `=`.
+    private def assigned_doc(target, operator, value)
+      head = concat(target, " #{operator}")
+      case value
+      when ::Roupe::AST::IfNode
+        ternary = movable_ternary_doc(value, ::Roupe::Formatter::RESCUE)
+        broken = concat(head, nest(hardline, if_doc(value)))
+        ternary ? choice(concat(head, " ", ternary), broken) : broken
+      when ::Roupe::AST::UnlessNode, ::Roupe::AST::CaseNode, ::Roupe::AST::BeginNode, ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
+        concat(head, nest(hardline, expression(value, ::Roupe::Formatter::RESCUE)))
+      else
+        concat(head, " ", expression(value, ::Roupe::Formatter::RESCUE))
+      end
+    end
+
+    # The value of `return`, `break`, and `next`. An `if` there is a ternary even if it does not fit in the line, because
+    # `if` after the keyword is a modifier: `return if a`.
+    private def keyword_value_doc(value)
+      if value.is_a?(::Roupe::AST::IfNode)
+        ternary = ternary_doc(value, ::Roupe::Formatter::ANNOTATION)
+        if ternary
+          return ternary
+        end
+      end
+      expression(value, ::Roupe::Formatter::ANNOTATION)
     end
 
     private def binary(left, operator, right, precedence, min)
@@ -756,9 +790,21 @@ module Roupe
     end
 
     private def if_expression(node, min)
+      ternary = movable_ternary_doc(node, min)
+      ternary ? choice(ternary, if_doc(node)) : if_doc(node)
+    end
+
+    # The ternary of an `if` without comments, or nil. A ternary would move the comments in the branches to the end of
+    # the statement, so an `if` with comments stays an `if`.
+    private def movable_ternary_doc(node, min)
+      comment_before?(node.location.end_pos) ? nil : ternary_doc(node, min)
+    end
+
+    # `a ? b : c`, or nil when the `if` cannot be a ternary: it needs one statement in each branch
+    private def ternary_doc(node, min)
       subsequent = node.subsequent
       if min <= ::Roupe::Formatter::TERNARY && subsequent.is_a?(::Roupe::AST::ElseNode) &&
-          node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
+          node.statements.body.size == 1 && subsequent.statements.body.size == 1
         then_node = node.statements.body[0]
         else_node = subsequent.statements.body[0]
         ternary = concat(
@@ -766,9 +812,9 @@ module Roupe
           expression(then_node, ::Roupe::Formatter::ASSIGNMENT), " : ",
           expression(else_node, ::Roupe::Formatter::ASSIGNMENT)
         )
-        return choice(parenthesize(ternary, ::Roupe::Formatter::TERNARY, min), if_doc(node))
+        return parenthesize(ternary, ::Roupe::Formatter::TERNARY, min)
       end
-      if_doc(node)
+      nil
     end
 
     private def if_doc(node)
