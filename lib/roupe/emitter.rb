@@ -17,12 +17,6 @@ module Roupe
     # namespaces it opens, and the errors
     Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :diagnostics)
 
-    # The parts of the source that surround the types
-    ANNOTATION = ["::"]
-    ARROWS = ["→", "->"]
-    OPENERS = ["⟨", "::<", "<"]
-    CLOSERS = ["⟩", ">"]
-
     # The declarations that do not exist at runtime
     ERASED = [
       ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::ConstantDeclarationNode, ::Roupe::AST::InterfaceNode,
@@ -82,12 +76,12 @@ module Roupe
         visit(node.value, context)
       when ::Roupe::AST::CallNode
         visit(node.receiver, context)
-        erase_type_list(node.type_arguments)
+        erase_location(node.type_arguments_location)
         visit(node.arguments, context)
         visit(node.block, context)
       when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode
         if node.parameters
-          parameters(node.parameters, context)
+          visit_parameters(node.parameters, context)
         end
         visit(node.body, context)
       when ::Roupe::AST::DefNode
@@ -98,7 +92,7 @@ module Roupe
         if node.visibility != :public
           replace(node.location.start_pos, node.name_location.start_pos, "module ")
         end
-        erase_type_list(node.type_parameters)
+        erase_location(node.type_parameters_location)
         namespace(node.name, node.body, context)
       when ::Roupe::AST::DataNode
         data_definition(node, context)
@@ -176,49 +170,59 @@ module Roupe
       end
       prefix = node.visibility == :public ? "def " : "#{node.visibility} def "
       replace(node.location.start_pos, node.name_location.start_pos, node.singleton ? prefix + "self." : prefix)
-      erase_type_list(node.type_parameters)
+      erase_location(node.type_parameters_location)
       inner = context.with(singleton: node.singleton, load_time: false)
-      if node.parameters
-        parameters(node.parameters, inner)
+      parameters = node.parameters
+      if parameters
+        visit_parameters(parameters, inner)
       end
       return_type = node.return_type
       if return_type
-        erase(before(return_type.location.start_pos, ::Roupe::Emitter::ARROWS), return_type.location.end_pos)
+        # From the end of the signature before `→`
+        signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
+        erase(signature_end, return_type.location.end_pos)
       end
-      unless node.raises.empty?
-        erase_lines(keyword_start(node.raises[0].location.start_pos, "raises"), node.raises[-1].location.end_pos)
+      raises = node.raises_location
+      if raises
+        erase_lines(raises.start_pos, raises.end_pos)
       end
       visit(node.body, inner)
     end
 
-    private def parameters(node, context)
+    # The type of a parameter is erased from the end of its name or its default value
+    private def visit_parameters(node, context)
       node.requireds.each do |parameter|
         if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
-          erase_annotation(parameter.type)
+          erase_annotation(parameter.name_location, parameter.type)
         end
       end
       node.optionals.each do |parameter|
         visit(parameter.value, context)
-        erase_annotation(parameter.type)
+        erase_annotation(parameter.value.location, parameter.type)
       end
-      if node.rest
-        erase_annotation(node.rest.type)
+      rest = node.rest
+      if rest
+        erase_annotation(rest.name_location, rest.type)
       end
       node.keywords.each do |parameter|
-        if parameter.is_a?(::Roupe::AST::OptionalKeywordParameterNode)
+        case parameter
+        when ::Roupe::AST::RequiredKeywordParameterNode
+          erase_annotation(parameter.name_location, parameter.type)
+        when ::Roupe::AST::OptionalKeywordParameterNode
           visit(parameter.value, context)
+          erase_annotation(parameter.value.location, parameter.type)
         end
-        erase_annotation(parameter.type)
       end
-      if node.keyword_rest
-        erase_annotation(node.keyword_rest.type)
+      keyword_rest = node.keyword_rest
+      if keyword_rest
+        erase_annotation(keyword_rest.name_location, keyword_rest.type)
       end
       block = node.block
       if block
         if block.escaping
-          erase(block.location.start_pos, @content.byteindex("&", block.location.start_pos) || block.location.start_pos)
+          erase(block.location.start_pos, block.operator_location.start_pos)
         end
-        erase_annotation(block.type)
+        erase_annotation(block.name_location, block.type)
       end
     end
 
@@ -226,7 +230,7 @@ module Roupe
       if node.visibility != :public
         replace(node.location.start_pos, node.name_location.start_pos, "class ")
       end
-      erase_type_list(node.type_parameters)
+      erase_location(node.type_parameters_location)
       superclass = node.superclass
       if superclass
         # The superclass is evaluated outside the class body
@@ -304,12 +308,10 @@ module Roupe
 
     # `dynamic { ... }` is `begin ... end`
     private def dynamic(node, context)
-      opening = skip_spaces(node.location.start_pos + "dynamic".bytesize)
-      if @content.byteslice(opening, 1) == "{"
-        replace(node.location.start_pos, opening + 1, "begin")
-        replace(node.location.end_pos - 1, node.location.end_pos, " end")
-      else
-        replace(node.location.start_pos, opening + "do".bytesize, "begin")
+      replace(node.location.start_pos, node.opening_location.end_pos, "begin")
+      closing = node.closing_location
+      if closing.text == "}"
+        replace(closing.start_pos, closing.end_pos, " end")
       end
       visit(node.statements, context)
     end
@@ -408,70 +410,23 @@ module Roupe
       end
     end
 
-    # `:: T` after a parameter
-    private def erase_annotation(type)
+    # The location, such as `⟨T, U⟩` of type parameters, which is nil when the source does not have it
+    private def erase_location(location)
+      if location
+        erase(location.start_pos, location.end_pos)
+      end
+    end
+
+    # `:: T` after what `before` is the location of
+    private def erase_annotation(before, type)
       if type
-        erase(before(type.location.start_pos, ::Roupe::Emitter::ANNOTATION), type.location.end_pos)
+        erase(before.end_pos, type.location.end_pos)
       end
-    end
-
-    # `⟨T, U⟩` around the type parameters or the type arguments
-    private def erase_type_list(nodes)
-      unless nodes.empty?
-        erase(before(nodes[0].location.start_pos, ::Roupe::Emitter::OPENERS), after(nodes[-1].location.end_pos, ::Roupe::Emitter::CLOSERS))
-      end
-    end
-
-    # The end of the code before one of `tokens` that is before `pos`, after spaces
-    private def before(pos, tokens)
-      pos = skip_spaces_backward(pos)
-      token = tokens.find { |candidate| pos >= candidate.bytesize && @content.byteslice(pos - candidate.bytesize, candidate.bytesize) == candidate }
-      unless token
-        raise ::ArgumentError.new("expected #{tokens.join(" or ")} before byte #{pos}")
-      end
-      skip_spaces_backward(pos - token.bytesize)
-    end
-
-    # The end of one of `tokens` that is after `pos`, after spaces
-    private def after(pos, tokens)
-      pos = skip_spaces(pos)
-      token = tokens.find { |candidate| @content.byteslice(pos, candidate.bytesize) == candidate }
-      unless token
-        raise ::ArgumentError.new("expected #{tokens.join(" or ")} at byte #{pos}")
-      end
-      pos + token.bytesize
-    end
-
-    # The start of `keyword` before `pos`, after spaces
-    private def keyword_start(pos, keyword)
-      pos = skip_spaces_backward(pos) - keyword.bytesize
-      unless @content.byteslice(pos, keyword.bytesize) == keyword
-        raise ::ArgumentError.new("expected #{keyword} before byte #{pos}")
-      end
-      pos
-    end
-
-    private def skip_spaces(pos)
-      while pos < @content.bytesize && whitespace?(@content.getbyte(pos))
-        pos += 1
-      end
-      pos
-    end
-
-    private def skip_spaces_backward(pos)
-      while pos > 0 && whitespace?(@content.getbyte(pos - 1))
-        pos -= 1
-      end
-      pos
     end
 
     # A space or a tab
     private def space?(byte)
       byte == 32 || byte == 9
-    end
-
-    private def whitespace?(byte)
-      byte == 32 || byte == 9 || byte == 10 || byte == 13
     end
 
     private def apply

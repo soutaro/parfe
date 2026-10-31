@@ -563,7 +563,7 @@ module Roupe
       name = token.value.to_sym
       if parameters
         @scope.declare(name)
-        ::Roupe::AST::RequiredParameterNode.new(name: name, type: nil, location: token.location)
+        ::Roupe::AST::RequiredParameterNode.new(name: name, name_location: token.location, type: nil, location: token.location)
       else
         ::Roupe::AST::LocalVariableTargetNode.new(name: name, location: token.location)
       end
@@ -869,6 +869,7 @@ module Roupe
         name: name,
         name_location: name_location,
         type_arguments: [],
+        type_arguments_location: nil,
         arguments: arguments,
         block: nil,
         safe_navigation: false,
@@ -907,6 +908,7 @@ module Roupe
             name: :[],
             name_location: name_location,
             type_arguments: [],
+            type_arguments_location: nil,
             arguments: arguments,
             block: nil,
             safe_navigation: false,
@@ -960,8 +962,11 @@ module Roupe
     # Type arguments, arguments, and a block after a method name
     private def parse_call_rest(receiver, name, name_location, safe_navigation, start)
       type_arguments = []
+      type_arguments_location = nil
       if peek.type == :"⟨" && !peek.space_before
+        type_arguments_start = peek.location.start_pos
         type_arguments = parse_type_arguments
+        type_arguments_location = location_from(type_arguments_start)
         switch_mode(:expr_end)
       end
 
@@ -983,6 +988,7 @@ module Roupe
         name: name,
         name_location: name_location,
         type_arguments: type_arguments,
+        type_arguments_location: type_arguments_location,
         arguments: arguments,
         block: block,
         safe_navigation: safe_navigation,
@@ -1099,7 +1105,7 @@ module Roupe
             ::Roupe::AST::LocalVariableReadNode.new(name: name, location: token.location)
           else
             ::Roupe::AST::CallNode.new(
-              receiver: nil, name: name, name_location: token.location, type_arguments: [], arguments: [], block: nil,
+              receiver: nil, name: name, name_location: token.location, type_arguments: [], type_arguments_location: nil, arguments: [], block: nil,
               safe_navigation: false, location: token.location
             )
           end
@@ -1787,19 +1793,19 @@ module Roupe
     private def parse_dynamic
       start = peek.location.start_pos
       advance
-      statements =
-        if accept(:"{")
-          body = allowing_do_block { parse_statements([:"}"]) }
-          expect(:"}")
-          body
-        elsif accept(:do)
-          body = allowing_do_block { parse_statements([:end]) }
-          expect(:end)
-          body
-        else
-          raise_expected("`{`")
+      opening = peek
+      closing_type =
+        case opening.type
+        when :"{" then :"}"
+        when :do then :end
+        else raise_expected("`{`")
         end
-      ::Roupe::AST::DynamicNode.new(statements: statements, location: location_from(start))
+      advance
+      statements = allowing_do_block { parse_statements([closing_type]) }
+      closing = expect(closing_type)
+      ::Roupe::AST::DynamicNode.new(
+        statements: statements, opening_location: opening.location, closing_location: closing.location, location: location_from(start)
+      )
     end
 
     # --- Declarations
@@ -1875,7 +1881,13 @@ module Roupe
 
       with_scope(::Roupe::Parser::Scope.new(nil)) do
         switch_mode(:type)
-        type_parameters = peek.type == :"⟨" ? parse_type_parameters : []
+        type_parameters = []
+        type_parameters_location = nil
+        if peek.type == :"⟨"
+          type_parameters_start = peek.location.start_pos
+          type_parameters = parse_type_parameters
+          type_parameters_location = location_from(type_parameters_start)
+        end
 
         parameters = nil
         if peek.type == :"("
@@ -1891,6 +1903,7 @@ module Roupe
         end
 
         raises = []
+        raises_location = nil
         body = nil
         if peek.type == :"="
           # `def foo = expr`
@@ -1907,9 +1920,11 @@ module Roupe
             raise_expected("a newline after the method signature")
           end
           skip_separators
+          raises_start = peek.location.start_pos
           while peek.type == :raises
             advance(:type)
             raises.concat(parse_type_list)
+            raises_location = location_from(raises_start)
             switch_mode(:expr_beg)
             skip_separators
           end
@@ -1931,9 +1946,11 @@ module Roupe
           final: final,
           pure: pure,
           type_parameters: type_parameters,
+          type_parameters_location: type_parameters_location,
           parameters: parameters,
           return_type: return_type,
           raises: raises,
+          raises_location: raises_location,
           body: body,
           location: location_from(start)
         )
@@ -1991,30 +2008,47 @@ module Roupe
         token = peek
         case token.type
         when :"*"
-          advance
+          operator = advance
+          name_token = peek
           name = parameter_name
-          rest = ::Roupe::AST::RestParameterNode.new(name: name, type: parse_parameter_type(closing), location: location_from(parameter_start))
+          rest = ::Roupe::AST::RestParameterNode.new(
+            name: name, name_location: name_token.location, operator_location: operator.location,
+            type: parse_parameter_type(closing), location: location_from(parameter_start)
+          )
         when :"**"
-          advance
+          operator = advance
           if peek.type == :nil
             raise_error("`**nil` is not supported", peek)
           end
+          name_token = peek
           name = parameter_name
-          keyword_rest = ::Roupe::AST::KeywordRestParameterNode.new(name: name, type: parse_parameter_type(closing), location: location_from(parameter_start))
+          keyword_rest = ::Roupe::AST::KeywordRestParameterNode.new(
+            name: name, name_location: name_token.location, operator_location: operator.location,
+            type: parse_parameter_type(closing), location: location_from(parameter_start)
+          )
         when :"&", :escaping
           escaping = !accept(:escaping).nil?
-          expect(:"&")
+          operator = expect(:"&")
+          name_token = peek
           name = parameter_name
-          block = ::Roupe::AST::BlockParameterNode.new(name: name, type: parse_parameter_type(closing), escaping: escaping, location: location_from(parameter_start))
+          block = ::Roupe::AST::BlockParameterNode.new(
+            name: name, name_location: name_token.location, operator_location: operator.location,
+            type: parse_parameter_type(closing), escaping: escaping, location: location_from(parameter_start)
+          )
         when :label
           advance
           name = token.value.chomp(":").to_sym
           @scope.declare(name)
           if peek.type == :"," || peek.type == closing || peek.type == :annotation || peek.type == :newline
-            keywords << ::Roupe::AST::RequiredKeywordParameterNode.new(name: name, type: parse_parameter_type(closing), location: location_from(parameter_start))
+            keywords << ::Roupe::AST::RequiredKeywordParameterNode.new(
+              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+            )
           else
             value = parse_default_value(closing)
-            keywords << ::Roupe::AST::OptionalKeywordParameterNode.new(name: name, value: value, type: parse_parameter_type(closing), location: location_from(parameter_start))
+            keywords << ::Roupe::AST::OptionalKeywordParameterNode.new(
+              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              location: location_from(parameter_start)
+            )
           end
         when :"("
           unless closing == :"|"
@@ -2030,12 +2064,17 @@ module Roupe
           name = parameter_name
           if accept(:"=")
             value = parse_default_value(closing)
-            optionals << ::Roupe::AST::OptionalParameterNode.new(name: name, value: value, type: parse_parameter_type(closing), location: location_from(parameter_start))
+            optionals << ::Roupe::AST::OptionalParameterNode.new(
+              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              location: location_from(parameter_start)
+            )
           else
             unless optionals.empty? && rest.nil? && keywords.empty?
               raise_error("required parameters after optional ones are not supported", token)
             end
-            requireds << ::Roupe::AST::RequiredParameterNode.new(name: name, type: parse_parameter_type(closing), location: location_from(parameter_start))
+            requireds << ::Roupe::AST::RequiredParameterNode.new(
+              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+            )
           end
         end
 
@@ -2101,7 +2140,7 @@ module Roupe
       if looking_at?(/::/)
         raise_error("`class A::B` is not supported; nest the declarations", name_token)
       end
-      type_parameters = parse_declaration_type_parameters
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
 
       superclass = nil
       if peek.type == :"<"
@@ -2118,6 +2157,7 @@ module Roupe
         name: name_token.value.to_sym,
         name_location: name_token.location,
         type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
         superclass: superclass,
         visibility: visibility,
         body: body,
@@ -2131,12 +2171,13 @@ module Roupe
       if looking_at?(/::/)
         raise_error("`module A::B` is not supported; nest the declarations", name_token)
       end
-      type_parameters = parse_declaration_type_parameters
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
       body = parse_declaration_body
       ::Roupe::AST::ModuleNode.new(
         name: name_token.value.to_sym,
         name_location: name_token.location,
         type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
         visibility: visibility,
         body: body,
         location: location_from(start)
@@ -2146,12 +2187,13 @@ module Roupe
     private def parse_interface(start, visibility)
       expect(:interface, :expr_end)
       name_token = expect(:constant)
-      type_parameters = parse_declaration_type_parameters
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
       body = parse_declaration_body
       ::Roupe::AST::InterfaceNode.new(
         name: name_token.value.to_sym,
         name_location: name_token.location,
         type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
         visibility: visibility,
         body: body,
         location: location_from(start)
@@ -2188,7 +2230,7 @@ module Roupe
     private def parse_data(start, visibility)
       expect(:data, :expr_end)
       name_token = expect(:constant)
-      type_parameters = parse_declaration_type_parameters
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
       switch_mode(:expr_end)
 
       fields = []
@@ -2259,6 +2301,7 @@ module Roupe
         name: name_token.value.to_sym,
         name_location: name_token.location,
         type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
         fields: fields,
         fields_location: fields_location,
         visibility: visibility,
@@ -2276,7 +2319,7 @@ module Roupe
         raise_error("the name of a type alias must start with a lowercase letter: `type #{peek.value.downcase} = ...`", peek)
       end
       name_token = expect(:identifier)
-      type_parameters = parse_declaration_type_parameters
+      type_parameters, type_parameters_location = parse_declaration_type_parameters
       switch_mode(:type)
       expect(:"=", :type)
       type = parse_type
@@ -2285,21 +2328,24 @@ module Roupe
         name: name_token.value.to_sym,
         name_location: name_token.location,
         type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
         type: type,
         visibility: visibility,
         location: location_from(start)
       )
     end
 
-    # `⟨T⟩` or `<T>` right after the name of a declaration
+    # `⟨T⟩` or `<T>` right after the name of a declaration, and the location of the brackets
     private def parse_declaration_type_parameters
       if looking_at?(/[<⟨]/)
         switch_mode(:type)
+        start = peek.location.start_pos
         parameters = parse_type_parameters
+        location = location_from(start)
         switch_mode(:expr_end)
-        parameters
+        [parameters, location]
       else
-        []
+        [[], nil]
       end
     end
 

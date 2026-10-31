@@ -196,6 +196,11 @@ class EmitterTest < Minitest::Test
         end
         def ==(other)
         end
+        def d
+
+
+          1
+        end
       end
     RUBY
       class Item
@@ -206,6 +211,11 @@ class EmitterTest < Minitest::Test
         override def c → void
         end
         def ==(other :: Item) → bool
+        end
+        def d → Integer
+          raises ArgumentError
+          raises KeyError
+          1
         end
       end
     ROUPE

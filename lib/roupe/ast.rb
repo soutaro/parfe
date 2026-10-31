@@ -6,6 +6,7 @@ module Roupe
   # operator assignments for each kind of target become one `OperatorWriteNode`.
   #
   # Every node has its whole `location`, and declarations and calls have the `name_location` that diagnostics point at.
+  # The other `*_location`s are of the tokens around the types, such as `⟨ ⟩` and `raises`, which the Ruby output erases.
   # The tree keeps the meaning but not the layout, such as parentheses of calls or `do ... end` versus `{ }`;
   # the formatter decides how to print it. Names are Symbols. Types are in `Roupe::AST::Types`.
   module AST
@@ -132,9 +133,11 @@ module Roupe
     # --- Calls
 
     # `foo.bar(1) { ... }`, `a + b`, `-x` (`:-@`), `!x`, `a[i]` (`:[]`), `a.b = c` (`:b=`), `a[i] = v` (`:[]=`),
-    # `xs.map⟨Integer⟩ { ... }`. `block` is a `BlockNode` or a `BlockArgumentNode`.
+    # `xs.map⟨Integer⟩ { ... }`. `type_arguments_location` is of `⟨ ⟩`, and `block` is a `BlockNode` or a
+    # `BlockArgumentNode`.
     CallNode = ::Data.define(
-      :receiver, :name, :name_location, :type_arguments, :arguments, :block, :safe_navigation, :location
+      :receiver, :name, :name_location, :type_arguments, :type_arguments_location, :arguments, :block, :safe_navigation,
+      :location
     )
 
     # `{ |x| ... }` and `do |x| ... end`. `body` is a `BeginNode` when the block has `rescue`.
@@ -211,21 +214,24 @@ module Roupe
     # `x rescue y`
     RescueModifierNode = ::Data.define(:expression, :rescue_expression, :location)
 
-    # `dynamic { ... }`
-    DynamicNode = ::Data.define(:statements, :location)
+    # `dynamic { ... }` and `dynamic do ... end`. The locations of the braces or `do` and `end` are `opening_location`
+    # and `closing_location`.
+    DynamicNode = ::Data.define(:statements, :opening_location, :closing_location, :location)
 
     # --- Declarations
 
-    # `class Box⟨T⟩ < Base ... end`. `superclass` is a `Types::Name`.
+    # `class Box⟨T⟩ < Base ... end`. `type_parameters_location` is of `⟨ ⟩`, and `superclass` is a `Types::Name`.
     ClassNode = ::Data.define(
-      :name, :name_location, :type_parameters, :superclass, :visibility, :body, :location
+      :name, :name_location, :type_parameters, :type_parameters_location, :superclass, :visibility, :body, :location
     )
 
     # `module Shop ... end`
-    ModuleNode = ::Data.define(:name, :name_location, :type_parameters, :visibility, :body, :location)
+    ModuleNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location)
 
     # `interface Each⟨T⟩ ... end`
-    InterfaceNode = ::Data.define(:name, :name_location, :type_parameters, :visibility, :body, :location)
+    InterfaceNode = ::Data.define(
+      :name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location
+    )
 
     # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
     # and `constraints` are the `TypeConstraintNode`s after `where`.
@@ -237,15 +243,17 @@ module Roupe
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`
     # with `private new`, whose location is `new_visibility_location`.
     DataNode = ::Data.define(
-      :name, :name_location, :type_parameters, :fields, :fields_location, :visibility, :new_visibility,
-      :new_visibility_location, :body, :location
+      :name, :name_location, :type_parameters, :type_parameters_location, :fields, :fields_location, :visibility,
+      :new_visibility, :new_visibility_location, :body, :location
     )
 
     # `x :: Integer` and `private note :: String?` in the header of `data`
     DataFieldNode = ::Data.define(:name, :type, :visibility, :location)
 
     # `type cents = Integer`, `type pair⟨A, B⟩ = [A, B]`
-    TypeAliasNode = ::Data.define(:name, :name_location, :type_parameters, :type, :visibility, :location)
+    TypeAliasNode = ::Data.define(
+      :name, :name_location, :type_parameters, :type_parameters_location, :type, :visibility, :location
+    )
 
     # `T`, `out T`, `U < Comparable` in `⟨ ⟩`. `variance` is nil, `:out`, or `:in`.
     TypeParameterNode = ::Data.define(:name, :variance, :upper_bound, :location)
@@ -256,36 +264,38 @@ module Roupe
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
     # - `final` and `pure` are for `extern`.
-    # - `raises` are the `Types::Name`s of the checked exceptions: `raises Errno::ENOENT, ParseError`.
+    # - `type_parameters_location` is of `⟨ ⟩`.
+    # - `raises` are the `Types::Name`s of the checked exceptions: `raises Errno::ENOENT, ParseError`, and
+    #   `raises_location` is of the `raises` lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     DefNode = ::Data.define(
-      :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters, :parameters,
-      :return_type, :raises, :body, :location
+      :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters,
+      :type_parameters_location, :parameters, :return_type, :raises, :raises_location, :body, :location
     )
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
     ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location)
 
     # `id :: Integer`, and `item` in `|item|` whose `type` is nil
-    RequiredParameterNode = ::Data.define(:name, :type, :location)
+    RequiredParameterNode = ::Data.define(:name, :name_location, :type, :location)
 
     # `limit = 10 :: Integer`
-    OptionalParameterNode = ::Data.define(:name, :value, :type, :location)
+    OptionalParameterNode = ::Data.define(:name, :name_location, :value, :type, :location)
 
-    # `*tags :: Array⟨String⟩`. `type` is the type of the variable.
-    RestParameterNode = ::Data.define(:name, :type, :location)
+    # `*tags :: Array⟨String⟩`. `type` is the type of the variable, and `operator_location` is of `*`.
+    RestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location)
 
-    # `sku: :: String`
-    RequiredKeywordParameterNode = ::Data.define(:name, :type, :location)
+    # `sku: :: String`. `name_location` includes the colon.
+    RequiredKeywordParameterNode = ::Data.define(:name, :name_location, :type, :location)
 
-    # `quantity: 1 :: Integer`
-    OptionalKeywordParameterNode = ::Data.define(:name, :value, :type, :location)
+    # `quantity: 1 :: Integer`. `name_location` includes the colon.
+    OptionalKeywordParameterNode = ::Data.define(:name, :name_location, :value, :type, :location)
 
-    # `**opts :: Hash⟨Symbol, String⟩`
-    KeywordRestParameterNode = ::Data.define(:name, :type, :location)
+    # `**opts :: Hash⟨Symbol, String⟩`. `operator_location` is of `**`.
+    KeywordRestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location)
 
-    # `&blk :: λ(String) → void`, `escaping &blk :: λ() → void`
-    BlockParameterNode = ::Data.define(:name, :type, :escaping, :location)
+    # `&blk :: λ(String) → void`, `escaping &blk :: λ() → void`. `operator_location` is of `&`.
+    BlockParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :escaping, :location)
 
     # `import A::B`, `import A::{B, C}`, `import A::B as X`. `namespace` is `A`, and `names` are the `ImportedNameNode`s.
     ImportNode = ::Data.define(:namespace, :names, :location)

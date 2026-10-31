@@ -557,6 +557,27 @@ class ParserTest < Minitest::Test
     assert_equal "foo", node.value.name_location.text
   end
 
+  # The tokens around the types, which the Ruby output erases
+  def test_token_locations
+    node = parse("def map⟨U⟩(a :: A, b = 1 :: B, *c :: C, d: :: D, e: 2 :: E, **f :: F, escaping &g :: G) → U\n  raises E, F\n  raises G\n  xs.map::<Integer> { |x :: (A | B)| x }\nend\n").program.statements.body[0]
+    assert_equal "⟨U⟩", node.type_parameters_location.text
+    assert_equal "raises E, F\n  raises G", node.raises_location.text
+    parameters = node.parameters
+    assert_equal ["a", "b", "c", "d:", "e:", "f", "g"], (parameters.requireds + parameters.optionals + [parameters.rest] + parameters.keywords + [parameters.keyword_rest, parameters.block]).map { |parameter| parameter.name_location.text }
+    assert_equal ["*", "**", "&"], [parameters.rest, parameters.keyword_rest, parameters.block].map { |parameter| parameter.operator_location.text }
+    call = node.body.body[0]
+    assert_equal "::<Integer>", call.type_arguments_location.text
+    assert_equal "(A | B)", call.block.parameters.requireds[0].type.location.text
+
+    assert_equal "<T, U>", parse("class Box<T, U>\nend\n").program.statements.body[0].type_parameters_location.text
+    assert_equal "⟨T⟩", parse("data Box⟨T⟩(value :: T)\n  private new\nend\n").program.statements.body[0].type_parameters_location.text
+    assert_equal "private new", parse("data Box⟨T⟩(value :: T)\n  private new\nend\n").program.statements.body[0].new_visibility_location.text
+    assert_nil parse("class Box\nend\n").program.statements.body[0].type_parameters_location
+
+    node = parse("dynamic do\n  x\nend\n").program.statements.body[0]
+    assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
+  end
+
   def test_unsupported_ruby
     assert_syntax_error "`alias` is not supported", "alias foo bar"
     assert_syntax_error "`defined?` is not supported", "defined?(x)"
