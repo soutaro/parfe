@@ -4,9 +4,10 @@ module Roupe
       Usage: roupe <command>
 
       Commands:
-        format FILE  Print the formatted source of FILE
-        version      Print the version
-        help         Print this message
+        build [CONFIG]  Compile the project of CONFIG (roupe.yml) into Ruby, without type checking
+        format FILE     Print the formatted source of FILE
+        version         Print the version
+        help            Print this message
     TEXT
 
     def initialize(stdout:, stderr:)
@@ -16,6 +17,8 @@ module Roupe
 
     def run(argv)
       case argv.first
+      when "build"
+        run_build(argv.drop(1))
       when "format"
         run_format(argv.drop(1))
       when "version", "--version"
@@ -29,6 +32,24 @@ module Roupe
         @stderr.print ::Roupe::CLI::USAGE
         1
       end
+    end
+
+    private def run_build(arguments)
+      unless arguments.size <= 1
+        @stderr.puts "Usage: roupe build [CONFIG]"
+        return 1
+      end
+      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      result = ::Roupe::Builder.new(project).build
+      result.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      unless result.diagnostics.empty?
+        return 1
+      end
+      @stdout.puts "Wrote #{result.files.size} files to #{project.relative(project.output)}"
+      0
+    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+      @stderr.puts error.message
+      1
     end
 
     private def run_format(paths)

@@ -1,0 +1,206 @@
+# The constants of Ruby's core, which Roupe programs use without `require`.
+#
+# They have only the names and the superclasses for now, which the names in the Ruby output need. The methods and
+# their types come with the type checker.
+extern
+  module Kernel
+  end
+  module Comparable
+  end
+  module Enumerable
+  end
+  module Math
+  end
+  module Process
+  end
+  module Signal
+  end
+  module GC
+  end
+  module ObjectSpace
+  end
+  module Marshal
+  end
+  module FileTest
+  end
+  module Warning
+  end
+  class BasicObject
+  end
+  class Object < BasicObject
+  end
+  class Module
+  end
+  class Class < Module
+  end
+  class NilClass
+  end
+  class TrueClass
+  end
+  class FalseClass
+  end
+  class Numeric
+  end
+  class Integer < Numeric
+  end
+  class Float < Numeric
+  end
+  class Rational < Numeric
+  end
+  class Complex < Numeric
+  end
+  class String
+  end
+  class Symbol
+  end
+  class Array
+  end
+  class Hash
+  end
+  class Range
+  end
+  class Set
+  end
+  class Regexp
+  end
+  class MatchData
+  end
+  class Encoding
+  end
+  class Proc
+  end
+  class Method
+  end
+  class UnboundMethod
+  end
+  class Binding
+  end
+  class Data
+  end
+  class Struct
+  end
+  class Enumerator
+  end
+  class Random
+  end
+  class Time
+  end
+  class IO
+  end
+  class File < IO
+  end
+  class Dir
+  end
+  class Thread
+  end
+  class Mutex
+  end
+  class Queue
+  end
+  class SizedQueue < Queue
+  end
+  class ConditionVariable
+  end
+  class Fiber
+  end
+  class Ractor
+  end
+  class Exception
+  end
+  class NoMemoryError < Exception
+  end
+  class ScriptError < Exception
+  end
+  class LoadError < ScriptError
+  end
+  class NotImplementedError < ScriptError
+  end
+  class SyntaxError < ScriptError
+  end
+  class SecurityError < Exception
+  end
+  class SignalException < Exception
+  end
+  class Interrupt < SignalException
+  end
+  class SystemExit < Exception
+  end
+  class SystemStackError < Exception
+  end
+  class StandardError < Exception
+  end
+  class ArgumentError < StandardError
+  end
+  class UncaughtThrowError < ArgumentError
+  end
+  class EncodingError < StandardError
+  end
+  class FiberError < StandardError
+  end
+  class IOError < StandardError
+  end
+  class EOFError < IOError
+  end
+  class IndexError < StandardError
+  end
+  class KeyError < IndexError
+  end
+  class StopIteration < IndexError
+  end
+  class ClosedQueueError < StopIteration
+  end
+  class LocalJumpError < StandardError
+  end
+  class NameError < StandardError
+  end
+  class NoMethodError < NameError
+  end
+  class NoMatchingPatternError < StandardError
+  end
+  class NoMatchingPatternKeyError < NoMatchingPatternError
+  end
+  class RangeError < StandardError
+  end
+  class FloatDomainError < RangeError
+  end
+  class RegexpError < StandardError
+  end
+  class RuntimeError < StandardError
+  end
+  class FrozenError < RuntimeError
+  end
+  class SystemCallError < StandardError
+  end
+  class ThreadError < StandardError
+  end
+  class TypeError < StandardError
+  end
+  class ZeroDivisionError < StandardError
+  end
+  module Errno
+    class EACCES < SystemCallError
+    end
+    class EEXIST < SystemCallError
+    end
+    class EINVAL < SystemCallError
+    end
+    class EISDIR < SystemCallError
+    end
+    class ENOENT < SystemCallError
+    end
+    class ENOSPC < SystemCallError
+    end
+    class ENOTDIR < SystemCallError
+    end
+    class ENOTEMPTY < SystemCallError
+    end
+    class EPIPE < SystemCallError
+    end
+  end
+
+  STDIN :: IO
+  STDOUT :: IO
+  STDERR :: IO
+  ARGV :: Array⟨String⟩
+  RUBY_VERSION :: String
+end

@@ -27,6 +27,7 @@ bundle exec rake test                    # run all tests (Minitest, test/**/*_te
 bundle exec ruby -Itest test/cli_test.rb # run one test file
 bundle exec exe/roupe                    # run the CLI
 bundle exec exe/roupe format FILE        # print the formatted source
+bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into Ruby
 ```
 
 ## Code layout
@@ -35,6 +36,10 @@ bundle exec exe/roupe format FILE        # print the formatted source
 - `lib/roupe/parser.rb`: a recursive descent parser that decides the mode of each token. It accepts missing type annotations, which later checks report.
 - `lib/roupe/ast.rb`, `lib/roupe/ast/types.rb`: the syntax tree, which follows Prism's nodes.
 - `lib/roupe/formatter.rb`: prints a syntax tree in the canonical layout, with the comments. `lib/roupe/formatter/doc.rb` is the pretty printer (Wadler's), which breaks lines longer than 100 characters.
+- `lib/roupe/environment.rb`: the constants declared in the files and the `extern` declarations, and the name resolution by the lexical nesting and `import`.
+- `lib/roupe/emitter.rb`: writes the Ruby of a file by edits on the locations of the nodes, so that each line of the output is the line of the source with the same number. An edit must keep the line breaks of what it replaces.
+- `lib/roupe/builder.rb`, `lib/roupe/project.rb`: `roupe build` reads `roupe.yml`, compiles the files, and writes `loader.rb`, which requires them in the order they need each other when they are loaded.
+- `extern/core.roupe`: the `extern` declarations of Ruby's core, which every project reads.
 
 ## Writing the compiler (stage0)
 

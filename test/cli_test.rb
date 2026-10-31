@@ -52,6 +52,34 @@ class CLITest < Minitest::Test
     assert_equal "Usage: roupe format FILE\n", stderr
   end
 
+  def test_build
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::Dir.mkdir(::File.join(dir, "src"))
+      ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\n    1\n  end\nend\n")
+      status, stdout, _ = run_cli("build", ::File.join(dir, "roupe.yml"))
+
+      assert_equal 0, status
+      assert_equal "Wrote 2 files to build\n", stdout
+      assert_equal "class A\n  def a\n    1\n  end\nend\n", ::File.read(::File.join(dir, "build", "a.rb"))
+
+      ::File.write(::File.join(dir, "src", "a.roupe"), "class A < B\nend\n")
+      status, _, stderr = run_cli("build", ::File.join(dir, "roupe.yml"))
+
+      assert_equal 1, status
+      assert_equal "src/a.roupe:1:10: cannot find `B`\n", stderr
+    end
+  end
+
+  def test_build_without_config
+    ::Dir.mktmpdir do |dir|
+      status, _, stderr = run_cli("build", ::File.join(dir, "roupe.yml"))
+
+      assert_equal 1, status
+      assert_match(/No such file or directory/, stderr)
+    end
+  end
+
   def test_unknown_command
     status, _, stderr = run_cli("frobnicate")
 

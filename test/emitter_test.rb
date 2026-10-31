@@ -1,0 +1,311 @@
+require_relative "test_helper"
+require "prism"
+
+class EmitterTest < Minitest::Test
+  def parse(text, name)
+    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name)).program
+  end
+
+  # Emits `text` with the declarations of the core and `others`, and checks that the lines are kept
+  def emit(text, others = [])
+    environment = ::Roupe::Environment.new
+    environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
+    others.each_with_index { |other, index| environment.add(parse(other, "other#{index}.roupe")) }
+    program = parse(text, "test.roupe")
+    environment.add(program)
+    assert_equal [], environment.diagnostics.map { |diagnostic| diagnostic.to_s }
+    result = ::Roupe::Emitter.emit(environment, program)
+    assert_equal text.count("\n"), result.ruby.count("\n")
+    assert_equal [], ::Prism.parse(result.ruby).errors.map { |error| error.message }
+    result
+  end
+
+  def assert_emit(expected, text, others = [])
+    result = emit(text, others)
+    assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    assert_equal expected, result.ruby
+  end
+
+  def test_types_are_erased
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Box
+        def map(f, count = 1, *rest, note: nil, key:, **opts, &blk)
+
+          items = []
+          total = 0
+          xs.map { |x, y| x }
+          xs.each(&blk)
+          f = ->(x) { x + 1 }
+          a, b = pair
+        end
+      end
+    RUBY
+      class Box⟨out T⟩
+        def map⟨U⟩(f :: λ(T) → U, count = 1 :: Integer, *rest :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, (String | Integer)⟩, escaping &blk :: λ() → void) → Box⟨U⟩
+          raises ArgumentError, KeyError
+          let items = [] :: Array⟨U⟩
+          var total = 0
+          xs.map⟨Integer⟩ { |x :: Integer, y :: (A | B)?| x }
+          xs.each(&blk)
+          let f = ->(x :: Integer) { x + 1 }
+          let a, b = pair
+        end
+      end
+    ROUPE
+
+    # The ASCII aliases
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Box
+        def map(f)
+          xs.map { |x| x }
+        end
+      end
+    RUBY
+      class Box<T>
+        def map<U>(f :: ^(T) -> U) -> Box<U>
+          xs.map::<Integer> { |x| x }
+        end
+      end
+    ROUPE
+  end
+
+  def test_declarations_are_erased
+    assert_emit(<<~RUBY, <<~ROUPE)
+      module Shop
+        class Order
+          # The id
+
+
+          attr_reader :id
+        end
+
+
+
+
+      end
+
+
+
+
+
+
+    RUBY
+      module Shop
+        class Order
+          # The id
+          let @id :: Integer
+          implements Each⟨Order⟩
+          attr_reader :id
+        end
+        interface Each⟨T⟩
+          abstract def each(&blk :: λ(T) → void) → void
+        end
+        type pair⟨A, B⟩ = [A, B]
+      end
+      extern "json"
+        module JSON
+          VERSION :: String
+          def self.generate(value :: unknown) → String
+        end
+      end
+    ROUPE
+  end
+
+  def test_constants
+    assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
+      module Shop
+        class Item < ::Shop::Base
+
+          def make
+            [::Shop::Base::Part, ::Shop::Base::Part::MAX, ::Shop::Item::LIMIT, ::String, ::Errno::ENOENT, ::Shop::Base::Part]
+          end
+          LIMIT = 10
+        end
+      end
+    RUBY
+      module Shop
+        class Item < Base
+          import Base::{Part, Part as P}
+          def make → Array⟨unknown⟩
+            [Part, P::MAX, LIMIT, String, ::Errno::ENOENT, Base::Part]
+          end
+          LIMIT = 10 :: Integer
+        end
+      end
+    ROUPE
+      module Shop
+        class Base
+          class Part
+            MAX = 1 :: Integer
+          end
+        end
+      end
+    OTHER
+
+    result = emit("module Shop\n  class Item\n    Missing\n    Each\n  end\n  interface Each\n  end\nend\n")
+    assert_equal(
+      ["test.roupe:3:4: cannot find `Missing`", "test.roupe:4:4: `Shop::Each` is an interface, which does not exist at runtime"],
+      result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
+
+    # The superclass is outside the class, and does not see the class
+    result = emit("class Item < Base\n  class Base\n  end\nend\n")
+    assert_equal ["test.roupe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+  end
+
+  def test_new
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Item
+        def initialize(count)
+        end
+
+        def copy
+          [self.class.new(1), ::Item.new(2) { |x| x }, ::Hash.new, ::Item.new]
+        end
+
+        def self.make
+          raise ::ArgumentError.new("bad") if false
+          self.new(3)
+        end
+      end
+    RUBY
+      class Item
+        overridable def initialize(count :: Integer) → void
+        end
+
+        def copy → Array⟨Item⟩
+          [new self(1), new Item(2) { |x| x }, new Hash⟨String, Integer⟩, new Item]
+        end
+
+        def self.make → Item
+          raise new ArgumentError("bad") if false
+          new self(3)
+        end
+      end
+    ROUPE
+  end
+
+  def test_methods
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Item
+        private def a
+        end
+        protected def self.b
+        end
+        def c
+        end
+        def ==(other)
+        end
+        def d
+
+
+          1
+        end
+      end
+    RUBY
+      class Item
+        private overridable def a → void
+        end
+        protected def self.b → void
+        end
+        override def c → void
+        end
+        def ==(other :: Item) → bool
+        end
+        def d → Integer
+          raises ArgumentError
+          raises KeyError
+          1
+        end
+      end
+    ROUPE
+  end
+
+  def test_data
+    assert_emit(<<~RUBY, <<~ROUPE)
+      module Shop
+        ::Shop::Point = ::Data.define(:x, :y); class ::Shop::Point
+          def sum
+            x + y
+          end
+        end
+        ::Shop::Line = ::Data.define(:from, :note, :to); class ::Shop::Line; def initialize(**fields) = super(note: nil, to: nil, **fields); private :note; protected :to
+
+
+        end
+      end
+    RUBY
+      module Shop
+        data Point(x :: Integer, y :: Integer)
+          def sum → Integer
+            x + y
+          end
+        end
+        data Line⟨T⟩(from :: T, private note :: String?,
+                     protected to :: T | nil)
+          private new
+        end
+      end
+    ROUPE
+  end
+
+  def test_mix_and_extension
+    assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
+      class Item
+        include ::Comparable
+        include ::Enumerable
+        prepend ::Logging
+      end
+      class ::Item
+        def size
+          0
+        end
+      end
+
+
+
+    RUBY
+      class Item
+        mix Comparable
+        mix append: Enumerable⟨Integer⟩
+        mix prepend: Logging
+      end
+      extension Item
+        def size → Integer
+          0
+        end
+      end
+      extension Item where T < Comparable⟨T⟩
+        implements Each⟨Item⟩
+      end
+    ROUPE
+      module Logging
+        def log → void
+        end
+      end
+    OTHER
+  end
+
+  def test_dynamic
+    assert_emit("x = begin obj.send(:foo)  end\ny = begin\n  1\nend\nz = begin end\n", "let x = dynamic { obj.send(:foo) }\nlet y = dynamic do\n  1\nend\nlet z = dynamic {}\n")
+  end
+
+  # What a file needs when it is loaded: the namespaces it opens, the superclasses, the mixins, and the constants in
+  # the bodies outside methods
+  def test_references
+    result = emit(<<~ROUPE, ["module Shop\n  class Base\n    def x → void\n    end\n  end\n  module Tags\n    def y → void\n    end\n  end\n  LIMIT = 1 :: Integer\n  class Part\n    def z → void\n    end\n  end\nend\n"])
+      module Shop
+        class Item < Base
+          mix Tags
+          MAX = LIMIT + 1 :: Integer
+          def make → void
+            new Part
+          end
+        end
+      end
+    ROUPE
+    assert_equal [[:Shop], [:Shop, :Item]], result.namespaces
+    assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT]], result.load_references
+    assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
+  end
+end
