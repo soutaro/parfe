@@ -1,0 +1,255 @@
+module Roupe
+  module TypeChecker
+    # The types the checker works on. The names of classes, interfaces, and type aliases are absolute paths.
+    module Types
+      type t = named | structure | base
+
+      type named = ClassInstance | ClassSingleton | Interface | Alias | Variable
+
+      type structure = Union | Tuple | Record | Function | Literal
+
+      type base = Nil | Bool | Void | Unknown | Bottom | SelfType | InstanceType | Invalid
+
+      # `Array⟨Integer⟩`
+      data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩)
+        override def to_s → String
+          Types.name_with_arguments(name, arguments)
+        end
+      end
+
+      # The class itself, as the value of the constant `Array`
+      data ClassSingleton(name :: Array⟨Symbol⟩)
+        override def to_s → String
+          "singleton(#{name.join("::")})"
+        end
+      end
+
+      # `Each⟨Integer⟩`
+      data Interface(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩)
+        override def to_s → String
+          Types.name_with_arguments(name, arguments)
+        end
+      end
+
+      # A type alias, which is expanded where its structure matters
+      data Alias(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩)
+        override def to_s → String
+          Types.name_with_arguments(name, arguments)
+        end
+      end
+
+      # Its members are not unions, and are different
+      data Union(types :: Array⟨t⟩)
+        override def to_s → String
+          types.map { |member| member.is_a?(Function) ? "(#{member})" : member.to_s }.join(" | ")
+        end
+      end
+
+      data Tuple(types :: Array⟨t⟩)
+        override def to_s → String
+          "[#{types.map { |member| member.to_s }.join(", ")}]"
+        end
+      end
+
+      data Record(fields :: Hash⟨Symbol, t⟩)
+        override def to_s → String
+          "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ")} }"
+        end
+      end
+
+      # `λ(T) [self: B] → U raises E`
+      data Function(parameters :: Array⟨t⟩, self_type :: t?, return_type :: t, raises :: Array⟨t⟩)
+        override def to_s → String
+          let binding = self_type ? " [self: #{self_type}]" : ""
+          let exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
+          "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ")})#{binding} → #{return_type}#{exceptions}"
+        end
+      end
+
+      # `:paid`, `"a"`, `1`, `true`
+      data Literal(value :: Symbol | String | Integer | bool)
+        override def to_s → String
+          value.inspect
+        end
+      end
+
+      # A type parameter
+      data Variable(name :: Symbol)
+        override def to_s → String
+          name.to_s
+        end
+      end
+
+      data Nil()
+        override def to_s → String
+          "nil"
+        end
+      end
+
+      data Bool()
+        override def to_s → String
+          "bool"
+        end
+      end
+
+      data Void()
+        override def to_s → String
+          "void"
+        end
+      end
+
+      # The top type, whose values must be narrowed before they are used
+      data Unknown()
+        override def to_s → String
+          "unknown"
+        end
+      end
+
+      # The type of the expressions that do not return, as `return` and `raise`
+      data Bottom()
+        override def to_s → String
+          "bottom"
+        end
+      end
+
+      # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
+      # does not cause more
+      data Invalid()
+        override def to_s → String
+          "unknown"
+        end
+      end
+
+      # The type of the receiver
+      data SelfType()
+        override def to_s → String
+          "self"
+        end
+      end
+
+      # The instance of the class of the receiver
+      data InstanceType()
+        override def to_s → String
+          "instance"
+        end
+      end
+
+      # Written without the leading `::`, as in the source
+      def self.name_with_arguments(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩) → String
+        let path = name.join("::")
+        arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
+      end
+
+      # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
+      def self.union(types :: Array⟨t⟩) → t
+        let members = [] :: Array⟨t⟩
+        types.each do |each_type|
+          let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
+          flattened.each do |member|
+            unless member.is_a?(Bottom) || members.include?(member)
+              members << member
+            end
+          end
+        end
+        if members.any? { |member| member.is_a?(Invalid) }
+          return new Invalid()
+        end
+        if members.any? { |member| member.is_a?(Unknown) }
+          return new Unknown()
+        end
+        case members.size
+        when 0
+          new Bottom()
+        when 1
+          members.fetch(0)
+        else
+          new Union(types: members)
+        end
+      end
+
+      def self.optional(subject :: t) → t
+        union([subject, new Nil()])
+      end
+
+      # Replaces the type variables
+      def self.substitute(subject :: t, mapping :: Hash⟨Symbol, t⟩) → t
+        if mapping.empty?
+          return subject
+        end
+        case subject
+        when Variable
+          mapping.fetch(subject.name, subject)
+        when ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Union
+          union(subject.types.map { |member| substitute(member, mapping) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| substitute(member, mapping) })
+        when Record
+          let fields = {} :: Hash⟨Symbol, t⟩
+          subject.fields.each { |name, field| fields[name] = substitute(field, mapping) }
+          subject.with(fields: fields)
+        when Function
+          let binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute(parameter, mapping) },
+            self_type: binding ? substitute(binding, mapping) : nil,
+            return_type: substitute(subject.return_type, mapping),
+            raises: subject.raises.map { |exception| substitute(exception, mapping) }
+          )
+        else
+          subject
+        end
+      end
+
+      # Replaces `self` and `instance` with the types of the receiver
+      def self.bind_self(subject :: t, receiver :: t, instance_type :: t) → t
+        case subject
+        when SelfType
+          receiver
+        when InstanceType
+          instance_type
+        when ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Union
+          union(subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
+            return_type: bind_self(subject.return_type, receiver, instance_type)
+          )
+        else
+          subject
+        end
+      end
+
+      # The type variables in the type
+      def self.variables(subject :: t) → Array⟨Symbol⟩
+        case subject
+        when Variable
+          [subject.name]
+        when ClassInstance, Interface, Alias
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when Union, Tuple
+          subject.types.flat_map { |member| variables(member) }
+        when Record
+          subject.fields.values.flat_map { |field| variables(field) }
+        when Function
+          subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
+        else
+          []
+        end
+      end
+    end
+  end
+end

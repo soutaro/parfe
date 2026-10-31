@@ -2,7 +2,7 @@ module Roupe
   # Compiles the Roupe files of a project into Ruby files, and writes `loader.rb`, which requires the features of the
   # `extern` declarations they use and then the files, each after the ones it needs when it is loaded.
   #
-  # There is no type checker yet, so the files are compiled without it. Syntax errors, constants that cannot be
+  # The files are compiled without type checking, which `roupe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
   class Builder
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
@@ -17,14 +17,20 @@ module Roupe
       @project = project
     end
 
-    def build
+    # The files of the project parsed, with the constants they declare. `programs` are the `extern` declarations and
+    # the files, and `units` the files.
+    Loaded = ::Data.define(:environment, :programs, :units, :diagnostics)
+
+    def load
       diagnostics = []
       environment = ::Roupe::Environment.new
+      programs = []
       externs = [::Roupe::Project::CORE] + @project.extern.flat_map { |directory| roupe_files(directory) }
       externs.each do |path|
         program = parse(path, diagnostics)
         if program
           environment.add(program)
+          programs << program
         end
       end
       units = []
@@ -32,6 +38,7 @@ module Roupe
         program = parse(path, diagnostics)
         if program
           environment.add(program)
+          programs << program
           output = path.delete_prefix(@project.source + "/").delete_suffix(".roupe") + ".rb"
           units << ::Roupe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
           if output == ::Roupe::Builder::LOADER
@@ -40,6 +47,14 @@ module Roupe
         end
       end
       diagnostics.concat(environment.diagnostics)
+      ::Roupe::Builder::Loaded.new(environment: environment, programs: programs, units: units, diagnostics: diagnostics)
+    end
+
+    def build
+      loaded = load
+      environment = loaded.environment
+      units = loaded.units
+      diagnostics = loaded.diagnostics.dup
       unless diagnostics.empty?
         return ::Roupe::Builder::Result.new(files: [], diagnostics: diagnostics)
       end
