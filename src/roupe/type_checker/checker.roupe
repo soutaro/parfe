@@ -871,6 +871,7 @@ module Roupe
           error("cannot find `#{names.join("::")}`", node.location)
           return invalid
         end
+        @definitions.check_visible(path, node.location, context.scopes)
         case declaration.kind
         when :constant
           @definitions.constant(path) || unknown_type
@@ -1386,6 +1387,11 @@ module Roupe
         if method.visibility == :private && receiver && !receiver.is_a?(AST::SelfNode)
           error("`#{name}` is private", name_location)
         end
+        # `with` of a data with `private new` is used only in its methods, as `new`
+        let owner = @definitions.class_definition(method.owner)
+        if name == :with && owner && owner.private_new && context.class_name != method.owner
+          error("`#{method.owner.join("::")}` has `private new`, and `with` is used only in its methods", name_location)
+        end
         let called = call_overloads(first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, context, expected)
         # The other members of a union receiver use the types inferred for the first
         let types = found.map do |pair|
@@ -1840,6 +1846,9 @@ module Roupe
         if definition.kind == :module || definition.kind == :interface
           error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
           return new Typed(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        if definition.private_new && context.class_name != definition.name
+          error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
         end
         let abstract_names = abstract_methods(resolved_instance)
         unless abstract_names.empty?

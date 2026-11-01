@@ -475,6 +475,76 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A private type is seen only in its namespace, and not in public signatures
+  def test_visibility
+    assert_errors(
+      [
+        "17:8: the public method `total` has the private type `Shop::cents`",
+        "21:8: the public method `items` has the private type `Shop::LineItem`",
+        "42:11: the public field `item` has the private type `Shop::LineItem`",
+        "48:19: `Shop::LineItem` is private in `Shop`",
+        "49:20: `Shop::Point` has `private new`, and is created only in its methods",
+        "51:11: `Shop::Point` has `private new`, and `with` is used only in its methods"
+      ],
+      <<~ROUPE
+      module Shop
+        private data LineItem(name :: String, price :: Integer)
+          def label → String
+            name
+          end
+        end
+
+        private type cents = Integer
+
+        class Order
+          let @items :: Array⟨LineItem⟩
+
+          def initialize → void
+            @items = [new LineItem(name: "pen", price: 100)]
+          end
+
+          def total → cents
+            @items.sum { |item| item.price }
+          end
+
+          def items → Array⟨LineItem⟩
+            @items
+          end
+
+          private def first → LineItem?
+            @items.first
+          end
+        end
+
+        data Point(x :: Integer, y :: Integer)
+          private new
+
+          def self.origin → Point
+            new Point(x: 0, y: 0)
+          end
+
+          def moved → Point
+            with(x: x + 1)
+          end
+        end
+
+        data Box(item :: LineItem)
+        end
+      end
+
+      class Outside
+        def make → Integer
+          let item = new Shop::LineItem(name: "a", price: 1)
+          let point = new Shop::Point(x: 1, y: 2)
+          let origin = Shop::Point.origin
+          origin.with(x: 3)
+          item.price
+        end
+      end
+      ROUPE
+    )
+  end
+
   # The type checker is written in Roupe, and checks itself
   def test_type_checker
     root = ::File.expand_path("..", __dir__)

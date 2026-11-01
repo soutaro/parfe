@@ -245,6 +245,24 @@ module Roupe
         end
       end
 
+      # The names of the classes, the interfaces, and the aliases in the type
+      def self.names(subject :: t) → Array⟨Array⟨Symbol⟩⟩
+        case subject
+        when ClassInstance, Interface, Alias
+          [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
+        when ClassSingleton
+          [subject.name]
+        when Union, Tuple
+          subject.types.flat_map { |member| names(member) }
+        when Record
+          subject.fields.values.flat_map { |field| names(field) }
+        when Function
+          subject.parameters.flat_map { |parameter| names(parameter) } + names(subject.return_type)
+        else
+          []
+        end
+      end
+
       # The type variables in the type
       def self.variables(subject :: t) → Array⟨Symbol⟩
         case subject

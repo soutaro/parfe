@@ -66,6 +66,8 @@ module Roupe
       let @instance_variables :: Hash⟨Symbol, InstanceVariable⟩
       # A class with a `redefine` method is not a subtype of its superclass
       var @redefines :: bool
+      # A data with `private new` is created only in its own methods
+      var @private_new :: bool
 
       def initialize(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface) → void
         @name = name
@@ -78,11 +80,12 @@ module Roupe
         @singleton_methods = {}
         @instance_variables = {}
         @redefines = false
+        @private_new = false
       end
 
       attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables, :redefines
-      attr_writer :kind, :type_parameters, :superclass, :redefines
+      attr_reader :instance_variables, :redefines, :private_new
+      attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
       # The instance type with its own type parameters
       def self_type → Types::ClassInstance
@@ -96,6 +99,8 @@ module Roupe
       let @classes :: Hash⟨Array⟨Symbol⟩, ClassDefinition⟩
       let @aliases :: Hash⟨Array⟨Symbol⟩, AliasDefinition⟩
       let @constants :: Hash⟨Array⟨Symbol⟩, Types::t⟩
+      # The types declared with `private`, which only their namespace sees
+      let @private_types :: Hash⟨Array⟨Symbol⟩, bool⟩
       let @diagnostics :: Array⟨Diagnostic⟩
 
       def self.build(environment :: Environment, programs :: Array⟨AST::ProgramNode⟩) → Definitions
@@ -110,7 +115,21 @@ module Roupe
         @classes = {}
         @aliases = {}
         @constants = {}
+        @private_types = {}
         @diagnostics = []
+      end
+
+      def private_type?(name :: Array⟨Symbol⟩) → bool
+        @private_types.key?(name)
+      end
+
+      # A private type is seen in the lexical scope of the namespace that declares it
+      def visible?(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → bool
+        unless private_type?(name)
+          return true
+        end
+        let namespace = name.take(name.size - 1)
+        scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
       attr_reader :environment, :diagnostics
@@ -145,15 +164,18 @@ module Roupe
           when AST::ImportNode
             current = with_import(statement, current)
           when AST::ClassNode
-            declare_class(namespace + [statement.name], :class, statement.type_parameters, statement.body, current)
+            declare_class(namespace + [statement.name], :class, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::ModuleNode
-            declare_class(namespace + [statement.name], :module, statement.type_parameters, statement.body, current)
+            declare_class(namespace + [statement.name], :module, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::DataNode
-            declare_class(namespace + [statement.name], :data, statement.type_parameters, statement.body, current)
+            declare_class(namespace + [statement.name], :data, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::InterfaceNode
-            declare_class(namespace + [statement.name], :interface, statement.type_parameters, statement.body, current)
+            declare_class(namespace + [statement.name], :interface, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::TypeAliasNode
             let name = namespace + [statement.name]
+            if statement.visibility != :public
+              @private_types[name] = true
+            end
             @aliases[name] = new AliasDefinition(
               name: name, type_parameters: statement.type_parameters.map { |parameter| parameter.name }, node: statement, scopes: current
             )
@@ -163,9 +185,12 @@ module Roupe
         end
       end
 
-      private def declare_class(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def declare_class(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface, visibility :: AST::visibility, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
         let definition = @classes[name] || new ClassDefinition(name, kind)
         @classes[name] = definition
+        if visibility != :public
+          @private_types[name] = true
+        end
         if definition.type_parameters.empty? && !parameters.empty?
           # The bounds are resolved in the second pass, when every name is known
           definition.type_parameters = parameters.map { |parameter| new TypeParameter(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
@@ -283,8 +308,14 @@ module Roupe
         let context = new TypeContext(scopes: inner, variables: definition.type_parameters.map { |parameter| parameter.name })
         let required_keywords = {} :: Hash⟨Symbol, Types::t⟩
         let optional_keywords = {} :: Hash⟨Symbol, Types::t⟩
+        if node.new_visibility == :private
+          definition.private_new = true
+        end
         node.fields.each do |field|
           let field_type = resolve(field.type, context)
+          if field.visibility == :public
+            check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
+          end
           definition.methods[field.name] = method_with_type(field.name, name, false, field.visibility, simple_method([], field_type))
           if nilable?(field_type)
             optional_keywords[field.name] = field_type
@@ -432,6 +463,9 @@ module Roupe
           return_type: return_type ? resolve(return_type, inner) : new Types::Invalid(),
           raises: node.raises.map { |exception| resolve(exception, inner) }
         )
+        if node.visibility == :public
+          check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
+        end
         new MethodDefinition(name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node)
       end
 
@@ -604,6 +638,7 @@ module Roupe
             error("cannot find the type `#{path.join("::")}`", node.location)
             return new Types::Invalid()
           end
+          check_visible(name, node.location, context.scopes)
           return new Types::Alias(name: name, arguments: arguments)
         end
         let name = @environment.resolve(path, node.absolute, context.scopes)
@@ -612,6 +647,7 @@ module Roupe
           error("cannot find the type `#{path.join("::")}`", node.location)
           return new Types::Invalid()
         end
+        check_visible(name, node.location, context.scopes)
         case declaration.kind
         when :interface
           new Types::Interface(name: name, arguments: arguments)
@@ -621,6 +657,33 @@ module Roupe
         else
           new Types::ClassInstance(name: name, arguments: arguments)
         end
+      end
+
+      def check_visible(name :: Array⟨Symbol⟩, location :: Location, scopes :: Array⟨Environment::Scope⟩) → void
+        unless visible?(name, scopes)
+          error("`#{name.join("::")}` is private in `#{name.take(name.size - 1).join("::")}`", location)
+        end
+      end
+
+      # A public method of a public class, or a public field of a public data, cannot have a private type
+      private def check_public_signature(owner :: Array⟨Symbol⟩, member :: String, types :: Array⟨Types::t⟩, location :: Location) → void
+        if private_type?(owner)
+          return
+        end
+        let hidden = types.flat_map { |member_type| Types.names(member_type) }.select { |name| private_type?(name) }.uniq
+        unless hidden.empty?
+          error("the public #{member} has the private type #{hidden.map { |name| "`#{name.join("::")}`" }.join(", ")}", location)
+        end
+      end
+
+      # The types in a method type
+      private def method_types(method_type :: MethodType) → Array⟨Types::t⟩
+        let parameters = method_type.parameters
+        let types = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
+        let rest = parameters.rest
+        let keyword_rest = parameters.keyword_rest
+        let block = method_type.block
+        types + (rest ? [rest] : []) + (keyword_rest ? [keyword_rest] : []) + (block ? [block.function] : []) + [method_type.return_type] + method_type.raises
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
