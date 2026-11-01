@@ -87,24 +87,47 @@ extern
     pure def ^(other :: unknown) → bool
   end
   class Numeric
+    # An integer and a float of the same number are `==`, and are not the same object
+    pure def ==(other :: unknown) → bool
+    pure def !=(other :: unknown) → bool
   end
   class Integer < Numeric
+    pure def ==(other :: Integer) → bool
+      ensures result ⇔ self = other
+    pure def ==(other :: unknown) → bool
+    pure def !=(other :: Integer) → bool
+      ensures result ⇔ self ≠ other
+    pure def !=(other :: unknown) → bool
     pure def +(other :: Integer) → Integer
+      ensures result = self + other
     pure def +(other :: Float) → Float
     pure def -(other :: Integer) → Integer
+      ensures result = self - other
     pure def -(other :: Float) → Float
     pure def *(other :: Integer) → Integer
+      ensures result = self * other
     pure def *(other :: Float) → Float
     pure def /(other :: Integer) → Integer
+      ensures result = self / other
     pure def /(other :: Float) → Float
     pure def %(other :: Integer) → Integer
+      ensures result = self % other
     pure def **(other :: Integer) → Integer
     pure def -@ → Integer
+      ensures result = -self
     pure def <=>(other :: Integer | Float) → Integer
-    pure def <(other :: Integer | Float) → bool
-    pure def <=(other :: Integer | Float) → bool
-    pure def >(other :: Integer | Float) → bool
-    pure def >=(other :: Integer | Float) → bool
+    pure def <(other :: Integer) → bool
+      ensures result ⇔ self < other
+    pure def <(other :: Float) → bool
+    pure def <=(other :: Integer) → bool
+      ensures result ⇔ self ≤ other
+    pure def <=(other :: Float) → bool
+    pure def >(other :: Integer) → bool
+      ensures result ⇔ self > other
+    pure def >(other :: Float) → bool
+    pure def >=(other :: Integer) → bool
+      ensures result ⇔ self ≥ other
+    pure def >=(other :: Float) → bool
     pure def &(other :: Integer) → Integer
     pure def |(other :: Integer) → Integer
     pure def <<(count :: Integer) → Integer
@@ -113,13 +136,21 @@ extern
     pure def to_i → Integer
     pure def to_f → Float
     pure def abs → Integer
+      ensures result ≥ 0 ∧ (result = self ∨ result = -self)
     pure def succ → Integer
+      ensures result = self + 1
     pure def pred → Integer
+      ensures result = self - 1
     pure def zero? → bool
+      ensures result ⇔ self = 0
     pure def positive? → bool
+      ensures result ⇔ self > 0
     pure def negative? → bool
+      ensures result ⇔ self < 0
     pure def even? → bool
+      ensures result ⇔ self % 2 = 0
     pure def odd? → bool
+      ensures result ⇔ self % 2 = 1
     pure def times(&blk :: λ(Integer) → void) → Integer
     pure def upto(limit :: Integer, &blk :: λ(Integer) → void) → Integer
     pure def clamp(min :: Integer, max :: Integer) → Integer

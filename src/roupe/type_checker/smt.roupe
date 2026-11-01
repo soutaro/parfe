@@ -1,9 +1,9 @@
 module Roupe
   module TypeChecker
     # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
-    # of the sort `Value`.
+    # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`.
     module SMT
-      type term = Name | Apply
+      type term = Name | Apply | Number
 
       # A symbol, which is written in `| |` when it is not a simple symbol of SMT-LIB
       data Name(name :: String)
@@ -19,6 +19,13 @@ module Roupe
         end
       end
 
+      # A number of the sort `Int`
+      data Number(value :: Integer)
+        override def to_s → String
+          value < 0 ? "(- #{-value})" : value.to_s
+        end
+      end
+
       def self.quote(name :: String) → String
         name.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? name : "|#{name}|"
       end
@@ -29,6 +36,23 @@ module Roupe
 
       def self.apply(function :: String, arguments :: Array⟨term⟩) → Apply
         new Apply(function: function, arguments: arguments)
+      end
+
+      def self.number(value :: Integer) → Number
+        new Number(value: value)
+      end
+
+      # The `Value` of the number
+      def self.integer(number :: term) → term
+        apply("v.int", [number])
+      end
+
+      # The number of the `Value`, which is an integer
+      def self.number_of(value :: term) → term
+        if value.is_a?(Apply) && value.function == "v.int"
+          return value.arguments.fetch(0)
+        end
+        apply("int.of", [value])
       end
 
       def self.truth → term

@@ -781,7 +781,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "12:13: `@count` is `let`, which `modifies` does not need",
-        "5:13: `amount > 0` is not supported in contracts yet",
+        "5:13: `amount * amount` is not linear: one side of `*` must be an integer literal",
         "6:13: `result` is only in `ensures`",
         "7:13: `′` is only in `ensures`",
         "8:13: `missing` is not a parameter or a variable",
@@ -794,7 +794,7 @@ class TypeCheckerTest < Minitest::Test
           let @count :: Integer
 
           def add(amount :: Integer) → void
-            requires amount > 0
+            requires amount * amount > 0
             requires result = nil
             requires @count′ = nil
             requires missing = nil
@@ -1044,5 +1044,127 @@ class TypeCheckerTest < Minitest::Test
         end
       end
     ROUPE
+  end
+
+  def test_integers
+    assert_errors(
+      [
+        "33:4: the invariant `@balance ≥ 0` does not hold when `reset` returns, when @balance = -1",
+        "65:13: `a * b` is not linear: one side of `*` must be an integer literal",
+        "66:13: `a / b` divides by what is not a positive integer literal",
+        "67:13: `name` is `String`, which is not an integer",
+        "68:13: `@limit` can be nil, which is not an integer: write `@limit ≠ nil ⇒` before it",
+        "83:12: the precondition `0 < amount ≤ @balance` of `withdraw` does not hold, when amount = 1, @balance = 0",
+        "104:4: the postcondition `result = 0` of `same` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Account
+          var @balance :: Integer
+          var @limit :: Integer?
+
+          invariant @balance ≥ 0
+          invariant @limit ≠ nil ⇒ @limit > 0
+
+          attr_reader :balance
+
+          def initialize → void
+            @balance = 0
+            @limit = nil
+          end
+
+          def withdraw(amount :: Integer) → Integer
+            requires 0 < amount ≤ @balance
+            modifies @balance
+            ensures @balance′ = @balance - amount
+            ensures result = @balance′
+            @balance -= amount
+            @balance
+          end
+
+          def deposit(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            ensures @balance′ = @balance + amount
+            @balance += amount
+          end
+
+          def reset → void
+            modifies @balance
+            @balance = -1
+          end
+
+          def limit(limit :: Integer) → void
+            requires limit ≥ 1
+            modifies @limit
+            @limit = limit
+          end
+
+          def clamp(amount :: Integer) → Integer
+            ensures 0 ≤ result ≤ 10
+            if amount < 0
+              0
+            elsif amount > 10
+              10
+            else
+              amount
+            end
+          end
+
+          def half(n :: Integer) → Integer
+            requires n ≥ 0
+            ensures 2 * result ≤ n ∧ n ≤ 2 * result + 1
+            n / 2
+          end
+
+          def parity(n :: Integer) → bool
+            ensures result ⇔ n % 2 = 0
+            n.even?
+          end
+
+          def errors(a :: Integer, b :: Integer, name :: String) → void
+            requires a * b > 0
+            requires a / b > 0
+            requires name > 0
+            requires @limit > 0
+          end
+        end
+
+        class User
+          def use(account :: Account) → Integer
+            requires account.balance ≥ 0
+            modifies account
+            account.deposit(10)
+            account.withdraw(10)
+          end
+
+          def overdraw(account :: Account) → Integer
+            requires account.balance ≥ 0
+            modifies account
+            account.withdraw(1)
+          end
+
+          def find(n :: Integer) → Integer?
+            ensures result = nil ∨ result > 0
+            n > 0 ? n : nil
+          end
+
+          def pick(n :: Integer?) → Integer
+            ensures if n = nil then result = 0 else result = n + 1
+            n ? n + 1 : 0
+          end
+
+          def kind(value :: Integer | String) → Integer
+            ensures value is Integer ⇒ result = value
+            value.is_a?(Integer) ? value : 0
+          end
+
+          # `1 == 1.0`
+          def same(n :: Integer, f :: Float) → Integer
+            ensures result = 0
+            n == f ? 1 : 0
+          end
+        end
+      ROUPE
+    )
   end
 end

@@ -10,14 +10,16 @@ module Roupe
 
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
-    # nil elsewhere.
+    # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
+    # `x ≠ nil` in `x ≠ nil ⇒ x > 0`.
     data SpecScope(
       variables :: Hash⟨Symbol, Bound⟩,
       receiver :: Bound?,
       state :: Locals,
       post :: Locals?,
       result :: Bound?,
-      type_context :: TypeContext
+      type_context :: TypeContext,
+      narrowed :: Hash⟨String, Types::t⟩
     )
     end
 
@@ -26,7 +28,8 @@ module Roupe
     # The values of Ruby are of the sort `Value`. `nil`, `true`, `false`, and the symbols are the constants `v.nil`,
     # `v.true`, `v.false`, and `v.:name`, which are different from each other. `(|is C| x)` is `x.is_a?(C)`, which holds
     # for the constants as the subtyping says, and which holds for a class and the ancestors of the class but not for
-    # another class.
+    # another class. An integer is `(v.int n)` of the number `n` of the sort `Int`, which `(int.of x)` gives back: a
+    # query says it for the integers and the values of `Integer` in it.
     #
     # A field is a function from the objects to the values, with a version for each change. `(=frame f g o)` says that
     # the version `f` is `g` except at the object `o`, and `(=same f g)` that they are the same: a query writes them
@@ -74,6 +77,10 @@ module Roupe
         SMT.name("v.:#{symbol}")
       end
 
+      def integer_value(number :: Integer) → SMT::term
+        SMT.integer(SMT.number(number))
+      end
+
       # Neither `nil` nor `false`
       def truthy(value :: SMT::term) → SMT::term
         SMT.conjunction([SMT.negation(SMT.equality(value, nil_value)), SMT.negation(SMT.equality(value, false_value))])
@@ -108,6 +115,8 @@ module Roupe
             SMT.equality(value, false_value)
           when ::Symbol
             SMT.equality(value, symbol_value(literal))
+          when ::Integer
+            SMT.equality(value, integer_value(literal))
           else
             instance_of(@subtyping.literal_class(member).name, value)
           end
@@ -190,8 +199,18 @@ module Roupe
             return unsupported(node)
           end
           let left = formula(node.left, scope, labels)
-          let right = formula(node.right, scope, labels)
-          unless left && right
+          unless left
+            return nil
+          end
+          # The right of `∧` and `⇒` is where the left holds, and the right of `∨` where it does not
+          let right_scope =
+            case operator
+            when :"∧", :"⇒" then narrow(node.left, true, scope, labels)
+            when :"∨" then narrow(node.left, false, scope, labels)
+            else scope
+            end
+          let right = formula(node.right, right_scope, labels)
+          unless right
             return nil
           end
           case operator
@@ -214,9 +233,12 @@ module Roupe
           subject && path ? instance_of(path, subject.term) : nil
         when AST::Spec::If
           let test = formula(node.condition, scope, labels)
-          let then_branch = formula(node.then_branch, scope, labels)
-          let else_branch = formula(node.else_branch, scope, labels)
-          test && then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
+          unless test
+            return nil
+          end
+          let then_branch = formula(node.then_branch, narrow(node.condition, true, scope, labels), labels)
+          let else_branch = formula(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+          then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
         when AST::Spec::Literal
           let literal = node.value
           if literal == true
@@ -242,23 +264,157 @@ module Roupe
         end
       end
 
-      # `x = nil`, `x ≠ :paid`, and their chains
+      # `x = nil`, `x ≠ :paid`, `0 ≤ i < n`, and their chains. The order is of integers.
       private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
-        if node.operators.any? { |operator| operator != :"=" && operator != :"≠" }
-          return unsupported(node)
-        end
-        let operands = node.operands.map { |operand| value(operand, scope, labels) }
-        let terms = [] :: Array⟨SMT::term⟩
-        operands.each do |operand|
-          unless operand
+        let operands = [] :: Array⟨Bound⟩
+        node.operands.each do |operand|
+          let bound = value(operand, scope, labels)
+          unless bound
             return nil
           end
-          terms << operand.term
+          operands << bound
         end
-        SMT.conjunction(node.operators.each_with_index.map do |operator, index|
-          let equality = SMT.equality(terms.fetch(index), terms.fetch(index + 1))
-          operator == :"=" ? equality : SMT.negation(equality)
-        end)
+        let relations = [] :: Array⟨SMT::term⟩
+        node.operators.each_with_index do |operator, index|
+          let left = operands.fetch(index)
+          let right = operands.fetch(index + 1)
+          case operator
+          when :"="
+            relations << SMT.equality(left.term, right.term)
+          when :"≠"
+            relations << SMT.negation(SMT.equality(left.term, right.term))
+          else
+            let left_number = integer_number(left, node.operands.fetch(index))
+            let right_number = integer_number(right, node.operands.fetch(index + 1))
+            unless left_number && right_number
+              return nil
+            end
+            let function =
+              case operator
+              when :< then "<"
+              when :"≤" then "<="
+              when :> then ">"
+              else ">="
+              end
+            relations << SMT.apply(function, [left_number, right_number])
+          end
+        end
+        SMT.conjunction(relations)
+      end
+
+      # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
+      # needs an integer literal on one side, and a division a positive integer literal on the right.
+      private def number(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
+        case node
+        when AST::Spec::Literal
+          let literal = node.value
+          if literal.is_a?(::Integer)
+            return SMT.number(literal)
+          end
+        when AST::Spec::Unary
+          if node.operator == :-
+            let operand = number(node.operand, scope, labels)
+            unless operand
+              return nil
+            end
+            return operand.is_a?(SMT::Number) ? SMT.number(-operand.value) : SMT.apply("-", [operand])
+          end
+        when AST::Spec::Binary
+          let operator = node.operator
+          if operator == :+ || operator == :- || operator == :* || operator == :/ || operator == :%
+            let left = number(node.left, scope, labels)
+            let right = number(node.right, scope, labels)
+            unless left && right
+              return nil
+            end
+            case operator
+            when :+, :-
+              return SMT.apply(operator.to_s, [left, right])
+            when :*
+              unless left.is_a?(SMT::Number) || right.is_a?(SMT::Number)
+                error("`#{node.location.text}` is not linear: one side of `*` must be an integer literal", node.location)
+                return nil
+              end
+              return SMT.apply("*", [left, right])
+            else
+              unless right.is_a?(SMT::Number) && right.value > 0
+                error("`#{node.location.text}` divides by what is not a positive integer literal", node.location)
+                return nil
+              end
+              return SMT.apply(operator == :/ ? "div" : "mod", [left, right])
+            end
+          end
+        end
+        let bound = value(node, scope, labels)
+        bound ? integer_number(bound, node) : nil
+      end
+
+      # The number of the value, which must be an integer
+      private def integer_number(bound :: Bound, node :: AST::Spec::t) → SMT::term?
+        let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
+        if @subtyping.subtype?(bound.type, integer)
+          return SMT.number_of(bound.term)
+        end
+        let text = node.location.text
+        let others = members(bound.type).reject { |member| member.is_a?(Types::Nil) }
+        if others.size < members(bound.type).size && @subtyping.subtype?(Types.union(others), integer)
+          error("`#{text}` can be nil, which is not an integer: write `#{text} ≠ nil ⇒` before it", node.location)
+        else
+          error("`#{text}` is `#{bound.type}`, which is not an integer", node.location)
+        end
+        nil
+      end
+
+      # Whether the node is arithmetic, whose value is an integer
+      private def arithmetic?(node :: AST::Spec::t) → bool
+        case node
+        when AST::Spec::Unary
+          node.operator == :-
+        when AST::Spec::Binary
+          [:+, :-, :*, :/, :%].include?(node.operator)
+        else
+          false
+        end
+      end
+
+      # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
+      # `∧`, `∨`, and `¬`
+      private def narrow(node :: AST::Spec::t, truthy :: bool, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SpecScope
+        case node
+        when AST::Spec::Comparison
+          let operator = node.operators[0]
+          let left = node.operands[0]
+          let right = node.operands[1]
+          if node.operators.size == 1 && left && right && (left.is_a?(AST::Spec::Nil) || right.is_a?(AST::Spec::Nil))
+            let subject = left.is_a?(AST::Spec::Nil) ? right : left
+            if (operator == :"≠") == truthy
+              let bound = value(subject, scope, labels)
+              if bound
+                let narrowed = Types.union(members(bound.type).reject { |member| member.is_a?(Types::Nil) })
+                return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s => narrowed }))
+              end
+            end
+          end
+          scope
+        when AST::Spec::Is
+          if truthy
+            let bound = value(node.subject, scope, labels)
+            let path = class_path(node.type, scope)
+            if bound && path
+              return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s => new Types::ClassInstance(name: path, arguments: []) }))
+            end
+          end
+          scope
+        when AST::Spec::Binary
+          if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
+            return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
+          end
+          scope
+        when AST::Spec::Unary
+          node.operator == :"¬" ? narrow(node.operand, !truthy, scope, labels) : scope
+        else
+          scope
+        end
       end
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
@@ -308,16 +464,28 @@ module Roupe
               new Bound(term: false_value, type: new Types::Literal(value: false))
             when ::Symbol
               new Bound(term: symbol_value(literal), type: new Types::Literal(value: literal))
+            when ::Integer
+              new Bound(term: integer_value(literal), type: new Types::Literal(value: literal))
             else
               return unsupported_value(node)
             end
+          when AST::Spec::Unary, AST::Spec::Binary
+            unless arithmetic?(node)
+              return unsupported_value(node)
+            end
+            let computed = number(node, scope, labels)
+            return computed ? new Bound(term: SMT.integer(computed), type: new Types::ClassInstance(name: [:Integer], arguments: [])) : nil
           else
             return unsupported_value(node)
           end
-        if found && !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
+        unless found
+          return nil
+        end
+        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
           labels[node.location.text] = found.term
         end
-        found
+        let narrowed = scope.narrowed[found.term.to_s]
+        narrowed ? found.with(type: narrowed) : found
       end
 
       # `@x`, the instance variable of `self` in the state
@@ -409,15 +577,18 @@ module Roupe
         end
       end
 
-      # `@x = nil, y = :paid`: the values that are constants
+      # `@x = nil, y = :paid, n = -1`: the values that are constants or integers
       private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, SMT::term⟩) → String
         let constants = answer.values.keys.select { |text| constant?(text.delete_prefix("|").delete_suffix("|")) }
         let shown = [] :: Array⟨String⟩
         labels.each do |label, term|
           let model = answer.values[term.to_s]
           let constant = constants.find { |candidate| answer.values[candidate] == model }
+          let number = answer.values[SMT.apply("int.of", [term]).to_s]
           if model && constant
             shown << "#{label} = #{constant.delete_prefix("|").delete_suffix("|").delete_prefix("v.")}"
+          elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
+            shown << "#{label} = #{number.start_with?("(- ") ? "-#{number.delete_prefix("(- ").delete_suffix(")")}" : number}"
           end
         end
         shown.uniq.join(", ")
@@ -459,7 +630,16 @@ module Roupe
             type_facts << type_fact(application, version.type)
           end
         end
-        let all = expanded + type_facts
+        let integers = [] :: Array⟨SMT::term⟩
+        let used = {} :: Hash⟨String, bool⟩
+        (expanded + type_facts).each do |assertion|
+          collect_integers(assertion, integers)
+          SMT.functions(assertion, used)
+        end
+        # The values shown are asked for their numbers
+        shown.each { |term| collect_integers(term, integers) }
+        let numbered = !integers.empty? || used.key?("int.of")
+        let all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : [] :: Array⟨SMT::term⟩)
         let names = {} :: Hash⟨String, bool⟩
         let functions = {} :: Hash⟨String, bool⟩
         all.each do |assertion|
@@ -473,14 +653,49 @@ module Roupe
         constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
         predicates.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Bool)" }
+        if numbered
+          commands << "(declare-fun v.int (Int) Value)"
+          commands << "(declare-fun int.of (Value) Int)"
+        end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         let terms = [] :: Array⟨SMT::term⟩
         variables.each { |name| terms << SMT.name(name) }
         applications.uniq.each { |application| terms << application }
+        integers.uniq.each { |integer| terms << integer }
         class_facts(predicates, constants, terms).each { |fact| commands << "(assert #{fact})" }
         all.each { |assertion| commands << "(assert #{assertion})" }
-        @solver.check(commands, shown.map { |term| term.to_s } + constants.map { |name| SMT.quote(name) })
+        # The numbers of the values shown, which are integers
+        let numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : [] :: Array⟨SMT::term⟩
+        @solver.check(commands, (shown + numbers).map { |term| term.to_s } + constants.map { |name| SMT.quote(name) })
+      end
+
+      # The integers `(v.int n)` in the term
+      private def collect_integers(subject :: SMT::term, integers :: Array⟨SMT::term⟩) → void
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "v.int"
+            integers << subject
+          end
+          subject.arguments.each { |argument| collect_integers(argument, integers) }
+        end
+      end
+
+      # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number
+      private def integer_facts(integers :: Array⟨SMT::term⟩, variables :: Array⟨String⟩, applications :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
+        let facts = [] :: Array⟨SMT::term⟩
+        integers.each do |integer|
+          let number = integer.is_a?(SMT::Apply) ? integer.arguments[0] : nil
+          if number
+            facts << SMT.equality(SMT.apply("int.of", [integer]), number)
+            facts << instance_of([:Integer], integer)
+          end
+        end
+        let values = applications.dup
+        variables.each { |name| values << SMT.name(name) }
+        values.each do |value|
+          facts << SMT.implication(instance_of([:Integer], value), SMT.equality(value, SMT.integer(SMT.apply("int.of", [value]))))
+        end
+        facts
       end
 
       # The objects that the versions of each field are applied to
