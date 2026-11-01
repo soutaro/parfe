@@ -28,14 +28,18 @@ module Roupe
     )
     end
 
-    # A method of a class or a module. `overloads` has more than one type only in `extern`.
+    # A method of a class or a module. `overloads` has more than one type only in `extern`. A method of `def` has the
+    # context of its types, where its contract is read, and the methods of `attr_reader` and `attr_writer` have their
+    # instance variable in `attribute`.
     data MethodDefinition(
       name :: Symbol,
       owner :: Array⟨Symbol⟩,
       singleton :: bool,
       visibility :: AST::visibility,
       overloads :: Array⟨MethodType⟩,
-      node :: AST::DefNode?
+      node :: AST::DefNode?,
+      type_context :: TypeContext?,
+      attribute :: Symbol?
     )
     end
 
@@ -68,6 +72,7 @@ module Roupe
       var @redefines :: bool
       # A data with `private new` is created only in its own methods
       var @private_new :: bool
+      let @invariants :: Array⟨AST::InvariantNode⟩
 
       def initialize(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface) → void
         @name = name
@@ -81,10 +86,11 @@ module Roupe
         @instance_variables = {}
         @redefines = false
         @private_new = false
+        @invariants = []
       end
 
       attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables, :redefines, :private_new
+      attr_reader :instance_variables, :redefines, :private_new, :invariants
       attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
       # The instance type with its own type parameters
@@ -367,6 +373,8 @@ module Roupe
             end
           when AST::InstanceVariableDeclarationNode
             definition.instance_variables[statement.name] = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve(statement.type, context))
+          when AST::InvariantNode
+            definition.invariants << statement
           when AST::MixNode
             let mixed = resolve(statement.type, context)
             if mixed.is_a?(Types::ClassInstance)
@@ -427,11 +435,12 @@ module Roupe
             next
           end
           if call.name == :attr_reader || call.name == :attr_accessor
-            definition.methods[argument.value] = method_with_type(argument.value, definition.name, false, :public, simple_method([], variable.type))
+            let reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], variable.type))
+            definition.methods[argument.value] = reader.with(attribute: variable.name)
           end
           if call.name == :attr_writer || call.name == :attr_accessor
             let writer = :"#{argument.value}="
-            definition.methods[writer] = method_with_type(writer, definition.name, false, :public, simple_method([variable.type], variable.type))
+            definition.methods[writer] = method_with_type(writer, definition.name, false, :public, simple_method([variable.type], variable.type)).with(attribute: variable.name)
           end
         end
       end
@@ -466,7 +475,10 @@ module Roupe
         if node.visibility == :public
           check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
         end
-        new MethodDefinition(name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node)
+        new MethodDefinition(
+          name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node,
+          type_context: inner
+        )
       end
 
       # The checked exceptions in the `raises` clauses of the method

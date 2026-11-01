@@ -355,10 +355,16 @@ extern
   class Time
   end
   class IO
+    # `IO.popen(["z3", "-in"], "r+")`
+    def self.popen(command :: Array⟨String⟩, mode :: String) → IO
+      raises SystemCallError
     def puts(*objects :: Array⟨unknown⟩) → nil
     def print(*objects :: Array⟨unknown⟩) → nil
     def write(*objects :: Array⟨unknown⟩) → Integer
     def read → String
+    def gets → String?
+    def flush → self
+    def close → nil
   end
   class File < IO
     def self.read(path :: String) → String

@@ -74,7 +74,8 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_nil
-    assert_errors(["6:12: `size` is called on `String | nil`, which can be nil"], <<~ROUPE)
+    # An instance variable has the facts of the branches, until a method that modifies it is called
+    assert_errors(["16:10: `size` is called on `String | nil`, which can be nil"], <<~ROUPE)
       class Item
         var @note :: String?
 
@@ -84,6 +85,18 @@ class TypeCheckerTest < Minitest::Test
           else
             0
           end
+        end
+
+        def clear_and_size → Integer
+          modifies @note
+          return 0 unless @note
+          clear
+          @note.size
+        end
+
+        def clear → void
+          modifies @note
+          @note = nil
         end
 
         def label → Integer
@@ -583,5 +596,218 @@ class TypeCheckerTest < Minitest::Test
         end
       end
     ROUPE
+  end
+
+  def test_preconditions_and_postconditions
+    assert_errors(
+      [
+        "26:4: the precondition `@socket ≠ nil` of `send` does not hold, when @socket = nil",
+        "30:4: `connect` modifies `@socket`: add `modifies @socket` to `reconnect`",
+        "35:4: `forget` assigns `@socket`: add `modifies @socket`",
+        "47:4: the postcondition `result ≠ nil` of `wrong` does not hold, when result = nil",
+        "60:46: the precondition `connection ≠ nil` of `initialize` does not hold, when connection = nil"
+      ],
+      <<~ROUPE
+        class Connection
+          var @socket :: IO?
+
+          def connected? → bool
+            ensures result ⇔ @socket ≠ nil
+            @socket != nil
+          end
+
+          def connect(socket :: IO) → void
+            modifies @socket
+            ensures  @socket′ = socket
+            @socket = socket
+          end
+
+          def send(text :: String) → void
+            requires @socket ≠ nil
+            @socket.write(text)
+          end
+
+          def send_if_connected(text :: String) → void
+            send(text) if connected?
+            @socket.write(text) if @socket
+          end
+
+          def send_anyway → void
+            send("x")
+          end
+
+          def reconnect(socket :: IO) → void
+            connect(socket)
+            send("hello")
+          end
+
+          def forget → void
+            @socket = nil
+          end
+
+          def socket(fallback :: IO) → IO
+            modifies @socket
+            ensures  result = @socket′
+            @socket = fallback if @socket.nil?
+            @socket
+          end
+
+          def wrong(fallback :: IO) → IO?
+            ensures result ≠ nil
+            @socket
+          end
+        end
+
+        class Client
+          let @connection :: Connection
+
+          def initialize(connection :: Connection?) → void
+            requires connection ≠ nil
+            @connection = connection
+          end
+
+          def self.open(connection :: Connection?) → Client?
+            connection ? new Client(connection) : new Client(nil)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_invariants
+    assert_errors(
+      [
+        "20:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold before calling `puts`, when @state = :paid, @paid_at = nil",
+        "26:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `close` returns, when @state = :paid, @paid_at = nil",
+        "37:4: cannot prove `@state = :open`, when @state = :paid"
+      ],
+      <<~ROUPE
+        class Order
+          var @state :: :open | :paid
+          var @paid_at :: Integer?
+
+          invariant @state = :open ⇔ @paid_at = nil
+
+          def initialize → void
+            @state = :open
+          end
+
+          def pay(time :: Integer) → void
+            modifies @state, @paid_at
+            @state = :paid
+            @paid_at = time
+          end
+
+          def pay_loudly(time :: Integer) → void
+            modifies @state, @paid_at
+            @state = :paid
+            puts "paid"
+            @paid_at = time
+          end
+
+          def close → void
+            modifies @state
+            @state = :paid
+          end
+
+          def paid_time → Integer
+            requires @state = :paid
+            @paid_at
+          end
+
+          def check_state → void
+            check! @state ≠ nil
+            assert @state = :open ∨ @state = :paid
+            assert @state = :open
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_exceptions_and_loops_in_contracts
+    assert_errors(
+      [
+        "12:4: the postcondition `@pending′ = nil` of `leak` does not hold when it raises `Failure`",
+        "30:6: the loop invariant `@owner ≠ nil` does not hold before the loop, when @owner = nil",
+        "38:9: a lambda cannot assign `@owner`"
+      ],
+      <<~ROUPE
+        class Failure < StandardError
+        end
+
+        class Account
+          var @owner :: String?
+          var @pending :: String?
+
+          def leak(name :: String) → void
+            modifies @pending
+            raises   Failure ensures @pending′ = nil
+            @pending = name
+            raise new Failure()
+          end
+
+          def guard(name :: String) → void
+            modifies @pending
+            raises   Failure ensures @pending′ = nil
+            begin
+              @pending = name
+              raise new Failure()
+            rescue Failure
+              @pending = nil
+            end
+          end
+
+          def rename(count :: Integer) → void
+            modifies @owner
+            var rest = count
+            while rest > 0
+              invariant @owner ≠ nil
+              @owner = "a"
+              rest -= 1
+            end
+          end
+
+          def later → λ() → void
+            modifies @owner
+            -> { @owner = nil }
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_formulas_in_contracts
+    assert_errors(
+      [
+        "12:13: `@count` is `let`, which `modifies` does not need",
+        "5:13: `amount > 0` is not supported in contracts yet",
+        "6:13: `result` is only in `ensures`",
+        "7:13: `′` is only in `ensures`",
+        "8:13: `missing` is not a parameter or a variable",
+        "9:13: `amount` is `Integer`, which is not a condition: compare it, as `amount ≠ nil`",
+        "10:23: `is` takes a class or a module",
+        "11:13: `@missing` is not declared in the class"
+      ],
+      <<~ROUPE
+        class Counter
+          let @count :: Integer
+
+          def add(amount :: Integer) → void
+            requires amount > 0
+            requires result = nil
+            requires @count′ = nil
+            requires missing = nil
+            requires amount
+            requires amount is Each
+            requires @missing = nil
+            modifies @count
+          end
+        end
+
+        interface Each
+        end
+      ROUPE
+    )
   end
 end

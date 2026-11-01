@@ -1,0 +1,216 @@
+module Roupe
+  module TypeChecker
+    # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
+    # of the sort `Value`.
+    module SMT
+      type term = Name | Apply
+
+      # A symbol, which is written in `| |` when it is not a simple symbol of SMT-LIB
+      data Name(name :: String)
+        override def to_s → String
+          SMT.quote(name)
+        end
+      end
+
+      # `(f a b)`
+      data Apply(function :: String, arguments :: Array⟨term⟩)
+        override def to_s → String
+          "(#{SMT.quote(function)} #{arguments.map { |argument| argument.to_s }.join(" ")})"
+        end
+      end
+
+      def self.quote(name :: String) → String
+        name.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? name : "|#{name}|"
+      end
+
+      def self.name(name :: String) → Name
+        new Name(name: name)
+      end
+
+      def self.apply(function :: String, arguments :: Array⟨term⟩) → Apply
+        new Apply(function: function, arguments: arguments)
+      end
+
+      def self.truth → term
+        name("true")
+      end
+
+      def self.falsity → term
+        name("false")
+      end
+
+      def self.true?(subject :: term) → bool
+        subject.is_a?(Name) && subject.name == "true"
+      end
+
+      def self.false?(subject :: term) → bool
+        subject.is_a?(Name) && subject.name == "false"
+      end
+
+      # `(and a b)`, without `true`
+      def self.conjunction(terms :: Array⟨term⟩) → term
+        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
+        if operands.any? { |operand| false?(operand) }
+          return falsity
+        end
+        case operands.size
+        when 0
+          truth
+        when 1
+          operands.fetch(0)
+        else
+          apply("and", operands)
+        end
+      end
+
+      # `(or a b)`, without `false`
+      def self.disjunction(terms :: Array⟨term⟩) → term
+        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
+        if operands.any? { |operand| true?(operand) }
+          return truth
+        end
+        case operands.size
+        when 0
+          falsity
+        when 1
+          operands.fetch(0)
+        else
+          apply("or", operands)
+        end
+      end
+
+      def self.negation(subject :: term) → term
+        if true?(subject)
+          return falsity
+        end
+        if false?(subject)
+          return truth
+        end
+        if subject.is_a?(Apply) && subject.function == "not"
+          return subject.arguments.fetch(0)
+        end
+        apply("not", [subject])
+      end
+
+      def self.implication(premise :: term, conclusion :: term) → term
+        disjunction([negation(premise), conclusion])
+      end
+
+      def self.equality(left :: term, right :: term) → term
+        left == right ? truth : apply("=", [left, right])
+      end
+
+      def self.condition(test :: term, then_term :: term, else_term :: term) → term
+        apply("ite", [test, then_term, else_term])
+      end
+
+      # The names in the term
+      def self.names(subject :: term, found :: Hash⟨String, bool⟩) → void
+        case subject
+        when Name
+          found[subject.name] = true
+        when Apply
+          subject.arguments.each { |argument| names(argument, found) }
+        end
+      end
+
+      # The functions in the term
+      def self.functions(subject :: term, found :: Hash⟨String, bool⟩) → void
+        if subject.is_a?(Apply)
+          found[subject.function] = true
+          subject.arguments.each { |argument| functions(argument, found) }
+        end
+      end
+
+      # What Z3 answers to `(check-sat)`, and the values of the names asked when it is `:sat`
+      data Answer(status :: :sat | :unsat | :unknown | :failed, values :: Hash⟨String, String⟩, message :: String?)
+      end
+
+      # `z3 -in`, which starts at the first query and runs until `close`. A query is between `(push 1)` and `(pop 1)`,
+      # so that it does not see the others.
+      class Solver
+        var @io :: IO?
+        var @failure :: String?
+
+        def initialize → void
+          @io = nil
+          @failure = nil
+        end
+
+        # Whether the commands, the declarations and the assertions, are satisfiable, with the values of `names` when
+        # they are
+        def check(commands :: Array⟨String⟩, names :: Array⟨String⟩) → Answer
+          modifies @io, @failure
+          let io = start
+          unless io
+            return new Answer(status: :failed, values: {}, message: @failure)
+          end
+          io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
+          io.flush
+          let lines = read_lines(io)
+          let status = status_of(lines[0] || "") :: :sat | :unsat | :unknown | :failed
+          let values = {} :: Hash⟨String, String⟩
+          if status == :sat && !names.empty?
+            names.each do |name|
+              io.write("(get-value (#{SMT.quote(name)}))\n(echo \"end\")\n")
+              io.flush
+              let text = read_lines(io).join(" ").strip
+              values[name] = text.delete_prefix("((#{SMT.quote(name)} ").delete_suffix("))").strip
+            end
+          end
+          io.write("(pop 1)\n")
+          io.flush
+          new Answer(status: status, values: values, message: status == :failed ? lines.join("\n") : nil)
+        end
+
+        def close → void
+          modifies @io
+          let io = @io
+          if io
+            io.write("(exit)\n")
+            io.flush
+            io.close
+          end
+          @io = nil
+        end
+
+        private def start → IO?
+          modifies @io, @failure
+          let current = @io
+          if current || @failure
+            return current
+          end
+          begin
+            let io = IO.popen(["z3", "-in"], "r+")
+            io.write("(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n")
+            @io = io
+            io
+          rescue SystemCallError => error
+            @failure = "cannot run `z3 -in`: #{error.message}"
+            nil
+          end
+        end
+
+        private def status_of(line :: String) → :sat | :unsat | :unknown | :failed
+          case line.strip
+          when "sat" then :sat
+          when "unsat" then :unsat
+          when "unknown" then :unknown
+          else :failed
+          end
+        end
+
+        # The lines until `end`
+        private def read_lines(io :: IO) → Array⟨String⟩
+          let lines = [] :: Array⟨String⟩
+          var line = io.gets
+          while line && line.chomp != "end"
+            lines << line.chomp
+            line = io.gets
+          end
+          lines
+        end
+      end
+    end
+  end
+end

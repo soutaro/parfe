@@ -1,0 +1,432 @@
+module Roupe
+  module TypeChecker
+    # What a name stands for in a formula: the SMT term of its value, and its type
+    data Bound(term :: SMT::term, type :: Types::t)
+    end
+
+    # The names of a formula: the variables, the instance variables, and in `ensures`, the instance variables after
+    # the method and `result`, which are nil elsewhere
+    data SpecScope(
+      variables :: Hash⟨Symbol, Bound⟩,
+      fields :: Hash⟨Symbol, Bound⟩,
+      post_fields :: Hash⟨Symbol, Bound⟩?,
+      result :: Bound?,
+      type_context :: TypeContext
+    )
+    end
+
+    # Translates the formulas of contracts into SMT terms, and proves them with Z3.
+    #
+    # The values of Ruby are of the sort `Value`. `nil`, `true`, `false`, and the symbols are the constants `v.nil`,
+    # `v.true`, `v.false`, and `v.:name`, which are different from each other. `(|is C| x)` is `x.is_a?(C)`, which holds
+    # for the constants as the subtyping says, and which holds for a class and the ancestors of the class but not for
+    # another class.
+    class Verifier
+      let @definitions :: Definitions
+      let @subtyping :: Subtyping
+      let @values :: Values
+      let @solver :: SMT::Solver
+      let @diagnostics :: Array⟨Diagnostic⟩
+      var @failed :: bool
+
+      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Array⟨Diagnostic⟩) → void
+        @definitions = definitions
+        @subtyping = subtyping
+        @values = values
+        @solver = new SMT::Solver()
+        @diagnostics = diagnostics
+        @failed = false
+      end
+
+      def close → void
+        @solver.close
+      end
+
+      private def error(message :: String, location :: Location) → void
+        @diagnostics << new Diagnostic(message: message, location: location)
+      end
+
+      # --- Values
+
+      def nil_value → SMT::term
+        SMT.name("v.nil")
+      end
+
+      def true_value → SMT::term
+        SMT.name("v.true")
+      end
+
+      def false_value → SMT::term
+        SMT.name("v.false")
+      end
+
+      def symbol_value(symbol :: Symbol) → SMT::term
+        SMT.name("v.:#{symbol}")
+      end
+
+      # Neither `nil` nor `false`
+      def truthy(value :: SMT::term) → SMT::term
+        SMT.conjunction([SMT.negation(SMT.equality(value, nil_value)), SMT.negation(SMT.equality(value, false_value))])
+      end
+
+      def instance_of(path :: Array⟨Symbol⟩, value :: SMT::term) → SMT::term
+        SMT.apply("is #{path.join("::")}", [value])
+      end
+
+      # A new value of the type
+      def fresh(label :: String, subject :: Types::t) → SMT::term
+        SMT.name(@values.fresh(label, subject))
+      end
+
+      # The fact that the value has the type
+      def type_fact(value :: SMT::term, subject :: Types::t) → SMT::term
+        SMT.disjunction(members(subject).map { |member| member_fact(value, member) })
+      end
+
+      private def member_fact(value :: SMT::term, member :: Types::t) → SMT::term
+        case member
+        when Types::Nil
+          SMT.equality(value, nil_value)
+        when Types::Bool
+          SMT.disjunction([SMT.equality(value, true_value), SMT.equality(value, false_value)])
+        when Types::Literal
+          let literal = member.value
+          case literal
+          when true
+            SMT.equality(value, true_value)
+          when false
+            SMT.equality(value, false_value)
+          when ::Symbol
+            SMT.equality(value, symbol_value(literal))
+          else
+            instance_of(@subtyping.literal_class(member).name, value)
+          end
+        when Types::ClassInstance
+          instance_of(member.name, value)
+        when Types::Tuple
+          instance_of([:Array], value)
+        when Types::Record
+          instance_of([:Hash], value)
+        when Types::Function
+          instance_of([:Proc], value)
+        when Types::Bottom
+          SMT.falsity
+        else
+          SMT.truth
+        end
+      end
+
+      private def members(subject :: Types::t) → Array⟨Types::t⟩
+        case subject
+        when Types::Alias
+          members(@definitions.expand(subject))
+        when Types::Union
+          subject.types.flat_map { |member| members(member) }
+        else
+          [subject]
+        end
+      end
+
+      # --- Formulas
+
+      # The term of a formula, or nil after reporting an error. `labels` gets the variables in the formula as it writes
+      # them, with the SMT names of their values.
+      def formula(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, String⟩) → SMT::term?
+        case node
+        when AST::Spec::Binary
+          let operator = node.operator
+          unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
+            return unsupported(node)
+          end
+          let left = formula(node.left, scope, labels)
+          let right = formula(node.right, scope, labels)
+          unless left && right
+            return nil
+          end
+          case operator
+          when :"∧" then SMT.conjunction([left, right])
+          when :"∨" then SMT.disjunction([left, right])
+          when :"⇒" then SMT.implication(left, right)
+          else SMT.equality(left, right)
+          end
+        when AST::Spec::Unary
+          unless node.operator == :"¬"
+            return unsupported(node)
+          end
+          let operand = formula(node.operand, scope, labels)
+          operand ? SMT.negation(operand) : nil
+        when AST::Spec::Comparison
+          comparison(node, scope, labels)
+        when AST::Spec::Is
+          let subject = value(node.subject, scope, labels)
+          let path = class_path(node.type, scope)
+          subject && path ? instance_of(path, subject.term) : nil
+        when AST::Spec::If
+          let test = formula(node.condition, scope, labels)
+          let then_branch = formula(node.then_branch, scope, labels)
+          let else_branch = formula(node.else_branch, scope, labels)
+          test && then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
+        when AST::Spec::Literal
+          let literal = node.value
+          if literal == true
+            return SMT.truth
+          end
+          if literal == false
+            return SMT.falsity
+          end
+          error("`#{node.location.text}` is not a condition", node.location)
+          nil
+        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post
+          let bound = value(node, scope, labels)
+          unless bound
+            return nil
+          end
+          unless @subtyping.subtype?(bound.type, new Types::Bool())
+            error("`#{node.location.text}` is `#{bound.type}`, which is not a condition: compare it, as `#{node.location.text} ≠ nil`", node.location)
+            return nil
+          end
+          SMT.equality(bound.term, true_value)
+        else
+          unsupported(node)
+        end
+      end
+
+      # `x = nil`, `x ≠ :paid`, and their chains
+      private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, String⟩) → SMT::term?
+        if node.operators.any? { |operator| operator != :"=" && operator != :"≠" }
+          return unsupported(node)
+        end
+        let operands = node.operands.map { |operand| value(operand, scope, labels) }
+        let terms = [] :: Array⟨SMT::term⟩
+        operands.each do |operand|
+          unless operand
+            return nil
+          end
+          terms << operand.term
+        end
+        SMT.conjunction(node.operators.each_with_index.map do |operator, index|
+          let equality = SMT.equality(terms.fetch(index), terms.fetch(index + 1))
+          operator == :"=" ? equality : SMT.negation(equality)
+        end)
+      end
+
+      # A variable, an instance variable, `result`, `@x′`, `nil`, `true`, `false`, or a symbol
+      private def value(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, String⟩) → Bound?
+        let found =
+          case node
+          when AST::Spec::Variable
+            let variable = scope.variables[node.name]
+            unless variable
+              error("`#{node.name}` is not a parameter or a variable", node.location)
+            end
+            variable
+          when AST::Spec::InstanceVariable
+            if node.receiver
+              return unsupported_value(node)
+            end
+            let field = scope.fields[node.name]
+            unless field
+              error("`#{node.name}` is not declared in the class", node.location)
+            end
+            field
+          when AST::Spec::Result
+            let bound = scope.result
+            unless bound
+              error("`result` is only in `ensures`", node.location)
+            end
+            bound
+          when AST::Spec::Post
+            let subject = node.subject
+            unless subject.is_a?(AST::Spec::InstanceVariable) && subject.receiver.nil?
+              return unsupported_value(node)
+            end
+            let post_fields = scope.post_fields
+            unless post_fields
+              error("`′` is only in `ensures`", node.location)
+              return nil
+            end
+            let field = post_fields[subject.name]
+            unless field
+              error("`#{subject.name}` is not declared in the class", subject.location)
+            end
+            field
+          when AST::Spec::Nil
+            new Bound(term: nil_value, type: new Types::Nil())
+          when AST::Spec::Literal
+            let literal = node.value
+            case literal
+            when true
+              new Bound(term: true_value, type: new Types::Literal(value: true))
+            when false
+              new Bound(term: false_value, type: new Types::Literal(value: false))
+            when ::Symbol
+              new Bound(term: symbol_value(literal), type: new Types::Literal(value: literal))
+            else
+              return unsupported_value(node)
+            end
+          else
+            return unsupported_value(node)
+          end
+        let term = found ? found.term : nil
+        if term.is_a?(SMT::Name) && !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
+          labels[node.location.text] = term.name
+        end
+        found
+      end
+
+      # The class or the module of `is C`
+      private def class_path(node :: AST::Types::Name, scope :: SpecScope) → Array⟨Symbol⟩?
+        unless node.arguments.empty?
+          error("`is` takes a class without type arguments", node.location)
+          return nil
+        end
+        let path = @definitions.environment.resolve(node.path, node.absolute, scope.type_context.scopes)
+        let declaration = path ? @definitions.environment.declaration(path) : nil
+        unless path && declaration && (declaration.kind == :class || declaration.kind == :module || declaration.kind == :data)
+          error("`is` takes a class or a module", node.location)
+          return nil
+        end
+        path
+      end
+
+      private def unsupported(node :: AST::Spec::t) → SMT::term?
+        error("`#{node.location.text}` is not supported in contracts yet", node.location)
+        nil
+      end
+
+      private def unsupported_value(node :: AST::Spec::t) → Bound?
+        error("`#{node.location.text}` is not supported in contracts yet", node.location)
+        nil
+      end
+
+      # --- Queries
+
+      # Whether the facts imply the goal, which they do when the answer is `:unsat`. The model has the values of the
+      # variables in `labels`.
+      def prove(facts :: Array⟨SMT::term⟩, goal :: SMT::term, labels :: Hash⟨String, String⟩) → SMT::Answer
+        query(facts + [SMT.negation(goal)], labels.values.uniq)
+      end
+
+      # Whether the fact can hold with the facts: it can unless Z3 shows that it cannot
+      def possible?(facts :: Array⟨SMT::term⟩, fact :: SMT::term) → bool
+        query(facts + [fact], []).status != :unsat
+      end
+
+      # Reports `message` unless the answer shows that the goal holds, with the values that break it
+      def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, String⟩) → void
+        modifies @failed
+        case answer.status
+        when :unsat
+          nil
+        when :sat
+          let shown = counterexample(answer, labels)
+          error(shown.empty? ? message : "#{message}, when #{shown}", location)
+        when :unknown
+          error("#{message}: Z3 cannot decide it", location)
+        else
+          # Z3 does not run: the first error says so, and the others are not reported
+          unless @failed
+            error("cannot check the contracts: #{answer.message || "Z3 fails"}", location)
+          end
+          @failed = true
+        end
+      end
+
+      # `@x = nil, y = :paid`: the names whose values are constants
+      private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, String⟩) → String
+        let constants = answer.values.keys.select { |name| constant?(name) }
+        let shown = [] :: Array⟨String⟩
+        labels.each do |label, name|
+          let model = answer.values[name]
+          let constant = constants.find { |candidate| answer.values[candidate] == model }
+          if model && constant
+            shown << "#{label} = #{display(constant)}"
+          end
+        end
+        shown.uniq.join(", ")
+      end
+
+      private def constant?(name :: String) → bool
+        name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
+      end
+
+      private def display(constant :: String) → String
+        constant.delete_prefix("v.")
+      end
+
+      private def constant_type(constant :: String) → Types::t
+        case constant
+        when "v.nil" then new Types::Nil()
+        when "v.true" then new Types::Literal(value: true)
+        when "v.false" then new Types::Literal(value: false)
+        else new Types::Literal(value: constant.delete_prefix("v.:").to_sym)
+        end
+      end
+
+      # The assertions with the declarations of the names in them, the facts of their types, and the facts of the
+      # classes
+      private def query(assertions :: Array⟨SMT::term⟩, shown :: Array⟨String⟩) → SMT::Answer
+        let found = {} :: Hash⟨String, bool⟩
+        assertions.each { |assertion| SMT.names(assertion, found) }
+        let variables = found.keys.select { |name| !@values.type_of(name).nil? }
+        let type_facts = variables.filter_map do |name|
+          let declared = @values.type_of(name)
+          declared ? type_fact(SMT.name(name), declared) : nil
+        end
+        let all = assertions + type_facts
+        let names = {} :: Hash⟨String, bool⟩
+        let functions = {} :: Hash⟨String, bool⟩
+        all.each do |assertion|
+          SMT.names(assertion, names)
+          SMT.functions(assertion, functions)
+        end
+        let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
+        let predicates = functions.keys.select { |name| name.start_with?("is ") }
+        let commands = ["(declare-sort Value 0)"]
+        constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
+        commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
+        predicates.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Bool)" }
+        variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
+        class_facts(predicates, constants, variables).each { |fact| commands << "(assert #{fact})" }
+        all.each { |assertion| commands << "(assert #{assertion})" }
+        @solver.check(commands, shown + constants)
+      end
+
+      # Which classes the constants are, and how the classes of the variables are related
+      private def class_facts(predicates :: Array⟨String⟩, constants :: Array⟨String⟩, variables :: Array⟨String⟩) → Array⟨SMT::term⟩
+        let facts = [] :: Array⟨SMT::term⟩
+        let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
+        paths.each do |path|
+          let class_type = new Types::ClassInstance(name: path, arguments: [])
+          constants.each do |constant|
+            let fact = instance_of(path, SMT.name(constant))
+            facts << (@subtyping.subtype?(constant_type(constant), class_type) ? fact : SMT.negation(fact))
+          end
+        end
+        paths.each do |sub|
+          paths.each do |sup|
+            let related = sub != sup && ancestor?(sub, sup)
+            let disjoint = sub != sup && !related && !ancestor?(sup, sub) && class?(sub) && class?(sup)
+            if related || disjoint
+              variables.each do |name|
+                let value = SMT.name(name)
+                let both = [instance_of(sub, value), instance_of(sup, value)]
+                facts << (related ? SMT.implication(both.fetch(0), both.fetch(1)) : SMT.negation(SMT.conjunction(both)))
+              end
+            end
+          end
+        end
+        facts
+      end
+
+      private def ancestor?(sub :: Array⟨Symbol⟩, sup :: Array⟨Symbol⟩) → bool
+        @subtyping.ancestors(new Types::ClassInstance(name: sub, arguments: [])).any? { |ancestor| ancestor.name == sup }
+      end
+
+      private def class?(path :: Array⟨Symbol⟩) → bool
+        let definition = @definitions.class_definition(path)
+        definition ? definition.kind == :class || definition.kind == :data : false
+      end
+    end
+  end
+end
