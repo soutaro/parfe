@@ -153,7 +153,11 @@ module Roupe
           case statement
           when AST::ImportNode
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
-          when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
+          when AST::ClassNode, AST::ModuleNode, AST::InterfaceNode
+            class_body(statement.name, statement.body, current_context)
+          when AST::DataNode
+            let parameters = statement.type_parameters.map { |parameter| parameter.name }
+            statement.fields.each { |field| check_refinements(field.type, current_context, parameters) }
             class_body(statement.name, statement.body, current_context)
           when AST::ExtensionNode
             extension_body(statement, current_context)
@@ -164,8 +168,11 @@ module Roupe
             check_implements(statement, current_context)
           when AST::InvariantNode
             check_invariant_formula(statement, current_context)
-          when AST::InstanceVariableDeclarationNode, AST::TypeAliasNode, AST::MixNode, AST::SelfTypeNode, AST::ExternNode,
-               AST::ConstantDeclarationNode
+          when AST::InstanceVariableDeclarationNode
+            check_refinements(statement.type, current_context, [])
+          when AST::TypeAliasNode
+            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name })
+          when AST::MixNode, AST::SelfTypeNode, AST::ExternNode, AST::ConstantDeclarationNode
             nil
           when AST::CallNode
             unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -174,6 +181,33 @@ module Roupe
           else
             current_locals = synthesize(statement, current_locals, current_context).locals
           end
+        end
+      end
+
+      # Reports the errors of the formulas of the refinements in a declared type
+      private def check_refinements(node :: AST::Types::t, context :: Context, parameters :: Array⟨Symbol⟩) → void
+        # The errors of the type are reported where the definitions read it
+        let count = @diagnostics.size
+        let resolved = @definitions.resolve(node, new TypeContext(scopes: context.scopes, variables: context.variables + parameters))
+        @diagnostics.slice!(count..)
+        deep_refinements(resolved).each { |refinement| @verifier.check_refinement(refinement) }
+      end
+
+      # The refinements in the type and in its type arguments, but not in the aliases
+      private def deep_refinements(subject :: Types::t) → Array⟨Types::Refinement⟩
+        case subject
+        when Types::Refinement
+          [subject] + deep_refinements(subject.base)
+        when Types::ClassInstance, Types::Interface, Types::Alias
+          subject.arguments.flat_map { |argument| deep_refinements(argument) }
+        when Types::Union, Types::Tuple
+          subject.types.flat_map { |member| deep_refinements(member) }
+        when Types::Record
+          subject.fields.values.flat_map { |field| deep_refinements(field) }
+        when Types::Function
+          subject.parameters.flat_map { |parameter| deep_refinements(parameter) } + deep_refinements(subject.return_type)
+        else
+          []
         end
       end
 
@@ -208,6 +242,9 @@ module Roupe
           return
         end
         let method_type = found.overloads.fetch(0)
+        let parameters = method_type.parameters
+        let signature = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values + [method_type.return_type]
+        signature.each { |declared| deep_refinements(declared).each { |refinement| @verifier.check_refinement(refinement) } }
         let self_type = node.singleton ? new Types::ClassSingleton(name: definition.name) : definition.self_type
         let raised = [] :: Array⟨Raised⟩
         let variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
@@ -385,12 +422,12 @@ module Roupe
           return begin_node(node, locals, context, expected)
         when AST::AndNode, AST::OrNode
           let logical_typed = logical(node, locals, context, expected)
-          return check_type(logical_typed.type, expected, logical_typed.locals, node.location)
+          return check_typed(logical_typed, expected, node.location)
         when AST::CallNode
           return check_typed(call(node, locals, context, expected), expected, node.location)
         when AST::NewNode
           let created = new_instance(node, locals, context, expected)
-          return check_type(created.type, expected, created.locals, node.location)
+          return check_typed(created, expected, node.location)
         end
         let typed = check_typed(synthesize(node, locals, context), expected, node.location)
         if node.is_a?(AST::LocalVariableReadNode)
@@ -424,6 +461,10 @@ module Roupe
           if subtype?(refined, expected)
             return typed.with(type: refined)
           end
+        end
+        let proved = check_refinement(typed, expected, location)
+        if proved
+          return proved
         end
         error("expected `#{expected}`, but `#{typed.type}`", location)
         new Typed(type: expected, locals: typed.locals)
@@ -506,22 +547,60 @@ module Roupe
 
       private def check_type(actual :: Types::t, expected :: Types::t, locals :: Locals, location :: Location) → Typed
         if subtype?(actual, expected)
-          new Typed(type: actual, locals: locals)
-        else
-          error("expected `#{expected}`, but `#{actual}`", location)
-          new Typed(type: expected, locals: locals)
+          return new Typed(type: actual, locals: locals)
         end
+        let proved = check_refinement(new Typed(type: actual, locals: locals), expected, location)
+        if proved
+          return proved
+        end
+        error("expected `#{expected}`, but `#{actual}`", location)
+        new Typed(type: expected, locals: locals)
       end
 
-      # The members of a union, with the aliases expanded
+      # A value of a refinement: of the base type, and of which Z3 proves the formula. It is nil when the type is not
+      # of the base, or the expected type has no refinement.
+      private def check_refinement(typed :: Typed, expected :: Types::t, location :: Location) → Typed?
+        let found = refinements(expected)
+        if found.empty? || !subtype?(typed.type, Types.union(members(expected)))
+          return nil
+        end
+        found.each { |refinement| @verifier.check_refinement(refinement) }
+        let value = typed.value || SMT.name(@values.fresh("value", typed.type))
+        let labels = {} :: Hash⟨String, SMT::term⟩
+        let text = location.text.gsub(/\s+/, " ")
+        unless value.is_a?(SMT::Apply) && value.function == "v.int"
+          labels[text] = value
+        end
+        let goal = @verifier.type_fact(value, expected)
+        @verifier.report(@verifier.prove(typed.locals.facts, goal, labels), "`#{text}` may not be `#{expected}`", location, labels)
+        typed.with(type: expected, value: value)
+      end
+
+      # The members of a union, through the aliases. A refinement is its base, whose values the facts tell.
       private def members(subject :: Types::t) → Array⟨Types::t⟩
         case subject
         when Types::Alias
           members(@definitions.expand(subject))
         when Types::Union
           subject.types.flat_map { |member| members(member) }
+        when Types::Refinement
+          members(subject.base)
         else
           [subject]
+        end
+      end
+
+      # The refinements among the members of the type
+      private def refinements(subject :: Types::t) → Array⟨Types::Refinement⟩
+        case subject
+        when Types::Alias
+          refinements(@definitions.expand(subject))
+        when Types::Union
+          subject.types.flat_map { |member| refinements(member) }
+        when Types::Refinement
+          [subject]
+        else
+          []
         end
       end
 
@@ -988,7 +1067,8 @@ module Roupe
           end
           check_outer_assignment(target.name, target.location, context)
           let assigned = operator_value(local.current, node, locals, context, local.value)
-          let checked = check_type(assigned.type, local.declared, assigned.locals, node.location)
+          # The target is the new value
+          let checked = check_typed(assigned, local.declared, target.location)
           let value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
           new Typed(type: checked.type, locals: checked.locals.assign(target.name, checked.type, value), value: value)
         when AST::InstanceVariableTargetNode
@@ -999,7 +1079,7 @@ module Roupe
           check_instance_variable_kind(variable, target.location, context)
           check_field_assignment(variable, target.location, context)
           let assigned = operator_value(variable.type, node, locals, context, locals.field(target.name))
-          let checked = check_type(assigned.type, variable.type, assigned.locals, node.location)
+          let checked = check_typed(assigned, variable.type, target.location)
           let assigned_value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
           new Typed(type: checked.type, locals: checked.locals.assign_field(target.name, assigned_value, checked.type), value: assigned_value)
         else
@@ -1516,14 +1596,16 @@ module Roupe
         base
       end
 
-      # `a && b` and `a || b`, whose right side is checked against the expected type
+      # `a && b` and `a || b`, whose right side is checked against the expected type. The value is the value of the side
+      # that it returns.
       private def logical(node :: AST::AndNode | AST::OrNode, locals :: Locals, context :: Context, expected :: Types::t?) → Typed
         let left = condition(node.left, locals, context)
         let and_node = node.is_a?(AST::AndNode)
         let right_locals = and_node ? left.truthy : left.falsy
         let right = expected ? check(node.right, expected, right_locals, context) : synthesize(node.right, right_locals, context)
         let left_type = and_node ? falsy_part(left.type) : truthy_part(left.type)
-        new Typed(type: Types.union([left_type, right.type]), locals: (and_node ? left.falsy : left.truthy).join(right.locals))
+        let returned = new Typed(type: left_type, locals: and_node ? left.falsy : left.truthy, value: simple_value(node.left, locals))
+        branches(returned, right)
       end
 
       # Without `nil` and `false`

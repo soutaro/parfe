@@ -41,6 +41,7 @@ module Roupe
       let @solver :: own SMT::Solver
       let @diagnostics :: Array⟨Diagnostic⟩
       var @failed :: bool
+      let @checked :: own Hash⟨String, bool⟩
 
       def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Array⟨Diagnostic⟩) → void
         @definitions = definitions
@@ -49,6 +50,7 @@ module Roupe
         @solver = new SMT::Solver()
         @diagnostics = diagnostics
         @failed = false
+        @checked = {}
       end
 
       def close → void
@@ -122,6 +124,8 @@ module Roupe
           end
         when Types::ClassInstance
           instance_of(member.name, value)
+        when Types::Refinement
+          SMT.conjunction([type_fact(value, member.base), refinement_fact(member, value) || SMT.truth])
         when Types::Tuple
           instance_of([:Array], value)
         when Types::Record
@@ -133,6 +137,53 @@ module Roupe
         else
           SMT.truth
         end
+      end
+
+      # The formula of the refinement about the value, or nil when it cannot be translated, as the errors of the formula
+      # are reported where the refinement is declared
+      def refinement_fact(refinement :: Types::Refinement, value :: SMT::term) → SMT::term?
+        let count = @diagnostics.size
+        let term = refinement_formula(refinement, value)
+        if @diagnostics.size > count
+          @diagnostics.slice!(count..)
+          return nil
+        end
+        term
+      end
+
+      # Reports the errors of the formula of the refinement, which reads its value, the fields that do not change, and
+      # constants, once for each refinement
+      def check_refinement(refinement :: Types::Refinement) → void
+        let location = refinement.formula.location
+        let key = "#{location.source.name}:#{location.start_pos}"
+        if @checked.key?(key)
+          return
+        end
+        @checked[key] = true
+        let term = refinement_formula(refinement, SMT.name("value"))
+        unless term
+          return
+        end
+        let functions = {} :: Hash⟨String, bool⟩
+        SMT.functions(term, functions)
+        let changing = functions.keys.any? do |function|
+          let version = @values.version(function)
+          let family = version ? @values.family(version.family) : nil
+          family ? family.mutable : false
+        end
+        if changing
+          let node = refinement.formula
+          error("`#{node.location.text.gsub(/\s+/, " ")}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
+        end
+      end
+
+      # The formula of the refinement, whose name is the value
+      private def refinement_formula(refinement :: Types::Refinement, value :: SMT::term) → SMT::term?
+        let scope = new SpecScope(
+          variables: { refinement.name => new Bound(term: value, type: refinement.base) }, receiver: nil, state: Locals.empty(@values),
+          post: nil, result: nil, type_context: refinement.context, narrowed: {}
+        )
+        formula(refinement.formula, scope, {})
       end
 
       private def members(subject :: Types::t) → Array⟨Types::t⟩
@@ -431,7 +482,8 @@ module Roupe
             if node.receiver
               return unsupported_value(node)
             end
-            field_value(node.name, node.location, scope)
+            # The instance variable of a refinement is its value
+            scope.variables[node.name] || field_value(node.name, node.location, scope)
           when AST::Spec::Self
             let receiver = scope.receiver
             unless receiver

@@ -297,6 +297,8 @@ module Roupe
         true
       when ::Roupe::AST::Types::Union
         type.types.any? { |member| nilable?(member) }
+      when ::Roupe::AST::Types::Refinement
+        nilable?(type.type)
       else
         false
       end

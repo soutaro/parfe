@@ -21,6 +21,11 @@ module Roupe
       # `name: String` in a record type
       RecordField = ::Data.define(:name, :type, :location)
 
+      # `{ n :: Integer where n ≥ 0 }`, the values of `type` of which `formula` holds. `@balance :: Integer where
+      # @balance ≥ 0` of an instance variable and `price :: Integer where price ≥ 0` of a field of `data` have the
+      # refinement as their type, whose `name` is the instance variable or the field.
+      Refinement = ::Data.define(:name, :type, :formula, :location)
+
       # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
       Function = ::Data.define(:parameters, :self_type, :return_type, :raises, :location)
 

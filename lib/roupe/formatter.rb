@@ -533,7 +533,7 @@ module Roupe
           end
         concat("#{node.kind} ", target, " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
       when ::Roupe::AST::InstanceVariableDeclarationNode
-        concat("#{node.kind} #{node.name} :: ", type_doc(node.type, false))
+        concat("#{node.kind} #{node.name} :: ", declared_type_doc(node.name, node.type))
       when ::Roupe::AST::ConstantDeclarationNode
         concat("#{node.name} :: ", type_doc(node.type, false))
       when ::Roupe::AST::CallNode
@@ -1321,7 +1321,7 @@ module Roupe
 
     private def data_doc(node)
       fields = node_list("(", node.fields, ")", node.fields_location.end_pos) do |field|
-        concat(visibility_doc(field.visibility), field.name.to_s, " :: ", type_doc(field.type, false))
+        concat(visibility_doc(field.visibility), field.name.to_s, " :: ", declared_type_doc(field.name, field.type))
       end
       header = concat(visibility_doc(node.visibility), "data ", node.name.to_s, type_parameters_doc(node.type_parameters), fields)
       header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))
@@ -1353,6 +1353,14 @@ module Roupe
       end
     end
 
+    # The type of an instance variable or a field `name`, whose refinement is `T where φ`
+    private def declared_type_doc(name, type)
+      if type.is_a?(::Roupe::AST::Types::Refinement) && type.name == name
+        return concat(type_doc(type.type, false), " where ", spec_doc(type.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      end
+      type_doc(type, false)
+    end
+
     # With `no_union`, a union needs parentheses, as in block parameters
     private def type_doc(type, no_union)
       case type
@@ -1375,6 +1383,8 @@ module Roupe
       when ::Roupe::AST::Types::Record
         fields = type.fields.map { |field| concat("#{field.name}: ", type_doc(field.type, false)) }
         fields.empty? ? text("{}") : concat("{ ", join(fields, ", "), " }")
+      when ::Roupe::AST::Types::Refinement
+        concat("{ #{type.name} :: ", type_doc(type.type, false), " where ", spec_doc(type.formula, ::Roupe::Formatter::SPEC_QUANTIFIER), " }")
       when ::Roupe::AST::Types::Function
         self_type = type.self_type ? concat(" [self: ", type_doc(type.self_type, false), "]") : text("")
         raises = type.raises.empty? ? text("") : concat(" raises ", join(type.raises.map { |exception| type_doc(exception, false) }, " | "))
