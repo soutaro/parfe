@@ -1,14 +1,15 @@
 module Roupe
   module TypeChecker
-    # A local variable: its declared type, and the type it has where it is read, which branches narrow. A block parameter
-    # that does not escape is `noescape`.
-    data Local(kind :: :let | :var, declared :: Types::t, current :: Types::t, noescape :: bool)
+    # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT name of
+    # its value. A block parameter that does not escape is `noescape`.
+    data Local(kind :: :let | :var, declared :: Types::t, current :: Types::t, noescape :: bool, value :: String)
     end
 
-    # The local variables at a point of a method
-    data Locals(variables :: Hash⟨Symbol, Local⟩)
-      def self.empty → Locals
-        new Locals(variables: {})
+    # The state at a point of a method: the local variables, the SMT names of the values of the instance variables of
+    # `self`, and the facts that hold there. `values` names the new values.
+    data Locals(variables :: Hash⟨Symbol, Local⟩, fields :: Hash⟨Symbol, String⟩, facts :: Array⟨SMT::term⟩, values :: Values)
+      def self.empty(values :: Values) → Locals
+        new Locals(variables: {}, fields: {}, facts: [], values: values)
       end
 
       def get(name :: Symbol) → Local?
@@ -16,12 +17,19 @@ module Roupe
       end
 
       def declare(name :: Symbol, kind :: :let | :var, declared :: Types::t) → Locals
-        with(variables: variables.merge({ name => new Local(kind: kind, declared: declared, current: declared, noescape: false) }))
+        declare_value(name, kind, declared, values.fresh(name.to_s, declared))
+      end
+
+      # A variable whose value is the SMT name
+      def declare_value(name :: Symbol, kind :: :let | :var, declared :: Types::t, value :: String) → Locals
+        let local = new Local(kind: kind, declared: declared, current: declared, noescape: false, value: value)
+        with(variables: variables.merge({ name => local }))
       end
 
       # A block parameter that does not escape
       def declare_block(name :: Symbol, declared :: Types::t) → Locals
-        with(variables: variables.merge({ name => new Local(kind: :let, declared: declared, current: declared, noescape: true) }))
+        let local = new Local(kind: :let, declared: declared, current: declared, noescape: true, value: values.fresh(name.to_s, declared))
+        with(variables: variables.merge({ name => local }))
       end
 
       # The variable has `current` until it is assigned again
@@ -30,33 +38,112 @@ module Roupe
         local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
       end
 
-      # The variables have their declared types again, as after a loop or a block that can assign them
+      # The variable is assigned the value
+      def assign(name :: Symbol, current :: Types::t, value :: String) → Locals
+        let local = variables[name]
+        local ? with(variables: variables.merge({ name => local.with(current: current, value: value) })) : self
+      end
+
+      # The variables have their declared types and unknown values again, as after a loop or a block that can assign
+      # them
       def reset(names :: Array⟨Symbol⟩) → Locals
         let reset_variables = variables.dup
         names.each do |name|
           let local = variables[name]
           if local
-            reset_variables[name] = local.with(current: local.declared)
+            reset_variables[name] = local.with(current: local.declared, value: values.fresh(name.to_s, local.declared))
           end
         end
         with(variables: reset_variables)
       end
 
-      # The variables of both, after two branches meet. A variable declared in one branch is gone.
+      # The variables have unknown values, and keep their types
+      def havoc(names :: Array⟨Symbol⟩) → Locals
+        let havoced = variables.dup
+        names.each do |name|
+          let local = variables[name]
+          if local
+            havoced[name] = local.with(value: values.fresh(name.to_s, local.current))
+          end
+        end
+        with(variables: havoced)
+      end
+
+      def field(name :: Symbol) → String?
+        fields[name]
+      end
+
+      def assign_field(name :: Symbol, value :: String) → Locals
+        with(fields: fields.merge({ name => value }))
+      end
+
+      # The instance variables have unknown values of their types
+      def havoc_fields(names :: Array⟨Symbol⟩) → Locals
+        let havoced = fields.dup
+        names.each do |name|
+          let value = fields[name]
+          if value
+            havoced[name] = values.fresh(name.to_s, values.type_of(value) || new Types::Unknown())
+          end
+        end
+        with(fields: havoced)
+      end
+
+      def assume(fact :: SMT::term) → Locals
+        SMT.true?(fact) ? self : with(facts: facts + [fact])
+      end
+
+      # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable with a
+      # different value in each branch has a new value, which is the value of the branch: the facts after the branches
+      # are the facts before them, and the facts of one branch or the other.
       def join(other :: Locals) → Locals
+        let common = common_facts(other)
+        let mine = facts.drop(common)
+        let theirs = other.facts.drop(common)
         let joined = {} :: Hash⟨Symbol, Local⟩
         variables.each do |name, local|
           let other_local = other.variables[name]
           if other_local
-            joined[name] = local.with(current: Types.union([local.current, other_local.current]))
+            let value = merge(name.to_s, local.value, other_local.value, mine, theirs)
+            joined[name] = local.with(current: Types.union([local.current, other_local.current]), value: value)
           end
         end
-        with(variables: joined)
+        let joined_fields = {} :: Hash⟨Symbol, String⟩
+        fields.each do |name, value|
+          let other_value = other.fields[name]
+          if other_value
+            joined_fields[name] = merge(name.to_s, value, other_value, mine, theirs)
+          end
+        end
+        let fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
+        with(variables: joined, fields: joined_fields, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]))
+      end
+
+      # The value after the branches, whose facts get the value of each branch
+      private def merge(label :: String, value :: String, other_value :: String, mine :: Array⟨SMT::term⟩, theirs :: Array⟨SMT::term⟩) → String
+        if value == other_value
+          return value
+        end
+        let merged_type = Types.union([values.type_of(value) || new Types::Unknown(), values.type_of(other_value) || new Types::Unknown()])
+        let merged = values.fresh(label, merged_type)
+        mine << SMT.equality(SMT.name(merged), SMT.name(value))
+        theirs << SMT.equality(SMT.name(merged), SMT.name(other_value))
+        merged
+      end
+
+      # The number of the facts that both have from before the branches
+      private def common_facts(other :: Locals) → Integer
+        var count = 0
+        let limit = [facts.size, other.facts.size].min || 0
+        while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))
+          count += 1
+        end
+        count
       end
     end
 
-    # The type of an expression, and the variables after it
-    data Typed(type :: Types::t, locals :: Locals)
+    # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it
+    data Typed(type :: Types::t, locals :: Locals, value :: SMT::term?)
     end
 
     # The type of a condition, and the variables after it is true and after it is false

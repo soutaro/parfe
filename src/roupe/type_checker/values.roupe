@@ -1,0 +1,47 @@
+module Roupe
+  module TypeChecker
+    # Counts up, for fresh names
+    class Counter
+      var @count :: Integer
+
+      def initialize → void
+        @count = 0
+      end
+
+      def increment → Integer
+        modifies @count
+        @count += 1
+        @count
+      end
+    end
+
+    # The SMT names of the values in the checked code, with their types and the names in the source that errors show
+    class Values
+      let @counter :: Counter
+      let @types :: Hash⟨String, Types::t⟩
+      let @labels :: Hash⟨String, String⟩
+
+      def initialize → void
+        @counter = new Counter()
+        @types = {}
+        @labels = {}
+      end
+
+      # A new name of a value of the type
+      def fresh(label :: String, subject :: Types::t) → String
+        let name = "#{label}.#{@counter.increment}"
+        @types[name] = subject
+        @labels[name] = label
+        name
+      end
+
+      def type_of(name :: String) → Types::t?
+        @types[name]
+      end
+
+      def label(name :: String) → String?
+        @labels[name]
+      end
+    end
+  end
+end
