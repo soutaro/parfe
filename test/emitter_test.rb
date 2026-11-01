@@ -221,6 +221,94 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  def test_contracts
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+
+
+        def withdraw(amount)
+
+
+
+
+          nil if amount > 0
+
+          @balance -= amount
+          nil
+        end
+        def run(i)
+          while i > 0
+
+
+            i -= 1
+          end
+        end
+      end
+    RUBY
+      class Account
+        invariant @balance ≥ 0
+
+        def withdraw(amount :: Integer) → Integer?
+          requires amount > 0
+          modifies @balance
+          ensures  @balance′ = @balance - amount
+          assert amount > 0
+          assert true if amount > 0
+
+          @balance -= amount
+          assert @balance ≥ 0
+        end
+        def run(i :: Integer) → void
+          while i > 0
+            invariant i ≥ 0
+            decreases i
+            i -= 1
+          end
+        end
+      end
+    ROUPE
+  end
+
+  def test_check
+    assert_emit(<<~RUBY, <<~ROUPE)
+      raise "check! failed: x ≠ nil ∧ x is Integer" unless ((x != nil) && x.is_a?(::Integer))
+      raise "check! failed: ∀ i ∈ 0...xs.size, j ∈ s. xs[i] ≤ j" unless (0...xs.size).all? { |i| s.all? { |j| (xs[i] <= j) } }
+      raise "check! failed: ∃ i ∈ 1..n. i = 2" unless (1..n).any? { |i| (i == 2) }
+      raise "check! failed: a ⇒ b ⇔ ¬c" unless ((!a || b) == !c)
+      raise "check! failed: 0 ≤ i < n" unless (0 <= i && i < n)
+      raise "check! failed: x ∈ s ∧ x ∉ t ∧ s ⊆ t ∪ u ∩ ∅" unless ((s.include?(x) && !t.include?(x)) && s.subset?((t | (u & ::Set[]))))
+      raise "check! failed: (if x = nil then 0 else -x) = :a" unless (((x == nil) ? 0 : (-x)) == :a)
+      raise "check! failed: let y = x + 1 in y > \\"a\\"" unless ->(y) { (y > "a") }.call((x + 1))
+      raise "check! failed: xs[0].paid? ∧ ok(xs, true) ∧ self ≠ nil" unless ((xs[0].paid? && ok(xs, true)) && (self != nil))
+      raise "check! failed: ⟦Integer === x⟧ ∧ ⟦xs.size + 1⟧ ≤ 3" unless ((::Integer === x) && ((xs.size + 1) <= 3))
+      raise "check! failed: x ≠ nil ∧ y ≠ nil" unless ((x != nil) && (y != nil))
+
+      raise "check! failed: x = 1" unless (x == 1) if y
+    RUBY
+      check! x ≠ nil ∧ x is Integer
+      check! ∀ i ∈ 0...xs.size, j ∈ s. xs[i] ≤ j
+      check! ∃ i ∈ 1..n. i = 2
+      check! a ⇒ b ⇔ ¬c
+      check! 0 ≤ i < n
+      check! x ∈ s ∧ x ∉ t ∧ s ⊆ t ∪ u ∩ ∅
+      check! (if x = nil then 0 else -x) = :a
+      check! let y = x + 1 in y > "a"
+      check! xs[0].paid? ∧ ok(xs, true) ∧ self ≠ nil
+      check! ⟦Integer === x⟧ ∧ ⟦xs.size + 1⟧ ≤ 3
+      check! x ≠ nil ∧
+        y ≠ nil
+      check! x = 1 if y
+    ROUPE
+  end
+
+  def test_check_errors
+    result = emit("check! result = @x′\n")
+    assert_equal(
+      ["test.roupe:1:7: `result` cannot be checked when the program runs", "test.roupe:1:16: `@x′` cannot be checked when the program runs"],
+      result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
+  end
+
   def test_data
     assert_emit(<<~RUBY, <<~ROUPE)
       module Shop

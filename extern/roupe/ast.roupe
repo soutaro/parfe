@@ -65,6 +65,9 @@ extern "roupe"
         | MixNode
         | SelfTypeNode
         | ExternNode
+        | InvariantNode
+        | AssertNode
+        | CheckNode
 
       # The parts of interpolated literals
       type part = StringNode | EmbeddedStatementsNode
@@ -86,6 +89,12 @@ extern "roupe"
         | IndexTargetNode
 
       type visibility = :public | :private | :protected
+
+      # The clauses after the signature of a method
+      type method_clause = RequiresNode | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode
+
+      # The clauses after the condition of `while`
+      type loop_clause = InvariantNode | DecreasesNode
 
       # The whole file
       data ProgramNode(statements :: StatementsNode, location :: Location)
@@ -338,10 +347,22 @@ extern "roupe"
       data WhenNode(conditions :: Array⟨node⟩, statements :: StatementsNode, location :: Location)
       end
 
-      data WhileNode(predicate :: node, statements :: StatementsNode, location :: Location)
+      data WhileNode(
+        predicate :: node,
+        contract :: Array⟨loop_clause⟩,
+        contract_location :: Location?,
+        statements :: StatementsNode,
+        location :: Location
+      )
       end
 
-      data UntilNode(predicate :: node, statements :: StatementsNode, location :: Location)
+      data UntilNode(
+        predicate :: node,
+        contract :: Array⟨loop_clause⟩,
+        contract_location :: Location?,
+        statements :: StatementsNode,
+        location :: Location
+      )
       end
 
       data BreakNode(value :: node?, location :: Location)
@@ -485,8 +506,8 @@ extern "roupe"
         type_parameters_location :: Location?,
         parameters :: ParametersNode?,
         return_type :: Types::t?,
-        raises :: Array⟨Types::Name⟩,
-        raises_location :: Location?,
+        contract :: Array⟨method_clause⟩,
+        contract_location :: Location?,
         body :: body?,
         location :: Location
       )
@@ -585,6 +606,34 @@ extern "roupe"
       end
 
       data ExternNode(feature :: String?, statements :: StatementsNode, location :: Location)
+      end
+
+      # --- Contracts
+
+      data RequiresNode(formula :: Spec::t, location :: Location)
+      end
+
+      data EnsuresNode(formula :: Spec::t, location :: Location)
+      end
+
+      # `targets` are `@x`, `from.@x`, and `xs`
+      data ModifiesNode(targets :: Array⟨Spec::InstanceVariable | Spec::Variable⟩, location :: Location)
+      end
+
+      # `formula` is the condition after `ensures`
+      data RaisesNode(types :: Array⟨Types::Name⟩, formula :: Spec::t?, location :: Location)
+      end
+
+      data DecreasesNode(terms :: Array⟨Spec::t⟩, location :: Location)
+      end
+
+      data InvariantNode(formula :: Spec::t, location :: Location)
+      end
+
+      data AssertNode(formula :: Spec::t, location :: Location)
+      end
+
+      data CheckNode(formula :: Spec::t, location :: Location)
       end
     end
   end

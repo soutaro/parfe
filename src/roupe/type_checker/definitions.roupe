@@ -461,12 +461,17 @@ module Roupe
           parameters: parameters_type(node.parameters, inner),
           block: block_type(node.parameters, inner),
           return_type: return_type ? resolve(return_type, inner) : new Types::Invalid(),
-          raises: node.raises.map { |exception| resolve(exception, inner) }
+          raises: raised_types(node).map { |exception| resolve(exception, inner) }
         )
         if node.visibility == :public
           check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
         end
         new MethodDefinition(name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node)
+      end
+
+      # The checked exceptions in the `raises` clauses of the method
+      private def raised_types(node :: AST::DefNode) → Array⟨AST::Types::Name⟩
+        node.contract.flat_map { |clause| clause.is_a?(AST::RaisesNode) ? clause.types : [] }
       end
 
       private def parameters_type(node :: AST::ParametersNode?, context :: TypeContext) → Parameters

@@ -1,0 +1,93 @@
+extern "roupe"
+  module Roupe
+    module AST
+      # The syntax of specifications. See `lib/roupe/ast/spec.rb`.
+      module Spec
+        # A formula or a term
+        type t =
+          Quantifier
+          | Binary
+          | Unary
+          | Comparison
+          | Is
+          | If
+          | Let
+          | Variable
+          | InstanceVariable
+          | Call
+          | Post
+          | RubyExpression
+          | Literal
+          | Nil
+          | Self
+          | Result
+          | EmptySet
+
+        data Quantifier(kind :: :forall | :exists, binders :: Array⟨Binder⟩, body :: t, location :: Location)
+        end
+
+        data Binder(name :: Symbol, name_location :: Location, domain :: Range | t, location :: Location)
+        end
+
+        data Range(left :: t, right :: t, exclude_end :: bool, location :: Location)
+        end
+
+        # `operator` is the Unicode symbol
+        data Binary(operator :: Symbol, left :: t, right :: t, location :: Location)
+        end
+
+        # `operator` is `:"¬"` or `:-`
+        data Unary(operator :: Symbol, operand :: t, location :: Location)
+        end
+
+        data Comparison(operands :: Array⟨t⟩, operators :: Array⟨Symbol⟩, location :: Location)
+        end
+
+        data Is(subject :: t, type :: Types::Name, location :: Location)
+        end
+
+        data If(condition :: t, then_branch :: t, else_branch :: t, location :: Location)
+        end
+
+        data Let(name :: Symbol, name_location :: Location, value :: t, body :: t, location :: Location)
+        end
+
+        data Variable(name :: Symbol, location :: Location)
+        end
+
+        data InstanceVariable(receiver :: Variable?, name :: Symbol, location :: Location)
+        end
+
+        data Call(
+          receiver :: t?,
+          name :: Symbol,
+          name_location :: Location,
+          arguments :: Array⟨t⟩,
+          location :: Location
+        )
+        end
+
+        data Post(subject :: t, location :: Location)
+        end
+
+        data RubyExpression(expression :: node, location :: Location)
+        end
+
+        data Literal(value :: Symbol | String | Integer | bool, location :: Location)
+        end
+
+        data Nil(location :: Location)
+        end
+
+        data Self(location :: Location)
+        end
+
+        data Result(location :: Location)
+        end
+
+        data EmptySet(location :: Location)
+        end
+      end
+    end
+  end
+end

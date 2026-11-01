@@ -36,6 +36,24 @@ module Roupe
 
     UNARY_OPERATORS = { :-@ => "-", :+@ => "+", :! => "!", :~ => "~" }
 
+    # Precedence in specifications. A quantifier, `if`, and `let` extend as far as they can.
+    SPEC_QUANTIFIER = 0
+    SPEC_IFF = 1
+    SPEC_IMPLIES = 2
+    SPEC_OR = 3
+    SPEC_AND = 4
+    SPEC_NOT = 5
+    SPEC_COMPARISON = 6
+    SPEC_SUM = 7
+    SPEC_PRODUCT = 8
+    SPEC_NEGATE = 9
+    SPEC_POSTFIX = 10
+
+    SPEC_ARITHMETIC = {
+      :+ => 7, :- => 7, :"∪" => 7,
+      :* => 8, :/ => 8, :% => 8, :"∩" => 8
+    }
+
     # A symbol that the lexer reads without quotes
     PLAIN_SYMBOL = /\A(?:#{::Roupe::Lexer::SYMBOL.source}|#{::Roupe::Lexer::OPERATOR_SYMBOL.source})\z/
 
@@ -49,7 +67,8 @@ module Roupe
     MODIFIER_BODIES = [
       ::Roupe::AST::CallNode, ::Roupe::AST::YieldNode, ::Roupe::AST::SuperNode, ::Roupe::AST::ReturnNode,
       ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::LocalVariableWriteNode,
-      ::Roupe::AST::InstanceVariableWriteNode, ::Roupe::AST::OperatorWriteNode, ::Roupe::AST::NewNode
+      ::Roupe::AST::InstanceVariableWriteNode, ::Roupe::AST::OperatorWriteNode, ::Roupe::AST::NewNode,
+      ::Roupe::AST::AssertNode, ::Roupe::AST::CheckNode
     ]
 
     # Expressions that cannot be the first argument of a call without parentheses
@@ -225,12 +244,25 @@ module Roupe
 
     # The statements one per line, with the comments before `limit`
     private def statements_doc(statements, limit)
+      lines_doc(statements.body, limit) { |statement| statement_doc(statement) }
+    end
+
+    # The clauses of a contract and the statements after them
+    private def contract_and_statements_doc(contract, statements, limit)
+      width = clause_width(contract)
+      lines_doc(contract + statements.body, limit) do |node|
+        clause?(node) ? clause_doc(node, width) : statement_doc(node)
+      end
+    end
+
+    # The nodes one per line, with the comments before `limit`
+    private def lines_doc(nodes, limit)
       items = []
       last_line = nil
-      statements.body.each do |statement|
-        last_line = take_comments_before(items, statement.location.start_pos, last_line)
-        blank = !last_line.nil? && statement.location.start_line > last_line + 1
-        doc, last_line = with_trailing_comments(statement_doc(statement), statement.location, limit)
+      nodes.each do |node|
+        last_line = take_comments_before(items, node.location.start_pos, last_line)
+        blank = !last_line.nil? && node.location.start_line > last_line + 1
+        doc, last_line = with_trailing_comments(yield(node), node.location, limit)
         items << [doc, blank]
       end
       take_comments_before(items, limit, last_line)
@@ -302,7 +334,11 @@ module Roupe
         end
       when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
         keyword = node.is_a?(::Roupe::AST::WhileNode) ? "while" : "until"
-        modifier_doc(keyword, node.predicate, node.statements, node.location) { loop_doc(keyword, node) }
+        if node.contract.empty?
+          modifier_doc(keyword, node.predicate, node.statements, node.location) { loop_doc(keyword, node) }
+        else
+          loop_doc(keyword, node)
+        end
       when ::Roupe::AST::RescueModifierNode
         concat(statement_doc(node.expression), " rescue ", condition(node.rescue_expression))
       else
@@ -550,6 +586,12 @@ module Roupe
         parenthesize(doc, ::Roupe::Formatter::RESCUE, min)
       when ::Roupe::AST::DynamicNode
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
+      when ::Roupe::AST::InvariantNode
+        clause_doc(node, 0)
+      when ::Roupe::AST::AssertNode
+        concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      when ::Roupe::AST::CheckNode
+        concat("check! ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       else
         declaration_doc(node)
       end
@@ -829,8 +871,10 @@ module Roupe
       @brace_only += 1
       predicate = condition(node.predicate)
       @brace_only -= 1
-      comment = header_comment(node.location.start_line, first_position(node.statements, node.location.end_pos))
-      body_with_end(concat(keyword, " ", predicate, comment), statements_doc(node.statements, node.location.end_pos))
+      first = node.contract[0]
+      first_pos = first ? first.location.start_pos : first_position(node.statements, node.location.end_pos)
+      comment = header_comment(node.location.start_line, first_pos)
+      body_with_end(concat(keyword, " ", predicate, comment), contract_and_statements_doc(node.contract, node.statements, node.location.end_pos))
     end
 
     private def case_doc(node)
@@ -860,8 +904,9 @@ module Roupe
       concat(*parts)
     end
 
-    # `header`, the body with `rescue`, `else`, and `ensure`, and `end`. `prefix` comes before the statements.
-    private def body_with_clauses(header, prefix, node, limit, start_line)
+    # `header`, the body with `rescue`, `else`, and `ensure`, and `end`. The clauses of `contract` come before the
+    # statements.
+    private def body_with_clauses(header, contract, node, limit, start_line)
       first_clause = node.rescue_clauses[0]
       statements_limit =
         if first_clause
@@ -873,11 +918,11 @@ module Roupe
         else
           limit
         end
-      parts = [concat(header, header_comment(start_line, first_position(node.statements, statements_limit)))]
-      body = statements_doc(node.statements, statements_limit)
-      inner = empty?(body) ? prefix : prefix + [body]
-      unless inner.empty?
-        parts << nest(hardline, join(inner, hardline))
+      first = contract[0]
+      parts = [concat(header, header_comment(start_line, first ? first.location.start_pos : first_position(node.statements, statements_limit)))]
+      body = contract_and_statements_doc(contract, node.statements, statements_limit)
+      unless empty?(body)
+        parts << nest(hardline, body)
       end
 
       node.rescue_clauses.each_with_index do |clause, index|
@@ -975,6 +1020,192 @@ module Roupe
       end
     end
 
+    # --- Contracts
+
+    private def clause?(node)
+      node.is_a?(::Roupe::AST::RequiresNode) || node.is_a?(::Roupe::AST::EnsuresNode) || node.is_a?(::Roupe::AST::ModifiesNode) ||
+        node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::InvariantNode)
+    end
+
+    private def clause_keyword(node)
+      case node
+      when ::Roupe::AST::RequiresNode then "requires"
+      when ::Roupe::AST::EnsuresNode then "ensures"
+      when ::Roupe::AST::ModifiesNode then "modifies"
+      when ::Roupe::AST::RaisesNode then "raises"
+      when ::Roupe::AST::DecreasesNode then "decreases"
+      else "invariant"
+      end
+    end
+
+    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column
+    private def clause_width(contract)
+      contract.map { |clause| clause_keyword(clause).size }.max || 0
+    end
+
+    private def clause_doc(node, width)
+      keyword = text(clause_keyword(node).ljust(width) + " ")
+      case node
+      when ::Roupe::AST::RequiresNode, ::Roupe::AST::EnsuresNode, ::Roupe::AST::InvariantNode
+        concat(keyword, spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      when ::Roupe::AST::ModifiesNode
+        concat(keyword, join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_POSTFIX) }, ", "))
+      when ::Roupe::AST::RaisesNode
+        types = join(node.types.map { |type| type_doc(type, false) }, ", ")
+        formula = node.formula
+        if formula
+          concat(keyword, types, " ensures ", spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        else
+          concat(keyword, types)
+        end
+      else
+        concat(keyword, join(node.terms.map { |term| spec_doc(term, ::Roupe::Formatter::SPEC_QUANTIFIER) }, ", "))
+      end
+    end
+
+    # --- Specifications
+
+    # A formula or a term, with parentheses where its precedence is lower than `min`
+    private def spec_doc(node, min)
+      case node
+      when ::Roupe::AST::Spec::Quantifier
+        binders = node.binders.map do |binder|
+          concat(binder.name.to_s, " ∈ ", spec_domain_doc(binder.domain))
+        end
+        symbol = node.kind == :forall ? "∀ " : "∃ "
+        doc = group(symbol, join(binders, ", "), ".", nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Roupe::AST::Spec::If
+        doc = group(
+          "if ", spec_doc(node.condition, ::Roupe::Formatter::SPEC_QUANTIFIER),
+          nest(line, "then ", spec_doc(node.then_branch, ::Roupe::Formatter::SPEC_QUANTIFIER)),
+          nest(line, "else ", spec_doc(node.else_branch, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        )
+        parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Roupe::AST::Spec::Let
+        doc = group(
+          "let #{node.name} = ", spec_doc(node.value, ::Roupe::Formatter::SPEC_SUM), " in",
+          nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        )
+        parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Roupe::AST::Spec::Binary
+        spec_binary_doc(node, min)
+      when ::Roupe::AST::Spec::Unary
+        if node.operator == :-
+          parenthesize(concat("-", spec_doc(node.operand, ::Roupe::Formatter::SPEC_NEGATE)), ::Roupe::Formatter::SPEC_NEGATE, min)
+        else
+          # A comparison after `¬` is in parentheses, so that `¬(x = nil)` does not read as `(¬x) = nil`
+          operand = node.operand
+          operand_min = operand.is_a?(::Roupe::AST::Spec::Unary) ? ::Roupe::Formatter::SPEC_NOT : ::Roupe::Formatter::SPEC_POSTFIX
+          parenthesize(concat("¬", spec_doc(operand, operand_min)), ::Roupe::Formatter::SPEC_NOT, min)
+        end
+      when ::Roupe::AST::Spec::Comparison
+        parts = [spec_doc(node.operands[0], ::Roupe::Formatter::SPEC_SUM)]
+        node.operators.each_with_index do |operator, index|
+          parts << text(" #{operator} ")
+          parts << spec_doc(node.operands[index + 1], ::Roupe::Formatter::SPEC_SUM)
+        end
+        parenthesize(concat(*parts), ::Roupe::Formatter::SPEC_COMPARISON, min)
+      when ::Roupe::AST::Spec::Is
+        doc = concat(spec_doc(node.subject, ::Roupe::Formatter::SPEC_SUM), " is ", type_doc(node.type, false))
+        parenthesize(doc, ::Roupe::Formatter::SPEC_COMPARISON, min)
+      when ::Roupe::AST::Spec::Call
+        spec_call_doc(node)
+      when ::Roupe::AST::Spec::Post
+        concat(spec_doc(node.subject, ::Roupe::Formatter::SPEC_POSTFIX), "′")
+      when ::Roupe::AST::Spec::RubyExpression
+        concat("⟦", expression(node.expression, ::Roupe::Formatter::STATEMENT), "⟧")
+      when ::Roupe::AST::Spec::Variable
+        text(node.name.to_s)
+      when ::Roupe::AST::Spec::InstanceVariable
+        receiver = node.receiver
+        receiver ? text("#{receiver.name}.#{node.name}") : text(node.name.to_s)
+      when ::Roupe::AST::Spec::Literal
+        value = node.value
+        case value
+        when ::Symbol
+          expression(::Roupe::AST::SymbolNode.new(value: value, location: node.location), ::Roupe::Formatter::PRIMARY)
+        when ::String
+          text(value.inspect)
+        else
+          text(value.to_s)
+        end
+      when ::Roupe::AST::Spec::Nil then text("nil")
+      when ::Roupe::AST::Spec::Self then text("self")
+      when ::Roupe::AST::Spec::Result then text("result")
+      when ::Roupe::AST::Spec::EmptySet then text("∅")
+      else
+        raise ::ArgumentError.new("unexpected node: #{node.class}")
+      end
+    end
+
+    # `0...xs.size` or a set
+    private def spec_domain_doc(domain)
+      if domain.is_a?(::Roupe::AST::Spec::Range)
+        operator = domain.exclude_end ? "..." : ".."
+        concat(spec_doc(domain.left, ::Roupe::Formatter::SPEC_SUM), operator, spec_doc(domain.right, ::Roupe::Formatter::SPEC_SUM))
+      else
+        spec_doc(domain, ::Roupe::Formatter::SPEC_SUM)
+      end
+    end
+
+    # The logical operators break the line after them, and the operands of `∧` and `∨` are in one list
+    private def spec_binary_doc(node, min)
+      operator = node.operator
+      arithmetic = ::Roupe::Formatter::SPEC_ARITHMETIC[operator]
+      if arithmetic
+        doc = concat(spec_doc(node.left, arithmetic), " #{operator} ", spec_doc(node.right, arithmetic + 1))
+        return parenthesize(doc, arithmetic, min)
+      end
+
+      case operator
+      when :"∈", :"∉", :"⊆"
+        doc = concat(spec_doc(node.left, ::Roupe::Formatter::SPEC_SUM), " #{operator} ", spec_doc(node.right, ::Roupe::Formatter::SPEC_SUM))
+        parenthesize(doc, ::Roupe::Formatter::SPEC_COMPARISON, min)
+      when :"⇔"
+        operands = [spec_doc(node.left, ::Roupe::Formatter::SPEC_IMPLIES), spec_doc(node.right, ::Roupe::Formatter::SPEC_IMPLIES)]
+        parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IFF, min)
+      when :"⇒"
+        # `a ⇒ b ⇒ c` is `a ⇒ (b ⇒ c)`
+        operands = []
+        current = node
+        while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == :"⇒"
+          operands << spec_doc(current.left, ::Roupe::Formatter::SPEC_OR)
+          current = current.right
+        end
+        operands << spec_doc(current, ::Roupe::Formatter::SPEC_IMPLIES)
+        parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IMPLIES, min)
+      else
+        precedence = operator == :"∧" ? ::Roupe::Formatter::SPEC_AND : ::Roupe::Formatter::SPEC_OR
+        operands = []
+        current = node
+        while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == operator
+          operands.unshift(spec_doc(current.right, precedence + 1))
+          current = current.left
+        end
+        operands.unshift(spec_doc(current, precedence))
+        parenthesize(logical_doc(operands, operator), precedence, min)
+      end
+    end
+
+    # The operands after the first are indented when they break
+    private def logical_doc(operands, operator)
+      group(operands[0], nest(*operands.drop(1).map { |operand| concat(" #{operator}", line, operand) }))
+    end
+
+    private def spec_call_doc(node)
+      arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
+      receiver = node.receiver
+      if receiver.nil?
+        return concat(node.name.to_s, list("(", arguments, ")"))
+      end
+      receiver_doc = spec_doc(receiver, ::Roupe::Formatter::SPEC_POSTFIX)
+      if node.name == :[]
+        return concat(receiver_doc, "[", arguments[0], "]")
+      end
+      arguments.empty? ? concat(receiver_doc, ".", node.name.to_s) : concat(receiver_doc, ".", node.name.to_s, list("(", arguments, ")"))
+    end
+
     private def visibility_doc(visibility)
       visibility == :public ? text("") : text("#{visibility} ")
     end
@@ -1006,22 +1237,23 @@ module Roupe
       header_end = node.return_type || node.parameters
       header_line = header_end ? header_end.location.end_line : node.location.start_line
 
-      prefix = []
-      unless node.raises.empty?
-        prefix << concat("raises ", join(node.raises.map { |type| type_doc(type, false) }, ", "))
-      end
-
+      contract = node.contract
+      first = contract[0]
       body = node.body
       case body
       when nil
-        prefix.empty? ? header_doc : concat(header_doc, nest(hardline, join(prefix, hardline)))
+        if first.nil?
+          return header_doc
+        end
+        header_doc = concat(header_doc, header_comment(header_line, first.location.start_pos))
+        width = clause_width(contract)
+        concat(header_doc, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
       when ::Roupe::AST::BeginNode
-        body_with_clauses(header_doc, prefix, body, node.location.end_pos, header_line)
+        body_with_clauses(header_doc, contract, body, node.location.end_pos, header_line)
       else
-        header_doc = concat(header_doc, header_comment(header_line, first_position(body, node.location.end_pos)))
-        statements = statements_doc(body, node.location.end_pos)
-        inner = empty?(statements) ? prefix : prefix + [statements]
-        body_with_end(header_doc, inner.empty? ? concat : join(inner, hardline))
+        first_pos = first ? first.location.start_pos : first_position(body, node.location.end_pos)
+        header_doc = concat(header_doc, header_comment(header_line, first_pos))
+        body_with_end(header_doc, contract_and_statements_doc(contract, body, node.location.end_pos))
       end
     end
 

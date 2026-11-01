@@ -28,8 +28,9 @@ class ExternTest < Minitest::Test
     declared = {}
     data_fields(parse("extern/roupe/ast.roupe").statements, "", declared)
     data_fields(parse("extern/roupe/ast/types.roupe").statements, "", declared)
+    data_fields(parse("extern/roupe/ast/spec.roupe").statements, "", declared)
     defined = {}
-    [::Roupe::AST, ::Roupe::AST::Types].each do |namespace|
+    [::Roupe::AST, ::Roupe::AST::Types, ::Roupe::AST::Spec].each do |namespace|
       namespace.constants.each do |name|
         value = namespace.const_get(name)
         if value.is_a?(::Class) && value < ::Data

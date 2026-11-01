@@ -1,9 +1,9 @@
 module Roupe
   # Writes the Ruby program of a Roupe file.
   #
-  # The output is the source with edits on the locations of the nodes. The types, `let` and `var`, and the declarations
-  # only for the type checker are erased, `new`, `data`, `mix`, and `dynamic` are rewritten, and constants are written
-  # by their absolute paths. An edit keeps the line breaks of what it replaces, so each line of the output is the line
+  # The output is the source with edits on the locations of the nodes. The types, `let` and `var`, the contracts, and
+  # the declarations only for the type checker are erased, `new`, `data`, `mix`, `dynamic`, and `check!` are rewritten,
+  # and constants are written by their absolute paths. An edit keeps the line breaks of what it replaces, so each line of the output is the line
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
@@ -21,8 +21,14 @@ module Roupe
     ERASED = [
       ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::ConstantDeclarationNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ExternNode,
-      ::Roupe::AST::ImportNode
+      ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode
     ]
+
+    # The Ruby operators of the logical and arithmetic operators of specifications
+    SPEC_OPERATORS = {
+      :"=" => "==", :"≠" => "!=", :< => "<", :"≤" => "<=", :> => ">", :"≥" => ">=", :"∧" => "&&", :"∨" => "||",
+      :+ => "+", :- => "-", :* => "*", :/ => "/", :% => "%", :"∪" => "|", :"∩" => "&"
+    }
 
     def self.emit(environment, program)
       ::Roupe::Emitter.new(environment, program.location.source.content).emit(program)
@@ -105,6 +111,17 @@ module Roupe
         end
       when ::Roupe::AST::DynamicNode
         dynamic(node, context)
+      when ::Roupe::AST::StatementsNode
+        statements(node, context)
+      when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
+        erase_location_lines(node.contract_location)
+        visit(node.predicate, context)
+        visit(node.statements, context)
+      when ::Roupe::AST::AssertNode
+        # Where a statement is needed, as in `assert x if c`
+        replace(node.location.start_pos, node.location.end_pos, "nil")
+      when ::Roupe::AST::CheckNode
+        check(node, context)
       when ::Array
         node.each { |element| visit(element, context) }
       when ::Roupe::Location
@@ -182,10 +199,7 @@ module Roupe
         signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
         erase(signature_end, return_type.location.end_pos)
       end
-      raises = node.raises_location
-      if raises
-        erase_lines(raises.start_pos, raises.end_pos)
-      end
+      erase_location_lines(node.contract_location)
       visit(node.body, inner)
     end
 
@@ -306,6 +320,146 @@ module Roupe
       body(node.body, inner_context(path, context))
     end
 
+    # `assert` is erased, unless it is the last statement, whose value is the value of the statements
+    private def statements(node, context)
+      last = node.body.size - 1
+      node.body.each_with_index do |statement, index|
+        if statement.is_a?(::Roupe::AST::AssertNode) && index < last
+          erase_lines(statement.location.start_pos, statement.location.end_pos)
+        else
+          visit(statement, context)
+        end
+      end
+    end
+
+    # `check! φ` is `raise "check! failed: φ" unless φ` in Ruby
+    private def check(node, context)
+      condition = ruby_formula(node.formula, context)
+      unless condition
+        return
+      end
+      message = "check! failed: #{node.formula.location.text.gsub(/\s+/, " ")}"
+      replace(node.location.start_pos, node.location.end_pos, "raise #{message.inspect} unless #{condition}")
+    end
+
+    # The Ruby expression of a formula, or nil after reporting an error
+    private def ruby_formula(node, context)
+      case node
+      when ::Roupe::AST::Spec::Quantifier
+        body = ruby_formula(node.body, context)
+        domains = node.binders.map { |binder| ruby_domain(binder.domain, context) }
+        if body.nil? || domains.include?(nil)
+          return nil
+        end
+        method = node.kind == :forall ? "all?" : "any?"
+        node.binders.zip(domains).reverse.reduce(body) do |inner, (binder, domain)|
+          "#{domain}.#{method} { |#{binder.name}| #{inner} }"
+        end
+      when ::Roupe::AST::Spec::Binary
+        left = ruby_formula(node.left, context)
+        right = ruby_formula(node.right, context)
+        if left.nil? || right.nil?
+          return nil
+        end
+        case node.operator
+        when :"⇒" then "(!#{left} || #{right})"
+        when :"⇔" then "(#{left} == #{right})"
+        when :"∈" then "#{right}.include?(#{left})"
+        when :"∉" then "!#{right}.include?(#{left})"
+        when :"⊆" then "#{left}.subset?(#{right})"
+        else "(#{left} #{::Roupe::Emitter::SPEC_OPERATORS.fetch(node.operator)} #{right})"
+        end
+      when ::Roupe::AST::Spec::Unary
+        operand = ruby_formula(node.operand, context)
+        operand && (node.operator == :- ? "(-#{operand})" : "!#{operand}")
+      when ::Roupe::AST::Spec::Comparison
+        operands = node.operands.map { |operand| ruby_formula(operand, context) }
+        if operands.include?(nil)
+          return nil
+        end
+        comparisons = node.operators.each_with_index.map do |operator, index|
+          "#{operands[index]} #{::Roupe::Emitter::SPEC_OPERATORS.fetch(operator)} #{operands[index + 1]}"
+        end
+        "(#{comparisons.join(" && ")})"
+      when ::Roupe::AST::Spec::Is
+        subject = ruby_formula(node.subject, context)
+        path = resolve_type(node.type, context)
+        subject && path && "#{subject}.is_a?(#{absolute(path)})"
+      when ::Roupe::AST::Spec::If
+        parts = [node.condition, node.then_branch, node.else_branch].map { |part| ruby_formula(part, context) }
+        parts.include?(nil) ? nil : "(#{parts[0]} ? #{parts[1]} : #{parts[2]})"
+      when ::Roupe::AST::Spec::Let
+        value = ruby_formula(node.value, context)
+        body = ruby_formula(node.body, context)
+        value && body && "->(#{node.name}) { #{body} }.call(#{value})"
+      when ::Roupe::AST::Spec::Call
+        ruby_call(node, context)
+      when ::Roupe::AST::Spec::RubyExpression
+        "(#{emitted_text(node.expression, context)})"
+      when ::Roupe::AST::Spec::Variable
+        node.name.to_s
+      when ::Roupe::AST::Spec::InstanceVariable
+        node.name.to_s
+      when ::Roupe::AST::Spec::Literal
+        node.value.inspect
+      when ::Roupe::AST::Spec::Nil
+        "nil"
+      when ::Roupe::AST::Spec::Self
+        "self"
+      when ::Roupe::AST::Spec::EmptySet
+        "::Set[]"
+      else
+        error("`#{node.location.text}` cannot be checked when the program runs", node.location)
+        nil
+      end
+    end
+
+    # `0...n` or a set
+    private def ruby_domain(domain, context)
+      unless domain.is_a?(::Roupe::AST::Spec::Range)
+        return ruby_formula(domain, context)
+      end
+      left = ruby_formula(domain.left, context)
+      right = ruby_formula(domain.right, context)
+      left && right && "(#{left}#{domain.exclude_end ? "..." : ".."}#{right})"
+    end
+
+    private def ruby_call(node, context)
+      arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
+      if arguments.include?(nil)
+        return nil
+      end
+      receiver = node.receiver
+      if receiver.nil?
+        return "#{node.name}(#{arguments.join(", ")})"
+      end
+      receiver_text = ruby_formula(receiver, context)
+      unless receiver_text
+        return nil
+      end
+      if node.name == :[]
+        return "#{receiver_text}[#{arguments[0]}]"
+      end
+      arguments.empty? ? "#{receiver_text}.#{node.name}" : "#{receiver_text}.#{node.name}(#{arguments.join(", ")})"
+    end
+
+    # The Ruby of a node with its edits, which are applied to its text here and not to the whole output
+    private def emitted_text(node, context)
+      count = @edits.size
+      visit(node, context)
+      edits = @edits.slice!(count, @edits.size - count) || []
+      start_pos = node.location.start_pos
+      output = +""
+      position = start_pos
+      edits.sort_by { |edit| edit.start_pos }.each do |edit|
+        output << @content.byteslice(position, edit.start_pos - position)
+        output << edit.text
+        position = edit.end_pos
+      end
+      output << @content.byteslice(position, node.location.end_pos - position)
+      output.gsub(/\s*\n\s*/, " ")
+    end
+
     # `dynamic { ... }` is `begin ... end`
     private def dynamic(node, context)
       replace(node.location.start_pos, node.opening_location.end_pos, "begin")
@@ -407,6 +561,13 @@ module Roupe
         erase(line_start, line_end)
       else
         erase(start_pos, end_pos)
+      end
+    end
+
+    # The lines of the location, which is nil when the source does not have it
+    private def erase_location_lines(location)
+      if location
+        erase_lines(location.start_pos, location.end_pos)
       end
     end
 
