@@ -158,7 +158,7 @@ module Roupe
       end
 
       def created(object :: String) → Locals
-        with(fresh: fresh + [object])
+        with(fresh: self.fresh + [object])
       end
 
       # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable or a field
@@ -200,7 +200,7 @@ module Roupe
           end
         end
         let fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
-        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq)
+        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (self.fresh + other.fresh).uniq)
       end
 
       # The number of the facts that both have from before the branches

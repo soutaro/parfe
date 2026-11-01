@@ -428,10 +428,27 @@ module Roupe
         new Typed(type: expected, locals: typed.locals)
       end
 
-      # A new collection, which the method that creates it can change, even if it is `pure`
+      # A new collection, which can become the representation or shared as a new object, and which the method that
+      # creates it can change, even if it is `pure`
       private def created(typed :: Typed, label :: String) → Typed
-        let name = @values.fresh(label, typed.type)
-        typed.with(locals: typed.locals.created(name), value: SMT.name(name))
+        let created_type = typed.type
+        let fresh_type = created_type.is_a?(Types::ClassInstance) && created_type.ownership.nil? ? created_type.with(ownership: :fresh) : created_type
+        let name = @values.fresh(label, fresh_type)
+        typed.with(type: fresh_type, locals: typed.locals.created(name), value: SMT.name(name))
+      end
+
+      # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates
+      private def fresh_result(typed :: Typed) → Typed
+        unless members(typed.type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+          return typed
+        end
+        let value = typed.value
+        if value.is_a?(SMT::Name)
+          return typed.with(locals: typed.locals.created(value.name))
+        end
+        let name = @values.fresh("result", typed.type)
+        let named = value ? typed.locals.assume(SMT.equality(SMT.name(name), value)) : typed.locals
+        typed.with(locals: named.created(name), value: SMT.name(name))
       end
 
       # The members of the type that the value can be, as the facts say
@@ -739,7 +756,7 @@ module Roupe
           end
         end
         if expected && element
-          return check_type(new Types::ClassInstance(name: [:Array], arguments: [element]), expected, current, node.location)
+          return check_type(new Types::ClassInstance(name: [:Array], arguments: [element], ownership: :fresh), expected, current, node.location)
         end
         if types.empty?
           error("the type of an empty array needs an annotation: `[] :: Array⟨T⟩`", node.location)
@@ -768,7 +785,7 @@ module Roupe
           end
         end
         if expected && key && value
-          return check_type(new Types::ClassInstance(name: [:Hash], arguments: [key, value]), expected, current, node.location)
+          return check_type(new Types::ClassInstance(name: [:Hash], arguments: [key, value], ownership: :fresh), expected, current, node.location)
         end
         if keys.empty?
           error("the type of an empty hash needs an annotation: `{} :: Hash⟨K, V⟩`", node.location)
@@ -1672,7 +1689,7 @@ module Roupe
               when Types::ClassSingleton
                 new Types::ClassInstance(name: member.name, arguments: [])
               when Types::ClassInstance
-                member.name == [:String] ? class_type(:RuntimeError) : member
+                member.name == [:String] ? class_type(:RuntimeError) : member.with(ownership: nil)
               when Types::Literal
                 class_type(:RuntimeError)
               else
@@ -1739,7 +1756,7 @@ module Roupe
         end
         let typed = new Typed(type: Types.union(types), locals: called.locals)
         if found.size == 1
-          return call_contract(method, receiver, receiver_type, receiver_value, arguments, typed, name_location, locals, context)
+          return fresh_result(call_contract(method, receiver, receiver_type, receiver_value, arguments, typed, name_location, locals, context))
         end
         # A receiver of a union calls one of the methods, whose postconditions are not known
         found.each do |pair|
@@ -2221,7 +2238,10 @@ module Roupe
         end
         let found = lookup(receiver, :initialize)
         unless found
-          return new Typed(type: receiver, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+          let created_type = receiver.with(ownership: :fresh)
+          let name = @values.fresh("new", created_type)
+          let after = synthesize_arguments(node.arguments, node.block, locals, context)
+          return new Typed(type: created_type, locals: after.created(name), value: SMT.name(name))
         end
         let overload = found.method.overloads.fetch(0)
         let constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: receiver)
@@ -2744,7 +2764,7 @@ module Roupe
 
       # A view is only read, and a `pure` method changes only the objects that it creates
       private def check_impure_call(method :: MethodDefinition, receiver_type :: Types::t, receiver_value :: SMT::term?, locals :: Locals, location :: Location, context :: Context) → void
-        if members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :view }
+        if members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :view && !@subtyping.immutable?(member.name) }
           error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, which is only read", location)
           return
         end
@@ -2922,6 +2942,10 @@ module Roupe
           return true
         end
         if method.attribute && !method.name.to_s.end_with?("=")
+          return true
+        end
+        # `with` of `data` creates an object
+        if method.name == :with && @subtyping.immutable?(method.owner)
           return true
         end
         members(receiver_type).all? do |member|

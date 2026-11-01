@@ -650,7 +650,7 @@ module Roupe
 
       private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
         let resolved = resolve_plain_name(node, context)
-        let ownership = node.ownership :: (:own | :view)?
+        let ownership = node.ownership :: (:own | :view | :fresh)?
         if ownership.nil?
           return resolved
         end

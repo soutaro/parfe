@@ -175,6 +175,12 @@ module Roupe
         end
       end
 
+      # The objects of `data` do not change, and have no owners
+      def immutable?(name :: Array⟨Symbol⟩) → bool
+        let definition = @definitions.class_definition(name)
+        definition ? definition.kind == :data : false
+      end
+
       # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are
       # not each other.
       private def ownership_subtype?(sub :: (:own | :view | :fresh)?, sup :: (:own | :view | :fresh)?) → bool
@@ -189,7 +195,7 @@ module Roupe
       private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
         case sup
         when Types::ClassInstance
-          unless ownership_subtype?(sub.ownership, sup.ownership)
+          unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
             return false
           end
           let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }

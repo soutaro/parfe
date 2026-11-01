@@ -121,7 +121,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_generics
-    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `Box⟨String⟩`"], <<~ROUPE)
+    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨String⟩`"], <<~ROUPE)
       class Box⟨T⟩
         let @value :: T
 
@@ -203,7 +203,7 @@ class TypeCheckerTest < Minitest::Test
 
   def test_classes
     # `Base` does not implement `Named`
-    assert_errors(["30:32: expected `Named`, but `Base`"], <<~ROUPE)
+    assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
       interface Named
         abstract def name → String
       end
@@ -253,7 +253,7 @@ class TypeCheckerTest < Minitest::Test
         "45:15: `area` is not compatible with `Square#area`: the parameter 1 takes `String`, not `Integer`, it returns `String`, not `Integer`",
         "56:8: `Base` has abstract methods, and cannot be created: `kind`",
         # A class with `redefine` is not a subtype of its superclass
-        "59:16: expected `Base`, but `Redefined`"
+        "59:16: expected `Base`, but `fresh Redefined`"
       ],
       <<~ROUPE
       class Base
@@ -991,5 +991,58 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  def test_fresh_objects_and_data
+    assert_errors(["24:4: expected `fresh Counter`, but `own Counter`"], <<~ROUPE)
+      class Counter
+        def self.build → fresh Counter
+          new Counter
+        end
+      end
+
+      data Point(x :: Integer)
+      end
+
+      class Owner
+        let @counters :: own Array⟨own Counter⟩
+        let @first :: own Counter
+        let @points :: own Array⟨own Point⟩
+
+        def initialize → void
+          @counters = []
+          @first = Counter.build
+          @points = [new Point(x: 1)]
+        end
+
+        def make → fresh Counter
+          let counter = new Counter
+          @counters << counter
+          counter
+        end
+
+        def points → own Array⟨own Point⟩
+          @points
+        end
+
+        def share(point :: Point) → Point
+          @points << point
+          point.with(x: 2)
+        end
+      end
+
+      class User
+        def use(owner :: Owner) → Point?
+          let first = owner.points[0]
+          first ? first.with(x: 3) : nil
+        end
+
+        pure def words(text :: String) → Array⟨String⟩
+          let parts = text.split(",")
+          parts << "end"
+          parts
+        end
+      end
+    ROUPE
   end
 end

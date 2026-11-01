@@ -3,7 +3,7 @@ module Roupe
     # The syntax of types
     module Types
       # `Integer`, `::Shop::Order`, `Array⟨T⟩`, `cents`, and type variables. `path` is the Symbols of the names, and
-      # `ownership` is `:own` or `:view` of `own Counter` and `view ClassDefinition`.
+      # `ownership` is `:own`, `:view`, or `:fresh` of `own Counter`, `view ClassDefinition`, and `fresh Definitions`.
       Name = ::Data.define(:path, :absolute, :arguments, :ownership, :location)
 
       # `String?`

@@ -2606,8 +2606,8 @@ module Roupe
       case token.type
       when :constant, :"::", :identifier
         parse_type_name
-      when :own, :view
-        # `own Counter`, `view ClassDefinition`
+      when :own, :view, :fresh
+        # `own Counter`, `view ClassDefinition`, `fresh Definitions`
         advance(:type)
         name = parse_type_name
         name.with(ownership: token.type, location: location_from(start))
