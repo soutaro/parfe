@@ -46,6 +46,7 @@ bundle exec exe/roupe check [CONFIG]     # check the types of the project, as `r
 - `src/roupe/type_checker/locals.roupe` keeps the facts at each point of a method, `verifier.roupe` translates the formulas of contracts and proves them, and `smt.roupe` writes SMT-LIB and runs `z3 -in`, which starts at the first query.
 - `src/`: the parts of Roupe written in Roupe. `rake compile` writes their Ruby into `build/`, which is not in git, and `lib/roupe/compiled.rb` loads it; `require "roupe"` does not, because compiling needs it first.
 - `extern/`: the `extern` declarations of the Ruby parts that `src/` uses. Change them with the Ruby code: `test/extern_test.rb` checks that the AST matches.
+- `examples/`: programs in Roupe, each a project with its own `roupe.yml`, that show what the type checker proves. `test/examples_test.rb` checks them and runs their Ruby.
 
 ## Ruby and Roupe
 

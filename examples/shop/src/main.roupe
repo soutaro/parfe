@@ -1,0 +1,14 @@
+import Shop::{Cart, Book, Food, EmptyCart, Ordered}
+
+let cart = new Cart
+begin
+  cart.add(new Book(title: "SICP", price: 50))
+  cart.add(new Food(name: "Bread", price: 3, best_before: "11/03"))
+  cart.add(new Food(name: "Salt", price: 1))
+  puts cart.labels.join(", ")
+  puts "ordered ##{cart.order(42)}"
+  cart.add(new Book(title: "TAPL", price: 60))
+rescue EmptyCart, Ordered => error
+  puts error.message
+end
+puts cart.summary
