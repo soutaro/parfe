@@ -55,7 +55,7 @@ extern "roupe"
         data Variable(name :: Symbol, location :: Location)
         end
 
-        data InstanceVariable(receiver :: Variable?, name :: Symbol, location :: Location)
+        data InstanceVariable(receiver :: (Variable | InstanceVariable)?, name :: Symbol, location :: Location)
         end
 
         data Call(

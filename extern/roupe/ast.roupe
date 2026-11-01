@@ -502,6 +502,7 @@ extern "roupe"
         modifier :: (:overridable | :abstract | :override | :redefine)?,
         final :: bool,
         pure :: bool,
+        trusted :: bool,
         type_parameters :: Array⟨TypeParameterNode⟩,
         type_parameters_location :: Location?,
         parameters :: ParametersNode?,

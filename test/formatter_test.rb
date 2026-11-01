@@ -487,6 +487,22 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  def test_ownership
+    assert_formatted(<<~ROUPE)
+      class Definitions
+        let @classes :: Hash⟨Symbol, own ClassDefinition⟩
+
+        def first → view ClassDefinition?
+          modifies @cart.@state, cart.@state, cart
+        end
+
+        trusted pure def count → Integer
+          1
+        end
+      end
+    ROUPE
+  end
+
   def test_formulas
     assert_format "assert a ⇔ b ⇒ c ⇒ d\n", "assert a <==> b ==> c ==> d"
     assert_formatted "assert (a ⇒ b) ⇒ c\n"

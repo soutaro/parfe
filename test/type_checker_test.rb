@@ -121,7 +121,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_generics
-    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `Box⟨String⟩`"], <<~ROUPE)
+    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨String⟩`"], <<~ROUPE)
       class Box⟨T⟩
         let @value :: T
 
@@ -203,7 +203,7 @@ class TypeCheckerTest < Minitest::Test
 
   def test_classes
     # `Base` does not implement `Named`
-    assert_errors(["30:32: expected `Named`, but `Base`"], <<~ROUPE)
+    assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
       interface Named
         abstract def name → String
       end
@@ -253,7 +253,7 @@ class TypeCheckerTest < Minitest::Test
         "45:15: `area` is not compatible with `Square#area`: the parameter 1 takes `String`, not `Integer`, it returns `String`, not `Integer`",
         "56:8: `Base` has abstract methods, and cannot be created: `kind`",
         # A class with `redefine` is not a subtype of its superclass
-        "59:16: expected `Base`, but `Redefined`"
+        "59:16: expected `Base`, but `fresh Redefined`"
       ],
       <<~ROUPE
       class Base
@@ -809,5 +809,240 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+  def test_contracts_of_other_objects
+    assert_errors(
+      [
+        "36:9: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "41:9: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "46:9: `order` modifies `@state` of an object that is not in the `modifies` of `order_it`",
+        "59:8: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "77:10: `order` modifies `@state` of an object that is not in the `modifies` of `close_quietly`"
+      ],
+      <<~ROUPE
+        class Cart
+          var @state :: :open | :ordered
+
+          def initialize → void
+            ensures @state′ = :open
+            @state = :open
+          end
+
+          attr_reader :state
+
+          pure def open? → bool
+            ensures result ⇔ @state = :open
+            @state == :open
+          end
+
+          def add(name :: String) → void
+            requires @state = :open
+          end
+
+          def order → void
+            requires @state = :open
+            modifies @state
+            ensures  @state′ = :ordered
+            @state = :ordered
+          end
+        end
+
+        class Shop
+          def run → void
+            let cart = new Cart
+            cart.add("a")
+            cart.order
+            if cart.state == :open
+              cart.add("b")
+            end
+            cart.add("c")
+          end
+
+          def maybe(cart :: Cart) → void
+            cart.add("x") if cart.open?
+            cart.add("y")
+          end
+
+          def order_it(cart :: Cart) → void
+            requires cart.state = :open
+            cart.order
+          end
+
+          def order_declared(cart :: Cart) → void
+            requires cart.state = :open
+            modifies cart.@state
+            cart.order
+          end
+
+          def both(a :: Cart, b :: Cart) → void
+            modifies a, b
+            if a.open? && b.open?
+              a.order
+              b.add("b")
+            end
+          end
+        end
+
+        class Register
+          let @cart :: Cart
+
+          def initialize(cart :: Cart) → void
+            @cart = cart
+          end
+
+          def close → void
+            modifies @cart.@state
+            @cart.order if @cart.open?
+          end
+
+          def close_quietly → void
+            @cart.order if @cart.open?
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_ownership
+    assert_errors(
+      [
+        "30:4: expected `Counter`, but `own Counter`",
+        "34:17: expected `own Counter`, but `Counter`",
+        "40:9: expected `Counter`, but `own Counter`",
+        "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
+        "52:4: `peek` is `pure`, and cannot assign `@total`",
+        "69:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → Integer
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Owner
+          let @counters :: Array⟨own Counter⟩
+          let @first :: own Counter
+          var @total :: Integer
+
+          def initialize → void
+            @counters = []
+            @first = new Counter
+            @total = 0
+          end
+
+          def next_number → Integer
+            @first.increment
+          end
+
+          def leak → Counter
+            @first
+          end
+
+          def adopt(counter :: Counter) → void
+            @counters << counter
+          end
+
+          def adopt_new → void
+            let counter = new Counter
+            @counters << counter
+            keep(counter)
+          end
+
+          def keep(counter :: Counter) → void
+          end
+
+          def first → own Counter
+            @first
+          end
+
+          pure def peek → Integer
+            @first.increment
+            @total = 1
+            0
+          end
+
+          pure def created → Array⟨Integer⟩
+            let numbers = [] :: Array⟨Integer⟩
+            numbers << new Counter.increment
+            numbers
+          end
+
+          trusted pure def count → Integer
+            @first.increment
+          end
+        end
+
+        class User
+          def use(owner :: Owner) → Integer
+            owner.first.increment
+          end
+
+          def count(owner :: Owner) → Integer
+            owner.count
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_fresh_objects_and_data
+    assert_errors(["24:4: expected `fresh Counter`, but `own Counter`"], <<~ROUPE)
+      class Counter
+        def self.build → fresh Counter
+          new Counter
+        end
+      end
+
+      data Point(x :: Integer)
+      end
+
+      class Owner
+        let @counters :: own Array⟨own Counter⟩
+        let @first :: own Counter
+        let @points :: own Array⟨own Point⟩
+
+        def initialize → void
+          @counters = []
+          @first = Counter.build
+          @points = [new Point(x: 1)]
+        end
+
+        def make → fresh Counter
+          let counter = new Counter
+          @counters << counter
+          counter
+        end
+
+        def points → own Array⟨own Point⟩
+          @points
+        end
+
+        def share(point :: Point) → Point
+          @points << point
+          point.with(x: 2)
+        end
+      end
+
+      class User
+        def use(owner :: Owner) → Point?
+          let first = owner.points[0]
+          first ? first.with(x: 3) : nil
+        end
+
+        pure def words(text :: String) → Array⟨String⟩
+          let parts = text.split(",")
+          parts << "end"
+          parts
+        end
+      end
+    ROUPE
   end
 end

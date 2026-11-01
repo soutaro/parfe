@@ -10,7 +10,4 @@ module Shop
 
   class EmptyCart < StandardError
   end
-
-  class Ordered < StandardError
-  end
 end

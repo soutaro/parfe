@@ -35,7 +35,8 @@ module Roupe
       # `x`: a parameter, a local variable, a bound variable, or a measure without arguments
       Variable = ::Data.define(:name, :location)
 
-      # `@balance`, and `from.@balance` in `modifies` whose `receiver` is the `Variable`
+      # `@balance`, and `from.@balance` and `@cart.@state` in `modifies`, whose `receiver` is the `Variable` or the
+      # `InstanceVariable`
       InstanceVariable = ::Data.define(:receiver, :name, :location)
 
       # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `sorted(xs)` of a measure or a predicate whose `receiver` is nil

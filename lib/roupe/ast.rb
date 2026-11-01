@@ -264,13 +264,14 @@ module Roupe
     # - `singleton` is true for `def self.foo`.
     # - `visibility` is `:public`, `:private`, or `:protected`.
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
-    # - `final` and `pure` are for `extern`.
+    # - `pure` is a method that changes nothing, which the checker checks unless it is `trusted`. `final` is for
+    #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, and `DecreasesNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     DefNode = ::Data.define(
-      :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters,
+      :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters,
       :type_parameters_location, :parameters, :return_type, :contract, :contract_location, :body, :location
     )
 

@@ -7,12 +7,12 @@ extern
     private def print(*objects :: Array⟨unknown⟩) → nil
     private def p(*objects :: Array⟨unknown⟩) → unknown
     private def warn(*messages :: Array⟨unknown⟩) → nil
-    private def format(format :: String, *arguments :: Array⟨unknown⟩) → String
+    private pure def format(format :: String, *arguments :: Array⟨unknown⟩) → String
     private def loop(&blk :: λ() → void) → nil
-    private def block_given? → bool
-    private def Integer(value :: String | Integer | Float) → Integer
-    private def Float(value :: String | Integer | Float) → Float
-    private def String(value :: unknown) → String
+    private pure def block_given? → bool
+    private pure def Integer(value :: String | Integer | Float) → Integer
+    private pure def Float(value :: String | Integer | Float) → Float
+    private pure def String(value :: unknown) → String
   end
   module Comparable
   end
@@ -35,300 +35,300 @@ extern
   module Warning
   end
   class BasicObject
-    def ==(other :: unknown) → bool
-    def !=(other :: unknown) → bool
-    def ! → bool
-    def equal?(other :: unknown) → bool
+    pure def ==(other :: unknown) → bool
+    pure def !=(other :: unknown) → bool
+    pure def ! → bool
+    pure def equal?(other :: unknown) → bool
   end
   class Object < BasicObject
     mix Kernel
 
-    def nil? → bool
-    def is_a?(klass :: Module) → bool
-    def kind_of?(klass :: Module) → bool
-    def instance_of?(klass :: Module) → bool
-    def class → Class
-    def to_s → String
-    def inspect → String
-    def hash → Integer
-    def eql?(other :: unknown) → bool
-    def ===(other :: unknown) → bool
-    def =~(other :: unknown) → nil
-    def frozen? → bool
-    def freeze → self
-    def dup → self
-    def then⟨U⟩(&blk :: λ(self) → U) → U
-    def tap(&blk :: λ(self) → void) → self
+    pure def nil? → bool
+    pure def is_a?(klass :: Module) → bool
+    pure def kind_of?(klass :: Module) → bool
+    pure def instance_of?(klass :: Module) → bool
+    pure def class → Class
+    pure def to_s → String
+    pure def inspect → String
+    pure def hash → Integer
+    pure def eql?(other :: unknown) → bool
+    pure def ===(other :: unknown) → bool
+    pure def =~(other :: unknown) → nil
+    pure def frozen? → bool
+    pure def freeze → self
+    pure def dup → self
+    pure def then⟨U⟩(&blk :: λ(self) → U) → U
+    pure def tap(&blk :: λ(self) → void) → self
   end
   class Module
-    def name → String?
-    def to_s → String
-    def ===(other :: unknown) → bool
-    def <(other :: Module) → bool?
+    pure def name → String?
+    pure def to_s → String
+    pure def ===(other :: unknown) → bool
+    pure def <(other :: Module) → bool?
   end
   class Class < Module
   end
   class NilClass
-    def to_s → String
-    def to_a → Array⟨unknown⟩
-    def inspect → String
-    def nil? → bool
-    def &(other :: unknown) → bool
-    def |(other :: unknown) → bool
+    pure def to_s → String
+    pure def to_a → Array⟨unknown⟩
+    pure def inspect → String
+    pure def nil? → bool
+    pure def &(other :: unknown) → bool
+    pure def |(other :: unknown) → bool
   end
   class TrueClass
-    def &(other :: unknown) → bool
-    def |(other :: unknown) → bool
-    def ^(other :: unknown) → bool
+    pure def &(other :: unknown) → bool
+    pure def |(other :: unknown) → bool
+    pure def ^(other :: unknown) → bool
   end
   class FalseClass
-    def &(other :: unknown) → bool
-    def |(other :: unknown) → bool
-    def ^(other :: unknown) → bool
+    pure def &(other :: unknown) → bool
+    pure def |(other :: unknown) → bool
+    pure def ^(other :: unknown) → bool
   end
   class Numeric
   end
   class Integer < Numeric
-    def +(other :: Integer) → Integer
-    def +(other :: Float) → Float
-    def -(other :: Integer) → Integer
-    def -(other :: Float) → Float
-    def *(other :: Integer) → Integer
-    def *(other :: Float) → Float
-    def /(other :: Integer) → Integer
-    def /(other :: Float) → Float
-    def %(other :: Integer) → Integer
-    def **(other :: Integer) → Integer
-    def -@ → Integer
-    def <=>(other :: Integer | Float) → Integer
-    def <(other :: Integer | Float) → bool
-    def <=(other :: Integer | Float) → bool
-    def >(other :: Integer | Float) → bool
-    def >=(other :: Integer | Float) → bool
-    def &(other :: Integer) → Integer
-    def |(other :: Integer) → Integer
-    def <<(count :: Integer) → Integer
-    def >>(count :: Integer) → Integer
-    def to_s(base = 10 :: Integer) → String
-    def to_i → Integer
-    def to_f → Float
-    def abs → Integer
-    def succ → Integer
-    def pred → Integer
-    def zero? → bool
-    def positive? → bool
-    def negative? → bool
-    def even? → bool
-    def odd? → bool
-    def times(&blk :: λ(Integer) → void) → Integer
-    def upto(limit :: Integer, &blk :: λ(Integer) → void) → Integer
-    def clamp(min :: Integer, max :: Integer) → Integer
+    pure def +(other :: Integer) → Integer
+    pure def +(other :: Float) → Float
+    pure def -(other :: Integer) → Integer
+    pure def -(other :: Float) → Float
+    pure def *(other :: Integer) → Integer
+    pure def *(other :: Float) → Float
+    pure def /(other :: Integer) → Integer
+    pure def /(other :: Float) → Float
+    pure def %(other :: Integer) → Integer
+    pure def **(other :: Integer) → Integer
+    pure def -@ → Integer
+    pure def <=>(other :: Integer | Float) → Integer
+    pure def <(other :: Integer | Float) → bool
+    pure def <=(other :: Integer | Float) → bool
+    pure def >(other :: Integer | Float) → bool
+    pure def >=(other :: Integer | Float) → bool
+    pure def &(other :: Integer) → Integer
+    pure def |(other :: Integer) → Integer
+    pure def <<(count :: Integer) → Integer
+    pure def >>(count :: Integer) → Integer
+    pure def to_s(base = 10 :: Integer) → String
+    pure def to_i → Integer
+    pure def to_f → Float
+    pure def abs → Integer
+    pure def succ → Integer
+    pure def pred → Integer
+    pure def zero? → bool
+    pure def positive? → bool
+    pure def negative? → bool
+    pure def even? → bool
+    pure def odd? → bool
+    pure def times(&blk :: λ(Integer) → void) → Integer
+    pure def upto(limit :: Integer, &blk :: λ(Integer) → void) → Integer
+    pure def clamp(min :: Integer, max :: Integer) → Integer
   end
   class Float < Numeric
-    def +(other :: Integer | Float) → Float
-    def -(other :: Integer | Float) → Float
-    def *(other :: Integer | Float) → Float
-    def /(other :: Integer | Float) → Float
-    def -@ → Float
-    def <=>(other :: Integer | Float) → Integer
-    def <(other :: Integer | Float) → bool
-    def <=(other :: Integer | Float) → bool
-    def >(other :: Integer | Float) → bool
-    def >=(other :: Integer | Float) → bool
-    def to_s → String
-    def to_i → Integer
-    def to_f → Float
-    def round → Integer
-    def floor → Integer
-    def ceil → Integer
-    def abs → Float
+    pure def +(other :: Integer | Float) → Float
+    pure def -(other :: Integer | Float) → Float
+    pure def *(other :: Integer | Float) → Float
+    pure def /(other :: Integer | Float) → Float
+    pure def -@ → Float
+    pure def <=>(other :: Integer | Float) → Integer
+    pure def <(other :: Integer | Float) → bool
+    pure def <=(other :: Integer | Float) → bool
+    pure def >(other :: Integer | Float) → bool
+    pure def >=(other :: Integer | Float) → bool
+    pure def to_s → String
+    pure def to_i → Integer
+    pure def to_f → Float
+    pure def round → Integer
+    pure def floor → Integer
+    pure def ceil → Integer
+    pure def abs → Float
   end
   class Rational < Numeric
   end
   class Complex < Numeric
   end
   class String
-    def +(other :: String) → String
-    def *(count :: Integer) → String
-    def %(arguments :: unknown) → String
+    pure def +(other :: String) → fresh String
+    pure def *(count :: Integer) → fresh String
+    pure def %(arguments :: unknown) → fresh String
     def <<(other :: String | Integer) → String
-    def <=>(other :: String) → Integer
-    def <(other :: String) → bool
-    def >(other :: String) → bool
-    def =~(pattern :: Regexp) → Integer?
-    def [](index :: Integer) → String?
-    def [](range :: Range⟨Integer⟩) → String?
-    def [](start :: Integer, length :: Integer) → String?
-    def +@ → String
-    def -@ → String
-    def size → Integer
-    def length → Integer
-    def bytesize → Integer
-    def byteslice(start :: Integer, length :: Integer) → String?
-    def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
-    def getbyte(index :: Integer) → Integer?
-    def empty? → bool
-    def upcase → String
-    def downcase → String
-    def capitalize → String
-    def strip → String
-    def chomp(suffix = "\n" :: String) → String
-    def chars → Array⟨String⟩
-    def lines → Array⟨String⟩
-    def split(separator = " " :: String | Regexp, limit = 0 :: Integer) → Array⟨String⟩
-    def start_with?(*prefixes :: Array⟨String⟩) → bool
-    def end_with?(*suffixes :: Array⟨String⟩) → bool
-    def include?(substring :: String) → bool
-    def index(substring :: String | Regexp, offset = 0 :: Integer) → Integer?
-    def match?(pattern :: Regexp | String) → bool
-    def sub(pattern :: Regexp | String, replacement :: String) → String
-    def gsub(pattern :: Regexp | String, replacement :: String) → String
-    def delete_prefix(prefix :: String) → String
-    def delete_suffix(suffix :: String) → String
-    def count(characters :: String) → Integer
-    def to_sym → Symbol
-    def to_s → String
-    def to_i → Integer
-    def to_f → Float
-    def inspect → String
-    def ljust(width :: Integer, padding = " " :: String) → String
-    def rjust(width :: Integer, padding = " " :: String) → String
-    def each_char(&blk :: λ(String) → void) → String
+    pure def <=>(other :: String) → Integer
+    pure def <(other :: String) → bool
+    pure def >(other :: String) → bool
+    pure def =~(pattern :: Regexp) → Integer?
+    pure def [](index :: Integer) → fresh String?
+    pure def [](range :: Range⟨Integer⟩) → fresh String?
+    pure def [](start :: Integer, length :: Integer) → fresh String?
+    pure def +@ → String
+    pure def -@ → String
+    pure def size → Integer
+    pure def length → Integer
+    pure def bytesize → Integer
+    pure def byteslice(start :: Integer, length :: Integer) → fresh String?
+    pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
+    pure def getbyte(index :: Integer) → Integer?
+    pure def empty? → bool
+    pure def upcase → fresh String
+    pure def downcase → fresh String
+    pure def capitalize → fresh String
+    pure def strip → fresh String
+    pure def chomp(suffix = "\n" :: String) → fresh String
+    pure def chars → fresh Array⟨String⟩
+    pure def lines → fresh Array⟨String⟩
+    pure def split(separator = " " :: String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
+    pure def start_with?(*prefixes :: Array⟨String⟩) → bool
+    pure def end_with?(*suffixes :: Array⟨String⟩) → bool
+    pure def include?(substring :: String) → bool
+    pure def index(substring :: String | Regexp, offset = 0 :: Integer) → Integer?
+    pure def match?(pattern :: Regexp | String) → bool
+    pure def sub(pattern :: Regexp | String, replacement :: String) → fresh String
+    pure def gsub(pattern :: Regexp | String, replacement :: String) → fresh String
+    pure def delete_prefix(prefix :: String) → fresh String
+    pure def delete_suffix(suffix :: String) → fresh String
+    pure def count(characters :: String) → Integer
+    pure def to_sym → Symbol
+    pure def to_s → String
+    pure def to_i → Integer
+    pure def to_f → Float
+    pure def inspect → fresh String
+    pure def ljust(width :: Integer, padding = " " :: String) → fresh String
+    pure def rjust(width :: Integer, padding = " " :: String) → fresh String
+    pure def each_char(&blk :: λ(String) → void) → String
   end
   class Symbol
-    def to_s → String
-    def to_sym → Symbol
-    def to_proc → Proc
-    def <=>(other :: Symbol) → Integer
-    def size → Integer
-    def length → Integer
-    def inspect → String
+    pure def to_s → String
+    pure def to_sym → Symbol
+    pure def to_proc → Proc
+    pure def <=>(other :: Symbol) → Integer
+    pure def size → Integer
+    pure def length → Integer
+    pure def inspect → String
   end
   class Array⟨T⟩
-    def [](index :: Integer) → T?
-    def [](range :: Range⟨Integer⟩) → Array⟨T⟩?
-    def [](start :: Integer, length :: Integer) → Array⟨T⟩?
+    pure def [](index :: Integer) → T?
+    pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
+    pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
     def <<(element :: T) → self
     def push(*elements :: Array⟨T⟩) → self
     def unshift(*elements :: Array⟨T⟩) → self
     def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
-    def +(other :: Array⟨T⟩) → Array⟨T⟩
-    def -⟨U⟩(other :: Array⟨U⟩) → Array⟨T⟩
-    def *(separator :: String) → String
+    pure def +(other :: Array⟨T⟩) → fresh Array⟨T⟩
+    pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
+    pure def *(separator :: String) → fresh String
     def pop → T?
     def shift → T?
-    def first → T?
-    def first(count :: Integer) → Array⟨T⟩
-    def last → T?
-    def last(count :: Integer) → Array⟨T⟩
-    def fetch(index :: Integer) → T
-    def size → Integer
-    def length → Integer
-    def empty? → bool
-    def any? → bool
-    def any?(&blk :: λ(T) → unknown) → bool
-    def all?(&blk :: λ(T) → unknown) → bool
-    def none?(&blk :: λ(T) → unknown) → bool
-    def count → Integer
-    def count(&blk :: λ(T) → unknown) → Integer
-    def include?(element :: unknown) → bool
-    def index(element :: unknown) → Integer?
-    def index(&blk :: λ(T) → unknown) → Integer?
-    def find(&blk :: λ(T) → unknown) → T?
-    def find_index(&blk :: λ(T) → unknown) → Integer?
-    def each(&blk :: λ(T) → void) → self
-    def each_with_index(&blk :: λ(T, Integer) → void) → self
-    def each_with_index → Enumerator⟨[T, Integer]⟩
-    def reverse_each(&blk :: λ(T) → void) → self
-    def map⟨U⟩(&blk :: λ(T) → U) → Array⟨U⟩
-    def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → Array⟨U⟩
-    def filter_map⟨U⟩(&blk :: λ(T) → U?) → Array⟨U⟩
-    def select(&blk :: λ(T) → unknown) → Array⟨T⟩
-    def filter(&blk :: λ(T) → unknown) → Array⟨T⟩
-    def reject(&blk :: λ(T) → unknown) → Array⟨T⟩
-    def partition(&blk :: λ(T) → unknown) → [Array⟨T⟩, Array⟨T⟩]
-    def group_by⟨K⟩(&blk :: λ(T) → K) → Hash⟨K, Array⟨T⟩⟩
-    def sort_by⟨U⟩(&blk :: λ(T) → U) → Array⟨T⟩
-    def min_by⟨U⟩(&blk :: λ(T) → U) → T?
-    def max_by⟨U⟩(&blk :: λ(T) → U) → T?
-    def sum⟨U⟩(&blk :: λ(T) → U) → U
-    def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
-    def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → nil
-    def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
-    def zip⟨U⟩(other :: Array⟨U⟩) → Array⟨[T, U?]⟩
-    def join(separator = "" :: String) → String
-    def reverse → Array⟨T⟩
-    def sort → Array⟨T⟩
-    def uniq → Array⟨T⟩
-    def compact → Array⟨T⟩
-    def flatten → Array⟨unknown⟩
-    def drop(count :: Integer) → Array⟨T⟩
-    def take(count :: Integer) → Array⟨T⟩
-    def dup → Array⟨T⟩
+    pure def first → T?
+    pure def first(count :: Integer) → fresh Array⟨T⟩
+    pure def last → T?
+    pure def last(count :: Integer) → fresh Array⟨T⟩
+    pure def fetch(index :: Integer) → T
+    pure def size → Integer
+    pure def length → Integer
+    pure def empty? → bool
+    pure def any? → bool
+    pure def any?(&blk :: λ(T) → unknown) → bool
+    pure def all?(&blk :: λ(T) → unknown) → bool
+    pure def none?(&blk :: λ(T) → unknown) → bool
+    pure def count → Integer
+    pure def count(&blk :: λ(T) → unknown) → Integer
+    pure def include?(element :: unknown) → bool
+    pure def index(element :: unknown) → Integer?
+    pure def index(&blk :: λ(T) → unknown) → Integer?
+    pure def find(&blk :: λ(T) → unknown) → T?
+    pure def find_index(&blk :: λ(T) → unknown) → Integer?
+    pure def each(&blk :: λ(T) → void) → self
+    pure def each_with_index(&blk :: λ(T, Integer) → void) → self
+    pure def each_with_index → Enumerator⟨[T, Integer]⟩
+    pure def reverse_each(&blk :: λ(T) → void) → self
+    pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+    pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
+    pure def filter_map⟨U⟩(&blk :: λ(T) → U?) → fresh Array⟨U⟩
+    pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+    pure def filter(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+    pure def reject(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+    pure def partition(&blk :: λ(T) → unknown) → [Array⟨T⟩, Array⟨T⟩]
+    pure def group_by⟨K⟩(&blk :: λ(T) → K) → fresh Hash⟨K, Array⟨T⟩⟩
+    pure def sort_by⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨T⟩
+    pure def min_by⟨U⟩(&blk :: λ(T) → U) → T?
+    pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
+    pure def sum⟨U⟩(&blk :: λ(T) → U) → U
+    pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
+    pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → nil
+    pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
+    pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
+    pure def join(separator = "" :: String) → fresh String
+    pure def reverse → fresh Array⟨T⟩
+    pure def sort → fresh Array⟨T⟩
+    pure def uniq → fresh Array⟨T⟩
+    pure def compact → fresh Array⟨T⟩
+    pure def flatten → fresh Array⟨unknown⟩
+    pure def drop(count :: Integer) → fresh Array⟨T⟩
+    pure def take(count :: Integer) → fresh Array⟨T⟩
+    pure def dup → fresh Array⟨T⟩
     def delete(element :: unknown) → T?
     def delete_at(index :: Integer) → T?
     def insert(index :: Integer, *elements :: Array⟨T⟩) → self
     def clear → self
     def slice!(range :: Range⟨Integer⟩) → Array⟨T⟩?
-    def min → T?
-    def max → T?
-    def to_a → Array⟨T⟩
-    def each_index(&blk :: λ(Integer) → void) → self
+    pure def min → T?
+    pure def max → T?
+    pure def to_a → Array⟨T⟩
+    pure def each_index(&blk :: λ(Integer) → void) → self
   end
   class Hash⟨K, V⟩
-    def [](key :: K) → V?
+    pure def [](key :: K) → V?
     def []=(key :: K, value :: V) → V
-    def fetch(key :: K) → V
-    def fetch(key :: K, default :: V) → V
-    def key?(key :: unknown) → bool
-    def include?(key :: unknown) → bool
+    pure def fetch(key :: K) → V
+    pure def fetch(key :: K, default :: V) → V
+    pure def key?(key :: unknown) → bool
+    pure def include?(key :: unknown) → bool
     def delete(key :: K) → V?
-    def keys → Array⟨K⟩
-    def values → Array⟨V⟩
-    def size → Integer
-    def length → Integer
-    def empty? → bool
-    def any?(&blk :: λ(K, V) → unknown) → bool
-    def all?(&blk :: λ(K, V) → unknown) → bool
-    def count(&blk :: λ(K, V) → unknown) → Integer
-    def each(&blk :: λ([K, V]) → void) → self
-    def each_key(&blk :: λ(K) → void) → self
-    def each_value(&blk :: λ(V) → void) → self
-    def map⟨U⟩(&blk :: λ([K, V]) → U) → Array⟨U⟩
-    def filter_map⟨U⟩(&blk :: λ([K, V]) → U?) → Array⟨U⟩
-    def select(&blk :: λ(K, V) → unknown) → Hash⟨K, V⟩
-    def reject(&blk :: λ(K, V) → unknown) → Hash⟨K, V⟩
-    def find(&blk :: λ([K, V]) → unknown) → [K, V]?
-    def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → Array⟨[K, V]⟩
-    def transform_values⟨U⟩(&blk :: λ(V) → U) → Hash⟨K, U⟩
-    def merge(other :: Hash⟨K, V⟩) → Hash⟨K, V⟩
-    def dup → Hash⟨K, V⟩
-    def to_a → Array⟨[K, V]⟩
-    def to_h → Hash⟨K, V⟩
+    pure def keys → fresh Array⟨K⟩
+    pure def values → fresh Array⟨V⟩
+    pure def size → Integer
+    pure def length → Integer
+    pure def empty? → bool
+    pure def any?(&blk :: λ(K, V) → unknown) → bool
+    pure def all?(&blk :: λ(K, V) → unknown) → bool
+    pure def count(&blk :: λ(K, V) → unknown) → Integer
+    pure def each(&blk :: λ([K, V]) → void) → self
+    pure def each_key(&blk :: λ(K) → void) → self
+    pure def each_value(&blk :: λ(V) → void) → self
+    pure def map⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨U⟩
+    pure def filter_map⟨U⟩(&blk :: λ([K, V]) → U?) → fresh Array⟨U⟩
+    pure def select(&blk :: λ(K, V) → unknown) → fresh Hash⟨K, V⟩
+    pure def reject(&blk :: λ(K, V) → unknown) → fresh Hash⟨K, V⟩
+    pure def find(&blk :: λ([K, V]) → unknown) → [K, V]?
+    pure def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
+    pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
+    pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
+    pure def dup → fresh Hash⟨K, V⟩
+    pure def to_a → fresh Array⟨[K, V]⟩
+    pure def to_h → Hash⟨K, V⟩
   end
   class Range⟨T⟩
-    def first → T
-    def last → T
-    def begin → T?
-    def end → T?
-    def include?(value :: unknown) → bool
-    def each(&blk :: λ(T) → void) → self
-    def map⟨U⟩(&blk :: λ(T) → U) → Array⟨U⟩
-    def to_a → Array⟨T⟩
+    pure def first → T
+    pure def last → T
+    pure def begin → T?
+    pure def end → T?
+    pure def include?(value :: unknown) → bool
+    pure def each(&blk :: λ(T) → void) → self
+    pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+    pure def to_a → fresh Array⟨T⟩
   end
   class Set
   end
   class Regexp
-    def match?(string :: String) → bool
-    def source → String
+    pure def match?(string :: String) → bool
+    pure def source → String
   end
   class MatchData
   end
   class Encoding
   end
   class Proc
-    def arity → Integer
+    pure def arity → Integer
   end
   class Method
   end
@@ -337,18 +337,18 @@ extern
   class Binding
   end
   class Data
-    def to_h → Hash⟨Symbol, unknown⟩
+    pure def to_h → Hash⟨Symbol, unknown⟩
   end
   class Struct
   end
   class Enumerator⟨T⟩
-    def each(&blk :: λ(T) → void) → self
-    def map⟨U⟩(&blk :: λ(T) → U) → Array⟨U⟩
-    def all?(&blk :: λ(T) → unknown) → bool
-    def any?(&blk :: λ(T) → unknown) → bool
-    def select(&blk :: λ(T) → unknown) → Array⟨T⟩
-    def find(&blk :: λ(T) → unknown) → T?
-    def to_a → Array⟨T⟩
+    pure def each(&blk :: λ(T) → void) → self
+    pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+    pure def all?(&blk :: λ(T) → unknown) → bool
+    pure def any?(&blk :: λ(T) → unknown) → bool
+    pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+    pure def find(&blk :: λ(T) → unknown) → T?
+    pure def to_a → fresh Array⟨T⟩
   end
   class Random
   end
@@ -371,11 +371,11 @@ extern
       raises SystemCallError
     def self.write(path :: String, content :: String) → Integer
       raises SystemCallError
-    def self.exist?(path :: String) → bool
-    def self.join(*parts :: Array⟨String⟩) → String
-    def self.dirname(path :: String) → String
-    def self.basename(path :: String) → String
-    def self.expand_path(path :: String, base = nil :: String?) → String
+    pure def self.exist?(path :: String) → bool
+    pure def self.join(*parts :: Array⟨String⟩) → String
+    pure def self.dirname(path :: String) → String
+    pure def self.basename(path :: String) → String
+    pure def self.expand_path(path :: String, base = nil :: String?) → String
   end
   class Dir
   end
@@ -395,9 +395,9 @@ extern
   end
   class Exception
     def initialize(message = nil :: String?) → void
-    def message → String
-    def full_message → String
-    def backtrace → Array⟨String⟩?
+    pure def message → String
+    pure def full_message → String
+    pure def backtrace → Array⟨String⟩?
   end
   class NoMemoryError < Exception
   end

@@ -22,10 +22,13 @@ module Roupe
         | InstanceType
         | Invalid
 
-      # `Array⟨Integer⟩`
-      data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩)
+      # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
+      # `self`, `:view` for one that is only read, and `:fresh` for a new one, which can become any of them, as a method
+      # that returns `fresh T` gives.
+      data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩, ownership :: (:own | :view | :fresh)?)
         override def to_s → String
-          Types.name_with_arguments(name, arguments)
+          let ownership_text = ownership ? "#{ownership} " : ""
+          "#{ownership_text}#{Types.name_with_arguments(name, arguments)}"
         end
       end
 
@@ -212,6 +215,31 @@ module Roupe
             self_type: binding ? substitute(binding, mapping) : nil,
             return_type: substitute(subject.return_type, mapping),
             raises: subject.raises.map { |exception| substitute(exception, mapping) }
+          )
+        else
+          subject
+        end
+      end
+
+      # The type with the ownership `from` replaced with `to`, as another object sees it: the representation of the
+      # receiver is a view from outside, and a parameter of the representation takes a new object
+      def self.adapt(subject :: t, from :: Symbol, to :: (:own | :view | :fresh)?) → t
+        case subject
+        when ClassInstance
+          let arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
+          subject.with(arguments: arguments, ownership: subject.ownership == from ? to : subject.ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when Union
+          union(subject.types.map { |member| adapt(member, from, to) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| adapt(member, from, to) })
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
+            return_type: adapt(subject.return_type, from, to)
           )
         else
           subject

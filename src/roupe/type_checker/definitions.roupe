@@ -29,8 +29,8 @@ module Roupe
     end
 
     # A method of a class or a module. `overloads` has more than one type only in `extern`. A method of `def` has the
-    # context of its types, where its contract is read, and the methods of `attr_reader` and `attr_writer` have their
-    # instance variable in `attribute`.
+    # context of its types, where its contract is read. The methods of `attr_reader` and `attr_writer` have their
+    # instance variable in `attribute`, and the readers of the fields of `data` their fields.
     data MethodDefinition(
       name :: Symbol,
       owner :: Array⟨Symbol⟩,
@@ -94,7 +94,7 @@ module Roupe
       attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
       # The instance type with its own type parameters
-      def self_type → Types::ClassInstance
+      pure def self_type → Types::ClassInstance
         new Types::ClassInstance(name: @name, arguments: @type_parameters.map { |parameter| new Types::Variable(name: parameter.name) })
       end
     end
@@ -102,7 +102,8 @@ module Roupe
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
     class Definitions
       let @environment :: Environment
-      let @classes :: Hash⟨Array⟨Symbol⟩, ClassDefinition⟩
+      # The definitions build their classes, which the others only read
+      let @classes :: Hash⟨Array⟨Symbol⟩, own ClassDefinition⟩
       let @aliases :: Hash⟨Array⟨Symbol⟩, AliasDefinition⟩
       let @constants :: Hash⟨Array⟨Symbol⟩, Types::t⟩
       # The types declared with `private`, which only their namespace sees
@@ -145,7 +146,12 @@ module Roupe
         @constants[path]
       end
 
-      def class_definition(name :: Array⟨Symbol⟩) → ClassDefinition?
+      # The others see the classes as views
+      def class_definitions → Array⟨own ClassDefinition⟩
+        @classes.values
+      end
+
+      def class_definition(name :: Array⟨Symbol⟩) → own ClassDefinition?
         @classes[name]
       end
 
@@ -294,7 +300,7 @@ module Roupe
       end
 
       # The bounds of the type parameters, which can refer to any name
-      private def define_bounds(definition :: ClassDefinition, parameters :: Array⟨AST::TypeParameterNode⟩, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_bounds(definition :: own ClassDefinition, parameters :: Array⟨AST::TypeParameterNode⟩, scopes :: Array⟨Environment::Scope⟩) → void
         if parameters.empty?
           return
         end
@@ -322,7 +328,7 @@ module Roupe
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
-          definition.methods[field.name] = method_with_type(field.name, name, false, field.visibility, simple_method([], field_type))
+          definition.methods[field.name] = method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name)
           if nilable?(field_type)
             optional_keywords[field.name] = field_type
           else
@@ -352,7 +358,7 @@ module Roupe
       end
 
       # The methods, the instance variables, and the other members in the body of a class or a module
-      private def define_members(definition :: ClassDefinition, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_members(definition :: own ClassDefinition, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
         var current = scopes
         let variables = definition.type_parameters.map { |parameter| parameter.name }
         let attributes = [] :: Array⟨AST::CallNode⟩
@@ -423,7 +429,7 @@ module Roupe
       end
 
       # `attr_reader :name` reads `@name`
-      private def define_attributes(definition :: ClassDefinition, call :: AST::CallNode) → void
+      private def define_attributes(definition :: own ClassDefinition, call :: AST::CallNode) → void
         call.arguments.each do |argument|
           unless argument.is_a?(AST::SymbolNode)
             error("the arguments of `#{call.name}` are symbols", argument.location)
@@ -643,6 +649,19 @@ module Roupe
       end
 
       private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
+        let resolved = resolve_plain_name(node, context)
+        let ownership = node.ownership :: (:own | :view | :fresh)?
+        if ownership.nil?
+          return resolved
+        end
+        unless resolved.is_a?(Types::ClassInstance)
+          error("`#{ownership}` takes a class: `#{ownership} #{resolved}`", node.location)
+          return resolved
+        end
+        resolved.with(ownership: ownership)
+      end
+
+      private def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
         let path = node.path
         let arguments = node.arguments.map { |argument| resolve(argument, context) }
         if !node.absolute && path.size == 1 && context.variables.include?(path[0])

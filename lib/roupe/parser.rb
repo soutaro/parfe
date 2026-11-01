@@ -1265,7 +1265,7 @@ module Roupe
       when :yield then parse_yield
       when :super then parse_super
       when :new then parse_new
-      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :pure
+      when :def, :private, :protected, :overridable, :abstract, :override, :redefine, :final, :pure, :trusted
         parse_modified_declaration
       when :class
         parse_class(start, :public)
@@ -1864,6 +1864,7 @@ module Roupe
       modifier = nil
       final = false
       pure = false
+      trusted = false
 
       while true
         token = peek
@@ -1882,14 +1883,19 @@ module Roupe
           final = true
         when :pure
           pure = true
+        when :trusted
+          trusted = true
         else
           break
         end
         advance
       end
 
+      if trusted && !pure
+        raise_error("`trusted` is for `pure`: write `trusted pure def`", peek)
+      end
       if peek.type == :def
-        return parse_def(start, visibility, modifier, final, pure)
+        return parse_def(start, visibility, modifier, final, pure, trusted)
       end
 
       if modifier || final || pure
@@ -1910,7 +1916,7 @@ module Roupe
       end
     end
 
-    private def parse_def(start, visibility, modifier, final, pure)
+    private def parse_def(start, visibility, modifier, final, pure, trusted)
       expect(:def, :expr_end)
 
       singleton = false
@@ -1990,6 +1996,7 @@ module Roupe
           modifier: modifier,
           final: final,
           pure: pure,
+          trusted: trusted,
           type_parameters: type_parameters,
           type_parameters_location: type_parameters_location,
           parameters: parameters,
@@ -2599,6 +2606,11 @@ module Roupe
       case token.type
       when :constant, :"::", :identifier
         parse_type_name
+      when :own, :view, :fresh
+        # `own Counter`, `view ClassDefinition`, `fresh Definitions`
+        advance(:type)
+        name = parse_type_name
+        name.with(ownership: token.type, location: location_from(start))
       when :void
         advance(:type)
         ::Roupe::AST::Types::Void.new(location: token.location)
@@ -2681,7 +2693,7 @@ module Roupe
         advance(:type)
       end
       arguments = peek.type == :"⟨" ? parse_type_arguments : []
-      ::Roupe::AST::Types::Name.new(path: path, absolute: absolute, arguments: arguments, location: location_from(start))
+      ::Roupe::AST::Types::Name.new(path: path, absolute: absolute, arguments: arguments, ownership: nil, location: location_from(start))
     end
 
     # `⟨Integer, String⟩` after a type name or a method name
@@ -2870,7 +2882,14 @@ module Roupe
       case token.type
       when :ivar
         advance(:spec)
-        ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
+        field = ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
+        # `@cart.@state`
+        unless peek.type == :"." && !peek_second(:spec).space_before && peek_second(:spec).type == :ivar
+          return field
+        end
+        advance(:spec)
+        name = advance(:spec)
+        ::Roupe::AST::Spec::InstanceVariable.new(receiver: field, name: name.value.to_sym, location: location_from(start))
       when :identifier
         advance(:spec)
         variable = ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)

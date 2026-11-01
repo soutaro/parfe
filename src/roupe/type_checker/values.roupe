@@ -15,20 +15,64 @@ module Roupe
       end
     end
 
-    # The SMT names of the values in the checked code, with their types and the names in the source that errors show
+    # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
+    # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
+    # a `var` instance variable has a version for each change.
+    data Family(name :: String, type :: Types::t, mutable :: bool)
+    end
+
+    # A version of a field, whose values are of the type
+    data Version(family :: String, type :: Types::t)
+    end
+
+    # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
+    # that errors show
     class Values
-      let @counter :: Counter
+      let @counter :: own Counter
       let @types :: Hash⟨String, Types::t⟩
       let @labels :: Hash⟨String, String⟩
+      let @families :: Hash⟨String, Family⟩
+      let @versions :: Hash⟨String, Version⟩
 
       def initialize → void
         @counter = new Counter()
         @types = {}
         @labels = {}
+        @families = {}
+        @versions = {}
+      end
+
+      # The registry is shared, and what it adds is not seen by the contracts
+      trusted pure def declare_family(family :: Family) → void
+        unless @families.key?(family.name)
+          @families[family.name] = family
+          @versions[base(family.name)] = new Version(family: family.name, type: family.type)
+        end
+      end
+
+      def family(name :: String) → Family?
+        @families[name]
+      end
+
+      # The version of the field at the entry of a method, or the only one of a field that does not change
+      def base(name :: String) → String
+        let found = @families[name]
+        found && !found.mutable ? name : "#{name}.0"
+      end
+
+      # A new version of a field
+      trusted pure def fresh_version(name :: String, subject :: Types::t) → String
+        let version = "#{name}.#{@counter.increment}"
+        @versions[version] = new Version(family: name, type: subject)
+        version
+      end
+
+      def version(name :: String) → Version?
+        @versions[name]
       end
 
       # A new name of a value of the type
-      def fresh(label :: String, subject :: Types::t) → String
+      trusted pure def fresh(label :: String, subject :: Types::t) → String
         let name = "#{label}.#{@counter.increment}"
         @types[name] = subject
         @labels[name] = label
