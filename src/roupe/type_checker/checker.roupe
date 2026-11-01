@@ -348,17 +348,17 @@ module Roupe
           end
           let element = collection_argument(expected, :Array, 0)
           if element
-            return array(node, element, locals, context, expected)
+            return created(array(node, element, locals, context, expected), "array")
           end
         when AST::HashNode
           let fields = record_fields(expected)
           if fields
-            return record(node, fields, locals, context, expected)
+            return created(record(node, fields, locals, context, expected), "record")
           end
           let key = collection_argument(expected, :Hash, 0)
           let value = collection_argument(expected, :Hash, 1)
           if key && value
-            return hash_node(node, key, value, locals, context, expected)
+            return created(hash_node(node, key, value, locals, context, expected), "hash")
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           let literal = literal_value(node)
@@ -426,6 +426,12 @@ module Roupe
         end
         error("expected `#{expected}`, but `#{typed.type}`", location)
         new Typed(type: expected, locals: typed.locals)
+      end
+
+      # A new collection, which the method that creates it can change, even if it is `pure`
+      private def created(typed :: Typed, label :: String) → Typed
+        let name = @values.fresh(label, typed.type)
+        typed.with(locals: typed.locals.created(name), value: SMT.name(name))
       end
 
       # The members of the type that the value can be, as the facts say
@@ -555,9 +561,9 @@ module Roupe
         when AST::InterpolatedRegularExpressionNode
           new Typed(type: class_type(:Regexp), locals: parts(node.parts, locals, context))
         when AST::ArrayNode
-          array(node, nil, locals, context, nil)
+          created(array(node, nil, locals, context, nil), "array")
         when AST::HashNode
-          hash_node(node, nil, nil, locals, context, nil)
+          created(hash_node(node, nil, nil, locals, context, nil), "hash")
         when AST::KeywordHashNode
           hash_node(new AST::HashNode(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
         when AST::RangeNode
@@ -606,7 +612,7 @@ module Roupe
         when AST::AnnotationNode
           let annotated = @definitions.resolve(node.type, new TypeContext(scopes: context.scopes, variables: context.variables))
           let typed = check(node.expression, annotated, locals, context)
-          new Typed(type: annotated, locals: typed.locals)
+          new Typed(type: annotated, locals: typed.locals, value: typed.value)
         when AST::AndNode, AST::OrNode
           logical(node, locals, context, nil)
         when AST::ParenthesesNode

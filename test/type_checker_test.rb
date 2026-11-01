@@ -911,7 +911,7 @@ class TypeCheckerTest < Minitest::Test
         "40:9: expected `Counter`, but `own Counter`",
         "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
         "52:4: `peek` is `pure`, and cannot assign `@total`",
-        "63:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "69:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~ROUPE
         class Counter
@@ -967,6 +967,12 @@ class TypeCheckerTest < Minitest::Test
             @first.increment
             @total = 1
             0
+          end
+
+          pure def created → Array⟨Integer⟩
+            let numbers = [] :: Array⟨Integer⟩
+            numbers << new Counter.increment
+            numbers
           end
 
           trusted pure def count → Integer
