@@ -5,6 +5,7 @@ module Roupe
 
       Commands:
         build [CONFIG]  Compile the project of CONFIG (roupe.yml) into Ruby, without type checking
+        check [CONFIG]  Check the types of the project of CONFIG (roupe.yml)
         format FILE     Print the formatted source of FILE
         version         Print the version
         help            Print this message
@@ -19,6 +20,8 @@ module Roupe
       case argv.first
       when "build"
         run_build(argv.drop(1))
+      when "check"
+        run_check(argv.drop(1))
       when "format"
         run_format(argv.drop(1))
       when "version", "--version"
@@ -45,8 +48,35 @@ module Roupe
       unless result.diagnostics.empty?
         return 1
       end
-      @stdout.puts "Wrote #{result.files.size} files to #{project.relative(project.output)}"
+      count = result.files.size
+      @stdout.puts "Wrote #{count} #{count == 1 ? "file" : "files"} to #{project.relative(project.output)}"
       0
+    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+      @stderr.puts error.message
+      1
+    end
+
+    private def run_check(arguments)
+      unless arguments.size <= 1
+        @stderr.puts "Usage: roupe check [CONFIG]"
+        return 1
+      end
+      # The type checker is written in Roupe
+      require_relative "compiled"
+      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      loaded = ::Roupe::Builder.new(project).load
+      diagnostics = loaded.diagnostics
+      if diagnostics.empty?
+        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.units.map { |unit| unit.program })
+      end
+      diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      if diagnostics.empty?
+        @stdout.puts "No errors"
+        0
+      else
+        @stdout.puts "#{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
+        1
+      end
     rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1

@@ -1,0 +1,245 @@
+module Roupe
+  module TypeChecker
+    # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
+    # implements
+    class Subtyping
+      let @definitions :: Definitions
+
+      def initialize(definitions :: Definitions) → void
+        @definitions = definitions
+      end
+
+      # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
+      # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
+      def ancestors(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, false)
+      end
+
+      # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
+      # but it is an `Object`
+      def supertypes(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, true)
+      end
+
+      private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
+        let definition = @definitions.class_definition(subject.name)
+        unless definition
+          return [subject]
+        end
+        let mapping = mapping(definition.type_parameters, subject.arguments)
+        let found = [] :: Array⟨Types::ClassInstance⟩
+        let mixins = definition.mixins.reverse
+        mixins.each do |mixin|
+          if mixin.kind == :prepend
+            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
+          end
+        end
+        found << subject
+        mixins.each do |mixin|
+          if mixin.kind != :prepend
+            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
+          end
+        end
+        let superclass = definition.superclass
+        if superclass && !(subtyping && definition.redefines)
+          add_ancestors(found, substitute_class(superclass, mapping), subtyping)
+        elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
+          add_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping)
+        elsif subject.name == [:Object]
+          add_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping)
+        end
+        found
+      end
+
+      private def add_ancestors(found :: Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → void
+        collect_ancestors(subject, subtyping).each do |ancestor|
+          unless found.any? { |existing| existing.name == ancestor.name }
+            found << ancestor
+          end
+        end
+      end
+
+      private def substitute_class(subject :: Types::ClassInstance, mapping :: Hash⟨Symbol, Types::t⟩) → Types::ClassInstance
+        let substituted = Types.substitute(subject, mapping)
+        substituted.is_a?(Types::ClassInstance) ? substituted : subject
+      end
+
+      def mapping(parameters :: Array⟨TypeParameter⟩, arguments :: Array⟨Types::t⟩) → Hash⟨Symbol, Types::t⟩
+        let mapping = {} :: Hash⟨Symbol, Types::t⟩
+        parameters.each_with_index do |parameter, index|
+          mapping[parameter.name] = arguments[index] || new Types::Unknown()
+        end
+        mapping
+      end
+
+      # The class of the values of a literal
+      def literal_class(literal :: Types::Literal) → Types::ClassInstance
+        let value = literal.value
+        let name =
+          case value
+          when ::Integer then :Integer
+          when ::String then :String
+          when ::Symbol then :Symbol
+          when true then :TrueClass
+          else :FalseClass
+          end
+        new Types::ClassInstance(name: [name], arguments: [])
+      end
+
+      # `bool` is `true | false`
+      def bool_classes → Types::t
+        Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
+      end
+
+      def subtype?(sub :: Types::t, sup :: Types::t) → bool
+        if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
+          return true
+        end
+        case sup
+        when Types::Unknown, Types::Void
+          return true
+        when Types::Alias
+          return subtype?(sub, @definitions.expand(sup))
+        end
+        case sub
+        when Types::Bottom
+          true
+        when Types::Alias
+          subtype?(@definitions.expand(sub), sup)
+        when Types::Union
+          sub.types.all? { |member| subtype?(member, sup) }
+        else
+          if sup.is_a?(Types::Union)
+            sup.types.any? { |member| subtype?(sub, member) }
+          else
+            subtype_of_member?(sub, sup)
+          end
+        end
+      end
+
+      # Neither type is a union or an alias
+      private def subtype_of_member?(sub :: Types::t, sup :: Types::t) → bool
+        if sup.is_a?(Types::Bool)
+          return subtype?(sub, bool_classes)
+        end
+        case sub
+        when Types::Unknown, Types::Void
+          false
+        when Types::Nil
+          subtype?(new Types::ClassInstance(name: [:NilClass], arguments: []), sup)
+        when Types::Bool
+          subtype?(bool_classes, sup)
+        when Types::Literal
+          subtype?(literal_class(sub), sup)
+        when Types::ClassInstance
+          class_subtype?(sub, sup)
+        when Types::Interface
+          if sup.is_a?(Types::Interface)
+            sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments)
+          else
+            object?(sup)
+          end
+        when Types::ClassSingleton
+          if sup.is_a?(Types::ClassSingleton)
+            singleton_ancestors(sub.name).include?(sup.name)
+          else
+            subtype?(new Types::ClassInstance(name: [:Class], arguments: []), sup)
+          end
+        when Types::Tuple
+          case sup
+          when Types::Tuple
+            sub.types.size == sup.types.size && sub.types.each_with_index.all? { |member, index| subtype?(member, sup.types.fetch(index)) }
+          else
+            subtype?(new Types::ClassInstance(name: [:Array], arguments: [Types.union(sub.types)]), sup)
+          end
+        when Types::Record
+          case sup
+          when Types::Record
+            sub.fields.keys.sort == sup.fields.keys.sort && sub.fields.all? { |name, field| subtype?(field, sup.fields.fetch(name)) }
+          else
+            let symbol = new Types::ClassInstance(name: [:Symbol], arguments: [])
+            subtype?(new Types::ClassInstance(name: [:Hash], arguments: [symbol, Types.union(sub.fields.values)]), sup)
+          end
+        when Types::Function
+          case sup
+          when Types::Function
+            sub.parameters.size == sup.parameters.size &&
+              sub.parameters.each_with_index.all? { |parameter, index| subtype?(sup.parameters.fetch(index), parameter) } &&
+              subtype?(sub.return_type, sup.return_type)
+          else
+            subtype?(new Types::ClassInstance(name: [:Proc], arguments: []), sup)
+          end
+        else
+          # A type variable, `self`, and `instance` are subtypes only of themselves, and of the top types
+          object?(sup)
+        end
+      end
+
+      # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
+      private def object?(subject :: Types::t) → bool
+        subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
+      end
+
+      private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
+        case sup
+        when Types::ClassInstance
+          let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
+          ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
+        when Types::Interface
+          supertypes(sub).any? do |ancestor|
+            let definition = @definitions.class_definition(ancestor.name)
+            if definition
+              let mapping = mapping(definition.type_parameters, ancestor.arguments)
+              definition.implements.any? do |implemented|
+                let substituted = Types.substitute(implemented, mapping)
+                substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
+              end
+            else
+              false
+            end
+          end
+        else
+          false
+        end
+      end
+
+      # The type arguments, compared by the variance of the parameters
+      private def arguments_subtype?(name :: Array⟨Symbol⟩, subs :: Array⟨Types::t⟩, sups :: Array⟨Types::t⟩) → bool
+        let definition = @definitions.class_definition(name)
+        let parameters = definition ? definition.type_parameters : [] :: Array⟨TypeParameter⟩
+        subs.each_with_index.all? do |sub, index|
+          let sup = sups[index]
+          if sup.nil?
+            true
+          else
+            let parameter = parameters[index]
+            case parameter ? parameter.variance : nil
+            when :out
+              subtype?(sub, sup)
+            when :in
+              subtype?(sup, sub)
+            else
+              subtype?(sub, sup) && subtype?(sup, sub)
+            end
+          end
+        end
+      end
+
+      # The class and its superclasses
+      private def singleton_ancestors(name :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
+        let names = [] :: Array⟨Array⟨Symbol⟩⟩
+        var current = name :: Array⟨Symbol⟩?
+        while current
+          names << current
+          let definition = @definitions.class_definition(current)
+          let superclass = definition ? definition.superclass : nil
+          current = superclass ? superclass.name : (current == [:Object] || current == [:BasicObject] ? nil : [:Object])
+          if current && names.include?(current)
+            current = nil
+          end
+        end
+        names
+      end
+    end
+  end
+end

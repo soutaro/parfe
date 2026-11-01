@@ -14,7 +14,7 @@ Gem::Specification.new do |spec|
   spec.metadata["homepage_uri"] = spec.homepage
   spec.metadata["source_code_uri"] = "https://github.com/soutaro/roupe"
 
-  spec.files         = Dir["lib/**/*.rb", "extern/**/*.roupe", "exe/*", "README.md", "LICENSE"]
+  spec.files         = Dir["lib/**/*.rb", "lib/**/*.roupe", "build/**/*.rb", "exe/*", "README.md", "LICENSE"]
   spec.bindir        = "exe"
   spec.executables   = ["roupe"]
   spec.require_paths = ["lib"]

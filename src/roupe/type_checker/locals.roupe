@@ -1,0 +1,66 @@
+module Roupe
+  module TypeChecker
+    # A local variable: its declared type, and the type it has where it is read, which branches narrow. A block parameter
+    # that does not escape is `noescape`.
+    data Local(kind :: :let | :var, declared :: Types::t, current :: Types::t, noescape :: bool)
+    end
+
+    # The local variables at a point of a method
+    data Locals(variables :: Hash⟨Symbol, Local⟩)
+      def self.empty → Locals
+        new Locals(variables: {})
+      end
+
+      def get(name :: Symbol) → Local?
+        variables[name]
+      end
+
+      def declare(name :: Symbol, kind :: :let | :var, declared :: Types::t) → Locals
+        with(variables: variables.merge({ name => new Local(kind: kind, declared: declared, current: declared, noescape: false) }))
+      end
+
+      # A block parameter that does not escape
+      def declare_block(name :: Symbol, declared :: Types::t) → Locals
+        with(variables: variables.merge({ name => new Local(kind: :let, declared: declared, current: declared, noescape: true) }))
+      end
+
+      # The variable has `current` until it is assigned again
+      def narrow(name :: Symbol, current :: Types::t) → Locals
+        let local = variables[name]
+        local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
+      end
+
+      # The variables have their declared types again, as after a loop or a block that can assign them
+      def reset(names :: Array⟨Symbol⟩) → Locals
+        let reset_variables = variables.dup
+        names.each do |name|
+          let local = variables[name]
+          if local
+            reset_variables[name] = local.with(current: local.declared)
+          end
+        end
+        with(variables: reset_variables)
+      end
+
+      # The variables of both, after two branches meet. A variable declared in one branch is gone.
+      def join(other :: Locals) → Locals
+        let joined = {} :: Hash⟨Symbol, Local⟩
+        variables.each do |name, local|
+          let other_local = other.variables[name]
+          if other_local
+            joined[name] = local.with(current: Types.union([local.current, other_local.current]))
+          end
+        end
+        with(variables: joined)
+      end
+    end
+
+    # The type of an expression, and the variables after it
+    data Typed(type :: Types::t, locals :: Locals)
+    end
+
+    # The type of a condition, and the variables after it is true and after it is false
+    data Condition(type :: Types::t, truthy :: Locals, falsy :: Locals)
+    end
+  end
+end

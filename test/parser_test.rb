@@ -578,6 +578,28 @@ class ParserTest < Minitest::Test
     assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
   end
 
+  def test_multiline_type_alias
+    union = [:Union, { types: [named(:A), named(:B), named(:C)] }]
+    assert_equal union, statement("type t =\n  A\n  | B\n  | C")[1][:type]
+    assert_equal union, statement("type t = A\n  | B\n\n  | C")[1][:type]
+    assert_equal [[:TypeAliasNode, { name: :t, type: named(:A) }], lvar(:x)], statements("type t =\n  A\n\nlet x = 1\nx").values_at(0, 2)
+  end
+
+  # A method without body ends before the newlines and the comments after it
+  def test_bodyless_method_location
+    body = parse("extern\n  class A\n    def a → void\n\n    # b\n    def b → void\n      raises E\n\n  end\nend\n").program.statements.body[0].statements.body[0].body.body
+    assert_equal ["def a → void", "def b → void\n      raises E"], body.map { |node| node.location.text }
+  end
+
+  def test_unary_operator_methods
+    assert_equal [:-@, :+@, :-], statements("class A\n  def -@ → A\n  end\n  def +@ → A\n  end\n  def -(x :: A) → A\n  end\nend")[0][1][:body][1][:body].map { |method| method[1][:name] }
+  end
+
+  def test_extern_data
+    node = statement("extern\n  data Point(x :: Integer)\n    def self.origin → Point\n\n    # The sum\n    def sum → Integer\n  end\nend")
+    assert_equal [:origin, :sum], node[1][:statements][1][:body][0][1][:body][1][:body].map { |method| method[1][:name] }
+  end
+
   def test_unsupported_ruby
     assert_syntax_error "`alias` is not supported", "alias foo bar"
     assert_syntax_error "`defined?` is not supported", "defined?(x)"

@@ -73,12 +73,12 @@ module Roupe
         case statement
         when ::Roupe::AST::ClassNode
           path = namespace + [statement.name]
-          definition = extern || !statement.superclass.nil? || members?(statement.body)
+          definition = !statement.superclass.nil? || members?(statement.body)
           declare(path, :class, extern, feature, definition, statement.name_location)
           collect(statement.body, path, extern, feature)
         when ::Roupe::AST::ModuleNode
           path = namespace + [statement.name]
-          declare(path, :module, extern, feature, extern || members?(statement.body), statement.name_location)
+          declare(path, :module, extern, feature, members?(statement.body), statement.name_location)
           collect(statement.body, path, extern, feature)
         when ::Roupe::AST::DataNode
           path = namespace + [statement.name]

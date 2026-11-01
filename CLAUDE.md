@@ -23,11 +23,13 @@ Write everything that goes into the repository in English: code, comments, docum
 
 ```bash
 bin/setup                                # bundle install, and check Z3
+bundle exec rake compile                 # compile src/ into build/, which rake test does first
 bundle exec rake test                    # run all tests (Minitest, test/**/*_test.rb)
-bundle exec ruby -Itest test/cli_test.rb # run one test file
+bundle exec ruby -Itest test/cli_test.rb # run one test file, after rake compile
 bundle exec exe/roupe                    # run the CLI
 bundle exec exe/roupe format FILE        # print the formatted source
-bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into Ruby
+bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into Ruby, without type checking
+bundle exec exe/roupe check [CONFIG]     # check the types of the project, as `roupe check` does for src/ itself
 ```
 
 ## Code layout
@@ -39,11 +41,19 @@ bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into
 - `lib/roupe/environment.rb`: the constants declared in the files and the `extern` declarations, and the name resolution by the lexical nesting and `import`.
 - `lib/roupe/emitter.rb`: writes the Ruby of a file by edits on the locations of the nodes, so that each line of the output is the line of the source with the same number. An edit must keep the line breaks of what it replaces.
 - `lib/roupe/builder.rb`, `lib/roupe/project.rb`: `roupe build` reads `roupe.yml`, compiles the files, and writes `loader.rb`, which requires them in the order they need each other when they are loaded.
-- `extern/core.roupe`: the `extern` declarations of Ruby's core, which every project reads.
+- `lib/roupe/prelude/core.roupe`: the `extern` declarations of Ruby's core, which every project reads.
+- `src/roupe/type_checker/`: the type checker, written in Roupe. `types.roupe` has the types, `definitions.roupe` the classes and methods from the declarations, `subtyping.roupe` the subtyping, and `checker.roupe` checks the code, with bidirectional checking and the narrowing of local variables. It checks `src/` itself: `test/type_checker_test.rb` fails when it finds an error.
+- `src/`: the parts of Roupe written in Roupe. `rake compile` writes their Ruby into `build/`, which is not in git, and `lib/roupe/compiled.rb` loads it; `require "roupe"` does not, because compiling needs it first.
+- `extern/`: the `extern` declarations of the Ruby parts that `src/` uses. Change them with the Ruby code: `test/extern_test.rb` checks that the AST matches.
 
-## Writing the compiler (stage0)
+## Ruby and Roupe
 
-The compiler is written in Ruby now (stage0) and will be rewritten in Roupe later (stage1).
+The conversion from Roupe to Ruby (the lexer, the parser, the AST, the environment, the emitter, and the builder) is written in Ruby (stage0), so that building needs nothing compiled.
+The other parts, starting with the type checker, are written in Roupe in `src/`.
+Stage1 rewrites the conversion in Roupe, and then the compiled Ruby is kept in the repository to bootstrap it.
+
+In Roupe, the keywords are reserved except as method names and keyword names, so `type`, `instance`, `result`, `predicate`, `import`, and `unknown` cannot be names of variables. Narrowing works on local variables only: put a method result in a `let` before `is_a?` or `nil` checks. `xs[0]` can be nil; use `fetch` when it cannot.
+
 Write Ruby that maps directly onto Roupe and onto Roupe's Ruby output:
 
 - No metaprogramming: no `send`, `define_method`, `method_missing`, `instance_variable_get`, `eval`, or monkey patching.
