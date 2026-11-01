@@ -4,8 +4,14 @@ module Roupe
     data Bound(term :: SMT::term, type :: Types::t)
     end
 
-    # A field that a reader or a field of `data` reads, and the type of its values
-    data Accessor(family :: String, type :: Types::t)
+    # A field that a reader or a field of `data` reads, and the type of its values. An observer of `Array`, `Hash`, or
+    # `String` is a function of the state of the object, which is the field `Array#`: `(Array#size (Array#.3 xs))`.
+    data Accessor(family :: String, type :: Types::t, observer :: String?)
+      def read(locals :: Locals, object :: SMT::term) → SMT::term
+        let state = locals.read(family, object)
+        let function = observer
+        function ? SMT.apply(function, [state]) : state
+      end
     end
 
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
@@ -39,11 +45,11 @@ module Roupe
       let @subtyping :: Subtyping
       let @values :: Values
       let @solver :: own SMT::Solver
-      let @diagnostics :: Array⟨Diagnostic⟩
+      let @diagnostics :: Collector⟨Diagnostic⟩
       var @failed :: bool
       let @checked :: own Hash⟨String, bool⟩
 
-      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Array⟨Diagnostic⟩) → void
+      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Collector⟨Diagnostic⟩) → void
         @definitions = definitions
         @subtyping = subtyping
         @values = values
@@ -58,7 +64,7 @@ module Roupe
       end
 
       private def error(message :: String, location :: Location) → void
-        @diagnostics << new Diagnostic(message: message, location: location)
+        @diagnostics.add(new Diagnostic(message: message, location: location))
       end
 
       # --- Values
@@ -145,7 +151,7 @@ module Roupe
         let count = @diagnostics.size
         let term = refinement_formula(refinement, value)
         if @diagnostics.size > count
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           return nil
         end
         term
@@ -211,7 +217,35 @@ module Roupe
         family
       end
 
-      # The field that a reader or a field of `data` of the type reads
+      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
+      def observed?(path :: Array⟨Symbol⟩) → bool
+        [[:Array], [:Hash], [:String]].include?(path)
+      end
+
+      # The field of the states of the objects of the class
+      def state_family(path :: Array⟨Symbol⟩) → String
+        let family = "#{path.join("::")}#"
+        @values.declare_family(new Family(name: family, type: new Types::Unknown(), mutable: true))
+        family
+      end
+
+      # The class whose states the field has
+      def state_class(family :: String) → Array⟨Symbol⟩?
+        [[:Array], [:Hash], [:String]].find { |path| family == "#{path.join("::")}#" }
+      end
+
+      # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or
+      # a boolean
+      def observer?(method :: MethodDefinition) → bool
+        let node = method.node
+        let method_type = method.overloads.fetch(0)
+        let parameters = method_type.parameters
+        let return_type = method_type.return_type
+        let value = return_type.is_a?(Types::Bool) || (return_type.is_a?(Types::ClassInstance) && return_type.name == [:Integer])
+        node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
+      end
+
+      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object
       def accessor(receiver_type :: Types::t, name :: Symbol) → Accessor?
         unless receiver_type.is_a?(Types::ClassInstance)
           return nil
@@ -221,6 +255,12 @@ module Roupe
           let method = definition ? definition.methods[name] : nil
           let attribute = method ? method.attribute : nil
           if definition && method
+            if observed?(definition.name) && observer?(method)
+              let function = "#{definition.name.join("::")}##{name}"
+              let value_type = method.overloads.fetch(0).return_type
+              @values.declare_observer(function, value_type)
+              return new Accessor(family: state_family(definition.name), type: value_type, observer: function)
+            end
             if attribute.nil? || name.to_s.end_with?("=")
               return nil
             end
@@ -243,6 +283,7 @@ module Roupe
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
       def formula(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
+        modifies labels
         case node
         when AST::Spec::Binary
           let operator = node.operator
@@ -317,6 +358,7 @@ module Roupe
 
       # `x = nil`, `x ≠ :paid`, `0 ≤ i < n`, and their chains. The order is of integers.
       private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
+        modifies labels
         let operands = [] :: Array⟨Bound⟩
         node.operands.each do |operand|
           let bound = value(operand, scope, labels)
@@ -356,6 +398,7 @@ module Roupe
       # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
       # needs an integer literal on one side, and a division a positive integer literal on the right.
       private def number(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
+        modifies labels
         case node
         when AST::Spec::Literal
           let literal = node.value
@@ -431,6 +474,7 @@ module Roupe
       # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
       # `∧`, `∨`, and `¬`
       private def narrow(node :: AST::Spec::t, truthy :: bool, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SpecScope
+        modifies labels
         case node
         when AST::Spec::Comparison
           let operator = node.operators[0]
@@ -470,14 +514,22 @@ module Roupe
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
       private def value(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
+        modifies labels
         let found =
           case node
           when AST::Spec::Variable
             let variable = scope.variables[node.name]
-            unless variable
-              error("`#{node.name}` is not a parameter or a variable", node.location)
+            let receiver = scope.receiver
+            # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
+            let reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
+            if receiver && reader
+              new Bound(term: reader.read(scope.state, receiver.term), type: reader.type)
+            else
+              unless variable
+                error("`#{node.name}` is not a parameter or a variable", node.location)
+              end
+              variable
             end
-            variable
           when AST::Spec::InstanceVariable
             if node.receiver
               return unsupported_value(node)
@@ -555,6 +607,7 @@ module Roupe
 
       # `cart.state`, `order.customer`: a reader or a field of `data` of a value
       private def path_value(node :: AST::Spec::Call, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
+        modifies labels
         let receiver = node.receiver
         unless receiver && node.arguments.empty?
           return unsupported_value(node)
@@ -568,7 +621,7 @@ module Roupe
           error("`#{node.name}` of `#{object.type}` is not a reader or a field of `data`", node.name_location)
           return nil
         end
-        new Bound(term: scope.state.read(found.family, object.term), type: found.type)
+        new Bound(term: found.read(scope.state, object.term), type: found.type)
       end
 
       # The class or the module of `is C`
@@ -664,12 +717,17 @@ module Roupe
       private def query(assertions :: Array⟨SMT::term⟩, shown :: Array⟨SMT::term⟩) → SMT::Answer
         let objects = {} :: Hash⟨String, Array⟨SMT::term⟩⟩
         assertions.each { |assertion| collect_objects(assertion, objects) }
-        let expanded = assertions.map { |assertion| expand(assertion, objects) }
+        let expanded_assertions = assertions.map { |assertion| expand(assertion, objects) }
+        let state_applications = [] :: Array⟨SMT::term⟩
+        expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
+        let expanded = expanded_assertions + observer_facts(state_applications.uniq)
         let found = {} :: Hash⟨String, bool⟩
         let applications = [] :: Array⟨SMT::term⟩
+        let observations = [] :: Array⟨SMT::term⟩
         expanded.each do |assertion|
           SMT.names(assertion, found)
           collect_applications(assertion, applications)
+          collect_observations(assertion, observations)
         end
         let variables = found.keys.select { |name| !@values.type_of(name).nil? }
         let type_facts = variables.filter_map do |name|
@@ -681,6 +739,13 @@ module Roupe
           if version
             type_facts << type_fact(application, version.type)
           end
+        end
+        observations.uniq.each do |observation|
+          let observed_type = observation.is_a?(SMT::Apply) ? @values.observer(observation.function) : nil
+          if observed_type
+            type_facts << type_fact(observation, observed_type)
+          end
+          applications << observation
         end
         let integers = [] :: Array⟨SMT::term⟩
         let used = {} :: Hash⟨String, bool⟩
@@ -700,7 +765,7 @@ module Roupe
         end
         let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
         let predicates = functions.keys.select { |name| name.start_with?("is ") }
-        let versions = functions.keys.select { |name| !@values.version(name).nil? }
+        let versions = functions.keys.select { |name| !@values.version(name).nil? || !@values.observer(name).nil? }
         let commands = ["(declare-sort Value 0)"]
         constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
@@ -722,8 +787,57 @@ module Roupe
         @solver.check(commands, (shown + numbers).map { |term| term.to_s } + constants.map { |name| SMT.quote(name) })
       end
 
+      # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
+      # `empty? ⇔ size = 0` of an `Array`
+      private def observer_facts(applications :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
+        let facts = [] :: Array⟨SMT::term⟩
+        applications.each do |application|
+          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          let object = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
+          let path = version ? state_class(version.family) : nil
+          let definition = path ? @definitions.class_definition(path) : nil
+          if application.is_a?(SMT::Apply) && version && object && definition
+            let state = Locals.empty(@values).with(heap: { version.family => application.function })
+            let receiver = new Bound(term: object, type: definition.self_type)
+            definition.methods.each do |name, method|
+              let node = method.node
+              let type_context = method.type_context
+              let observed = observer?(method) ? accessor(definition.self_type, name) : nil
+              if node && type_context && observed
+                let observation = new Bound(term: observed.read(state, object), type: observed.type)
+                let scope = new SpecScope(variables: {}, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {})
+                node.contract.each do |clause|
+                  if clause.is_a?(AST::EnsuresNode)
+                    let count = @diagnostics.size
+                    let term = formula(clause.formula, scope, {})
+                    if @diagnostics.size > count
+                      @diagnostics.truncate(count)
+                    elsif term
+                      facts << term
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+        facts
+      end
+
+      # The observations `(Array#size s)` in the term
+      private def collect_observations(subject :: SMT::term, observations :: Array⟨SMT::term⟩) → void
+        modifies observations
+        if subject.is_a?(SMT::Apply)
+          if @values.observer(subject.function)
+            observations << subject
+          end
+          subject.arguments.each { |argument| collect_observations(argument, observations) }
+        end
+      end
+
       # The integers `(v.int n)` in the term
       private def collect_integers(subject :: SMT::term, integers :: Array⟨SMT::term⟩) → void
+        modifies integers
         if subject.is_a?(SMT::Apply)
           if subject.function == "v.int"
             integers << subject
@@ -752,6 +866,7 @@ module Roupe
 
       # The objects that the versions of each field are applied to
       private def collect_objects(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → void
+        modifies objects
         unless subject.is_a?(SMT::Apply)
           return
         end
@@ -787,14 +902,48 @@ module Roupe
           let changed = arguments[2]
           return SMT.conjunction(applied.map do |object|
             let equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
-            changed ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
+            changed && !separate?(object, changed) ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
           end)
         end
         SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects) })
       end
 
+      # Whether the objects are different by their ownership: an object of the representation of `self` is not shared
+      private def separate?(first :: SMT::term, second :: SMT::term) → bool
+        let first_ownership = ownership_of(first)
+        let second_ownership = ownership_of(second)
+        (first_ownership == :own && second_ownership == :shared) || (first_ownership == :shared && second_ownership == :own)
+      end
+
+      # The ownership of the objects of the type of the term, when its members agree
+      private def ownership_of(subject :: SMT::term) → (:own | :view | :fresh | :shared)?
+        let subject_type =
+          case subject
+          when SMT::Name
+            @values.type_of(subject.name)
+          when SMT::Apply
+            let version = @values.version(subject.function)
+            version ? version.type : nil
+          else
+            nil
+          end
+        unless subject_type
+          return nil
+        end
+        let found = [] :: Array⟨:own | :view | :fresh | :shared⟩
+        members(subject_type).each do |member|
+          if member.is_a?(Types::ClassInstance)
+            found << (member.ownership || :shared)
+          elsif !member.is_a?(Types::Nil)
+            return nil
+          end
+        end
+        found.uniq.size == 1 ? found[0] : nil
+      end
+
       # The terms that apply the versions of fields
       private def collect_applications(subject :: SMT::term, applications :: Array⟨SMT::term⟩) → void
+        modifies applications
         if subject.is_a?(SMT::Apply)
           if @values.version(subject.function)
             applications << subject

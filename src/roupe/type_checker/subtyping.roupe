@@ -52,6 +52,7 @@ module Roupe
       end
 
       private def add_ancestors(found :: Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → void
+        modifies found
         collect_ancestors(subject, subtyping).each do |ancestor|
           unless found.any? { |existing| existing.name == ancestor.name }
             found << ancestor

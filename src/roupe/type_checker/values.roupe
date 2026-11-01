@@ -15,6 +15,37 @@ module Roupe
       end
     end
 
+    # A list that the checker adds to while it checks, as the errors and the exceptions that a method raises, which the
+    # contracts do not see
+    class Collector⟨T⟩
+      let @items :: own Array⟨T⟩
+
+      def initialize → void
+        @items = []
+      end
+
+      trusted pure def add(item :: T) → void
+        @items << item
+      end
+
+      # Takes back the items after the first `count`, of a check that is tried
+      trusted pure def truncate(count :: Integer) → void
+        @items.slice!(count..)
+      end
+
+      def size → Integer
+        @items.size
+      end
+
+      def empty? → bool
+        @items.empty?
+      end
+
+      def to_a → fresh Array⟨T⟩
+        @items.dup
+      end
+    end
+
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
     # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
     # a `var` instance variable has a version for each change.
@@ -33,6 +64,7 @@ module Roupe
       let @labels :: Hash⟨String, String⟩
       let @families :: Hash⟨String, Family⟩
       let @versions :: Hash⟨String, Version⟩
+      let @observers :: Hash⟨String, Types::t⟩
 
       def initialize → void
         @counter = new Counter()
@@ -40,6 +72,7 @@ module Roupe
         @labels = {}
         @families = {}
         @versions = {}
+        @observers = {}
       end
 
       # The registry is shared, and what it adds is not seen by the contracts
@@ -52,6 +85,16 @@ module Roupe
 
       def family(name :: String) → Family?
         @families[name]
+      end
+
+      # An observer of the state of an object, as `Array#size`, which is a function from the states to the values of
+      # the type
+      trusted pure def declare_observer(name :: String, subject :: Types::t) → void
+        @observers[name] = subject
+      end
+
+      def observer(name :: String) → Types::t?
+        @observers[name]
       end
 
       # The version of the field at the entry of a method, or the only one of a field that does not change

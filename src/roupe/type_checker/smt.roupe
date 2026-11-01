@@ -130,6 +130,7 @@ module Roupe
 
       # The names in the term
       def self.names(subject :: term, found :: Hash⟨String, bool⟩) → void
+        modifies found
         case subject
         when Name
           found[subject.name] = true
@@ -140,6 +141,7 @@ module Roupe
 
       # The functions in the term
       def self.functions(subject :: term, found :: Hash⟨String, bool⟩) → void
+        modifies found
         if subject.is_a?(Apply)
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }

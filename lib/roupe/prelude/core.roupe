@@ -183,6 +183,7 @@ extern
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
     def <<(other :: String | Integer) → String
+      ensures size′ ≥ size
     pure def <=>(other :: String) → Integer
     pure def <(other :: String) → bool
     pure def >(other :: String) → bool
@@ -193,12 +194,16 @@ extern
     pure def +@ → String
     pure def -@ → String
     pure def size → Integer
+      ensures result ≥ 0
     pure def length → Integer
+      ensures result = size
     pure def bytesize → Integer
+      ensures result ≥ size
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
     pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
     pure def empty? → bool
+      ensures result ⇔ size = 0
     pure def upcase → fresh String
     pure def downcase → fresh String
     pure def capitalize → fresh String
@@ -240,23 +245,33 @@ extern
     pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
+      ensures size′ ≥ size
     def <<(element :: T) → self
+      ensures size′ = size + 1
     def push(*elements :: Array⟨T⟩) → self
+      ensures size′ ≥ size
     def unshift(*elements :: Array⟨T⟩) → self
+      ensures size′ ≥ size
     def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
+      ensures size′ ≥ size
     pure def +(other :: Array⟨T⟩) → fresh Array⟨T⟩
     pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
     pure def *(separator :: String) → fresh String
     def pop → T?
+      ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
     def shift → T?
+      ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
     pure def first → T?
     pure def first(count :: Integer) → fresh Array⟨T⟩
     pure def last → T?
     pure def last(count :: Integer) → fresh Array⟨T⟩
     pure def fetch(index :: Integer) → T
     pure def size → Integer
+      ensures result ≥ 0
     pure def length → Integer
+      ensures result = size
     pure def empty? → bool
+      ensures result ⇔ size = 0
     pure def any? → bool
     pure def any?(&blk :: λ(T) → unknown) → bool
     pure def all?(&blk :: λ(T) → unknown) → bool
@@ -298,10 +313,15 @@ extern
     pure def take(count :: Integer) → fresh Array⟨T⟩
     pure def dup → fresh Array⟨T⟩
     def delete(element :: unknown) → T?
+      ensures size′ ≤ size
     def delete_at(index :: Integer) → T?
+      ensures size - 1 ≤ size′ ≤ size
     def insert(index :: Integer, *elements :: Array⟨T⟩) → self
+      ensures size′ ≥ size
     def clear → self
+      ensures size′ = 0
     def slice!(range :: Range⟨Integer⟩) → Array⟨T⟩?
+      ensures size′ ≤ size
     pure def min → T?
     pure def max → T?
     pure def to_a → Array⟨T⟩
@@ -310,16 +330,21 @@ extern
   class Hash⟨K, V⟩
     pure def [](key :: K) → V?
     def []=(key :: K, value :: V) → V
+      ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
     pure def fetch(key :: K) → V
     pure def fetch(key :: K, default :: V) → V
     pure def key?(key :: unknown) → bool
     pure def include?(key :: unknown) → bool
     def delete(key :: K) → V?
+      ensures size - 1 ≤ size′ ≤ size
     pure def keys → fresh Array⟨K⟩
     pure def values → fresh Array⟨V⟩
     pure def size → Integer
+      ensures result ≥ 0
     pure def length → Integer
+      ensures result = size
     pure def empty? → bool
+      ensures result ⇔ size = 0
     pure def any?(&blk :: λ(K, V) → unknown) → bool
     pure def all?(&blk :: λ(K, V) → unknown) → bool
     pure def count(&blk :: λ(K, V) → unknown) → Integer
