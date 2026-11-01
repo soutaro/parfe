@@ -74,16 +74,16 @@ module Roupe
       var @kind :: :class | :module | :data | :interface
       var @type_parameters :: Array⟨TypeParameter⟩
       var @superclass :: Types::ClassInstance?
-      let @mixins :: Array⟨Mixin⟩
-      let @implements :: Array⟨Types::Interface⟩
-      let @methods :: Hash⟨Symbol, MethodDefinition⟩
-      let @singleton_methods :: Hash⟨Symbol, MethodDefinition⟩
-      let @instance_variables :: Hash⟨Symbol, InstanceVariable⟩
+      let @mixins :: own Array⟨Mixin⟩
+      let @implements :: own Array⟨Types::Interface⟩
+      let @methods :: own Hash⟨Symbol, MethodDefinition⟩
+      let @singleton_methods :: own Hash⟨Symbol, MethodDefinition⟩
+      let @instance_variables :: own Hash⟨Symbol, InstanceVariable⟩
       # A class with a `redefine` method is not a subtype of its superclass
       var @redefines :: bool
       # A data with `private new` is created only in its own methods
       var @private_new :: bool
-      let @invariants :: Array⟨AST::InvariantNode⟩
+      let @invariants :: own Array⟨AST::InvariantNode⟩
 
       def initialize(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface) → void
         @name = name
@@ -104,6 +104,39 @@ module Roupe
       attr_reader :instance_variables, :redefines, :private_new, :invariants
       attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
+      # A method of `def`, which is an overload of the method before it in `extern`
+      def add_method(method :: MethodDefinition, node :: AST::DefNode) → void
+        let methods = node.singleton ? @singleton_methods : @methods
+        let existing = methods[method.name]
+        let existing_node = existing ? existing.node : nil
+        if existing && node.body.nil? && existing_node && existing_node.body.nil?
+          methods[method.name] = existing.with(overloads: existing.overloads + method.overloads, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
+        else
+          methods[method.name] = method
+        end
+      end
+
+      # A method that the class does not write with `def`: a reader, a writer, and the methods of `data`
+      def define_method(method :: MethodDefinition) → void
+        @methods[method.name] = method
+      end
+
+      def add_instance_variable(variable :: InstanceVariable) → void
+        @instance_variables[variable.name] = variable
+      end
+
+      def add_invariant(node :: AST::InvariantNode) → void
+        @invariants << node
+      end
+
+      def add_mixin(mixin :: Mixin) → void
+        @mixins << mixin
+      end
+
+      def add_implements(implemented :: Types::Interface) → void
+        @implements << implemented
+      end
+
       # The instance type with its own type parameters
       pure def self_type → Types::ClassInstance
         new Types::ClassInstance(name: @name, arguments: @type_parameters.map { |parameter| new Types::Variable(name: parameter.name) })
@@ -114,12 +147,12 @@ module Roupe
     class Definitions
       let @environment :: Environment
       # The definitions build their classes, which the others only read
-      let @classes :: Hash⟨Array⟨Symbol⟩, own ClassDefinition⟩
-      let @aliases :: Hash⟨Array⟨Symbol⟩, AliasDefinition⟩
-      let @constants :: Hash⟨Array⟨Symbol⟩, Types::t⟩
+      let @classes :: own Hash⟨Array⟨Symbol⟩, own ClassDefinition⟩
+      let @aliases :: own Hash⟨Array⟨Symbol⟩, AliasDefinition⟩
+      let @constants :: own Hash⟨Array⟨Symbol⟩, Types::t⟩
       # The types declared with `private`, which only their namespace sees
-      let @private_types :: Hash⟨Array⟨Symbol⟩, bool⟩
-      let @diagnostics :: Array⟨Diagnostic⟩
+      let @private_types :: own Hash⟨Array⟨Symbol⟩, bool⟩
+      let @diagnostics :: own Array⟨Diagnostic⟩
 
       def self.build(environment :: Environment, programs :: Array⟨AST::ProgramNode⟩) → Definitions
         let definitions = new Definitions(environment)
@@ -339,7 +372,7 @@ module Roupe
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
-          definition.methods[field.name] = method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name)
+          definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name))
           if nilable?(field_type)
             optional_keywords[field.name] = field_type
           else
@@ -351,9 +384,9 @@ module Roupe
           requireds: [], optionals: [], rest: nil, required_keywords: required_keywords, optional_keywords: optional_keywords, keyword_rest: nil
         )
         let constructor = new MethodType(type_parameters: [], parameters: parameters, block: nil, return_type: new Types::Void(), raises: [])
-        definition.methods[:initialize] = method_with_type(:initialize, name, false, :public, constructor)
+        definition.define_method(method_with_type(:initialize, name, false, :public, constructor))
         let with_parameters = parameters.with(required_keywords: {}, optional_keywords: required_keywords.merge(optional_keywords))
-        definition.methods[:with] = method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: new Types::SelfType()))
+        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: new Types::SelfType())))
         define_members(definition, node.body, inner)
       end
 
@@ -383,26 +416,22 @@ module Roupe
             if statement.modifier == :redefine
               definition.redefines = true
             end
-            if statement.singleton
-              add_method(definition.singleton_methods, method, statement)
-            else
-              add_method(definition.methods, method, statement)
-            end
+            definition.add_method(method, statement)
           when AST::InstanceVariableDeclarationNode
-            definition.instance_variables[statement.name] = new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve(statement.type, context))
+            definition.add_instance_variable(new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
-            definition.invariants << statement
+            definition.add_invariant(statement)
           when AST::MixNode
             let mixed = resolve(statement.type, context)
             if mixed.is_a?(Types::ClassInstance)
-              definition.mixins << new Mixin(kind: statement.kind, type: mixed)
+              definition.add_mixin(new Mixin(kind: statement.kind, type: mixed))
             else
               error("only a module can be mixed: `#{mixed}`", statement.type.location)
             end
           when AST::ImplementsNode
             let implemented = resolve(statement.type, context)
             if implemented.is_a?(Types::Interface)
-              definition.implements << implemented
+              definition.add_implements(implemented)
             else
               error("only an interface can be implemented: `#{implemented}`", statement.type.location)
             end
@@ -428,17 +457,6 @@ module Roupe
         attributes.each { |call| define_attributes(definition, call) }
       end
 
-      private def add_method(methods :: Hash⟨Symbol, MethodDefinition⟩, method :: MethodDefinition, node :: AST::DefNode) → void
-        let existing = methods[method.name]
-        let existing_node = existing ? existing.node : nil
-        if existing && node.body.nil? && existing_node && existing_node.body.nil?
-          # An overload in `extern`
-          methods[method.name] = existing.with(overloads: existing.overloads + method.overloads, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
-        else
-          methods[method.name] = method
-        end
-      end
-
       # `attr_reader :name` reads `@name`
       private def define_attributes(definition :: own ClassDefinition, call :: AST::CallNode) → void
         call.arguments.each do |argument|
@@ -453,11 +471,11 @@ module Roupe
           end
           if call.name == :attr_reader || call.name == :attr_accessor
             let reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], variable.type))
-            definition.methods[argument.value] = reader.with(attribute: variable.name)
+            definition.define_method(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
             let writer = :"#{argument.value}="
-            definition.methods[writer] = method_with_type(writer, definition.name, false, :public, simple_method([variable.type], variable.type)).with(attribute: variable.name)
+            definition.define_method(method_with_type(writer, definition.name, false, :public, simple_method([variable.type], variable.type)).with(attribute: variable.name))
           end
         end
       end

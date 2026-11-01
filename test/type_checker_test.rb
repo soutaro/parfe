@@ -928,7 +928,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Owner
-          let @counters :: Array⟨own Counter⟩
+          let @counters :: own Array⟨own Counter⟩
           let @first :: own Counter
           var @total :: Integer
 
@@ -1270,6 +1270,129 @@ class TypeCheckerTest < Minitest::Test
 
           def first(order :: Order) → numbered?
             order.number > 0 ? order : nil
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_observers
+    assert_errors(
+      [
+        "19:4: the invariant `@items.size ≤ 3` does not hold when `overfill` returns, when @items.size = 4",
+        "34:4: `note` changes `@log`, which is not in the `modifies` of `quietly`",
+        "38:9: `<<` changes `@log`, which is not in the `modifies` of `forget`",
+        "70:7: `<<` changes `xs`, which is not in the `modifies` of `fill_quietly`",
+        "95:9: `<<` changes an object of `String`, which is not in the `modifies` of `frozen`",
+        "100:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
+        "105:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
+      ],
+      <<~ROUPE
+        class Box
+          let @items :: own Array⟨Integer⟩
+          let @log :: Array⟨String⟩
+
+          invariant @items.size ≤ 3
+
+          def initialize(log :: Array⟨String⟩) → void
+            @items = []
+            @log = log
+          end
+
+          def add(item :: Integer) → void
+            requires @items.size < 3
+            ensures @items.size′ = @items.size + 1
+            @items << item
+          end
+
+          def overfill(item :: Integer) → void
+            @items << item
+          end
+
+          def note(text :: String) → void
+            modifies @log
+            @log << text
+          end
+
+          def twice(text :: String) → void
+            modifies @log
+            note(text)
+            note(text)
+          end
+
+          def quietly(text :: String) → void
+            note(text)
+          end
+
+          def forget(text :: String) → void
+            @log << text
+          end
+
+          def first → Integer
+            if @items.empty?
+              0
+            else
+              assert @items.size > 0
+              1
+            end
+          end
+
+          def items → own Array⟨Integer⟩
+            @items
+          end
+        end
+
+        class User
+          def literal → Integer
+            ensures result = 3
+            let xs = [1, 2]
+            xs << 3
+            xs.size
+          end
+
+          def fill(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            ensures xs.size′ = xs.size + 1
+            xs << 1
+          end
+
+          def fill_quietly(xs :: Array⟨Integer⟩) → void
+            xs << 1
+          end
+
+          def use(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            fill(xs)
+            let ys = [] :: Array⟨Integer⟩
+            fill(ys)
+            assert ys.size = 1
+          end
+
+          def counts(table :: Hash⟨Symbol, Integer⟩) → void
+            modifies table
+            table[:a] = 1
+            assert table.size ≥ 1
+          end
+
+          def build(count :: Integer) → String
+            let buffer = "\#{count}:"
+            buffer << "x"
+            buffer
+          end
+
+          def frozen → String
+            let text = "abc"
+            text << "d"
+            text
+          end
+
+          pure def peek(xs :: Array⟨Integer⟩) → Integer
+            xs << 1
+            xs.size
+          end
+
+          def read(box :: Box) → void
+            box.items << 1
           end
         end
       ROUPE

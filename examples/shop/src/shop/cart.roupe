@@ -3,7 +3,7 @@ module Shop
   class Cart
     var @state :: :open | :ordered
     var @order_number :: Integer?
-    let @items :: Array⟨item⟩
+    let @items :: own Array⟨item⟩
 
     invariant @state = :open ⇔ @order_number = nil
 
@@ -20,6 +20,7 @@ module Shop
 
     def add(item :: item) → void
       requires @state = :open
+      ensures  @items.size′ = @items.size + 1
       @items << item
     end
 
