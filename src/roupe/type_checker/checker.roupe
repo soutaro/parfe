@@ -2,6 +2,11 @@ module Roupe
   module TypeChecker
     # Where the code is: the class whose instance variables it sees, `self`, the namespaces of the names, the type
     # parameters, and the method with its return type and block
+    #
+    # - `raised` collects the checked exceptions that the code raises, and `rescued` is the exception of the `rescue` clause.
+    # - `breaks` collects the values of `break` in the loop or the block, and `nexts` the values of `next` in the block,
+    #   which `next_type` checks when the type of the block is known.
+    # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     data Context(
       class_name :: Array⟨Symbol⟩?,
       self_type :: Types::t,
@@ -9,8 +14,19 @@ module Roupe
       variables :: Array⟨Symbol⟩,
       method_name :: Symbol?,
       return_type :: Types::t?,
-      block :: Block?
+      block :: Block?,
+      raised :: Array⟨Raised⟩,
+      rescued :: Types::t?,
+      breaks :: Array⟨Types::t⟩?,
+      nexts :: Array⟨Types::t⟩?,
+      next_type :: Types::t?,
+      escaping :: (:block | :lambda)?,
+      outer :: Array⟨Symbol⟩
     )
+    end
+
+    # A checked exception raised at the location
+    data Raised(type :: Types::t, location :: Location)
     end
 
     # A method found for a call, with the type arguments of its class
@@ -25,6 +41,9 @@ module Roupe
     class Checker
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant] :: Array⟨Symbol⟩
+
+      # The exceptions that a caller causes, which are not checked: they become preconditions with refinements
+      UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError] :: Array⟨Symbol⟩
 
       let @definitions :: Definitions
       let @subtyping :: Subtyping
@@ -41,11 +60,15 @@ module Roupe
       attr_reader :diagnostics
 
       def check_program(program :: AST::ProgramNode) → void
-        let context = new Context(
-          class_name: nil, self_type: class_type(:Object), scopes: @definitions.top_scopes, variables: [], method_name: nil,
-          return_type: nil, block: nil
+        body(program.statements, Locals.empty, body_context(nil, class_type(:Object), @definitions.top_scopes, []))
+      end
+
+      # The context of the code in a file or a class body, outside methods
+      private def body_context(class_name :: Array⟨Symbol⟩?, self_type :: Types::t, scopes :: Array⟨Environment::Scope⟩, variables :: Array⟨Symbol⟩) → Context
+        new Context(
+          class_name: class_name, self_type: self_type, scopes: scopes, variables: variables, method_name: nil, return_type: nil,
+          block: nil, raised: [], rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer: []
         )
-        body(program.statements, Locals.empty, context)
       end
 
       private def error(message :: String, location :: Location) → void
@@ -110,10 +133,7 @@ module Roupe
         let path = context.scopes.fetch(0).namespace + [name]
         let definition = @definitions.class_definition(path)
         let variables = definition ? definition.type_parameters.map { |parameter| parameter.name } : [] :: Array⟨Symbol⟩
-        let inner = new Context(
-          class_name: path, self_type: new Types::ClassSingleton(name: path), scopes: @definitions.inner_scopes(path, context.scopes),
-          variables: variables, method_name: nil, return_type: nil, block: nil
-        )
+        let inner = body_context(path, new Types::ClassSingleton(name: path), @definitions.inner_scopes(path, context.scopes), variables)
         body(statements, Locals.empty, inner)
       end
 
@@ -122,10 +142,7 @@ module Roupe
         if path
           let definition = @definitions.class_definition(path)
           let variables = definition ? definition.type_parameters.map { |parameter| parameter.name } : [] :: Array⟨Symbol⟩
-          let inner = new Context(
-            class_name: path, self_type: new Types::ClassSingleton(name: path), scopes: @definitions.inner_scopes(path, context.scopes),
-            variables: variables, method_name: nil, return_type: nil, block: nil
-          )
+          let inner = body_context(path, new Types::ClassSingleton(name: path), @definitions.inner_scopes(path, context.scopes), variables)
           body(node.body, Locals.empty, inner)
         end
       end
@@ -143,12 +160,14 @@ module Roupe
         end
         let method_type = found.overloads.fetch(0)
         let self_type = node.singleton ? new Types::ClassSingleton(name: definition.name) : definition.self_type
+        let raised = [] :: Array⟨Raised⟩
         let inner = context.with(
           self_type: self_type,
           variables: context.variables + method_type.type_parameters.map { |parameter| parameter.name },
           method_name: node.name,
           return_type: method_type.return_type,
-          block: method_type.block
+          block: method_type.block,
+          raised: raised
         )
         let locals = parameter_locals(node.parameters, method_type, Locals.empty)
         let return_type = method_type.return_type
@@ -157,6 +176,26 @@ module Roupe
         else
           body_statements(method_body, locals, inner, return_type)
         end
+        # A method declares the checked exceptions it raises
+        raised.each do |exception|
+          unless method_type.raises.any? { |declared| subtype?(exception.type, declared) }
+            error("`#{exception.type}` can be raised: add `raises #{exception.type}` to `#{node.name}`", exception.location)
+          end
+        end
+      end
+
+      # Records the checked exceptions of the type
+      private def raise_exception(exception :: Types::t, location :: Location, context :: Context) → void
+        members(exception).each do |member|
+          if member.is_a?(Types::ClassInstance) && checked?(member)
+            context.raised << new Raised(type: member, location: location)
+          end
+        end
+      end
+
+      # The exceptions of `StandardError` but those a caller causes
+      private def checked?(exception :: Types::ClassInstance) → bool
+        subtype?(exception, class_type(:StandardError)) && UNCHECKED.none? { |name| subtype?(exception, class_type(name)) }
       end
 
       # The parameters are `let` variables with the types of the method
@@ -192,7 +231,8 @@ module Roupe
         let block_type = method_type.block
         if block && block_type
           let function = block_type.function
-          current = current.declare(block.name, :let, block_type.required ? function : Types.optional(function))
+          let declared = block_type.required ? function : Types.optional(function)
+          current = block_type.escaping ? current.declare(block.name, :let, declared) : current.declare_block(block.name, declared)
         end
         current
       end
@@ -393,6 +433,9 @@ module Roupe
             error("`#{node.name}` is not declared", node.location)
             return new Typed(type: invalid, locals: locals)
           end
+          if local.noescape
+            error("`#{node.name}` is a block that does not escape: call it, or pass it as a block", node.location)
+          end
           new Typed(type: local.current, locals: locals)
         when AST::LocalVariableWriteNode
           local_write(node, locals, context)
@@ -440,9 +483,10 @@ module Roupe
           case_node(node, locals, context, nil)
         when AST::WhileNode, AST::UntilNode
           loop_node(node.predicate, node.statements, node.is_a?(AST::UntilNode), locals, context)
-        when AST::BreakNode, AST::NextNode
-          let value = node.value
-          new Typed(type: new Types::Bottom(), locals: value ? synthesize(value, locals, context).locals : locals)
+        when AST::BreakNode
+          break_node(node, locals, context)
+        when AST::NextNode
+          next_node(node, locals, context)
         when AST::ReturnNode
           return_node(node, locals, context)
         when AST::BeginNode
@@ -471,6 +515,26 @@ module Roupe
           end
         end
         current
+      end
+
+      private def noescape_local?(node :: AST::LocalVariableReadNode, locals :: Locals) → bool
+        let local = locals.get(node.name)
+        local ? local.noescape : false
+      end
+
+      # An escaping block or a lambda cannot use a block that does not escape from outside it
+      private def check_captured(node :: AST::LocalVariableReadNode, locals :: Locals, context :: Context) → void
+        if context.escaping && context.outer.include?(node.name)
+          error("`#{node.name}` does not escape, and cannot be used in an escaping block or a lambda", node.location)
+        end
+      end
+
+      # An escaping block or a lambda cannot assign the variables outside it
+      private def check_outer_assignment(name :: Symbol, location :: Location, context :: Context) → void
+        if context.escaping && context.outer.include?(name)
+          let place = context.escaping == :lambda ? "a lambda" : "an escaping block"
+          error("`#{name}` is outside #{place}, which cannot assign it", location)
+        end
       end
 
       # The literal type of a value becomes the type of its class when it is the type of a variable
@@ -614,11 +678,26 @@ module Roupe
             end
           end
         end
-        # A lambda is a method of its own for `return`, but sees the variables around it
-        let lambda_context = context.with(return_type: expected ? expected.return_type : nil)
+        # A lambda is a method of its own for `return` and its exceptions, and sees the variables around it without
+        # assigning them
+        let raised = [] :: Array⟨Raised⟩
+        let lambda_context = context.with(
+          return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
+          escaping: :lambda, outer: locals.variables.keys
+        )
         let return_type = expected ? expected.return_type : nil
         let body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
-        let function = new Types::Function(parameters: parameters, self_type: nil, return_type: return_type || widen(body.type), raises: [])
+        let exceptions = raised.map { |exception| exception.type }.uniq
+        if expected
+          raised.each do |exception|
+            unless expected.raises.any? { |declared| subtype?(exception.type, declared) }
+              error("`#{exception.type}` can be raised in the lambda, but `#{expected}` does not raise it", exception.location)
+            end
+          end
+        end
+        let function = new Types::Function(
+          parameters: parameters, self_type: nil, return_type: return_type || widen(body.type), raises: expected ? expected.raises : exceptions
+        )
         new Typed(type: function, locals: locals)
       end
 
@@ -633,6 +712,7 @@ module Roupe
         if local.kind == :let
           error("`#{node.name}` is `let`, and cannot be assigned", node.location)
         end
+        check_outer_assignment(node.name, node.location, context)
         let typed = check(node.value, local.declared, locals, context)
         new Typed(type: typed.type, locals: typed.locals.narrow(node.name, typed.type))
       end
@@ -694,6 +774,7 @@ module Roupe
             elsif local.kind == :let
               error("`#{target.name}` is `let`, and cannot be assigned", target.location)
             else
+              check_outer_assignment(target.name, target.location, context)
               current = current.reset([target.name])
             end
           end
@@ -713,6 +794,7 @@ module Roupe
           if local.kind == :let
             error("`#{target.name}` is `let`, and cannot be assigned", target.location)
           end
+          check_outer_assignment(target.name, target.location, context)
           let assigned = operator_value(local.current, node, locals, context)
           let checked = check_type(assigned.type, local.declared, assigned.locals, node.location)
           new Typed(type: checked.type, locals: checked.locals.narrow(target.name, checked.type))
@@ -913,11 +995,68 @@ module Roupe
         let assigned = assigned_names(body) + assigned_names(condition_node)
         let entry = locals.reset(assigned)
         let condition = condition(condition_node, entry, context)
-        statements(body, until_loop ? condition.falsy : condition.truthy, context, nil)
-        new Typed(type: nil_type, locals: (until_loop ? condition.truthy : condition.falsy).reset(assigned))
+        let breaks = [] :: Array⟨Types::t⟩
+        let loop_context = context.with(breaks: breaks, nexts: nil, next_type: nil)
+        statements(body, until_loop ? condition.falsy : condition.truthy, loop_context, nil)
+        # A loop is nil, or the value of a `break`
+        new Typed(type: Types.union([nil_type] + breaks), locals: (until_loop ? condition.truthy : condition.falsy).reset(assigned))
+      end
+
+      # `break` gives the value of the loop or of the call with the block. In a lambda, it returns from the lambda.
+      private def break_node(node :: AST::BreakNode, locals :: Locals, context :: Context) → Typed
+        let value = node.value
+        let breaks = context.breaks
+        if breaks.nil? && context.escaping == :lambda
+          return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
+        end
+        let typed = value ? synthesize(value, locals, context) : new Typed(type: nil_type, locals: locals)
+        if breaks
+          breaks << typed.type
+        elsif context.escaping == :block
+          error("an escaping block cannot `break`", node.location)
+        else
+          error("`break` is outside a loop or a block", node.location)
+        end
+        new Typed(type: new Types::Bottom(), locals: typed.locals)
+      end
+
+      # `next` gives a value of the block, and starts the next round of a loop. In a lambda, it returns from the lambda.
+      private def next_node(node :: AST::NextNode, locals :: Locals, context :: Context) → Typed
+        let value = node.value
+        let nexts = context.nexts
+        if nexts.nil? && context.breaks.nil? && context.escaping == :lambda
+          return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
+        end
+        if nexts.nil? && context.breaks.nil?
+          error("`next` is outside a loop or a block", node.location)
+        end
+        let typed = jump_value(value, context.next_type, node.location, locals, context)
+        if nexts && value
+          nexts << typed.type
+        end
+        to_bottom(typed)
+      end
+
+      # The value of `break` and `next`, checked against the expected type
+      private def jump_value(value :: AST::node?, expected :: Types::t?, location :: Location, locals :: Locals, context :: Context) → Typed
+        if value
+          return expected && !expected.is_a?(Types::Void) ? check(value, expected, locals, context) : synthesize(value, locals, context)
+        end
+        if expected && !expected.is_a?(Types::Void) && !subtype?(nil_type, expected)
+          error("expected `#{expected}`, but nil", location)
+        end
+        new Typed(type: nil_type, locals: locals)
+      end
+
+      # The jump does not return
+      private def to_bottom(typed :: Typed) → Typed
+        new Typed(type: new Types::Bottom(), locals: typed.locals)
       end
 
       private def return_node(node :: AST::ReturnNode, locals :: Locals, context :: Context) → Typed
+        if context.escaping == :block
+          error("an escaping block cannot `return`", node.location)
+        end
         let value = node.value
         let return_type = context.return_type
         var current = locals
@@ -932,10 +1071,13 @@ module Roupe
 
       private def begin_node(node :: AST::BeginNode, locals :: Locals, context :: Context, expected :: Types::t?) → Typed
         let else_clause = node.else_clause
-        let body = statements(node.statements, locals, context, else_clause ? nil : expected)
+        # The exceptions of the body that no clause rescues go out of the `begin`
+        let raised = [] :: Array⟨Raised⟩
+        let body = statements(node.statements, locals, context.with(raised: raised), else_clause ? nil : expected)
         var typed = else_clause ? statements(else_clause.statements, body.locals, context, expected) : body
         # A rescue clause starts with the variables before the body, which may have stopped anywhere
         let rescue_locals = locals.reset(assigned_names(node.statements))
+        let rescued_types = [] :: Array⟨Types::t⟩
         node.rescue_clauses.each do |clause|
           let exceptions = [] :: Array⟨Types::t⟩
           clause.exceptions.each do |exception|
@@ -954,12 +1096,18 @@ module Roupe
             end
           end
           var clause_locals = rescue_locals
+          let exception_type = exceptions.empty? ? class_type(:StandardError) : Types.union(exceptions)
+          rescued_types << exception_type
           let reference = clause.reference
           if reference
-            let exception_type = exceptions.empty? ? class_type(:StandardError) : Types.union(exceptions)
             clause_locals = declare_local(reference.name, :let, exception_type, clause_locals, reference.location)
           end
-          typed = branches(typed, statements(clause.statements, clause_locals, context, expected))
+          typed = branches(typed, statements(clause.statements, clause_locals, context.with(rescued: exception_type), expected))
+        end
+        raised.each do |exception|
+          unless rescued_types.any? { |rescued| subtype?(exception.type, rescued) }
+            context.raised << exception
+          end
         end
         let ensure_clause = node.ensure_clause
         if ensure_clause
@@ -1153,7 +1301,12 @@ module Roupe
         end
         var current = locals
         var receiver_type = context.self_type
-        if receiver
+        if receiver.is_a?(AST::LocalVariableReadNode) && noescape_local?(receiver, current)
+          # A block that does not escape can be called
+          check_captured(receiver, current, context)
+          let local = current.get(receiver.name)
+          receiver_type = local ? local.current : invalid
+        elsif receiver
           let typed = synthesize(receiver, current, context)
           current = typed.locals
           receiver_type = typed.type
@@ -1171,11 +1324,34 @@ module Roupe
       end
 
       # `raise` does not return
+      # `raise E`, `raise new E(...)`, `raise "message"` (a `RuntimeError`), and `raise` in a `rescue` clause
       private def raise_call(node :: AST::CallNode, locals :: Locals, context :: Context) → Typed
         var current = locals
+        let types = [] :: Array⟨Types::t⟩
         node.arguments.each do |argument|
-          current = synthesize(argument, current, context).locals
+          let typed = synthesize(argument, current, context)
+          current = typed.locals
+          types << typed.type
         end
+        let first = types[0]
+        let exception =
+          if first.nil?
+            context.rescued || class_type(:RuntimeError)
+          else
+            Types.union(members(first).map do |member|
+              case member
+              when Types::ClassSingleton
+                new Types::ClassInstance(name: member.name, arguments: [])
+              when Types::ClassInstance
+                member.name == [:String] ? class_type(:RuntimeError) : member
+              when Types::Literal
+                class_type(:RuntimeError)
+              else
+                member
+              end
+            end)
+          end
+        raise_exception(exception, node.location, context)
         new Typed(type: new Types::Bottom(), locals: current)
       end
 
@@ -1256,11 +1432,13 @@ module Roupe
         if overloads.size > 1
           overloads.each do |overload|
             let count = @diagnostics.size
+            let raised_count = context.raised.size
             let called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected)
             if @diagnostics.size == count
               return called
             end
             @diagnostics.slice!(count..)
+            context.raised.slice!(raised_count..)
           end
         end
         check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected)
@@ -1344,12 +1522,13 @@ module Roupe
         end
 
         let method_block = method_type.block
+        let breaks = [] :: Array⟨Types::t⟩
         case block
         when AST::BlockNode
           if method_block
             let function = Types.substitute(prepare.call(method_block.function), inferred)
             if function.is_a?(Types::Function)
-              current = block_node(block, function, free, inferred, current, context)
+              current = block_node(block, function, method_block.escaping, free, inferred, breaks, current, context)
             end
           else
             error("`#{name}` takes no block", block.location)
@@ -1362,6 +1541,12 @@ module Roupe
           elsif expression.is_a?(AST::SymbolNode)
             # `&:name` calls the method of the element
             nil
+          elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
+            # A block that does not escape is passed only to a parameter that does not escape
+            if method_block.escaping
+              error("`#{expression.name}` does not escape, and cannot be passed to an escaping block", expression.location)
+            end
+            check_captured(expression, current, context)
           else
             current = check_argument(expression, nil, prepare.call(Types.optional(method_block.function)), free, inferred, current, context)
           end
@@ -1377,7 +1562,9 @@ module Roupe
             inferred[variable] = unknown_type
           end
         end
-        let return_type = Types.substitute(prepare.call(method_type.return_type), inferred)
+        method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
+        # A call with a block is also the value of a `break` in the block
+        let return_type = Types.union([Types.substitute(prepare.call(method_type.return_type), inferred)] + breaks)
         new Called(type: return_type, locals: current, inferred: inferred)
       end
 
@@ -1494,7 +1681,10 @@ module Roupe
 
       # The parameters of a block come from the function of the method, and its value decides the free type variables
       # of the return type. The variables the block assigns have their declared types after it.
-      private def block_node(node :: AST::BlockNode, function :: Types::Function, free :: Array⟨Symbol⟩, inferred :: Hash⟨Symbol, Types::t⟩, locals :: Locals, context :: Context) → Locals
+      #
+      # A block that does not escape raises its exceptions in the method, and collects the values of `break` in `breaks`.
+      # An escaping block raises only the exceptions of its function, and cannot assign the variables outside it.
+      private def block_node(node :: AST::BlockNode, function :: Types::Function, escapes :: bool, free :: Array⟨Symbol⟩, inferred :: Hash⟨Symbol, Types::t⟩, breaks :: Array⟨Types::t⟩, locals :: Locals, context :: Context) → Locals
         let parameter_types = function.parameters.map { |parameter| Types.substitute(parameter, inferred) }
         var inner = locals
         let parameters = node.parameters
@@ -1518,14 +1708,26 @@ module Roupe
         end
         let return_type = Types.substitute(function.return_type, inferred)
         let open = Types.variables(return_type).any? { |variable| free.include?(variable) }
-        let body =
-          if open || return_type.is_a?(Types::Void)
-            body_statements(node.body, inner, context, nil)
+        let closed = !open && !return_type.is_a?(Types::Void)
+        let nexts = [] :: Array⟨Types::t⟩
+        let raised = [] :: Array⟨Raised⟩
+        let block_context =
+          if escapes
+            context.with(
+              raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
+              outer: locals.variables.keys
+            )
           else
-            body_statements(node.body, inner, context, return_type)
+            context.with(breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil)
           end
+        let body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
         if open
-          infer(return_type, widen(body.type), free, inferred)
+          infer(return_type, widen(Types.union([body.type] + nexts)), free, inferred)
+        end
+        raised.each do |exception|
+          unless function.raises.any? { |declared| subtype?(exception.type, declared) }
+            error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
+          end
         end
         locals.reset(assigned_names(node.body))
       end

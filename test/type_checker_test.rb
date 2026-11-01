@@ -352,6 +352,129 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Checked exceptions, the values of `break` and `next`, and escaping blocks
+  def test_control
+    assert_errors(
+      [
+        "12:4: `ParseError` can be raised: add `raises ParseError` to `undeclared`",
+        "27:6: `ParseError` can be raised: add `raises ParseError` to `reraise`",
+        # `ArgumentError` is not checked, but `RuntimeError` is
+        "33:4: `RuntimeError` can be raised: add `raises RuntimeError` to `unchecked`",
+        # A block that does not escape raises in the method
+        "37:23: `ParseError` can be raised: add `raises ParseError` to `in_block`",
+        "63:4: `break` is outside a loop or a block",
+        "74:17: `blk` is a block that does not escape: call it, or pass it as a block",
+        "85:11: `blk` does not escape, and cannot be passed to an escaping block",
+        "90:12: `count` is outside an escaping block, which cannot assign it",
+        "92:6: an escaping block cannot `return`",
+        "94:17: `count` is outside a lambda, which cannot assign it",
+        "98:9: `ParseError` can be raised in the lambda, but `λ() → Integer` does not raise it"
+      ],
+      <<~ROUPE
+      class ParseError < StandardError
+      end
+
+      class Reader
+        def parse(text :: String) → Integer
+          raises ParseError
+          raise new ParseError("bad") if text.empty?
+          text.size
+        end
+
+        def undeclared(text :: String) → Integer
+          parse(text)
+        end
+
+        def rescued(text :: String) → Integer
+          begin
+            parse(text)
+          rescue ParseError
+            0
+          end
+        end
+
+        def reraise(text :: String) → Integer
+          begin
+            parse(text)
+          rescue ParseError => e
+            raise
+          end
+        end
+
+        def unchecked(n :: Integer) → Integer
+          raise new ArgumentError("negative") if n < 0
+          raise "runtime"
+        end
+
+        def in_block(texts :: Array⟨String⟩) → Array⟨Integer⟩
+          texts.map { |text| parse(text) }
+        end
+
+        def first_long(texts :: Array⟨String⟩) → String?
+          texts.each do |text|
+            break text if text.size > 3
+          end
+          nil
+        end
+
+        def found(texts :: Array⟨String⟩) → Integer
+          let index = texts.each_with_index do |text, i|
+            break i if text.empty?
+          end
+          0
+        end
+
+        def loop_value(n :: Integer) → Integer?
+          var i = 0
+          while i < n
+            break i if i > 3
+            i += 1
+          end
+        end
+
+        def bad_break → void
+          break
+        end
+
+        def lengths(texts :: Array⟨String⟩) → Array⟨Integer⟩
+          texts.map do |text|
+            next 0 if text.empty?
+            text.size
+          end
+        end
+
+        def keep(&blk :: λ() → void) → void
+          let stored = blk
+          blk.call
+          yield
+        end
+
+        def store(escaping &blk :: λ() → void) → void
+          let stored = blk
+        end
+
+        def pass(&blk :: λ() → void) → void
+          keep(&blk)
+          store(&blk)
+        end
+
+        def escaping_block → void
+          var count = 0
+          store { count += 1 }
+          store do
+            return
+          end
+          let f = -> { count = 2 }
+        end
+
+        def lambda_raises → λ() → Integer
+          -> { parse("") }
+        end
+      end
+      ROUPE
+    )
+  end
+
   # The type checker is written in Roupe, and checks itself
   def test_type_checker
     root = ::File.expand_path("..", __dir__)

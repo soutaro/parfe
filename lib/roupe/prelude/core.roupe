@@ -362,7 +362,9 @@ extern
   end
   class File < IO
     def self.read(path :: String) → String
+      raises SystemCallError
     def self.write(path :: String, content :: String) → Integer
+      raises SystemCallError
     def self.exist?(path :: String) → bool
     def self.join(*parts :: Array⟨String⟩) → String
     def self.dirname(path :: String) → String
