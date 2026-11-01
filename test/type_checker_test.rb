@@ -810,4 +810,180 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+  def test_contracts_of_other_objects
+    assert_errors(
+      [
+        "36:9: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "41:9: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "46:9: `order` modifies `@state` of an object that is not in the `modifies` of `order_it`",
+        "59:8: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
+        "77:10: `order` modifies `@state` of an object that is not in the `modifies` of `close_quietly`"
+      ],
+      <<~ROUPE
+        class Cart
+          var @state :: :open | :ordered
+
+          def initialize → void
+            ensures @state′ = :open
+            @state = :open
+          end
+
+          attr_reader :state
+
+          pure def open? → bool
+            ensures result ⇔ @state = :open
+            @state == :open
+          end
+
+          def add(name :: String) → void
+            requires @state = :open
+          end
+
+          def order → void
+            requires @state = :open
+            modifies @state
+            ensures  @state′ = :ordered
+            @state = :ordered
+          end
+        end
+
+        class Shop
+          def run → void
+            let cart = new Cart
+            cart.add("a")
+            cart.order
+            if cart.state == :open
+              cart.add("b")
+            end
+            cart.add("c")
+          end
+
+          def maybe(cart :: Cart) → void
+            cart.add("x") if cart.open?
+            cart.add("y")
+          end
+
+          def order_it(cart :: Cart) → void
+            requires cart.state = :open
+            cart.order
+          end
+
+          def order_declared(cart :: Cart) → void
+            requires cart.state = :open
+            modifies cart.@state
+            cart.order
+          end
+
+          def both(a :: Cart, b :: Cart) → void
+            modifies a, b
+            if a.open? && b.open?
+              a.order
+              b.add("b")
+            end
+          end
+        end
+
+        class Register
+          let @cart :: Cart
+
+          def initialize(cart :: Cart) → void
+            @cart = cart
+          end
+
+          def close → void
+            modifies @cart.@state
+            @cart.order if @cart.open?
+          end
+
+          def close_quietly → void
+            @cart.order if @cart.open?
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_ownership
+    assert_errors(
+      [
+        "30:4: expected `Counter`, but `own Counter`",
+        "34:17: expected `own Counter`, but `Counter`",
+        "40:9: expected `Counter`, but `own Counter`",
+        "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
+        "52:4: `peek` is `pure`, and cannot assign `@total`",
+        "63:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → Integer
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Owner
+          let @counters :: Array⟨own Counter⟩
+          let @first :: own Counter
+          var @total :: Integer
+
+          def initialize → void
+            @counters = []
+            @first = new Counter
+            @total = 0
+          end
+
+          def next_number → Integer
+            @first.increment
+          end
+
+          def leak → Counter
+            @first
+          end
+
+          def adopt(counter :: Counter) → void
+            @counters << counter
+          end
+
+          def adopt_new → void
+            let counter = new Counter
+            @counters << counter
+            keep(counter)
+          end
+
+          def keep(counter :: Counter) → void
+          end
+
+          def first → own Counter
+            @first
+          end
+
+          pure def peek → Integer
+            @first.increment
+            @total = 1
+            0
+          end
+
+          trusted pure def count → Integer
+            @first.increment
+          end
+        end
+
+        class User
+          def use(owner :: Owner) → Integer
+            owner.first.increment
+          end
+
+          def count(owner :: Owner) → Integer
+            owner.count
+          end
+        end
+      ROUPE
+    )
+  end
 end

@@ -1218,6 +1218,9 @@ module Roupe
       if node.final
         header << text("final ")
       end
+      if node.trusted
+        header << text("trusted ")
+      end
       if node.pure
         header << text("pure ")
       end
@@ -1355,7 +1358,8 @@ module Roupe
       case type
       when ::Roupe::AST::Types::Name
         arguments = type.arguments.empty? ? text("") : concat("⟨", join(type.arguments.map { |argument| type_doc(argument, false) }, ", "), "⟩")
-        concat(type.absolute ? "::" : "", type.path.join("::"), arguments)
+        ownership = type.ownership ? "#{type.ownership} " : ""
+        concat(ownership, type.absolute ? "::" : "", type.path.join("::"), arguments)
       when ::Roupe::AST::Types::Optional
         inner = type.type
         doc = type_doc(inner, false)

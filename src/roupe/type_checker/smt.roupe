@@ -122,7 +122,7 @@ module Roupe
         end
       end
 
-      # What Z3 answers to `(check-sat)`, and the values of the names asked when it is `:sat`
+      # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`
       data Answer(status :: :sat | :unsat | :unknown | :failed, values :: Hash⟨String, String⟩, message :: String?)
       end
 
@@ -137,9 +137,9 @@ module Roupe
           @failure = nil
         end
 
-        # Whether the commands, the declarations and the assertions, are satisfiable, with the values of `names` when
-        # they are
-        def check(commands :: Array⟨String⟩, names :: Array⟨String⟩) → Answer
+        # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
+        # written in SMT-LIB, when they are
+        def check(commands :: Array⟨String⟩, terms :: Array⟨String⟩) → Answer
           modifies @io, @failure
           let io = start
           unless io
@@ -150,12 +150,12 @@ module Roupe
           let lines = read_lines(io)
           let status = status_of(lines[0] || "") :: :sat | :unsat | :unknown | :failed
           let values = {} :: Hash⟨String, String⟩
-          if status == :sat && !names.empty?
-            names.each do |name|
-              io.write("(get-value (#{SMT.quote(name)}))\n(echo \"end\")\n")
+          if status == :sat && !terms.empty?
+            terms.each do |term|
+              io.write("(get-value (#{term}))\n(echo \"end\")\n")
               io.flush
               let text = read_lines(io).join(" ").strip
-              values[name] = text.delete_prefix("((#{SMT.quote(name)} ").delete_suffix("))").strip
+              values[term] = text.delete_prefix("((#{term} ").delete_suffix("))").strip
             end
           end
           io.write("(pop 1)\n")

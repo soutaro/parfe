@@ -4,12 +4,18 @@ module Roupe
     data Bound(term :: SMT::term, type :: Types::t)
     end
 
-    # The names of a formula: the variables, the instance variables, and in `ensures`, the instance variables after
-    # the method and `result`, which are nil elsewhere
+    # A field that a reader or a field of `data` reads, and the type of its values
+    data Accessor(family :: String, type :: Types::t)
+    end
+
+    # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
+    # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
+    # nil elsewhere.
     data SpecScope(
       variables :: Hash⟨Symbol, Bound⟩,
-      fields :: Hash⟨Symbol, Bound⟩,
-      post_fields :: Hash⟨Symbol, Bound⟩?,
+      receiver :: Bound?,
+      state :: Locals,
+      post :: Locals?,
       result :: Bound?,
       type_context :: TypeContext
     )
@@ -21,11 +27,15 @@ module Roupe
     # `v.true`, `v.false`, and `v.:name`, which are different from each other. `(|is C| x)` is `x.is_a?(C)`, which holds
     # for the constants as the subtyping says, and which holds for a class and the ancestors of the class but not for
     # another class.
+    #
+    # A field is a function from the objects to the values, with a version for each change. `(=frame f g o)` says that
+    # the version `f` is `g` except at the object `o`, and `(=same f g)` that they are the same: a query writes them
+    # for the objects in it.
     class Verifier
       let @definitions :: Definitions
       let @subtyping :: Subtyping
       let @values :: Values
-      let @solver :: SMT::Solver
+      let @solver :: own SMT::Solver
       let @diagnostics :: Array⟨Diagnostic⟩
       var @failed :: bool
 
@@ -127,11 +137,52 @@ module Roupe
         end
       end
 
+      # --- Fields
+
+      # The field of an instance variable of the class
+      def instance_family(path :: Array⟨Symbol⟩, name :: Symbol) → String?
+        let definition = @definitions.class_definition(path)
+        let variable = definition ? definition.instance_variables[name] : nil
+        unless variable
+          return nil
+        end
+        let family = "#{path.join("::")}#{name}"
+        @values.declare_family(new Family(name: family, type: variable.type, mutable: variable.kind == :var))
+        family
+      end
+
+      # The field that a reader or a field of `data` of the type reads
+      def accessor(receiver_type :: Types::t, name :: Symbol) → Accessor?
+        unless receiver_type.is_a?(Types::ClassInstance)
+          return nil
+        end
+        @subtyping.ancestors(receiver_type).each do |ancestor|
+          let definition = @definitions.class_definition(ancestor.name)
+          let method = definition ? definition.methods[name] : nil
+          let attribute = method ? method.attribute : nil
+          if definition && method
+            if attribute.nil? || name.to_s.end_with?("=")
+              return nil
+            end
+            let mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            let value_type = Types.substitute(method.overloads.fetch(0).return_type, mapping)
+            if attribute.to_s.start_with?("@")
+              let family = instance_family(definition.name, attribute)
+              return family ? new Accessor(family: family, type: value_type) : nil
+            end
+            let family = "#{definition.name.join("::")}.#{attribute}"
+            @values.declare_family(new Family(name: family, type: method.overloads.fetch(0).return_type, mutable: false))
+            return new Accessor(family: family, type: value_type)
+          end
+        end
+        nil
+      end
+
       # --- Formulas
 
-      # The term of a formula, or nil after reporting an error. `labels` gets the variables in the formula as it writes
-      # them, with the SMT names of their values.
-      def formula(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, String⟩) → SMT::term?
+      # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
+      # them, with their SMT terms.
+      def formula(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
         case node
         when AST::Spec::Binary
           let operator = node.operator
@@ -176,7 +227,7 @@ module Roupe
           end
           error("`#{node.location.text}` is not a condition", node.location)
           nil
-        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post
+        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call
           let bound = value(node, scope, labels)
           unless bound
             return nil
@@ -192,7 +243,7 @@ module Roupe
       end
 
       # `x = nil`, `x ≠ :paid`, and their chains
-      private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, String⟩) → SMT::term?
+      private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
         if node.operators.any? { |operator| operator != :"=" && operator != :"≠" }
           return unsupported(node)
         end
@@ -210,8 +261,8 @@ module Roupe
         end)
       end
 
-      # A variable, an instance variable, `result`, `@x′`, `nil`, `true`, `false`, or a symbol
-      private def value(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, String⟩) → Bound?
+      # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
+      private def value(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
         let found =
           case node
           when AST::Spec::Variable
@@ -224,11 +275,15 @@ module Roupe
             if node.receiver
               return unsupported_value(node)
             end
-            let field = scope.fields[node.name]
-            unless field
-              error("`#{node.name}` is not declared in the class", node.location)
+            field_value(node.name, node.location, scope)
+          when AST::Spec::Self
+            let receiver = scope.receiver
+            unless receiver
+              error("`self` is not an object of a class here", node.location)
             end
-            field
+            receiver
+          when AST::Spec::Call
+            path_value(node, scope, labels)
           when AST::Spec::Result
             let bound = scope.result
             unless bound
@@ -236,20 +291,12 @@ module Roupe
             end
             bound
           when AST::Spec::Post
-            let subject = node.subject
-            unless subject.is_a?(AST::Spec::InstanceVariable) && subject.receiver.nil?
-              return unsupported_value(node)
-            end
-            let post_fields = scope.post_fields
-            unless post_fields
+            let post = scope.post
+            unless post
               error("`′` is only in `ensures`", node.location)
               return nil
             end
-            let field = post_fields[subject.name]
-            unless field
-              error("`#{subject.name}` is not declared in the class", subject.location)
-            end
-            field
+            value(node.subject, scope.with(state: post, post: nil), labels)
           when AST::Spec::Nil
             new Bound(term: nil_value, type: new Types::Nil())
           when AST::Spec::Literal
@@ -267,11 +314,41 @@ module Roupe
           else
             return unsupported_value(node)
           end
-        let term = found ? found.term : nil
-        if term.is_a?(SMT::Name) && !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
-          labels[node.location.text] = term.name
+        if found && !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
+          labels[node.location.text] = found.term
         end
         found
+      end
+
+      # `@x`, the instance variable of `self` in the state
+      private def field_value(name :: Symbol, location :: Location, scope :: SpecScope) → Bound?
+        let receiver = scope.receiver
+        let receiver_type = receiver ? receiver.type : nil
+        let family = receiver_type.is_a?(Types::ClassInstance) ? instance_family(receiver_type.name, name) : nil
+        let found = family ? @values.family(family) : nil
+        unless receiver && family && found
+          error("`#{name}` is not declared in the class", location)
+          return nil
+        end
+        new Bound(term: scope.state.read(family, receiver.term), type: found.type)
+      end
+
+      # `cart.state`, `order.customer`: a reader or a field of `data` of a value
+      private def path_value(node :: AST::Spec::Call, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
+        let receiver = node.receiver
+        unless receiver && node.arguments.empty?
+          return unsupported_value(node)
+        end
+        let object = value(receiver, scope, labels)
+        unless object
+          return nil
+        end
+        let found = accessor(object.type, node.name)
+        unless found
+          error("`#{node.name}` of `#{object.type}` is not a reader or a field of `data`", node.name_location)
+          return nil
+        end
+        new Bound(term: scope.state.read(found.family, object.term), type: found.type)
       end
 
       # The class or the module of `is C`
@@ -302,8 +379,8 @@ module Roupe
       # --- Queries
 
       # Whether the facts imply the goal, which they do when the answer is `:unsat`. The model has the values of the
-      # variables in `labels`.
-      def prove(facts :: Array⟨SMT::term⟩, goal :: SMT::term, labels :: Hash⟨String, String⟩) → SMT::Answer
+      # terms in `labels`.
+      def prove(facts :: Array⟨SMT::term⟩, goal :: SMT::term, labels :: Hash⟨String, SMT::term⟩) → SMT::Answer
         query(facts + [SMT.negation(goal)], labels.values.uniq)
       end
 
@@ -313,7 +390,7 @@ module Roupe
       end
 
       # Reports `message` unless the answer shows that the goal holds, with the values that break it
-      def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, String⟩) → void
+      def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, SMT::term⟩) → void
         modifies @failed
         case answer.status
         when :unsat
@@ -332,15 +409,15 @@ module Roupe
         end
       end
 
-      # `@x = nil, y = :paid`: the names whose values are constants
-      private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, String⟩) → String
-        let constants = answer.values.keys.select { |name| constant?(name) }
+      # `@x = nil, y = :paid`: the values that are constants
+      private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, SMT::term⟩) → String
+        let constants = answer.values.keys.select { |text| constant?(text.delete_prefix("|").delete_suffix("|")) }
         let shown = [] :: Array⟨String⟩
-        labels.each do |label, name|
-          let model = answer.values[name]
+        labels.each do |label, term|
+          let model = answer.values[term.to_s]
           let constant = constants.find { |candidate| answer.values[candidate] == model }
           if model && constant
-            shown << "#{label} = #{display(constant)}"
+            shown << "#{label} = #{constant.delete_prefix("|").delete_suffix("|").delete_prefix("v.")}"
           end
         end
         shown.uniq.join(", ")
@@ -348,10 +425,6 @@ module Roupe
 
       private def constant?(name :: String) → bool
         name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
-      end
-
-      private def display(constant :: String) → String
-        constant.delete_prefix("v.")
       end
 
       private def constant_type(constant :: String) → Types::t
@@ -363,17 +436,30 @@ module Roupe
         end
       end
 
-      # The assertions with the declarations of the names in them, the facts of their types, and the facts of the
-      # classes
-      private def query(assertions :: Array⟨SMT::term⟩, shown :: Array⟨String⟩) → SMT::Answer
+      # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
+      # names, the facts of their types, and the facts of the classes
+      private def query(assertions :: Array⟨SMT::term⟩, shown :: Array⟨SMT::term⟩) → SMT::Answer
+        let objects = {} :: Hash⟨String, Array⟨SMT::term⟩⟩
+        assertions.each { |assertion| collect_objects(assertion, objects) }
+        let expanded = assertions.map { |assertion| expand(assertion, objects) }
         let found = {} :: Hash⟨String, bool⟩
-        assertions.each { |assertion| SMT.names(assertion, found) }
+        let applications = [] :: Array⟨SMT::term⟩
+        expanded.each do |assertion|
+          SMT.names(assertion, found)
+          collect_applications(assertion, applications)
+        end
         let variables = found.keys.select { |name| !@values.type_of(name).nil? }
         let type_facts = variables.filter_map do |name|
           let declared = @values.type_of(name)
           declared ? type_fact(SMT.name(name), declared) : nil
         end
-        let all = assertions + type_facts
+        applications.uniq.each do |application|
+          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          if version
+            type_facts << type_fact(application, version.type)
+          end
+        end
+        let all = expanded + type_facts
         let names = {} :: Hash⟨String, bool⟩
         let functions = {} :: Hash⟨String, bool⟩
         all.each do |assertion|
@@ -382,18 +468,76 @@ module Roupe
         end
         let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
         let predicates = functions.keys.select { |name| name.start_with?("is ") }
+        let versions = functions.keys.select { |name| !@values.version(name).nil? }
         let commands = ["(declare-sort Value 0)"]
         constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
         predicates.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Bool)" }
+        versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
-        class_facts(predicates, constants, variables).each { |fact| commands << "(assert #{fact})" }
+        let terms = [] :: Array⟨SMT::term⟩
+        variables.each { |name| terms << SMT.name(name) }
+        applications.uniq.each { |application| terms << application }
+        class_facts(predicates, constants, terms).each { |fact| commands << "(assert #{fact})" }
         all.each { |assertion| commands << "(assert #{assertion})" }
-        @solver.check(commands, shown + constants)
+        @solver.check(commands, shown.map { |term| term.to_s } + constants.map { |name| SMT.quote(name) })
       end
 
-      # Which classes the constants are, and how the classes of the variables are related
-      private def class_facts(predicates :: Array⟨String⟩, constants :: Array⟨String⟩, variables :: Array⟨String⟩) → Array⟨SMT::term⟩
+      # The objects that the versions of each field are applied to
+      private def collect_objects(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → void
+        unless subject.is_a?(SMT::Apply)
+          return
+        end
+        let version = @values.version(subject.function)
+        let object = subject.arguments[0]
+        if version && object
+          let found = objects[version.family] || ([] :: Array⟨SMT::term⟩)
+          unless found.include?(object)
+            objects[version.family] = found + [object]
+          end
+        end
+        if subject.function == "=frame"
+          let changed = subject.arguments[2]
+          if changed
+            collect_objects(changed, objects)
+          end
+          return
+        end
+        subject.arguments.each { |argument| collect_objects(argument, objects) }
+      end
+
+      # `=frame` and `=same` for the objects
+      private def expand(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → SMT::term
+        unless subject.is_a?(SMT::Apply)
+          return subject
+        end
+        let arguments = subject.arguments
+        let first = arguments[0]
+        let second = arguments[1]
+        if (subject.function == "=frame" || subject.function == "=same") && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
+          let version = @values.version(first.name)
+          let applied = version ? objects[version.family] || [] : [] :: Array⟨SMT::term⟩
+          let changed = arguments[2]
+          return SMT.conjunction(applied.map do |object|
+            let equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
+            changed ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
+          end)
+        end
+        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects) })
+      end
+
+      # The terms that apply the versions of fields
+      private def collect_applications(subject :: SMT::term, applications :: Array⟨SMT::term⟩) → void
+        if subject.is_a?(SMT::Apply)
+          if @values.version(subject.function)
+            applications << subject
+          end
+          subject.arguments.each { |argument| collect_applications(argument, applications) }
+        end
+      end
+
+      # Which classes the constants are, and how the classes of the values are related
+      private def class_facts(predicates :: Array⟨String⟩, constants :: Array⟨String⟩, terms :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
         let facts = [] :: Array⟨SMT::term⟩
         let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
         paths.each do |path|
@@ -408,8 +552,7 @@ module Roupe
             let related = sub != sup && ancestor?(sub, sup)
             let disjoint = sub != sup && !related && !ancestor?(sup, sub) && class?(sub) && class?(sup)
             if related || disjoint
-              variables.each do |name|
-                let value = SMT.name(name)
+              terms.each do |value|
                 let both = [instance_of(sub, value), instance_of(sup, value)]
                 facts << (related ? SMT.implication(both.fetch(0), both.fetch(1)) : SMT.negation(SMT.conjunction(both)))
               end

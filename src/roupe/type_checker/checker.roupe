@@ -39,11 +39,22 @@ module Roupe
       method :: MethodDefinition,
       node :: AST::DefNode,
       entry :: Locals,
-      modified :: Array⟨Symbol⟩,
+      footprint :: Footprint,
       initializer :: bool,
       invariants :: Array⟨AST::InvariantNode⟩,
       type_context :: TypeContext,
       return_type :: Types::t
+    )
+    end
+
+    # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
+    # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
+    # (`@cart.@state`)
+    data Footprint(
+      fields :: Array⟨Symbol⟩,
+      objects :: Array⟨Symbol⟩,
+      object_fields :: Array⟨[Symbol, Symbol]⟩,
+      field_paths :: Array⟨[Symbol, Symbol]⟩
     )
     end
 
@@ -70,9 +81,11 @@ module Roupe
       let @definitions :: Definitions
       let @subtyping :: Subtyping
       let @diagnostics :: Array⟨Diagnostic⟩
-      let @counter :: Counter
+      let @counter :: own Counter
       let @values :: Values
-      let @verifier :: Verifier
+      let @verifier :: own Verifier
+      # The fields of the objects that the objects of each class own, which a call that changes the object can change
+      let @represented :: Hash⟨Array⟨Symbol⟩, Array⟨String⟩⟩
 
       def initialize(definitions :: Definitions) → void
         @definitions = definitions
@@ -81,6 +94,7 @@ module Roupe
         @counter = new Counter()
         @values = new Values()
         @verifier = new Verifier(definitions, @subtyping, @values, @diagnostics)
+        @represented = {}
       end
 
       attr_reader :diagnostics
@@ -196,12 +210,12 @@ module Roupe
         let self_type = node.singleton ? new Types::ClassSingleton(name: definition.name) : definition.self_type
         let raised = [] :: Array⟨Raised⟩
         let variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
-        let locals = parameter_locals(node.parameters, method_type, entry_fields(definition, node))
+        let locals = parameter_locals(node.parameters, method_type, entry_fields(definition, node, self_type))
         let frame = new Frame(
           method: found,
           node: node,
           entry: locals,
-          modified: declared_modifies(node, definition),
+          footprint: declared_modifies(node, definition, locals),
           initializer: node.name == :initialize,
           invariants: node.singleton ? [] : definition.invariants,
           type_context: found.type_context || new TypeContext(scopes: context.scopes, variables: variables),
@@ -377,7 +391,25 @@ module Roupe
           let created = new_instance(node, locals, context, expected)
           return check_type(created.type, expected, created.locals, node.location)
         end
-        check_typed(synthesize(node, locals, context), expected, node.location)
+        let typed = check_typed(synthesize(node, locals, context), expected, node.location)
+        if node.is_a?(AST::LocalVariableReadNode)
+          let local = locals.get(node.name)
+          if local && members(local.current).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+            return typed.with(locals: typed.locals.narrow(node.name, transfer(local.current, expected)))
+          end
+        end
+        typed
+      end
+
+      # A new object stored where the expected type is the representation or shared is that from then on
+      private def transfer(subject :: Types::t, expected :: Types::t) → Types::t
+        let target = members(expected).find { |member| member.is_a?(Types::ClassInstance) }
+        unless target.is_a?(Types::ClassInstance) && target.ownership != :view && target.ownership != :fresh
+          return subject
+        end
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: target.ownership) : member
+        end)
       end
 
       # Checks the type of a value, which the facts about it can narrow
@@ -418,10 +450,9 @@ module Roupe
           @verifier.symbol_value(node.value)
         when AST::LocalVariableReadNode
           let local = locals.get(node.name)
-          local ? SMT.name(local.value) : nil
+          local ? local.value : nil
         when AST::InstanceVariableReadNode
-          let field = locals.field(node.name)
-          field ? SMT.name(field) : nil
+          locals.field(node.name)
         when AST::ParenthesesNode
           let body = node.body
           let first = body ? body.body[0] : nil
@@ -431,10 +462,9 @@ module Roupe
         end
       end
 
-      # The SMT name of the value, or a new name of a value of its type
-      private def value_name(typed :: Typed, label :: String) → String
-        let value = typed.value
-        value.is_a?(SMT::Name) ? value.name : @values.fresh(label, typed.type)
+      # The term of the value, or a new value of its type
+      private def value_term(typed :: Typed, label :: String) → SMT::term
+        typed.value || SMT.name(@values.fresh(label, typed.type))
       end
 
       # `[a, b]` against `[A, B]`
@@ -506,7 +536,8 @@ module Roupe
         when AST::FalseNode
           new Typed(type: new Types::Literal(value: false), locals: locals, value: @verifier.false_value)
         when AST::SelfNode
-          new Typed(type: context.self_type, locals: locals)
+          let self_value = locals.receiver
+          new Typed(type: context.self_type, locals: locals, value: self_value ? SMT.name(self_value) : nil)
         when AST::IntegerNode
           new Typed(type: class_type(:Integer), locals: locals)
         when AST::FloatNode
@@ -542,7 +573,7 @@ module Roupe
           if local.noescape
             error("`#{node.name}` is a block that does not escape: call it, or pass it as a block", node.location)
           end
-          new Typed(type: local.current, locals: locals, value: SMT.name(local.value))
+          new Typed(type: local.current, locals: locals, value: local.value)
         when AST::LocalVariableWriteNode
           local_write(node, locals, context)
         when AST::LocalVariableDeclarationNode
@@ -590,14 +621,14 @@ module Roupe
         when AST::WhileNode, AST::UntilNode
           loop_node(node.predicate, node.statements, node.contract, node.is_a?(AST::UntilNode), locals, context)
         when AST::AssertNode
-          let labels = {} :: Hash⟨String, String⟩
-          let term = translate(node.formula, state_scope(locals, context), labels, true)
+          let labels = {} :: Hash⟨String, SMT::term⟩
+          let term = translate(node.formula, state_scope(locals, type_context(context)), labels, true)
           if term
             @verifier.report(@verifier.prove(locals.facts, term, labels), "cannot prove `#{text_of(node.formula)}`", node.location, labels)
           end
           new Typed(type: nil_type, locals: locals)
         when AST::CheckNode
-          let term = translate(node.formula, state_scope(locals, context), {}, true)
+          let term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           new Typed(type: nil_type, locals: term ? locals.assume(term) : locals)
         when AST::BreakNode
           break_node(node, locals, context)
@@ -653,7 +684,8 @@ module Roupe
         end
       end
 
-      # The literal type of a value becomes the type of its class when it is the type of a variable
+      # The literal type of a value becomes the type of its class when it is the type of a variable, and a new object
+      # in a collection or a type argument is shared
       private def widen(subject :: Types::t) → Types::t
         case subject
         when Types::Literal
@@ -661,8 +693,22 @@ module Roupe
           value == true || value == false ? new Types::Bool() : @subtyping.literal_class(subject)
         when Types::Union
           Types.union(subject.types.map { |member| widen(member) })
+        when Types::ClassInstance
+          subject.ownership == :fresh ? subject.with(ownership: nil) : subject
         else
           subject
+        end
+      end
+
+      # A variable keeps a new object new, until it is stored as the representation or as a shared object
+      private def widen_declared(subject :: Types::t) → Types::t
+        case subject
+        when Types::Union
+          Types.union(subject.types.map { |member| widen_declared(member) })
+        when Types::ClassInstance
+          subject
+        else
+          widen(subject)
         end
       end
 
@@ -830,8 +876,8 @@ module Roupe
         end
         check_outer_assignment(node.name, node.location, context)
         let typed = check(node.value, local.declared, locals, context)
-        let value = value_name(typed, node.name.to_s)
-        new Typed(type: typed.type, locals: typed.locals.assign(node.name, typed.type, value), value: SMT.name(value))
+        let value = value_term(typed, node.name.to_s)
+        new Typed(type: typed.type, locals: typed.locals.assign(node.name, typed.type, value), value: value)
       end
 
       private def local_declaration(node :: AST::LocalVariableDeclarationNode, locals :: Locals, context :: Context) → Typed
@@ -840,9 +886,9 @@ module Roupe
         case target
         when AST::LocalVariableTargetNode
           # An annotated value keeps its literal types: `let state = :open :: :open | :closed`
-          let declared = node.value.is_a?(AST::AnnotationNode) ? typed.type : widen(typed.type)
+          let declared = node.value.is_a?(AST::AnnotationNode) ? typed.type : widen_declared(typed.type)
           let declared_locals = declare_local(target.name, node.kind, declared, typed.locals, target.location)
-          new Typed(type: typed.type, locals: declared_locals.assign(target.name, declared, value_name(typed, target.name.to_s)))
+          new Typed(type: typed.type, locals: declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s)))
         else
           new Typed(type: typed.type, locals: declare_targets(target.lefts, target.rest, target.rights, node.kind, typed.type, typed.locals))
         end
@@ -917,7 +963,7 @@ module Roupe
           check_outer_assignment(target.name, target.location, context)
           let assigned = operator_value(local.current, node, locals, context)
           let checked = check_type(assigned.type, local.declared, assigned.locals, node.location)
-          new Typed(type: checked.type, locals: checked.locals.assign(target.name, checked.type, @values.fresh(target.name.to_s, checked.type)))
+          new Typed(type: checked.type, locals: checked.locals.assign(target.name, checked.type, SMT.name(@values.fresh(target.name.to_s, checked.type))))
         when AST::InstanceVariableTargetNode
           let variable = instance_variable(target.name, target.location, context)
           unless variable
@@ -927,7 +973,8 @@ module Roupe
           check_field_assignment(variable, target.location, context)
           let assigned = operator_value(variable.type, node, locals, context)
           let checked = check_type(assigned.type, variable.type, assigned.locals, node.location)
-          new Typed(type: checked.type, locals: checked.locals.assign_field(target.name, @values.fresh(target.name.to_s, checked.type)))
+          let assigned_value = SMT.name(@values.fresh(target.name.to_s, checked.type))
+          new Typed(type: checked.type, locals: checked.locals.assign_field(target.name, assigned_value, checked.type))
         else
           # `a.b += 1` and `h[k] ||= v` call the methods
           let receiver = synthesize(target.receiver, locals, context)
@@ -970,8 +1017,8 @@ module Roupe
         check_instance_variable_kind(variable, node.location, context)
         check_field_assignment(variable, node.location, context)
         let typed = check(node.value, variable.type, locals, context)
-        let value = value_name(typed, node.name.to_s)
-        new Typed(type: typed.type, locals: typed.locals.assign_field(node.name, value), value: SMT.name(value))
+        let value = value_term(typed, node.name.to_s)
+        new Typed(type: typed.type, locals: typed.locals.assign_field(node.name, value, typed.type), value: value)
       end
 
       # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
@@ -983,7 +1030,11 @@ module Roupe
           return
         end
         let frame = context.frame
-        if frame && variable.kind == :var && !frame.initializer && !frame.modified.include?(variable.name)
+        if frame && frame.node.pure && !frame.node.trusted
+          error("`#{frame.method.name}` is `pure`, and cannot assign `#{variable.name}`", location)
+          return
+        end
+        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.fields.include?(variable.name)
           error("`#{frame.method.name}` assigns `#{variable.name}`: add `modifies #{variable.name}`", location)
         end
       end
@@ -1136,11 +1187,11 @@ module Roupe
         let assigned = assigned_names(body) + assigned_names(condition_node)
         let fields = assigned_fields([condition_node, body], context)
         let invariants = contract.filter_map { |clause| clause.is_a?(AST::InvariantNode) ? clause : nil }
-        invariants.each { |clause| translate(clause.formula, state_scope(locals, context), {}, true) }
+        invariants.each { |clause| translate(clause.formula, state_scope(locals, type_context(context)), {}, true) }
         check_loop_invariants(invariants, locals, "before the loop", context)
-        var entry = locals.reset(assigned).havoc_fields(fields)
+        var entry = locals.reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body]))
         invariants.each do |clause|
-          let term = translate(clause.formula, state_scope(entry, context), {}, false)
+          let term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
             entry = entry.assume(term)
           end
@@ -1247,7 +1298,7 @@ module Roupe
         let body = statements(node.statements, locals, body_context, else_clause ? nil : expected)
         var typed = else_clause ? statements(else_clause.statements, body.locals, clause_context, expected) : body
         # A rescue clause starts with the variables before the body, which may have stopped anywhere
-        let rescue_locals = locals.reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context))
+        let rescue_locals = locals.reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements))
         let rescued_types = [] :: Array⟨Types::t⟩
         node.rescue_clauses.each do |clause|
           let exceptions = [] :: Array⟨Types::t⟩
@@ -1344,7 +1395,7 @@ module Roupe
             error("`#{node.name}` is not declared", node.location)
             return new Condition(type: invalid, truthy: locals, falsy: locals)
           end
-          let truthy = @verifier.truthy(SMT.name(local.value))
+          let truthy = @verifier.truthy(local.value)
           new Condition(
             type: local.current,
             truthy: locals.narrow(node.name, truthy_part(local.current)).assume(truthy),
@@ -1518,7 +1569,8 @@ module Roupe
         end
         let block = node.block
         let called = call_method(
-          receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current, context, expected
+          receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current, context, expected,
+          known_receiver
         )
         let result_type = optional ? Types.optional(called.type) : called.type
         let defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
@@ -1633,7 +1685,7 @@ module Roupe
 
       # Calls a method of `receiver_type` with the argument nodes, or with the types of the arguments when
       # `argument_types` is given. `receiver` is nil for a call on `self` without a receiver.
-      private def call_method(receiver_type :: Types::t, name :: Symbol, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, receiver :: AST::node?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?) → Typed
+      private def call_method(receiver_type :: Types::t, name :: Symbol, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, receiver :: AST::node?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?, receiver_value = nil :: SMT::term?) → Typed
         let receivers = members(receiver_type)
         if receivers.any? { |member| member.is_a?(Types::Bottom) }
           return new Typed(type: new Types::Bottom(), locals: locals)
@@ -1667,7 +1719,8 @@ module Roupe
         if name == :with && owner && owner.private_new && context.class_name != method.owner
           error("`#{method.owner.join("::")}` has `private new`, and `with` is used only in its methods", name_location)
         end
-        let called = call_overloads(first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, context, expected)
+        let foreign = !receiver.nil? && !receiver.is_a?(AST::SelfNode)
+        let called = call_overloads(first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
         # The other members of a union receiver use the types inferred for the first
         let types = found.map do |pair|
           let member_receiver, member_found = pair
@@ -1680,12 +1733,13 @@ module Roupe
         end
         let typed = new Typed(type: Types.union(types), locals: called.locals)
         if found.size == 1
-          return call_contract(method, receiver, receiver_type, arguments, typed, name_location, locals, context)
+          return call_contract(method, receiver, receiver_type, receiver_value, arguments, typed, name_location, locals, context)
         end
         # A receiver of a union calls one of the methods, whose postconditions are not known
         found.each do |pair|
           let member_receiver, member_found = pair
-          check_requires(member_found.method, arguments, foreign_fields(member_found.method), typed.locals, name_location, locals)
+          let member_bound = new Bound(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
+          check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals), typed.locals, name_location)
         end
         typed
       end
@@ -1717,13 +1771,13 @@ module Roupe
       end
 
       # The first overload whose arguments have no error, or the errors of the first one
-      private def call_overloads(receiver_type :: Types::t, found :: Found, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?) → Called
+      private def call_overloads(receiver_type :: Types::t, found :: Found, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?, foreign = false :: bool) → Called
         let overloads = found.method.overloads
         if overloads.size > 1
           overloads.each do |overload|
             let count = @diagnostics.size
             let raised_count = context.raised.size
-            let called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected)
+            let called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
             if @diagnostics.size == count
               return called
             end
@@ -1731,7 +1785,7 @@ module Roupe
             context.raised.slice!(raised_count..)
           end
         end
-        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected)
+        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
       end
 
       private def bind_receiver(subject :: Types::t, receiver_type :: Types::t) → Types::t
@@ -1745,11 +1799,21 @@ module Roupe
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
       # and the block.
-      private def check_arguments(name :: Symbol, method_type :: MethodType, mapping :: Hash⟨Symbol, Types::t⟩, receiver_type :: Types::t, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?) → Called
+      private def check_arguments(name :: Symbol, method_type :: MethodType, mapping :: Hash⟨Symbol, Types::t⟩, receiver_type :: Types::t, arguments :: Array⟨AST::node⟩, argument_types :: Array⟨Types::t⟩?, block :: (AST::BlockNode | AST::BlockArgumentNode)?, name_location :: Location, location :: Location, locals :: Locals, context :: Context, expected :: Types::t?, foreign = false :: bool) → Called
         let renaming = mapping.dup
         method_type.type_parameters.each { |parameter| renaming[parameter.name] = fresh_variable(parameter.name) }
         let free = method_type.type_parameters.map { |parameter| renaming.fetch(parameter.name) }.filter_map { |variable| variable.is_a?(Types::Variable) ? variable.name : nil }
-        let prepare = ->(subject :: Types::t) { bind_receiver(Types.substitute(subject, renaming), receiver_type) }
+        # Another object sees the representation of the receiver, which the method declares with `own`, as views, and
+        # gives its parameters of the representation new objects. The `own` in the type arguments of the receiver is
+        # of the object whose field it is.
+        let prepare = ->(subject :: Types::t) do
+          let declared = foreign ? Types.adapt(subject, :own, :fresh) : subject
+          bind_receiver(Types.substitute(declared, renaming), receiver_type)
+        end
+        let prepare_result = ->(subject :: Types::t) do
+          let declared = foreign ? Types.adapt(subject, :own, :view) : subject
+          bind_receiver(Types.substitute(declared, renaming), receiver_type)
+        end
         let parameters = method_type.parameters
         let inferred = {} :: Hash⟨Symbol, Types::t⟩
         var current = locals
@@ -1807,7 +1871,7 @@ module Roupe
         # The expected type decides the type parameters that the arguments did not, before the block, as `Array⟨U⟩` of
         # `map`
         if expected && !free.empty? && !expected.is_a?(Types::Void) && !expected.is_a?(Types::Unknown)
-          infer_expected(prepare.call(method_type.return_type), expected, free, inferred)
+          infer_expected(prepare_result.call(method_type.return_type), expected, free, inferred)
         end
 
         let method_block = method_type.block
@@ -1815,7 +1879,7 @@ module Roupe
         case block
         when AST::BlockNode
           if method_block
-            let function = Types.substitute(prepare.call(method_block.function), inferred)
+            let function = Types.substitute(prepare_result.call(method_block.function), inferred)
             if function.is_a?(Types::Function)
               current = block_node(block, function, method_block.escaping, free, inferred, breaks, current, context)
             end
@@ -1853,7 +1917,7 @@ module Roupe
         end
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
-        let return_type = Types.union([Types.substitute(prepare.call(method_type.return_type), inferred)] + breaks)
+        let return_type = Types.union([Types.substitute(prepare_result.call(method_type.return_type), inferred)] + breaks)
         new Called(type: return_type, locals: current, inferred: inferred)
       end
 
@@ -1979,7 +2043,8 @@ module Roupe
         # in it and after it. An escaping block runs after the method, which may have changed anything.
         let assigned = assigned_names(node.body)
         let fields = escapes ? [] : assigned_fields(node.body, context) :: Array⟨Symbol⟩
-        var inner = escapes ? escaped(locals) : locals.havoc(assigned).havoc_fields(fields)
+        let families = escapes ? [] : changed_families(node.body) :: Array⟨String⟩
+        var inner = escapes ? escaped(locals) : locals.havoc(assigned).havoc_fields(fields).havoc_families(families)
         let parameters = node.parameters
         if parameters
           let requireds = parameters.requireds
@@ -2022,7 +2087,7 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        locals.reset(assigned).havoc_fields(fields)
+        locals.reset(assigned).havoc_fields(fields).havoc_families(families)
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -2154,9 +2219,53 @@ module Roupe
         end
         let overload = found.method.overloads.fetch(0)
         let constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: receiver)
-        let called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected)
-        check_requires(found.method, node.arguments, foreign_fields(found.method), called.locals, type_node.location, locals)
-        new Typed(type: called.type, locals: called.locals)
+        let called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true)
+        new_object(found.method, definition, node.arguments, new Typed(type: called.type, locals: called.locals), type_node.location, locals)
+      end
+
+      # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
+      # `data` are the values of its keywords.
+      private def new_object(method :: MethodDefinition, definition :: view ClassDefinition, arguments :: Array⟨AST::node⟩, created :: Typed, location :: Location, before :: Locals) → Typed
+        let created_type = created.type
+        let typed = created_type.is_a?(Types::ClassInstance) ? created.with(type: created_type.with(ownership: :fresh)) : created
+        let name = @values.fresh("new", typed.type)
+        let object = SMT.name(name)
+        let pre = typed.locals.created(name)
+        let bound = new Bound(term: object, type: typed.type.is_a?(Types::ClassInstance) ? typed.type : definition.self_type)
+        let parameters = parameter_bounds(method, arguments, before)
+        check_requires(method, bound, parameters, pre, location)
+        var current = pre
+        definition.instance_variables.each do |field_name, variable|
+          let family = @verifier.instance_family(definition.name, field_name)
+          if family && variable.kind == :var
+            current = current.update(family, object, variable.type)
+          end
+        end
+        let last = arguments[-1]
+        if definition.kind == :data && last.is_a?(AST::KeywordHashNode)
+          last.elements.each do |element|
+            let key = element.is_a?(AST::AssocNode) ? element.key : nil
+            let value = element.is_a?(AST::AssocNode) ? simple_value(element.value, before) : nil
+            let field = key.is_a?(AST::SymbolNode) ? @verifier.accessor(bound.type, key.value) : nil
+            if field && value
+              current = current.assume(SMT.equality(current.read(field.family, object), value))
+            end
+          end
+        end
+        let node = method.node
+        let type_context = method.type_context
+        if node && type_context
+          let scope = new SpecScope(variables: parameters, receiver: bound, state: pre, post: current, result: nil, type_context: type_context)
+          node.contract.each do |clause|
+            if clause.is_a?(AST::EnsuresNode)
+              let term = translate(clause.formula, scope, {}, false)
+              if term
+                current = current.assume(term)
+              end
+            end
+          end
+        end
+        new Typed(type: typed.type, locals: current, value: object)
       end
 
       private def super_node(node :: AST::SuperNode, locals :: Locals, context :: Context) → Typed
@@ -2214,7 +2323,7 @@ module Roupe
       end
 
       # The method of the ancestors after the class, which the method of the class overrides
-      private def inherited_method(definition :: ClassDefinition, name :: Symbol) → Found?
+      private def inherited_method(definition :: view ClassDefinition, name :: Symbol) → Found?
         let ancestors = @subtyping.ancestors(definition.self_type)
         let index = ancestors.index { |ancestor| ancestor.name == definition.name } || 0
         ancestors.drop(index + 1).each do |ancestor|
@@ -2361,52 +2470,89 @@ module Roupe
       #
       # The facts in the state are proved by Z3. A method assumes its precondition and the invariants of its class at
       # its entry, and proves its postconditions and the invariants where it returns or raises. A call proves the
-      # precondition of the method and assumes its postconditions. The calls of the methods of other objects and other
-      # classes are assumed not to change the instance variables of `self`.
+      # precondition of the method and assumes its postconditions, and the fields in its `modifies` change. The calls
+      # of the methods of other classes on `self` are assumed not to change the instance variables of `self`.
 
-      # The instance variables of `self` at the entry of a method, which are nil in `initialize`
-      private def entry_fields(definition :: ClassDefinition, node :: AST::DefNode) → Locals
-        var current = Locals.empty(@values)
+      # The state at the entry of a method: `self`, whose `var` instance variables are nil in `initialize`
+      private def entry_fields(definition :: view ClassDefinition, node :: AST::DefNode, self_type :: Types::t) → Locals
+        let empty = Locals.empty(@values)
         if node.singleton
-          return current
+          return empty
         end
-        let initializer = node.name == :initialize
+        var current = empty.with(receiver: @values.fresh("self", self_type), owner: definition.name)
         definition.instance_variables.each do |name, variable|
-          let value = @values.fresh(name.to_s, initializer ? nil_type : variable.type)
-          current = current.assign_field(name, value)
+          let family = @verifier.instance_family(definition.name, name)
+          if family && node.name == :initialize && variable.kind == :var
+            current = current.assign_field(name, @verifier.nil_value, nil_type)
+          end
         end
         current
       end
 
-      # The `var` instance variables in `modifies`
-      private def declared_modifies(node :: AST::DefNode, definition :: ClassDefinition) → Array⟨Symbol⟩
-        let names = [] :: Array⟨Symbol⟩
+      # The locations in `modifies`: the `var` instance variables of `self`, and the objects and their instance
+      # variables of the parameters and of the instance variables
+      private def declared_modifies(node :: AST::DefNode, definition :: view ClassDefinition, locals :: Locals) → Footprint
+        let fields = [] :: Array⟨Symbol⟩
+        let objects = [] :: Array⟨Symbol⟩
+        let object_fields = [] :: Array⟨[Symbol, Symbol]⟩
+        let field_paths = [] :: Array⟨[Symbol, Symbol]⟩
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
             clause.targets.each do |target|
-              if target.is_a?(AST::Spec::InstanceVariable) && target.receiver.nil?
-                let variable = definition.instance_variables[target.name]
-                if variable.nil?
-                  error("`#{target.name}` is not declared in the class", target.location)
-                elsif variable.kind == :let
-                  error("`#{target.name}` is `let`, which `modifies` does not need", target.location)
-                else
-                  names << target.name
+              case target
+              when AST::Spec::InstanceVariable
+                let receiver = target.receiver
+                case receiver
+                when nil
+                  let variable = definition.instance_variables[target.name]
+                  if variable.nil?
+                    error("`#{target.name}` is not declared in the class", target.location)
+                  elsif variable.kind == :let
+                    error("`#{target.name}` is `let`, which `modifies` does not need", target.location)
+                  else
+                    fields << target.name
+                  end
+                when AST::Spec::Variable
+                  let local = locals.get(receiver.name)
+                  if local && var_field?(local.declared, target.name)
+                    object_fields << [receiver.name, target.name]
+                  else
+                    error("`#{target.location.text}` is not a `var` instance variable of a parameter", target.location)
+                  end
+                when AST::Spec::InstanceVariable
+                  let variable = definition.instance_variables[receiver.name]
+                  if variable && var_field?(variable.type, target.name)
+                    field_paths << [receiver.name, target.name]
+                  else
+                    error("`#{target.location.text}` is not a `var` instance variable of an instance variable", target.location)
+                  end
                 end
-              else
-                error("`#{target.location.text}` is not supported in contracts yet", target.location)
+              when AST::Spec::Variable
+                let local = locals.get(target.name)
+                if local && local.declared.is_a?(Types::ClassInstance)
+                  objects << target.name
+                else
+                  error("`#{target.name}` is not a parameter of a class", target.location)
+                end
               end
             end
           end
         end
-        names
+        new Footprint(fields: fields, objects: objects, object_fields: object_fields, field_paths: field_paths)
+      end
+
+      # Whether the objects of the type have the `var` instance variable
+      private def var_field?(subject :: Types::t, name :: Symbol) → bool
+        let definition = subject.is_a?(Types::ClassInstance) ? @definitions.class_definition(subject.name) : nil
+        let variable = definition ? definition.instance_variables[name] : nil
+        variable ? variable.kind == :var : false
       end
 
       # The state at the entry of the method, with its precondition and the invariants. The formulas of the contract
       # are read here, which reports their errors once.
       private def enter(frame :: Frame, locals :: Locals) → Locals
         var current = locals
-        let entry_scope = new SpecScope(variables: variable_bounds(locals), fields: field_bounds(locals), post_fields: nil, result: nil, type_context: frame.type_context)
+        let entry_scope = state_scope(locals, frame.type_context)
         let returned = new Bound(term: @verifier.fresh("result", frame.return_type), type: frame.return_type)
         frame.node.contract.each do |clause|
           case clause
@@ -2466,25 +2612,25 @@ module Roupe
         last ? last.location : node.name_location
       end
 
-      # The names of the postconditions: the parameters and the instance variables at the entry, and the instance
-      # variables and `result` after the method
+      # The names of the postconditions: the parameters and the state at the entry, and the state and `result` after
+      # the method
       private def exit_scope(frame :: Frame, locals :: Locals, returned :: Bound?) → SpecScope
         new SpecScope(
-          variables: variable_bounds(frame.entry), fields: field_bounds(frame.entry), post_fields: field_bounds(locals), result: returned,
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: frame.entry, post: locals, result: returned,
           type_context: frame.type_context
         )
       end
 
       private def check_invariants(frame :: Frame, locals :: Locals, place :: String, location :: Location) → void
         frame.invariants.each do |clause|
-          let scope = new SpecScope(variables: {}, fields: field_bounds(locals), post_fields: nil, result: nil, type_context: frame.type_context)
+          let scope = new SpecScope(variables: {}, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context)
           prove_formula(locals, clause.formula, scope, "the invariant `#{text_of(clause.formula)}` does not hold #{place}", location)
         end
       end
 
       private def check_loop_invariants(invariants :: Array⟨AST::InvariantNode⟩, locals :: Locals, place :: String, context :: Context) → void
         invariants.each do |clause|
-          prove_formula(locals, clause.formula, state_scope(locals, context), "the loop invariant `#{text_of(clause.formula)}` does not hold #{place}", clause.location)
+          prove_formula(locals, clause.formula, state_scope(locals, type_context(context)), "the loop invariant `#{text_of(clause.formula)}` does not hold #{place}", clause.location)
         end
       end
 
@@ -2492,7 +2638,7 @@ module Roupe
       private def assume_invariants(frame :: Frame, locals :: Locals) → Locals
         var current = locals
         frame.invariants.each do |clause|
-          let scope = new SpecScope(variables: {}, fields: field_bounds(current), post_fields: nil, result: nil, type_context: frame.type_context)
+          let scope = new SpecScope(variables: {}, receiver: receiver_bound(current), state: current, post: nil, result: nil, type_context: frame.type_context)
           let term = translate(clause.formula, scope, {}, false)
           if term
             current = current.assume(term)
@@ -2509,57 +2655,77 @@ module Roupe
           error("an invariant is in the body of a class", node.location)
           return
         end
-        let fields = {} :: Hash⟨Symbol, Bound⟩
-        definition.instance_variables.each do |name, variable|
-          fields[name] = new Bound(term: @verifier.fresh(name.to_s, variable.type), type: variable.type)
-        end
-        let scope = new SpecScope(variables: {}, fields: fields, post_fields: nil, result: nil, type_context: new TypeContext(scopes: context.scopes, variables: context.variables))
-        translate(node.formula, scope, {}, true)
+        let state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
+        translate(node.formula, state_scope(state, type_context(context)), {}, true)
       end
 
-      # The invariant before a call that is not pure, the precondition, the instance variables of `self` that the
-      # method modifies, and the postconditions, whose `result` is the value of the call
-      private def call_contract(method :: MethodDefinition, receiver :: AST::node?, receiver_type :: Types::t, arguments :: Array⟨AST::node⟩, typed :: Typed, location :: Location, before :: Locals, context :: Context) → Typed
+      # The invariant before a call that is not pure, the precondition, the fields in the `modifies` of the method, and
+      # the postconditions, whose `result` is the value of the call. The value of a reader is its field.
+      private def call_contract(method :: MethodDefinition, receiver :: AST::node?, receiver_type :: Types::t, receiver_value :: SMT::term?, arguments :: Array⟨AST::node⟩, typed :: Typed, location :: Location, before :: Locals, context :: Context) → Typed
         let frame = context.frame
         var current = typed.locals
-        if frame && !pure_call?(method, receiver_type)
+        let reads = pure_call?(method, receiver_type)
+        if frame && !reads
           check_invariants(frame, current, "before calling `#{method.name}`", location)
         end
-        let own = (receiver.nil? || receiver.is_a?(AST::SelfNode)) && !context.self_type.is_a?(Types::ClassSingleton) && method.owner == context.class_name
-        let bounds = parameter_bounds(method, arguments, before)
-        let before_fields = own ? field_bounds(current) : foreign_fields(method)
-        let node = method.node
-        let type_context = method.type_context
-        check_requires(method, arguments, before_fields, current, location, before)
-        if own
-          let modified = called_modifies(method)
-          if frame && !frame.initializer
-            modified.each do |name|
-              unless frame.modified.include?(name)
-                error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
-              end
+        let self_value = current.receiver
+        let on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
+        unless reads
+          check_impure_call(method, receiver_type, receiver_value, current, location, context)
+        end
+        let object =
+          if on_self && self_value
+            SMT.name(self_value)
+          else
+            receiver_value || @verifier.fresh("receiver", receiver_type)
+          end
+        let object_type = receiver_type.is_a?(Types::ClassInstance) ? receiver_type : new Types::ClassInstance(name: method.owner, arguments: [])
+        let bound = new Bound(term: object, type: object_type)
+        let parameters = parameter_bounds(method, arguments, before)
+        check_requires(method, bound, parameters, current, location)
+        let pre = current
+        let changes = footprint(method, bound, parameters, current)
+        # The methods of other classes on `self` do not change its instance variables
+        let other_class = on_self && method.owner != context.class_name
+        let owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view) }
+        unless other_class
+          changes.each do |change|
+            let family, changed = change
+            # The representation of `self` changes with `self`, and a view, which is reported, is not changed
+            if frame && !(owned && changed == object)
+              check_covered(frame, current, family, changed, method, location)
             end
+            let found = @values.family(family)
+            current = current.update(family, changed, found ? found.type : unknown_type)
           end
-          current = current.havoc_fields(modified)
-          if frame && !modified.empty?
-            # The method keeps the invariants
-            current = assume_invariants(frame, current)
-          end
+        end
+        unless reads
+          # The method can change the representation of its receiver
+          current = current.havoc_families(represented(object_type.name))
+        end
+        if frame && on_self && !changes.empty? && !other_class
+          # The method keeps the invariants
+          current = assume_invariants(frame, current)
         end
         method.overloads.fetch(0).raises.each do |exception|
           if exception.is_a?(Types::ClassInstance) && checked?(exception)
             exceptional_exit(exception, current, location, context)
           end
         end
+        let read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
+        if read
+          return typed.with(locals: current, value: current.read(read.family, object))
+        end
+        let node = method.node
         let postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause : nil } : [] :: Array⟨AST::EnsuresNode⟩
+        let type_context = method.type_context
         if postconditions.empty? || type_context.nil?
           return typed.with(locals: current)
         end
         let returned = @verifier.fresh(method.name.to_s, typed.type)
-        let after_fields = own ? field_bounds(current) : foreign_fields(method)
         let scope = new SpecScope(
-          variables: bounds, fields: before_fields, post_fields: after_fields, result: new Bound(term: returned, type: typed.type),
-          type_context: type_context || new TypeContext(scopes: [], variables: [])
+          variables: parameters, receiver: bound, state: pre, post: current, result: new Bound(term: returned, type: typed.type),
+          type_context: type_context
         )
         postconditions.each do |clause|
           let term = translate(clause.formula, scope, {}, false)
@@ -2570,15 +2736,76 @@ module Roupe
         typed.with(locals: current, value: returned)
       end
 
-      # The precondition of the called method holds. The values of the arguments are known in `before`, the state
-      # before them.
-      private def check_requires(method :: MethodDefinition, arguments :: Array⟨AST::node⟩, fields :: Hash⟨Symbol, Bound⟩, locals :: Locals, location :: Location, before :: Locals) → void
+      # A view is only read, and a `pure` method changes only the objects that it creates
+      private def check_impure_call(method :: MethodDefinition, receiver_type :: Types::t, receiver_value :: SMT::term?, locals :: Locals, location :: Location, context :: Context) → void
+        if members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :view }
+          error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, which is only read", location)
+          return
+        end
+        let frame = context.frame
+        let node = frame ? frame.node : nil
+        if node && node.pure && !node.trusted
+          let created = receiver_value.is_a?(SMT::Name) && locals.fresh.include?(receiver_value.name)
+          unless created
+            error("`#{node.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
+          end
+        end
+      end
+
+      # The fields of the objects that the objects of the class own, which change when the object changes
+      private def represented(path :: Array⟨Symbol⟩) → Array⟨String⟩
+        let known = @represented[path]
+        if known
+          return known
+        end
+        @represented[path] = []
+        let families = [] :: Array⟨String⟩
+        let definition = @definitions.class_definition(path)
+        if definition
+          definition.instance_variables.each do |name, variable|
+            Types.names(variable.type).each do |owned_path|
+              if owns?(variable.type, owned_path)
+                let owned = @definitions.class_definition(owned_path)
+                if owned
+                  owned.instance_variables.each do |owned_name, owned_variable|
+                    let family = @verifier.instance_family(owned_path, owned_name)
+                    if family && owned_variable.kind == :var
+                      families << family
+                    end
+                  end
+                  families.concat(represented(owned_path))
+                end
+              end
+            end
+          end
+        end
+        let result_families = families.uniq
+        @represented[path] = result_families
+        result_families
+      end
+
+      # Whether the type has `own` of the class
+      private def owns?(subject :: Types::t, path :: Array⟨Symbol⟩) → bool
+        case subject
+        when Types::ClassInstance
+          (subject.name == path && subject.ownership == :own) || subject.arguments.any? { |argument| owns?(argument, path) }
+        when Types::Union
+          subject.types.any? { |member| owns?(member, path) }
+        when Types::Tuple
+          subject.types.any? { |member| owns?(member, path) }
+        else
+          false
+        end
+      end
+
+      # The precondition of the called method holds
+      private def check_requires(method :: MethodDefinition, receiver :: Bound, parameters :: Hash⟨Symbol, Bound⟩, locals :: Locals, location :: Location) → void
         let node = method.node
         let type_context = method.type_context
         unless node && type_context
           return
         end
-        let scope = new SpecScope(variables: parameter_bounds(method, arguments, before), fields: fields, post_fields: nil, result: nil, type_context: type_context)
+        let scope = new SpecScope(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context)
         node.contract.each do |clause|
           if clause.is_a?(AST::RequiresNode)
             prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location)
@@ -2586,27 +2813,100 @@ module Roupe
         end
       end
 
-      # The instance variables that a method of the class modifies: those in its `modifies`, and the one of a writer
-      private def called_modifies(method :: MethodDefinition) → Array⟨Symbol⟩
+      # The fields and the objects that a call of the method changes: those of its `modifies`, and the one of a writer
+      private def footprint(method :: MethodDefinition, receiver :: Bound, parameters :: Hash⟨Symbol, Bound⟩, locals :: Locals) → Array⟨[String, SMT::term]⟩
+        let changes = [] :: Array⟨[String, SMT::term]⟩
         let attribute = method.attribute
+        let receiver_type = receiver.type
+        let receiver_class = receiver_type.is_a?(Types::ClassInstance) ? receiver_type.name : method.owner
         if attribute && method.name.to_s.end_with?("=")
-          return [attribute]
+          let family = @verifier.instance_family(receiver_class, attribute)
+          if family
+            changes << [family, receiver.term]
+          end
+          return changes
         end
         let node = method.node
         unless node
-          return []
+          return changes
         end
-        let names = [] :: Array⟨Symbol⟩
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
             clause.targets.each do |target|
-              if target.is_a?(AST::Spec::InstanceVariable) && target.receiver.nil?
-                names << target.name
+              case target
+              when AST::Spec::InstanceVariable
+                let target_receiver = target.receiver
+                case target_receiver
+                when nil
+                  let family = @verifier.instance_family(method.owner, target.name)
+                  if family
+                    changes << [family, receiver.term]
+                  end
+                when AST::Spec::Variable
+                  let parameter = parameters[target_receiver.name]
+                  let parameter_type = parameter ? parameter.type : nil
+                  let family = parameter_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(parameter_type.name, target.name) : nil
+                  if parameter && family
+                    changes << [family, parameter.term]
+                  end
+                when AST::Spec::InstanceVariable
+                  let holder = @verifier.instance_family(method.owner, target_receiver.name)
+                  let found = holder ? @values.family(holder) : nil
+                  let held_type = found ? found.type : nil
+                  let family = held_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(held_type.name, target.name) : nil
+                  if holder && family
+                    changes << [family, locals.read(holder, receiver.term)]
+                  end
+                end
+              when AST::Spec::Variable
+                let parameter = parameters[target.name]
+                let parameter_type = parameter ? parameter.type : nil
+                let definition = parameter_type.is_a?(Types::ClassInstance) ? @definitions.class_definition(parameter_type.name) : nil
+                if parameter && definition
+                  definition.instance_variables.each do |name, variable|
+                    let family = @verifier.instance_family(definition.name, name)
+                    if family && variable.kind == :var
+                      changes << [family, parameter.term]
+                    end
+                  end
+                end
               end
             end
           end
         end
-        names
+        changes
+      end
+
+      # The method changes only `self`, the objects created in it, and the objects in its `modifies`
+      private def check_covered(frame :: Frame, locals :: Locals, family :: String, object :: SMT::term, method :: MethodDefinition, location :: Location) → void
+        let field = family.split("@").fetch(-1)
+        let name = :"@#{field}"
+        let entry = frame.entry
+        let self_value = entry.receiver
+        if self_value && object == SMT.name(self_value)
+          if frame.initializer || (entry.own_family(name) == family && frame.footprint.fields.include?(name))
+            return
+          end
+          error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
+          return
+        end
+        if object.is_a?(SMT::Name) && locals.fresh.include?(object.name)
+          return
+        end
+        let footprint = frame.footprint
+        entry.variables.each do |variable, local|
+          if local.value == object && (footprint.objects.include?(variable) || footprint.object_fields.include?([variable, name]))
+            return
+          end
+        end
+        footprint.field_paths.each do |path|
+          let holder, held = path
+          let holder_family = entry.own_family(holder)
+          if self_value && holder_family && held == name && object == entry.read(holder_family, SMT.name(self_value))
+            return
+          end
+        end
+        error("`#{method.name}` modifies `#{name}` of an object that is not in the `modifies` of `#{frame.method.name}`", location)
       end
 
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
@@ -2672,45 +2972,33 @@ module Roupe
         bounds
       end
 
-      # New values of the instance variables of another object
-      private def foreign_fields(method :: MethodDefinition) → Hash⟨Symbol, Bound⟩
-        let bounds = {} :: Hash⟨Symbol, Bound⟩
-        let definition = @definitions.class_definition(method.owner)
-        if definition
-          definition.instance_variables.each do |name, variable|
-            bounds[name] = new Bound(term: @verifier.fresh(name.to_s, variable.type), type: variable.type)
-          end
-        end
-        bounds
-      end
-
-      private def field_bounds(locals :: Locals) → Hash⟨Symbol, Bound⟩
-        let bounds = {} :: Hash⟨Symbol, Bound⟩
-        locals.fields.each do |name, value|
-          bounds[name] = new Bound(term: SMT.name(value), type: @values.type_of(value) || unknown_type)
-        end
-        bounds
+      # `self` of the state, whose instance variables `@x` are
+      private def receiver_bound(locals :: Locals) → Bound?
+        let receiver = locals.receiver
+        let owner = locals.owner
+        receiver && owner ? new Bound(term: SMT.name(receiver), type: new Types::ClassInstance(name: owner, arguments: [])) : nil
       end
 
       private def variable_bounds(locals :: Locals) → Hash⟨Symbol, Bound⟩
         let bounds = {} :: Hash⟨Symbol, Bound⟩
         locals.variables.each do |name, local|
-          bounds[name] = new Bound(term: SMT.name(local.value), type: local.current)
+          bounds[name] = new Bound(term: local.value, type: local.current)
         end
         bounds
       end
 
-      # The names of a formula in the code: the variables and the instance variables there
-      private def state_scope(locals :: Locals, context :: Context) → SpecScope
-        new SpecScope(
-          variables: variable_bounds(locals), fields: field_bounds(locals), post_fields: nil, result: nil,
-          type_context: new TypeContext(scopes: context.scopes, variables: context.variables)
-        )
+      private def type_context(context :: Context) → TypeContext
+        new TypeContext(scopes: context.scopes, variables: context.variables)
+      end
+
+      # The names of a formula in the code: the variables, `self`, and the state there
+      private def state_scope(locals :: Locals, type_context :: TypeContext) → SpecScope
+        new SpecScope(variables: variable_bounds(locals), receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: type_context)
       end
 
       # The term of a formula. With `report`, its errors are reported, and without it, a formula with errors is nil:
       # its errors are reported where it is read first.
-      private def translate(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, String⟩, report :: bool) → SMT::term?
+      private def translate(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩, report :: bool) → SMT::term?
         let count = @diagnostics.size
         let term = @verifier.formula(node, scope, labels)
         if !report && @diagnostics.size > count
@@ -2722,7 +3010,7 @@ module Roupe
 
       # Reports `message` unless the facts imply the formula
       private def prove_formula(locals :: Locals, node :: AST::Spec::t, scope :: SpecScope, message :: String, location :: Location) → void
-        let labels = {} :: Hash⟨String, String⟩
+        let labels = {} :: Hash⟨String, SMT::term⟩
         let term = translate(node, scope, labels, false)
         if term
           @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
@@ -2733,7 +3021,7 @@ module Roupe
         node.location.text.gsub(/\s+/, " ")
       end
 
-      # The instance variables that the code assigns, also by calling the methods of the class on `self`
+      # The instance variables of `self` that the code assigns, also by calling the methods of the class on `self`
       private def assigned_fields(node :: unknown, context :: Context) → Array⟨Symbol⟩
         let names = [] :: Array⟨Symbol⟩
         collect_fields(node, names, context)
@@ -2757,7 +3045,7 @@ module Roupe
           let definition = class_name ? @definitions.class_definition(class_name) : nil
           let method = definition ? definition.methods[value.name] : nil
           if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && method
-            names.concat(called_modifies(method))
+            names.concat(own_modifies(method))
           end
           value.to_h.each_value { |field| collect_fields(field, names, context) }
         when ::Array
@@ -2769,8 +3057,69 @@ module Roupe
         end
       end
 
+      # The instance variables of `self` that a method of the class modifies
+      private def own_modifies(method :: MethodDefinition) → Array⟨Symbol⟩
+        let attribute = method.attribute
+        if attribute && method.name.to_s.end_with?("=")
+          return [attribute]
+        end
+        let node = method.node
+        let names = [] :: Array⟨Symbol⟩
+        if node
+          node.contract.each do |clause|
+            if clause.is_a?(AST::ModifiesNode)
+              clause.targets.each do |target|
+                if target.is_a?(AST::Spec::InstanceVariable) && target.receiver.nil?
+                  names << target.name
+                end
+              end
+            end
+          end
+        end
+        names
+      end
+
+      # The fields of the other objects that the calls in the code can change: those of the methods with the names
+      private def changed_families(node :: unknown) → Array⟨String⟩
+        let names = [] :: Array⟨Symbol⟩
+        collect_called(node, names)
+        let families = [] :: Array⟨String⟩
+        @definitions.class_definitions.each do |definition|
+          names.uniq.each do |name|
+            let method = definition.methods[name]
+            if method
+              let receiver = new Bound(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
+              let parameters = parameter_bounds(method, [], Locals.empty(@values))
+              footprint(method, receiver, parameters, Locals.empty(@values)).each do |change|
+                let family, changed = change
+                families << family
+              end
+            end
+          end
+        end
+        families.uniq
+      end
+
+      # The names of the methods called on receivers other than `self`
+      private def collect_called(value :: unknown, names :: Array⟨Symbol⟩) → void
+        case value
+        when AST::CallNode
+          let receiver = value.receiver
+          if receiver && !receiver.is_a?(AST::SelfNode)
+            names << value.name
+          end
+          value.to_h.each_value { |field| collect_called(field, names) }
+        when ::Array
+          value.each { |element| collect_called(element, names) }
+        when Location, AST::DefNode, AST::LambdaNode
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_called(field, names) }
+        end
+      end
+
       # An escaping block and a lambda run after the method, which may have changed the `var` variables and the
-      # instance variables: they start without the facts
+      # fields: they start without the facts
       private def escaped(locals :: Locals) → Locals
         let changed = [] :: Array⟨Symbol⟩
         locals.variables.each do |name, local|
@@ -2778,7 +3127,7 @@ module Roupe
             changed << name
           end
         end
-        locals.with(facts: [], fields: {}).havoc(changed)
+        locals.with(facts: [], heap: {}).havoc(changed)
       end
     end
   end

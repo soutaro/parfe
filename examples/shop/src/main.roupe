@@ -1,14 +1,20 @@
-import Shop::{Cart, Book, Food, EmptyCart, Ordered}
+import Shop::{Cart, Book, Food, EmptyCart}
 
+# A new cart is open, which `add` requires
 let cart = new Cart
+cart.add(new Book(title: "SICP", price: 50))
+cart.add(new Food(name: "Bread", price: 3, best_before: "11/03"))
+cart.add(new Food(name: "Salt", price: 1))
+puts cart.labels.join(", ")
 begin
-  cart.add(new Book(title: "SICP", price: 50))
-  cart.add(new Food(name: "Bread", price: 3, best_before: "11/03"))
-  cart.add(new Food(name: "Salt", price: 1))
-  puts cart.labels.join(", ")
   puts "ordered ##{cart.order(42)}"
-  cart.add(new Book(title: "TAPL", price: 60))
-rescue EmptyCart, Ordered => error
+rescue EmptyCart => error
   puts error.message
+end
+# The cart may be ordered here, and `open?` tells
+if cart.open?
+  cart.add(new Book(title: "TAPL", price: 60))
+else
+  puts "the cart is ordered"
 end
 puts cart.summary

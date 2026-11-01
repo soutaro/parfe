@@ -175,6 +175,12 @@ module Roupe
         end
       end
 
+      # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are
+      # not each other.
+      private def ownership_subtype?(sub :: (:own | :view | :fresh)?, sup :: (:own | :view | :fresh)?) → bool
+        sub == sup || sup == :view || (sub == :fresh && sup != :fresh)
+      end
+
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
       private def object?(subject :: Types::t) → bool
         subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
@@ -183,6 +189,9 @@ module Roupe
       private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
         case sup
         when Types::ClassInstance
+          unless ownership_subtype?(sub.ownership, sup.ownership)
+            return false
+          end
           let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
           ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
         when Types::Interface
