@@ -1,0 +1,16 @@
+module Shop
+  # The items of a cart, which `case` covers
+  data Book(title :: String, price :: Integer)
+  end
+
+  data Food(name :: String, price :: Integer, best_before :: String?)
+  end
+
+  type item = Book | Food
+
+  class EmptyCart < StandardError
+  end
+
+  class Ordered < StandardError
+  end
+end
