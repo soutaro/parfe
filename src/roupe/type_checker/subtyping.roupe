@@ -12,6 +12,16 @@ module Roupe
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
       # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
       def ancestors(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, false)
+      end
+
+      # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
+      # but it is an `Object`
+      def supertypes(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, true)
+      end
+
+      private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
         let definition = @definitions.class_definition(subject.name)
         unless definition
           return [subject]
@@ -21,28 +31,28 @@ module Roupe
         let mixins = definition.mixins.reverse
         mixins.each do |mixin|
           if mixin.kind == :prepend
-            add_ancestors(found, substitute_class(mixin.type, mapping))
+            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
           end
         end
         found << subject
         mixins.each do |mixin|
           if mixin.kind != :prepend
-            add_ancestors(found, substitute_class(mixin.type, mapping))
+            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
           end
         end
         let superclass = definition.superclass
-        if superclass
-          add_ancestors(found, substitute_class(superclass, mapping))
-        elsif definition.kind == :class && subject.name != [:BasicObject] && subject.name != [:Object]
-          add_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []))
+        if superclass && !(subtyping && definition.redefines)
+          add_ancestors(found, substitute_class(superclass, mapping), subtyping)
+        elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
+          add_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping)
         elsif subject.name == [:Object]
-          add_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []))
+          add_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping)
         end
         found
       end
 
-      private def add_ancestors(found :: Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance) → void
-        ancestors(subject).each do |ancestor|
+      private def add_ancestors(found :: Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → void
+        collect_ancestors(subject, subtyping).each do |ancestor|
           unless found.any? { |existing| existing.name == ancestor.name }
             found << ancestor
           end
@@ -173,10 +183,10 @@ module Roupe
       private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
         case sup
         when Types::ClassInstance
-          let ancestor = ancestors(sub).find { |candidate| candidate.name == sup.name }
+          let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
           ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
         when Types::Interface
-          ancestors(sub).any? do |ancestor|
+          supertypes(sub).any? do |ancestor|
             let definition = @definitions.class_definition(ancestor.name)
             if definition
               let mapping = mapping(definition.type_parameters, ancestor.arguments)

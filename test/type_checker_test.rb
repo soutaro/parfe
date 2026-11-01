@@ -230,6 +230,128 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  def test_override
+    assert_errors(
+      [
+        "28:6: `area` overrides `Base#area`: write `override`",
+        "32:15: `Base#name` cannot be overridden",
+        "36:15: `missing` overrides no method: remove `override`",
+        "39:15: `area2` overrides no method: remove `override`",
+        "45:15: `area` is not compatible with `Square#area`: the parameter 1 takes `String`, not `Integer`, it returns `String`, not `Integer`",
+        "56:8: `Base` has abstract methods, and cannot be created: `kind`",
+        # A class with `redefine` is not a subtype of its superclass
+        "59:16: expected `Base`, but `Redefined`"
+      ],
+      <<~ROUPE
+      class Base
+        overridable def area(scale :: Integer) → Integer
+          scale
+        end
+
+        def name → String
+          "base"
+        end
+
+        abstract def kind → Symbol
+      end
+
+      class Square < Base
+        override def area(scale :: Integer) → Integer
+          scale * 2
+        end
+
+        override def kind → Symbol
+          :square
+        end
+
+        override def to_s → String
+          "square"
+        end
+      end
+
+      class Bad < Base
+        def area(scale :: Integer) → Integer
+          scale
+        end
+
+        override def name → String
+          "bad"
+        end
+
+        override def missing → void
+        end
+
+        override def area2(scale :: String) → String
+          scale
+        end
+      end
+
+      class Wrong < Square
+        override def area(scale :: String) → String
+          scale
+        end
+      end
+
+      class Redefined < Square
+        redefine def name → Integer
+          1
+        end
+
+        def self.check → void
+          new Base()
+          new Square()
+          let base = new Square() :: Base
+          let other = new Redefined() :: Base
+        end
+      end
+      ROUPE
+    )
+  end
+
+  def test_implements
+    assert_errors(
+      ["19:2: `Missing` needs `size` of `Named`", "27:2: `name` is not compatible with `Named`: it returns `Integer`, not `String`"],
+      <<~ROUPE
+      interface Named
+        abstract def name → String
+        abstract def size(scale :: Integer) → Integer
+      end
+
+      class Good
+        implements Named
+
+        def name → String
+          "good"
+        end
+
+        def size(scale :: Integer) → Integer
+          scale
+        end
+      end
+
+      class Missing
+        implements Named
+
+        def name → String
+          "missing"
+        end
+      end
+
+      class WrongType
+        implements Named
+
+        def name → Integer
+          1
+        end
+
+        def size(scale :: Integer) → Integer
+          scale
+        end
+      end
+      ROUPE
+    )
+  end
+
   # The type checker is written in Roupe, and checks itself
   def test_type_checker
     root = ::File.expand_path("..", __dir__)

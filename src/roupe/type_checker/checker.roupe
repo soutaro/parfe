@@ -88,9 +88,12 @@ module Roupe
           when AST::ExtensionNode
             extension_body(statement, current_context)
           when AST::DefNode
+            check_override(statement, current_context)
             method_body(statement, current_context)
-          when AST::InstanceVariableDeclarationNode, AST::TypeAliasNode, AST::MixNode, AST::ImplementsNode, AST::SelfTypeNode,
-               AST::ExternNode, AST::ConstantDeclarationNode
+          when AST::ImplementsNode
+            check_implements(statement, current_context)
+          when AST::InstanceVariableDeclarationNode, AST::TypeAliasNode, AST::MixNode, AST::SelfTypeNode, AST::ExternNode,
+               AST::ConstantDeclarationNode
             nil
           when AST::CallNode
             unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -250,7 +253,7 @@ module Roupe
           let key = collection_argument(expected, :Hash, 0)
           let value = collection_argument(expected, :Hash, 1)
           if key && value
-            return hash(node, key, value, locals, context, expected)
+            return hash_node(node, key, value, locals, context, expected)
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           let literal = literal_value(node)
@@ -377,9 +380,9 @@ module Roupe
         when AST::ArrayNode
           array(node, nil, locals, context, nil)
         when AST::HashNode
-          hash(node, nil, nil, locals, context, nil)
+          hash_node(node, nil, nil, locals, context, nil)
         when AST::KeywordHashNode
-          hash(new AST::HashNode(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
+          hash_node(new AST::HashNode(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
         when AST::RangeNode
           range(node, locals, context)
         when AST::LambdaNode
@@ -513,7 +516,7 @@ module Roupe
         new Typed(type: new Types::ClassInstance(name: [:Array], arguments: [Types.union(types)]), locals: current)
       end
 
-      private def hash(node :: AST::HashNode, key :: Types::t?, value :: Types::t?, locals :: Locals, context :: Context, expected :: Types::t?) → Typed
+      private def hash_node(node :: AST::HashNode, key :: Types::t?, value :: Types::t?, locals :: Locals, context :: Context, expected :: Types::t?) → Typed
         var current = locals
         let keys = [] :: Array⟨Types::t⟩
         let values = [] :: Array⟨Types::t⟩
@@ -1636,6 +1639,10 @@ module Roupe
           error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
           return new Typed(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
+        let abstract_names = abstract_methods(resolved_instance)
+        unless abstract_names.empty?
+          error("`#{resolved_instance}` has abstract methods, and cannot be created: #{abstract_names.map { |name| "`#{name}`" }.join(", ")}", type_node.location)
+        end
         # The type arguments that are not written are inferred as the type parameters of `initialize`
         var receiver = resolved_instance
         let inferring = [] :: Array⟨TypeParameter⟩
@@ -1665,6 +1672,166 @@ module Roupe
         end
         let called = call_overloads(context.self_type, found, node.arguments, nil, node.block, node.location, node.location, locals, context, nil)
         new Typed(type: called.type, locals: called.locals)
+      end
+
+      # --- Overriding
+
+      # `override` overrides a method of an ancestor that can be overridden, with a compatible type, and a method that
+      # overrides one needs `override`. `initialize`, the class methods, and the methods of `extern` are not checked.
+      private def check_override(node :: AST::DefNode, context :: Context) → void
+        let class_name = context.class_name
+        let definition = class_name ? @definitions.class_definition(class_name) : nil
+        let declaration = class_name ? @definitions.environment.declaration(class_name) : nil
+        if definition.nil? || node.singleton || node.name == :initialize || node.modifier == :redefine || (declaration && declaration.extern)
+          return
+        end
+        let parent = inherited_method(definition, node.name)
+        unless parent
+          if node.modifier == :override
+            error("`#{node.name}` overrides no method: remove `override`", node.name_location)
+          end
+          return
+        end
+        let parent_name = "#{parent.method.owner.join("::")}##{node.name}"
+        unless overridable?(parent.method)
+          error("`#{parent_name}` cannot be overridden", node.name_location)
+          return
+        end
+        unless node.modifier == :override
+          error("`#{node.name}` overrides `#{parent_name}`: write `override`", node.name_location)
+          return
+        end
+        let method = definition.methods[node.name]
+        if method
+          let reason = incompatibility(method.overloads.fetch(0), {}, parent.method.overloads.fetch(0), parent.mapping)
+          if reason
+            error("`#{node.name}` is not compatible with `#{parent_name}`: #{reason}", node.name_location)
+          end
+        end
+      end
+
+      # The method of the ancestors after the class, which the method of the class overrides
+      private def inherited_method(definition :: ClassDefinition, name :: Symbol) → Found?
+        let ancestors = @subtyping.ancestors(definition.self_type)
+        let index = ancestors.index { |ancestor| ancestor.name == definition.name } || 0
+        ancestors.drop(index + 1).each do |ancestor|
+          let ancestor_definition = @definitions.class_definition(ancestor.name)
+          let method = ancestor_definition ? ancestor_definition.methods[name] : nil
+          if ancestor_definition && method
+            return new Found(method: method, mapping: @subtyping.mapping(ancestor_definition.type_parameters, ancestor.arguments))
+          end
+        end
+        nil
+      end
+
+      # A method of `extern` can be overridden unless it is `final`, and a method of Roupe when it is `overridable`,
+      # `abstract`, or `override`
+      private def overridable?(method :: MethodDefinition) → bool
+        let node = method.node
+        let declaration = @definitions.environment.declaration(method.owner)
+        if declaration && declaration.extern
+          return !(node && node.final)
+        end
+        node ? [:overridable, :abstract, :override].include?(node.modifier) : false
+      end
+
+      # Why a method of `child` cannot be used as one of `parent`, or nil when it can: it takes the same parameters, which
+      # accept the types of the parent's, it returns the parent's type, and it raises the parent's exceptions.
+      private def incompatibility(child :: MethodType, child_mapping :: Hash⟨Symbol, Types::t⟩, parent :: MethodType, parent_mapping :: Hash⟨Symbol, Types::t⟩) → String?
+        if child.type_parameters.size != parent.type_parameters.size
+          return "the type parameters are different"
+        end
+        let renaming = parent_mapping.dup
+        parent.type_parameters.each_with_index do |parameter, index|
+          renaming[parameter.name] = new Types::Variable(name: child.type_parameters.fetch(index).name)
+        end
+        let parent_parameters = parent.parameters
+        let child_parameters = child.parameters
+        let parent_positional = parent_parameters.requireds + parent_parameters.optionals
+        let child_positional = child_parameters.requireds + child_parameters.optionals
+        if child_parameters.requireds.size != parent_parameters.requireds.size || child_positional.size != parent_positional.size ||
+            child_parameters.rest.nil? != parent_parameters.rest.nil? ||
+            child_parameters.required_keywords.keys.sort != parent_parameters.required_keywords.keys.sort
+          return "the parameters are different"
+        end
+        let reasons = [] :: Array⟨String⟩
+        parent_positional.each_with_index do |parameter, index|
+          let parent_type = Types.substitute(parameter, renaming)
+          let child_type = Types.substitute(child_positional.fetch(index), child_mapping)
+          unless subtype?(parent_type, child_type)
+            reasons << "the parameter #{index + 1} takes `#{child_type}`, not `#{parent_type}`"
+          end
+        end
+        let parent_keywords = parent_parameters.required_keywords.merge(parent_parameters.optional_keywords)
+        let child_keywords = child_parameters.required_keywords.merge(child_parameters.optional_keywords)
+        parent_keywords.each do |keyword, parameter|
+          let child_keyword = child_keywords[keyword]
+          if child_keyword.nil?
+            reasons << "it has no keyword `#{keyword}`"
+          else
+            let parent_type = Types.substitute(parameter, renaming)
+            let child_type = Types.substitute(child_keyword, child_mapping)
+            unless subtype?(parent_type, child_type)
+              reasons << "the keyword `#{keyword}` takes `#{child_type}`, not `#{parent_type}`"
+            end
+          end
+        end
+        let parent_return = Types.substitute(parent.return_type, renaming)
+        let child_return = Types.substitute(child.return_type, child_mapping)
+        unless subtype?(child_return, parent_return)
+          reasons << "it returns `#{child_return}`, not `#{parent_return}`"
+        end
+        child.raises.each do |exception|
+          let child_exception = Types.substitute(exception, child_mapping)
+          unless parent.raises.any? { |parent_exception| subtype?(child_exception, Types.substitute(parent_exception, renaming)) }
+            reasons << "it raises `#{child_exception}`, which the parent does not"
+          end
+        end
+        reasons.empty? ? nil : reasons.join(", ")
+      end
+
+      # The abstract methods that the class does not implement
+      private def abstract_methods(subject :: Types::ClassInstance) → Array⟨Symbol⟩
+        let seen = [] :: Array⟨Symbol⟩
+        let abstract_names = [] :: Array⟨Symbol⟩
+        @subtyping.ancestors(subject).each do |ancestor|
+          let definition = @definitions.class_definition(ancestor.name)
+          if definition
+            definition.methods.each_value do |method|
+              unless seen.include?(method.name)
+                seen << method.name
+                let node = method.node
+                if node && node.modifier == :abstract && node.body.nil?
+                  abstract_names << method.name
+                end
+              end
+            end
+          end
+        end
+        abstract_names
+      end
+
+      # `implements I` needs the methods of the interface, with compatible types
+      private def check_implements(node :: AST::ImplementsNode, context :: Context) → void
+        let class_name = context.class_name
+        let definition = class_name ? @definitions.class_definition(class_name) : nil
+        let implemented = @definitions.resolve(node.type, new TypeContext(scopes: context.scopes, variables: context.variables))
+        let interface_definition = implemented.is_a?(Types::Interface) ? @definitions.class_definition(implemented.name) : nil
+        unless definition && interface_definition && implemented.is_a?(Types::Interface)
+          return
+        end
+        let mapping = @subtyping.mapping(interface_definition.type_parameters, implemented.arguments)
+        interface_definition.methods.each_value do |required|
+          let found = lookup(definition.self_type, required.name)
+          if found
+            let reason = incompatibility(found.method.overloads.fetch(0), found.mapping, required.overloads.fetch(0), mapping)
+            if reason
+              error("`#{required.name}` is not compatible with `#{implemented}`: #{reason}", node.location)
+            end
+          else
+            error("`#{definition.name.join("::")}` needs `#{required.name}` of `#{implemented}`", node.location)
+          end
+        end
       end
 
       # `yield` calls the block of the method

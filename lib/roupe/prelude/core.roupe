@@ -234,6 +234,7 @@ extern
     def count(&blk :: λ(T) → unknown) → Integer
     def include?(element :: unknown) → bool
     def index(element :: unknown) → Integer?
+    def index(&blk :: λ(T) → unknown) → Integer?
     def find(&blk :: λ(T) → unknown) → T?
     def find_index(&blk :: λ(T) → unknown) → Integer?
     def each(&blk :: λ(T) → void) → self

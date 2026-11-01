@@ -64,6 +64,8 @@ module Roupe
       let @methods :: Hash⟨Symbol, MethodDefinition⟩
       let @singleton_methods :: Hash⟨Symbol, MethodDefinition⟩
       let @instance_variables :: Hash⟨Symbol, InstanceVariable⟩
+      # A class with a `redefine` method is not a subtype of its superclass
+      var @redefines :: bool
 
       def initialize(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface) → void
         @name = name
@@ -75,11 +77,12 @@ module Roupe
         @methods = {}
         @singleton_methods = {}
         @instance_variables = {}
+        @redefines = false
       end
 
       attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables
-      attr_writer :kind, :type_parameters, :superclass
+      attr_reader :instance_variables, :redefines
+      attr_writer :kind, :type_parameters, :superclass, :redefines
 
       # The instance type with its own type parameters
       def self_type → Types::ClassInstance
@@ -323,6 +326,9 @@ module Roupe
             current = with_import(statement, current)
           when AST::DefNode
             let method = method_definition(statement, definition.name, context)
+            if statement.modifier == :redefine
+              definition.redefines = true
+            end
             if statement.singleton
               add_method(definition.singleton_methods, method, statement)
             else
