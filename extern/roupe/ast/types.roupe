@@ -9,6 +9,7 @@ extern "roupe"
           | Union
           | Tuple
           | Record
+          | Refinement
           | Function
           | Literal
           | Bool
@@ -46,6 +47,12 @@ extern "roupe"
 
         # `name: String` in a record type
         data RecordField(name :: Symbol, type :: t, location :: Location)
+        end
+
+        # `{ n :: Integer where n ≥ 0 }`, the values of `type` of which `formula` holds. `@balance :: Integer where
+        # @balance ≥ 0` of an instance variable and `price :: Integer where price ≥ 0` of a field of `data` have the
+        # refinement as their type, whose `name` is the instance variable or the field.
+        data Refinement(name :: Symbol, type :: t, formula :: Spec::t, location :: Location)
         end
 
         # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`

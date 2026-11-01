@@ -1167,4 +1167,112 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_refinements
+    assert_errors(
+      [
+        "24:4: `@balance` may not be `{ @balance :: Integer where @balance ≥ 0 }`, when @balance = -1",
+        "28:4: `@balance - 1` may not be `cents`, when @balance - 1 = -1",
+        "34:13: `value` may not be `{ @limit :: Integer | nil where @limit = nil ∨ @limit > 0 }`, when value = 0",
+        "77:31: `o.status = :paid` reads a field that changes, which a refinement cannot: write it in an `invariant`",
+        "78:41: `m` is not a parameter or a variable",
+        "83:20: `price` may not be `{ price :: Integer where price ≥ 0 }`, when price = -1"
+      ],
+      <<~ROUPE
+        type cents = { n :: Integer where n ≥ 0 }
+
+        class Account
+          var @balance :: Integer where @balance ≥ 0
+          var @limit :: Integer? where @limit = nil ∨ @limit > 0
+          let @history :: own Array⟨cents⟩
+
+          def initialize → void
+            @balance = 0
+            @limit = nil
+            @history = []
+          end
+
+          def withdraw(amount :: Integer) → Integer
+            requires 0 < amount ≤ @balance
+            modifies @balance
+            @balance -= amount
+            @history << amount
+            @balance
+          end
+
+          def overdraw → void
+            modifies @balance
+            @balance -= 1
+          end
+
+          def wrong → cents
+            @balance - 1
+          end
+
+          def limit(value :: Integer) → void
+            requires value ≥ 0
+            modifies @limit
+            @limit = value
+          end
+
+          def add(a :: cents, b :: cents) → cents
+            a + b
+          end
+
+          def last → Integer
+            ensures result ≥ 0
+            let found = @history[0]
+            found || 0
+          end
+
+          def sum(values :: Array⟨Integer⟩) → cents
+            var total = 0 :: cents
+            values.each do |value|
+              if value > 0
+                total += value
+              end
+            end
+            total
+          end
+        end
+
+        data Item(price :: Integer where price ≥ 0, name :: String)
+          def double → cents
+            price * 2
+          end
+        end
+
+        class Order
+          let @number :: Integer
+          var @status :: :open | :paid
+          attr_reader :number, :status
+
+          def initialize(number :: Integer) → void
+            ensures @number′ = number
+            @number = number
+            @status = :open
+          end
+        end
+
+        type numbered = { o :: Order where o.number > 0 }
+        type paid = { o :: Order where o.status = :paid }
+        type unknown_name = { n :: Integer where m ≥ 0 }
+
+        class Shop
+          def item(price :: Integer) → Item
+            requires price ≥ -1
+            new Item(price: price, name: "a")
+          end
+
+          def make → numbered
+            new Order(1)
+          end
+
+          def first(order :: Order) → numbered?
+            order.number > 0 ? order : nil
+          end
+        end
+      ROUPE
+    )
+  end
 end

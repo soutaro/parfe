@@ -634,6 +634,8 @@ module Roupe
           let fields = {} :: Hash⟨Symbol, Types::t⟩
           node.fields.each { |field| fields[field.name] = resolve(field.type, context) }
           new Types::Record(fields: fields)
+        when AST::Types::Refinement
+          new Types::Refinement(base: resolve(node.type, context), name: node.name, formula: node.formula, context: context)
         when AST::Types::Function
           let binding = node.self_type
           new Types::Function(

@@ -629,8 +629,25 @@ class ParserTest < Minitest::Test
 
   def test_not_supported_yet
     assert_syntax_error "`measure` is not supported yet", "class A\n  measure size → Integer ≜ 1\nend"
-    assert_syntax_error "refinement types are not supported yet", "type cents = { n :: Integer where n ≥ 0 }"
-    assert_syntax_error "refinements are not supported yet", "let @balance :: Integer where @balance ≥ 0"
+  end
+
+  def test_refinements
+    assert_equal(
+      [:Refinement, { name: :n, type: named(:Integer), formula: compare(spec_var(:n), :"≥", spec_int(0)) }],
+      statement("type cents = { n :: Integer where n ≥ 0 }")[1][:type]
+    )
+    assert_equal(
+      [:Refinement, { name: :@balance, type: named(:Integer), formula: compare(spec_ivar(:@balance), :"≥", spec_int(0)) }],
+      statement("class A\n  var @balance :: Integer where @balance ≥ 0\nend")[1][:body][1][:body][0][1][:type]
+    )
+    assert_equal(
+      [
+        [:DataFieldNode, { name: :price, type: [:Refinement, { name: :price, type: named(:Integer), formula: compare(spec_var(:price), :"≥", spec_int(0)) }] }],
+        [:DataFieldNode, { name: :name, type: named(:String) }]
+      ],
+      statement("data Item(price :: Integer where price ≥ 0, name :: String)\nend")[1][:fields]
+    )
+    assert_syntax_error "expected `where` and the condition of the value, but found `}`", "type t = { n :: Integer }"
   end
 
   def spec_var(name)

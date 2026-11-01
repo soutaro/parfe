@@ -411,6 +411,9 @@ class FormatterTest < Minitest::Test
     assert_formatted "type h = (A | B)?\n"
     assert_formatted "type t = ::Shop::Order | :paid | \"a\" | -1 | true | bool | void | unknown | self | instance\n"
     assert_formatted "xs.each { |x :: (A | B)| x }\n"
+    assert_formatted "type cents = { n :: Integer where n ≥ 0 }\n"
+    assert_formatted "class A\n  var @balance :: Integer where @balance ≥ 0\nend\n"
+    assert_formatted "data Item(price :: Integer where price ≥ 0, name :: String)\nend\n"
   end
 
   def test_contracts

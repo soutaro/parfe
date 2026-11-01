@@ -1,9 +1,12 @@
 module Shop
+  # A price is not negative, which `new` proves
+  type cents = { n :: Integer where n ≥ 0 }
+
   # The items of a cart, which `case` covers
-  data Book(title :: String, price :: Integer)
+  data Book(title :: String, price :: cents)
   end
 
-  data Food(name :: String, price :: Integer, best_before :: String?)
+  data Food(name :: String, price :: cents, best_before :: String?)
   end
 
   type item = Book | Food

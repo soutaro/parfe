@@ -108,6 +108,9 @@ module Roupe
           subtype?(@definitions.expand(sub), sup)
         when Types::Union
           sub.types.all? { |member| subtype?(member, sup) }
+        when Types::Refinement
+          # A refinement is a subtype of its base, and the checker proves that a value is of another refinement
+          subtype?(sub.base, sup)
         else
           if sup.is_a?(Types::Union)
             sup.types.any? { |member| subtype?(sub, member) }
@@ -121,6 +124,9 @@ module Roupe
       private def subtype_of_member?(sub :: Types::t, sup :: Types::t) → bool
         if sup.is_a?(Types::Bool)
           return subtype?(sub, bool_classes)
+        end
+        if sup.is_a?(Types::Refinement)
+          return false
         end
         case sub
         when Types::Unknown, Types::Void

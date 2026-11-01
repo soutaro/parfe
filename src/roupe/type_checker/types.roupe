@@ -11,6 +11,7 @@ module Roupe
         | Union
         | Tuple
         | Record
+        | Refinement
         | Function
         | Literal
         | Nil
@@ -69,6 +70,14 @@ module Roupe
       data Record(fields :: Hash⟨Symbol, t⟩)
         override def to_s → String
           "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ")} }"
+        end
+      end
+
+      # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
+      # formula is read in `context`.
+      data Refinement(base :: t, name :: Symbol, formula :: AST::Spec::t, context :: TypeContext)
+        override def to_s → String
+          "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ")} }"
         end
       end
 
@@ -208,6 +217,8 @@ module Roupe
           let fields = {} :: Hash⟨Symbol, t⟩
           subject.fields.each { |name, field| fields[name] = substitute(field, mapping) }
           subject.with(fields: fields)
+        when Refinement
+          subject.with(base: substitute(subject.base, mapping))
         when Function
           let binding = subject.self_type
           subject.with(
@@ -236,6 +247,8 @@ module Roupe
           union(subject.types.map { |member| adapt(member, from, to) })
         when Tuple
           subject.with(types: subject.types.map { |member| adapt(member, from, to) })
+        when Refinement
+          subject.with(base: adapt(subject.base, from, to))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
@@ -263,6 +276,8 @@ module Roupe
           union(subject.types.map { |member| bind_self(member, receiver, instance_type) })
         when Tuple
           subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when Refinement
+          subject.with(base: bind_self(subject.base, receiver, instance_type))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
@@ -284,6 +299,8 @@ module Roupe
           subject.types.flat_map { |member| names(member) }
         when Record
           subject.fields.values.flat_map { |field| names(field) }
+        when Refinement
+          names(subject.base)
         when Function
           subject.parameters.flat_map { |parameter| names(parameter) } + names(subject.return_type)
         else
@@ -302,6 +319,8 @@ module Roupe
           subject.types.flat_map { |member| variables(member) }
         when Record
           subject.fields.values.flat_map { |field| variables(field) }
+        when Refinement
+          variables(subject.base)
         when Function
           subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
         else

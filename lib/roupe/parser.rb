@@ -497,7 +497,7 @@ module Roupe
         type = parse_type
         switch_mode(:expr_end)
         if peek.type == :where
-          raise_error("refinements are not supported yet", peek)
+          type = parse_where(name, type)
         end
         return ::Roupe::AST::InstanceVariableDeclarationNode.new(kind: kind, name: name, type: type, location: location_from(start))
       end
@@ -2316,7 +2316,7 @@ module Roupe
         type = parse_type
         switch_mode(:expr_end)
         if peek.type == :where
-          raise_error("refinements are not supported yet", peek)
+          type = parse_where(field_name.value.to_sym, type)
         end
         fields << ::Roupe::AST::DataFieldNode.new(name: field_name.value.to_sym, type: type, visibility: field_visibility, location: location_from(field_start))
         skip_newlines
@@ -2740,14 +2740,14 @@ module Roupe
       parameters
     end
 
-    # `{ name: String, age: Integer }`
+    # `{ name: String, age: Integer }`, and `{ n :: Integer where n ≥ 0 }`
     private def parse_record_type
       start = peek.location.start_pos
       advance(:type)
-      fields = []
       if peek.type == :identifier
-        raise_error("refinement types are not supported yet", peek)
+        return parse_refinement_type(start)
       end
+      fields = []
       until peek.type == :"}"
         field_start = peek.location.start_pos
         label = expect(:label, :type)
@@ -2759,6 +2759,31 @@ module Roupe
       end
       expect(:"}", :type)
       ::Roupe::AST::Types::Record.new(fields: fields, location: location_from(start))
+    end
+
+    # `{ n :: Integer where n ≥ 0 }` after `{`, whose formula is about the value `n`
+    private def parse_refinement_type(start)
+      name = advance(:type)
+      unless peek.type == :annotation
+        raise_expected("`::` and the type of the value")
+      end
+      advance(:type)
+      type = parse_type
+      unless peek.type == :where
+        raise_expected("`where` and the condition of the value")
+      end
+      advance(:spec)
+      formula = parse_formula
+      expect(:"}", :type)
+      ::Roupe::AST::Types::Refinement.new(name: name.value.to_sym, type: type, formula: formula, location: location_from(start))
+    end
+
+    # `Integer where @balance ≥ 0` of an instance variable or a field `name`, at `where`
+    private def parse_where(name, type)
+      advance(:spec)
+      formula = parse_formula
+      switch_mode(:expr_end)
+      ::Roupe::AST::Types::Refinement.new(name: name, type: type, formula: formula, location: location_from(type.location.start_pos))
     end
 
     # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
