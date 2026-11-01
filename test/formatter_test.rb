@@ -413,6 +413,107 @@ class FormatterTest < Minitest::Test
     assert_formatted "xs.each { |x :: (A | B)| x }\n"
   end
 
+  def test_contracts
+    # The keywords of the clauses are aligned, and an empty line before the body is kept
+    assert_format(<<~ROUPE, <<~INPUT)
+      def withdraw(amount :: Integer) → Integer
+        requires amount > 0 ∧ amount ≤ @balance
+        modifies @balance, from.@balance
+        raises   InsufficientFunds ensures @balance′ = @balance
+        ensures  @balance′ = @balance - amount
+        ensures  result = @balance′
+
+        @balance -= amount
+      end
+    ROUPE
+      def withdraw(amount :: Integer) -> Integer
+        requires amount > 0 && amount <= @balance
+        modifies @balance, from.@balance
+        raises InsufficientFunds ensures @balance' == @balance
+        ensures @balance' == @balance - amount
+        ensures result == @balance'
+
+        @balance -= amount
+      end
+    INPUT
+    assert_formatted(<<~ROUPE)
+      abstract def foo → Integer # a
+        # b
+        ensures result > 0 # c
+      def bar → void
+        begin
+          x
+        rescue
+          y
+        end
+      end
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      def foo → void
+        requires x
+        x
+      rescue
+        y
+      end
+    ROUPE
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Account
+        invariant @balance ≥ 0
+
+        def run → void
+          while i > 0
+            invariant i ≥ 0
+            decreases i
+            i -= 1
+          end
+          assert i = 0
+          check! @balance ≥ 0 if i == 0
+        end
+      end
+    ROUPE
+      class Account
+        invariant @balance >= 0
+
+        def run → void
+          while i > 0
+            invariant i >= 0
+            decreases i
+            i -= 1
+          end
+          assert i == 0
+          check! @balance >= 0 if i == 0
+        end
+      end
+    INPUT
+  end
+
+  def test_formulas
+    assert_format "assert a ⇔ b ⇒ c ⇒ d\n", "assert a <==> b ==> c ==> d"
+    assert_formatted "assert (a ⇒ b) ⇒ c\n"
+    assert_formatted "assert (a ⇔ b) ⇔ c\n"
+    assert_format "assert ¬(x = nil) ∧ ¬¬y ∨ ¬z\n", "assert !x == nil && !!y || !z"
+    assert_formatted "assert a ∧ (b ∨ c)\n"
+    assert_formatted "assert 0 ≤ i < n ∧ -(a + b) * c = -1 ∧ a - (b - c) = 0\n"
+    assert_format "assert x ∉ s ∪ t ∩ ∅ ∧ s ⊆ t\n", "assert x not in s union t inter ∅ && s subset t"
+    assert_formatted "assert x is Shape::Circle ∧ xs[i].paid? ∧ sorted(xs, a) ∧ @items.size′ = :paid\n"
+    assert_format "assert ∀ i ∈ 0...xs.size, s ∈ shapes. xs[i] ≥ 0\n", "assert forall i in 0...xs.size, s in shapes. xs[i] >= 0"
+    assert_format "assert ⟦price <= limit⟧ ∧ ⟦xs.size⟧ = 1\n", "assert [| price <= limit |] && [|xs.size|] == 1"
+    assert_formatted "assert (if x = nil then 0 else x + 1) > 0 ∧ (let y = x in y > 0)\n"
+    assert_formatted "assert a ∧ (∃ i ∈ 1..n. i = 2)\n"
+    assert_formatted "assert x = \"a\" ∧ y = false ∧ self ≠ nil\n"
+    # A long formula breaks after the operators
+    assert_format(<<~ROUPE, "assert some_long_predicate_name(x) && another_long_predicate_name(x, x) && yet_another_one(x) && the_last(x)")
+      assert some_long_predicate_name(x) ∧
+        another_long_predicate_name(x, x) ∧
+        yet_another_one(x) ∧
+        the_last(x)
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      assert ∀ i ∈ 0...xs.size.
+        ∃ j ∈ 0...xs.size. some_long_predicate_name(xs[i], xs[j]) ∧ another_long_predicate_name(xs[j])
+    ROUPE
+  end
+
   # Formatting the memo's example keeps it, except the alignment of the comments and a short block
   def test_example
     assert_formatted(<<~ROUPE)

@@ -83,10 +83,11 @@ module Roupe
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
 
-    CONTRACT_KEYWORDS = [
-      :requires, :ensures, :modifies, :decreases, :invariant, :measure, :predicate, :opaque, :lemma, :axiom,
-      :ghost, :assert, :check!, :proof, :where, :result
-    ]
+    # The clauses in the lines after the signature of a method
+    METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases]
+
+    # The keywords of specifications that are not supported yet
+    SPECIFICATION_KEYWORDS = [:measure, :predicate, :opaque, :lemma, :axiom, :ghost, :proof, :where]
 
     UNSUPPORTED_KEYWORDS = {
       alias: "`alias` is not supported",
@@ -122,6 +123,9 @@ module Roupe
       # Whether `do` belongs to an enclosing call without parentheses or to `while`
       @no_do_block = false
       @in_extern = false
+      # Whether the statements are in the body of a class, where `invariant` can be
+      @declaration_body = false
+      @in_ruby_expression = false
       @scope = ::Roupe::Parser::Scope.new(nil)
     end
 
@@ -389,6 +393,23 @@ module Roupe
     end
 
     private def parse_statement
+      if peek.type == :invariant
+        unless @declaration_body
+          raise_error("`invariant` must be in a class body or after the condition of `while`", peek)
+        end
+        return parse_invariant
+      end
+      outer = @declaration_body
+      @declaration_body = false
+      begin
+        parse_statement_with_modifiers
+      ensure
+        @declaration_body = outer
+      end
+    end
+
+    # A statement, and the `if`, `while`, and `rescue` after it
+    private def parse_statement_with_modifiers
       start = peek.location.start_pos
       node = parse_statement_body
 
@@ -409,9 +430,9 @@ module Roupe
                 raise_error("`begin ... end #{keyword.type}` is not supported", keyword)
               end
               if keyword.type == :while
-                ::Roupe::AST::WhileNode.new(predicate: predicate, statements: statements, location: location_from(start))
+                ::Roupe::AST::WhileNode.new(predicate: predicate, contract: [], contract_location: nil, statements: statements, location: location_from(start))
               else
-                ::Roupe::AST::UntilNode.new(predicate: predicate, statements: statements, location: location_from(start))
+                ::Roupe::AST::UntilNode.new(predicate: predicate, contract: [], contract_location: nil, statements: statements, location: location_from(start))
               end
             end
         when :rescue
@@ -434,6 +455,8 @@ module Roupe
         return parse_declaration
       when :"*"
         return parse_multi_write([], start)
+      when :assert, :check!
+        return parse_assertion
       end
 
       node = parse_expression
@@ -1269,8 +1292,19 @@ module Roupe
         if message
           raise_error(message, token)
         end
-        if ::Roupe::Parser::CONTRACT_KEYWORDS.include?(token.type) || token.type == :raises
+        if ::Roupe::Parser::METHOD_CLAUSES.include?(token.type)
+          raise_error("`#{token.value}` must be in the lines after the signature of a method", token)
+        end
+        if ::Roupe::Parser::SPECIFICATION_KEYWORDS.include?(token.type)
           raise_error("`#{token.value}` is not supported yet", token)
+        end
+        if token.type == :result
+          # `result` in `⟦ ⟧` is the value of the method, which no variable can be named
+          if @in_ruby_expression
+            advance
+            return ::Roupe::AST::LocalVariableReadNode.new(name: :result, location: token.location)
+          end
+          raise_error("`result` is only in specifications", token)
         end
         raise_unexpected
       end
@@ -1654,12 +1688,25 @@ module Roupe
           raise_expected("`do` or a newline")
         end
       end
+      skip_separators
+      contract = []
+      contract_location = nil
+      contract_start = peek.location.start_pos
+      while peek.type == :invariant || peek.type == :decreases
+        contract << parse_loop_clause
+        contract_location = location_from(contract_start)
+        end_clause
+      end
       statements = parse_statements([:end])
       expect(:end)
       if keyword.type == :while
-        ::Roupe::AST::WhileNode.new(predicate: predicate, statements: statements, location: location_from(start))
+        ::Roupe::AST::WhileNode.new(
+          predicate: predicate, contract: contract, contract_location: contract_location, statements: statements, location: location_from(start)
+        )
       else
-        ::Roupe::AST::UntilNode.new(predicate: predicate, statements: statements, location: location_from(start))
+        ::Roupe::AST::UntilNode.new(
+          predicate: predicate, contract: contract, contract_location: contract_location, statements: statements, location: location_from(start)
+        )
       end
     end
 
@@ -1902,10 +1949,10 @@ module Roupe
           return_type = parse_type
         end
 
-        raises = []
-        raises_location = nil
+        contract = []
+        contract_location = nil
         body = nil
-        # A method without body ends at its signature or its last `raises`, before the newlines after them
+        # A method without body ends at its signature or its last clause, before the newlines after them
         signature_end = @previous.location.end_pos
         if peek.type == :"="
           # `def foo = expr`
@@ -1922,17 +1969,12 @@ module Roupe
             raise_expected("a newline after the method signature")
           end
           skip_separators
-          raises_start = peek.location.start_pos
-          while peek.type == :raises
-            advance(:type)
-            raises.concat(parse_type_list)
-            raises_location = location_from(raises_start)
-            signature_end = raises_location.end_pos
-            switch_mode(:expr_beg)
-            skip_separators
-          end
-          if ::Roupe::Parser::CONTRACT_KEYWORDS.include?(peek.type)
-            raise_error("`#{peek.value}` is not supported yet", peek)
+          contract_start = peek.location.start_pos
+          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type)
+            contract << parse_method_clause
+            contract_location = location_from(contract_start)
+            signature_end = contract_location.end_pos
+            end_clause
           end
           unless modifier == :abstract || @in_extern
             body = parse_body
@@ -1952,8 +1994,8 @@ module Roupe
           type_parameters_location: type_parameters_location,
           parameters: parameters,
           return_type: return_type,
-          raises: raises,
-          raises_location: raises_location,
+          contract: contract,
+          contract_location: contract_location,
           body: body,
           location: body ? location_from(start) : location(start, signature_end)
         )
@@ -2285,6 +2327,8 @@ module Roupe
         skip_separators
         body_start = peek.location.start_pos
         statements = []
+        outer = @declaration_body
+        @declaration_body = true
         until peek.type == :end
           if peek.type == :private && peek_second(:expr_beg).type == :new
             private_start = peek.location.start_pos
@@ -2301,6 +2345,7 @@ module Roupe
           end
           skip_separators
         end
+        @declaration_body = outer
         end_pos = statements.empty? ? body_start : statements.last.location.end_pos
         ::Roupe::AST::StatementsNode.new(body: statements, location: location(body_start, end_pos))
       end
@@ -2402,7 +2447,13 @@ module Roupe
 
     private def parse_declaration_body
       with_scope(::Roupe::Parser::Scope.new(nil)) do
-        body = parse_statements([:end])
+        outer = @declaration_body
+        @declaration_body = true
+        begin
+          body = parse_statements([:end])
+        ensure
+          @declaration_body = outer
+        end
         expect(:end)
         body
       end
@@ -2745,6 +2796,460 @@ module Roupe
         types << parse_type
       end
       types
+    end
+
+    # --- Contracts
+
+    # A clause in the lines after the signature of a method
+    private def parse_method_clause
+      start = peek.location.start_pos
+      case peek.type
+      when :requires
+        advance(:spec)
+        ::Roupe::AST::RequiresNode.new(formula: parse_formula, location: location_from(start))
+      when :ensures
+        advance(:spec)
+        ::Roupe::AST::EnsuresNode.new(formula: parse_formula, location: location_from(start))
+      when :modifies
+        advance(:spec)
+        targets = [parse_modifies_target]
+        while accept(:",", :spec)
+          skip_spec_newlines
+          targets << parse_modifies_target
+        end
+        ::Roupe::AST::ModifiesNode.new(targets: targets, location: location_from(start))
+      when :raises
+        advance(:type)
+        types = parse_type_list
+        formula = nil
+        if peek.type == :ensures
+          advance(:spec)
+          formula = parse_formula
+        end
+        ::Roupe::AST::RaisesNode.new(types: types, formula: formula, location: location_from(start))
+      else
+        ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+      end
+    end
+
+    # `invariant φ` and `decreases e` after the condition of `while`
+    private def parse_loop_clause
+      start = peek.location.start_pos
+      if peek.type == :invariant
+        advance(:spec)
+        ::Roupe::AST::InvariantNode.new(formula: parse_formula, location: location_from(start))
+      else
+        ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+      end
+    end
+
+    # The terms after `decreases`, which are compared in order
+    private def parse_decreases_terms
+      advance(:spec)
+      terms = [parse_term]
+      while accept(:",", :spec)
+        skip_spec_newlines
+        terms << parse_term
+      end
+      terms
+    end
+
+    # A clause is alone in its lines
+    private def end_clause
+      switch_mode(:expr_beg)
+      unless separator?(peek) || peek.type == :eof
+        raise_expected("a newline after the clause")
+      end
+      skip_separators
+    end
+
+    # `@balance`, `from.@balance`, or `xs`
+    private def parse_modifies_target
+      start = peek.location.start_pos
+      token = peek
+      case token.type
+      when :ivar
+        advance(:spec)
+        ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
+      when :identifier
+        advance(:spec)
+        variable = ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+        unless peek.type == :"." && !peek_second(:spec).space_before && peek_second(:spec).type == :ivar
+          return variable
+        end
+        advance(:spec)
+        name = advance(:spec)
+        ::Roupe::AST::Spec::InstanceVariable.new(receiver: variable, name: name.value.to_sym, location: location_from(start))
+      else
+        raise_expected("an instance variable or a name")
+      end
+    end
+
+    # `invariant φ` in a class body
+    private def parse_invariant
+      start = peek.location.start_pos
+      advance(:spec)
+      formula = parse_formula
+      switch_mode(:expr_end)
+      ::Roupe::AST::InvariantNode.new(formula: formula, location: location_from(start))
+    end
+
+    # `assert φ` and `check! φ`
+    private def parse_assertion
+      start = peek.location.start_pos
+      keyword = advance(:spec)
+      formula = parse_formula
+      switch_mode(:expr_end)
+      if keyword.type == :assert
+        ::Roupe::AST::AssertNode.new(formula: formula, location: location_from(start))
+      else
+        ::Roupe::AST::CheckNode.new(formula: formula, location: location_from(start))
+      end
+    end
+
+    # --- Specifications
+    #
+    # The tokens are read in the `:spec` mode. A formula continues in the next line after an operator and inside
+    # parentheses.
+
+    private def skip_spec_newlines
+      while peek.type == :newline
+        advance(:spec)
+      end
+    end
+
+    # The operator, with the newlines after it
+    private def advance_operator
+      token = advance(:spec)
+      skip_spec_newlines
+      token
+    end
+
+    # `φ ⇔ ψ`, which does not chain
+    private def parse_formula
+      start = peek.location.start_pos
+      left = parse_implies
+      unless peek.type == :"⇔"
+        return left
+      end
+      advance_operator
+      right = parse_implies
+      if peek.type == :"⇔"
+        raise_error("`⇔` does not chain; add parentheses", peek)
+      end
+      ::Roupe::AST::Spec::Binary.new(operator: :"⇔", left: left, right: right, location: location_from(start))
+    end
+
+    # `φ ⇒ ψ`, which is right associative
+    private def parse_implies
+      start = peek.location.start_pos
+      left = parse_disjunction
+      unless peek.type == :"⇒"
+        return left
+      end
+      advance_operator
+      right = parse_implies
+      ::Roupe::AST::Spec::Binary.new(operator: :"⇒", left: left, right: right, location: location_from(start))
+    end
+
+    private def parse_disjunction
+      start = peek.location.start_pos
+      left = parse_conjunction
+      while peek.type == :"∨"
+        advance_operator
+        right = parse_conjunction
+        left = ::Roupe::AST::Spec::Binary.new(operator: :"∨", left: left, right: right, location: location_from(start))
+      end
+      left
+    end
+
+    private def parse_conjunction
+      start = peek.location.start_pos
+      left = parse_negation
+      while peek.type == :"∧"
+        advance_operator
+        right = parse_negation
+        left = ::Roupe::AST::Spec::Binary.new(operator: :"∧", left: left, right: right, location: location_from(start))
+      end
+      left
+    end
+
+    private def parse_negation
+      unless peek.type == :"¬"
+        return parse_atom
+      end
+      start = peek.location.start_pos
+      advance(:spec)
+      operand = parse_negation
+      ::Roupe::AST::Spec::Unary.new(operator: :"¬", operand: operand, location: location_from(start))
+    end
+
+    # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, or a term
+    private def parse_atom
+      start = peek.location.start_pos
+      left = parse_term
+      case peek.type
+      when :"=", :"≠", :<, :"≤", :>, :"≥"
+        operands = [left]
+        operators = []
+        while [:"=", :"≠", :<, :"≤", :>, :"≥"].include?(peek.type)
+          operators << advance_operator.type
+          operands << parse_term
+        end
+        ::Roupe::AST::Spec::Comparison.new(operands: operands, operators: operators, location: location_from(start))
+      when :is
+        advance(:type)
+        type = parse_type_name
+        switch_mode(:spec)
+        ::Roupe::AST::Spec::Is.new(subject: left, type: type, location: location_from(start))
+      when :"∈", :in, :"∉", :"⊆"
+        operator = advance_operator.type
+        right = parse_term
+        ::Roupe::AST::Spec::Binary.new(operator: operator == :in ? :"∈" : operator, left: left, right: right, location: location_from(start))
+      else
+        left
+      end
+    end
+
+    # `a + b`, `a - b`, `s ∪ t`
+    private def parse_term
+      start = peek.location.start_pos
+      left = parse_product
+      while peek.type == :+ || peek.type == :- || peek.type == :"∪"
+        operator = advance_operator.type
+        right = parse_product
+        left = ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location_from(start))
+      end
+      left
+    end
+
+    # `a * b`, `a / b`, `a % b`, `s ∩ t`
+    private def parse_product
+      start = peek.location.start_pos
+      left = parse_spec_unary
+      while [:*, :/, :%, :"∩"].include?(peek.type)
+        operator = advance_operator.type
+        right = parse_spec_unary
+        left = ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location_from(start))
+      end
+      left
+    end
+
+    private def parse_spec_unary
+      unless peek.type == :-
+        return parse_spec_postfix
+      end
+      start = peek.location.start_pos
+      advance(:spec)
+      operand = parse_spec_unary
+      ::Roupe::AST::Spec::Unary.new(operator: :-, operand: operand, location: location_from(start))
+    end
+
+    # `xs.size`, `o.paid?`, `xs[i]`, and `@balance′`. `.` followed by a space ends the binders of a quantifier.
+    private def parse_spec_postfix
+      start = peek.location.start_pos
+      node = parse_spec_primary
+      while true
+        if peek.type == :"." && !binder_end?
+          advance(:spec)
+          name = peek
+          unless name.type == :identifier || name.type == :constant || (::Roupe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
+            raise_expected("a method name")
+          end
+          advance(:spec)
+          arguments = looking_at?(/\(/) ? parse_spec_arguments : []
+          node = ::Roupe::AST::Spec::Call.new(
+            receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start)
+          )
+        elsif peek.type == :"[" && !peek.space_before
+          name = advance_operator
+          index = parse_term
+          skip_spec_newlines
+          expect(:"]", :spec)
+          node = ::Roupe::AST::Spec::Call.new(
+            receiver: node, name: :[], name_location: name.location, arguments: [index], location: location_from(start)
+          )
+        else
+          break
+        end
+      end
+      if peek.type == :"′"
+        advance(:spec)
+        node = ::Roupe::AST::Spec::Post.new(subject: node, location: location_from(start))
+      end
+      node
+    end
+
+    # Whether `.` is followed by a space, which ends the binders of a quantifier, and not a method name
+    private def binder_end?
+      following = peek_second(:spec)
+      following.space_before || following.type == :newline || following.type == :eof
+    end
+
+    # `(a, b)` right after the name of a method, a measure, or a predicate
+    private def parse_spec_arguments
+      advance_operator
+      arguments = []
+      until peek.type == :")"
+        arguments << parse_formula
+        skip_spec_newlines
+        unless accept(:",", :spec)
+          break
+        end
+        skip_spec_newlines
+      end
+      expect(:")", :spec)
+      arguments
+    end
+
+    private def parse_spec_primary
+      start = peek.location.start_pos
+      token = peek
+      case token.type
+      when :identifier
+        advance(:spec)
+        if looking_at?(/\(/)
+          arguments = parse_spec_arguments
+          return ::Roupe::AST::Spec::Call.new(
+            receiver: nil, name: token.value.to_sym, name_location: token.location, arguments: arguments, location: location_from(start)
+          )
+        end
+        ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+      when :ivar
+        advance(:spec)
+        ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
+      when :integer
+        advance(:spec)
+        ::Roupe::AST::Spec::Literal.new(value: ::Kernel.Integer(token.value), location: token.location)
+      when :float
+        raise_error("floating-point numbers are not supported in specifications", token)
+      when :symbol
+        advance(:spec)
+        ::Roupe::AST::Spec::Literal.new(value: token.value.delete_prefix(":").to_sym, location: token.location)
+      when :string_begin
+        string = parse_string_literal
+        switch_mode(:spec)
+        unless string.is_a?(::Roupe::AST::StringNode)
+          raise ::Roupe::SyntaxError.new("strings in specifications cannot be interpolated", string.location)
+        end
+        ::Roupe::AST::Spec::Literal.new(value: string.value, location: string.location)
+      when :true, :false
+        advance(:spec)
+        ::Roupe::AST::Spec::Literal.new(value: token.type == :true, location: token.location)
+      when :nil
+        advance(:spec)
+        ::Roupe::AST::Spec::Nil.new(location: token.location)
+      when :self
+        advance(:spec)
+        ::Roupe::AST::Spec::Self.new(location: token.location)
+      when :result
+        advance(:spec)
+        ::Roupe::AST::Spec::Result.new(location: token.location)
+      when :"∅"
+        advance(:spec)
+        ::Roupe::AST::Spec::EmptySet.new(location: token.location)
+      when :"∀", :"∃"
+        parse_quantifier
+      when :if
+        parse_spec_if
+      when :let
+        parse_spec_let
+      when :"("
+        advance_operator
+        formula = parse_formula
+        skip_spec_newlines
+        expect(:")", :spec)
+        formula
+      when :"⟦"
+        parse_ruby_expression
+      else
+        raise_expected("a formula")
+      end
+    end
+
+    # `∀ i ∈ 0...n, j ∈ 0...m. φ`. The formula after `.` extends as far as it can.
+    private def parse_quantifier
+      start = peek.location.start_pos
+      kind = advance(:spec).type == :"∀" ? :forall : :exists
+      binders = []
+      with_scope(::Roupe::Parser::Scope.new(@scope)) do
+        while true
+          binder_start = peek.location.start_pos
+          name = expect(:identifier, :spec)
+          unless peek.type == :"∈" || peek.type == :in
+            raise_expected("`∈`")
+          end
+          advance(:spec)
+          domain_start = peek.location.start_pos
+          domain = parse_term
+          if peek.type == :"..." || peek.type == :".."
+            operator = advance(:spec)
+            right = parse_term
+            domain = ::Roupe::AST::Spec::Range.new(left: domain, right: right, exclude_end: operator.type == :"...", location: location_from(domain_start))
+          end
+          @scope.declare(name.value.to_sym)
+          binders << ::Roupe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(binder_start))
+          unless accept(:",", :spec)
+            break
+          end
+        end
+        unless peek.type == :"." && binder_end?
+          raise_expected("`.` and a space after the binders")
+        end
+        advance_operator
+        body = parse_formula
+        ::Roupe::AST::Spec::Quantifier.new(kind: kind, binders: binders, body: body, location: location_from(start))
+      end
+    end
+
+    # `if φ then a else b`. The branch after `else` extends as far as it can.
+    private def parse_spec_if
+      start = peek.location.start_pos
+      advance_operator
+      condition = parse_formula
+      skip_spec_newlines
+      expect(:then, :spec)
+      skip_spec_newlines
+      then_branch = parse_formula
+      skip_spec_newlines
+      expect(:else, :spec)
+      skip_spec_newlines
+      else_branch = parse_formula
+      ::Roupe::AST::Spec::If.new(condition: condition, then_branch: then_branch, else_branch: else_branch, location: location_from(start))
+    end
+
+    # `let x = e in φ`. The formula after `in` extends as far as it can.
+    private def parse_spec_let
+      start = peek.location.start_pos
+      advance(:spec)
+      name = expect(:identifier, :spec)
+      expect(:"=", :spec)
+      skip_spec_newlines
+      value = parse_term
+      skip_spec_newlines
+      expect(:in, :spec)
+      skip_spec_newlines
+      with_scope(::Roupe::Parser::Scope.new(@scope)) do
+        @scope.declare(name.value.to_sym)
+        body = parse_formula
+        ::Roupe::AST::Spec::Let.new(name: name.value.to_sym, name_location: name.location, value: value, body: body, location: location_from(start))
+      end
+    end
+
+    # `⟦price <= limit⟧`, whose content is a Ruby expression. `result` in it is the value of the method.
+    private def parse_ruby_expression
+      start = peek.location.start_pos
+      advance(:expr_beg)
+      outer = @in_ruby_expression
+      @in_ruby_expression = true
+      begin
+        expression = parse_expression
+      ensure
+        @in_ruby_expression = outer
+      end
+      switch_mode(:expr_end)
+      expect(:"⟧", :spec)
+      ::Roupe::AST::Spec::RubyExpression.new(expression: expression, location: location_from(start))
     end
   end
 end

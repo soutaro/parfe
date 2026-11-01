@@ -187,11 +187,12 @@ module Roupe
     # `when A, B then ...`
     WhenNode = ::Data.define(:conditions, :statements, :location)
 
-    # `while c ... end`, `x while c`
-    WhileNode = ::Data.define(:predicate, :statements, :location)
+    # `while c ... end`, `x while c`. `contract` are the `InvariantNode`s and `DecreasesNode`s after the condition, and
+    # `contract_location` is of their lines.
+    WhileNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location)
 
     # `until c ... end`, `x until c`
-    UntilNode = ::Data.define(:predicate, :statements, :location)
+    UntilNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location)
 
     # `break`, `break x`
     BreakNode = ::Data.define(:value, :location)
@@ -265,12 +266,12 @@ module Roupe
     # - `modifier` is nil, `:overridable`, `:abstract`, `:override`, or `:redefine`.
     # - `final` and `pure` are for `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
-    # - `raises` are the `Types::Name`s of the checked exceptions: `raises Errno::ENOENT, ParseError`, and
-    #   `raises_location` is of the `raises` lines.
+    # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
+    #   `RaisesNode`s, and `DecreasesNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     DefNode = ::Data.define(
       :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :type_parameters,
-      :type_parameters_location, :parameters, :return_type, :raises, :raises_location, :body, :location
+      :type_parameters_location, :parameters, :return_type, :contract, :contract_location, :body, :location
     )
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
@@ -314,5 +315,34 @@ module Roupe
 
     # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`. `feature` is nil for core.
     ExternNode = ::Data.define(:feature, :statements, :location)
+
+    # --- Contracts
+    #
+    # The formulas and terms are in `Roupe::AST::Spec`.
+
+    # `requires amount > 0`
+    RequiresNode = ::Data.define(:formula, :location)
+
+    # `ensures result = @balance′`
+    EnsuresNode = ::Data.define(:formula, :location)
+
+    # `modifies @balance, from.@balance, xs`. `targets` are `Spec::InstanceVariable`s and `Spec::Variable`s.
+    ModifiesNode = ::Data.define(:targets, :location)
+
+    # `raises InsufficientFunds ensures @balance′ = @balance`. `types` are the `Types::Name`s of the checked exceptions,
+    # and `formula` is the condition after `ensures`, which holds when the method raises one of them.
+    RaisesNode = ::Data.define(:types, :formula, :location)
+
+    # `decreases n`, `decreases xs.size, i`
+    DecreasesNode = ::Data.define(:terms, :location)
+
+    # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
+    InvariantNode = ::Data.define(:formula, :location)
+
+    # `assert x ≠ nil`, which the checker proves
+    AssertNode = ::Data.define(:formula, :location)
+
+    # `check! x ≠ nil`, which the program checks when it runs
+    CheckNode = ::Data.define(:formula, :location)
   end
 end

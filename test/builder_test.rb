@@ -125,6 +125,46 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  def test_check
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/account.roupe" => <<~ROUPE
+        class Account
+          var @balance :: Integer
+
+          invariant @balance ≥ 0
+
+          def initialize(balance :: Integer) → void
+            @balance = balance
+          end
+
+          def withdraw(amount :: Integer) → Integer
+            requires amount > 0
+            modifies @balance
+            ensures  @balance′ = @balance - amount
+
+            check! amount ≤ @balance ∧
+              amount is Integer
+            @balance -= amount
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      output = run_ruby(project, <<~RUBY)
+        account = Account.new(10)
+        puts account.withdraw(3)
+        begin
+          account.withdraw(8)
+        rescue => error
+          puts error.class, error.message, error.backtrace_locations[0].lineno
+        end
+      RUBY
+      assert_equal "7\nRuntimeError\ncheck! failed: amount ≤ @balance ∧ amount is Integer\n15\n", output
+    end
+  end
+
   def test_features_of_extern
     files = {
       "roupe.yml" => CONFIG,

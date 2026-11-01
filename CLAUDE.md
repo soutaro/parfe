@@ -36,7 +36,7 @@ bundle exec exe/roupe check [CONFIG]     # check the types of the project, as `r
 
 - `lib/roupe/lexer.rb`: reads one token at a time in the mode the parser passes (`:expr_beg`, `:expr_end`, `:type`, `:spec`).
 - `lib/roupe/parser.rb`: a recursive descent parser that decides the mode of each token. It accepts missing type annotations, which later checks report.
-- `lib/roupe/ast.rb`, `lib/roupe/ast/types.rb`: the syntax tree, which follows Prism's nodes.
+- `lib/roupe/ast.rb`, `lib/roupe/ast/types.rb`, `lib/roupe/ast/spec.rb`: the syntax tree, which follows Prism's nodes, with the types and the formulas of the contracts.
 - `lib/roupe/formatter.rb`: prints a syntax tree in the canonical layout, with the comments. `lib/roupe/formatter/doc.rb` is the pretty printer (Wadler's), which breaks lines longer than 100 characters.
 - `lib/roupe/environment.rb`: the constants declared in the files and the `extern` declarations, and the name resolution by the lexical nesting and `import`.
 - `lib/roupe/emitter.rb`: writes the Ruby of a file by edits on the locations of the nodes, so that each line of the output is the line of the source with the same number. An edit must keep the line breaks of what it replaces.

@@ -321,7 +321,7 @@ class ParserTest < Minitest::Test
           block: [:BlockParameterNode, { name: :blk, type: [:Function, { return_type: [:Void] }], escaping: true }]
         }],
         return_type: named(:Integer),
-        raises: [named(:Errno, :ENOENT), named(:ParseError)],
+        contract: [[:RaisesNode, { types: [named(:Errno, :ENOENT), named(:ParseError)] }]],
         body: [:StatementsNode, { body: [lvar(:count)] }]
       }],
       statement(<<~ROUPE)
@@ -467,7 +467,7 @@ class ParserTest < Minitest::Test
             singleton: true,
             parameters: [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :source, type: named(:String) }]] }],
             return_type: [:Unknown],
-            raises: [named(:ParserError)]
+            contract: [[:RaisesNode, { types: [named(:ParserError)] }]]
           }],
           [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
         ] }] }]] }]
@@ -561,7 +561,7 @@ class ParserTest < Minitest::Test
   def test_token_locations
     node = parse("def map⟨U⟩(a :: A, b = 1 :: B, *c :: C, d: :: D, e: 2 :: E, **f :: F, escaping &g :: G) → U\n  raises E, F\n  raises G\n  xs.map::<Integer> { |x :: (A | B)| x }\nend\n").program.statements.body[0]
     assert_equal "⟨U⟩", node.type_parameters_location.text
-    assert_equal "raises E, F\n  raises G", node.raises_location.text
+    assert_equal "raises E, F\n  raises G", node.contract_location.text
     parameters = node.parameters
     assert_equal ["a", "b", "c", "d:", "e:", "f", "g"], (parameters.requireds + parameters.optionals + [parameters.rest] + parameters.keywords + [parameters.keyword_rest, parameters.block]).map { |parameter| parameter.name_location.text }
     assert_equal ["*", "**", "&"], [parameters.rest, parameters.keyword_rest, parameters.block].map { |parameter| parameter.operator_location.text }
@@ -628,9 +628,210 @@ class ParserTest < Minitest::Test
   end
 
   def test_not_supported_yet
-    assert_syntax_error "`requires` is not supported yet", "def foo(x :: Integer) → Integer\n  requires x > 0\n  x\nend"
+    assert_syntax_error "`measure` is not supported yet", "class A\n  measure size → Integer ≜ 1\nend"
     assert_syntax_error "refinement types are not supported yet", "type cents = { n :: Integer where n ≥ 0 }"
     assert_syntax_error "refinements are not supported yet", "let @balance :: Integer where @balance ≥ 0"
+  end
+
+  def spec_var(name)
+    [:Variable, { name: name }]
+  end
+
+  def spec_ivar(name)
+    [:InstanceVariable, { name: name }]
+  end
+
+  def spec_int(value)
+    [:Literal, { value: value }]
+  end
+
+  def compare(left, operator, right)
+    [:Comparison, { operands: [left, right], operators: [operator] }]
+  end
+
+  def binary(operator, left, right)
+    [:Binary, { operator: operator, left: left, right: right }]
+  end
+
+  # The formula of `assert`
+  def formula(text)
+    statement("assert #{text}")[1][:formula]
+  end
+
+  def test_method_contract
+    assert_equal(
+      [
+        [:RequiresNode, { formula: binary(:"∧", compare(spec_var(:amount), :>, spec_int(0)), compare(spec_var(:amount), :"≤", spec_ivar(:@balance))) }],
+        [:ModifiesNode, { targets: [spec_ivar(:@balance), [:InstanceVariable, { receiver: spec_var(:from), name: :@balance }], spec_var(:xs)] }],
+        [:RaisesNode, { types: [named(:InsufficientFunds)], formula: compare([:Post, { subject: spec_ivar(:@balance) }], :"=", spec_ivar(:@balance)) }],
+        [:EnsuresNode, { formula: compare([:Result], :"=", [:Post, { subject: spec_ivar(:@balance) }]) }],
+        [:DecreasesNode, { terms: [spec_ivar(:@balance), spec_int(1)] }]
+      ],
+      statement(<<~ROUPE)[1][:contract]
+        def withdraw(amount :: Integer) → Integer
+          requires amount > 0 ∧ amount ≤ @balance
+          modifies @balance, from.@balance, xs
+          raises   InsufficientFunds ensures @balance′ = @balance
+          ensures  result = @balance′
+          decreases @balance, 1
+
+          @balance -= amount
+        end
+      ROUPE
+    )
+
+    # A method without body ends at its last clause
+    node = parse("abstract def foo → Integer?
+  ensures result ≠ nil
+
+def bar → void
+end
+").program.statements.body
+    assert_equal ["abstract def foo → Integer?
+  ensures result ≠ nil", "def bar → void
+end"], node.map { |statement| statement.location.text }
+    assert_equal "ensures result ≠ nil", node[0].contract_location.text
+
+    # A formula continues in the next line after an operator
+    assert_equal(
+      [[:EnsuresNode, { formula: binary(:"⇔", [:Result], compare(spec_var(:x), :"≠", [:Nil])) }]],
+      statement("def foo(x :: Integer?) → bool
+  ensures result ⇔
+    x ≠ nil
+  x != nil
+end")[1][:contract]
+    )
+  end
+
+  def test_loop_contract
+    assert_equal(
+      [:WhileNode, {
+        predicate: call(:>, receiver: lvar(:i), arguments: [int(0)]),
+        contract: [
+          [:InvariantNode, { formula: compare(spec_var(:i), :"≥", spec_int(0)) }],
+          [:DecreasesNode, { terms: [spec_var(:i)] }]
+        ],
+        statements: [:StatementsNode, { body: [[:OperatorWriteNode, { target: [:LocalVariableTargetNode, { name: :i }], operator: :-, value: int(1) }]] }]
+      }],
+      statement("var i = 3
+while i > 0
+  invariant i ≥ 0
+  decreases i
+  i -= 1
+end")
+    )
+  end
+
+  def test_class_invariant
+    assert_equal(
+      [:ClassNode, { name: :Account, body: [:StatementsNode, { body: [
+        [:InvariantNode, { formula: compare(spec_ivar(:@balance), :"≥", spec_int(0)) }]
+      ] }] }],
+      statement("class Account
+  invariant @balance ≥ 0
+end")
+    )
+    assert_equal(
+      [:InvariantNode, { formula: compare(spec_var(:x), :"≥", spec_int(0)) }],
+      statement("data Point(x :: Integer)
+  invariant x ≥ 0
+end")[1][:body][1][:body][0]
+    )
+  end
+
+  def test_assertions
+    assert_equal [:AssertNode, { formula: compare(spec_var(:x), :"≠", [:Nil]) }], statement("assert x ≠ nil")
+    assert_equal [:CheckNode, { formula: compare(spec_var(:x), :"≠", [:Nil]) }], statement("check! x != nil")
+    assert_equal(
+      [:IfNode, { predicate: call(:c), statements: [:StatementsNode, { body: [[:AssertNode, { formula: [:Literal, { value: true }] }]] }] }],
+      statement("assert true if c")
+    )
+  end
+
+  def test_formula_precedence
+    a = spec_var(:a)
+    b = spec_var(:b)
+    c = spec_var(:c)
+    assert_equal binary(:"⇔", a, binary(:"⇒", b, binary(:"⇒", c, spec_var(:d)))), formula("a ⇔ b ⇒ c ⇒ d")
+    assert_equal binary(:"∨", binary(:"∧", a, [:Unary, { operator: :"¬", operand: b }]), c), formula("a && !b || c")
+    assert_equal [:Unary, { operator: :"¬", operand: compare(a, :"=", [:Nil]) }], formula("¬a = nil")
+    assert_equal [:Comparison, { operands: [spec_int(0), spec_var(:i), spec_var(:n)], operators: [:"≤", :<] }], formula("0 <= i < n")
+    assert_equal(
+      compare(binary(:+, a, binary(:*, b, [:Unary, { operator: :-, operand: c }])), :"=", binary(:%, spec_int(1), spec_int(2))),
+      formula("a + b * -c == 1 % 2")
+    )
+    assert_equal binary(:"∈", a, binary(:"∪", b, binary(:"∩", c, [:EmptySet]))), formula("a in b union c inter ∅")
+    assert_equal [:Unary, { operator: :"¬", operand: binary(:"∉", a, b) }], formula("¬a not in b")
+    assert_equal binary(:"∧", [:Is, { subject: a, type: named(:Circle) }], [:Is, { subject: b, type: named(:Shape, :Square) }]), formula("a is Circle && b is Shape::Square")
+  end
+
+  def test_formula_terms
+    assert_equal(
+      [:Call, { receiver: [:Call, { receiver: spec_var(:xs), name: :[], arguments: [spec_var(:i)] }], name: :paid? }],
+      formula("xs[i].paid?")
+    )
+    assert_equal [:Call, { name: :sorted, arguments: [spec_var(:xs), binary(:"∧", spec_var(:a), spec_var(:b))] }], formula("sorted(xs, a ∧ b)")
+    assert_equal [:Post, { subject: [:Call, { receiver: spec_ivar(:@items), name: :size }] }], formula("@items.size'")
+    assert_equal [:Literal, { value: :paid }], formula(":paid")
+    assert_equal [:Literal, { value: "a" }], formula('"a"')
+    assert_equal false, parse("assert false").program.statements.body[0].formula.value
+    assert_equal [:Self], formula("self")
+    assert_equal(
+      [:RubyExpression, { expression: call(:<=, receiver: call(:price), arguments: [[:LocalVariableReadNode, { name: :result }]]) }],
+      formula("⟦price <= result⟧")
+    )
+    assert_equal [:RubyExpression, { expression: call(:size, receiver: call(:xs)) }], formula("[| xs.size |]")
+  end
+
+  def test_formula_binders
+    assert_equal(
+      [:Quantifier, {
+        kind: :forall,
+        binders: [
+          [:Binder, { name: :i, domain: [:Range, { left: spec_int(0), right: [:Call, { receiver: spec_var(:xs), name: :size }], exclude_end: true }] }],
+          [:Binder, { name: :s, domain: spec_var(:shapes) }]
+        ],
+        body: binary(:"∧", compare([:Call, { receiver: spec_var(:xs), name: :[], arguments: [spec_var(:i)] }], :"≥", spec_int(0)), [:RubyExpression, { expression: lvar(:i) }])
+      }],
+      formula("∀ i ∈ 0...xs.size, s ∈ shapes. xs[i] ≥ 0 ∧ ⟦i⟧")
+    )
+    assert_equal(
+      [:Quantifier, { kind: :exists, binders: [[:Binder, { name: :i, domain: [:Range, { left: spec_int(1), right: spec_var(:n) }] }]], body: compare(spec_var(:i), :"=", spec_int(2)) }],
+      formula("exists i in 1..n.\n  i == 2")
+    )
+    assert_equal(
+      [:If, { condition: compare(spec_var(:x), :"=", [:Nil]), then_branch: spec_int(0), else_branch: binary(:+, spec_var(:x), spec_int(1)) }],
+      formula("if x = nil then 0 else x + 1")
+    )
+    assert_equal(
+      [:Let, { name: :y, value: binary(:+, spec_var(:x), spec_int(1)), body: compare(spec_var(:y), :>, spec_var(:x)) }],
+      formula("let y = x + 1 in y > x")
+    )
+  end
+
+  def test_contract_errors
+    assert_syntax_error "`requires` must be in the lines after the signature of a method", "def foo → void
+  x
+  requires x
+end"
+    assert_syntax_error "`invariant` must be in a class body or after the condition of `while`", "def foo → void
+  invariant x
+end"
+    assert_syntax_error "`invariant` must be in a class body or after the condition of `while`", "class A
+  if c
+    invariant x
+  end
+end"
+    assert_syntax_error "expected a newline after the clause, but found `x`", "def foo → void
+  requires a x
+end"
+    assert_syntax_error "`⇔` does not chain; add parentheses", "assert a ⇔ b ⇔ c"
+    assert_syntax_error "expected `.` and a space after the binders, but found `x`", "assert ∀ i ∈ s x"
+    assert_syntax_error "expected a method name, but found `(`", "assert ∀ i ∈ s.(i)"
+    assert_syntax_error "floating-point numbers are not supported in specifications", "assert x = 1.5"
+    assert_syntax_error "strings in specifications cannot be interpolated", "assert x = \"a\#{b}\""
+    assert_syntax_error "`result` is only in specifications", "result"
+    assert_syntax_error "expected a formula, but found `ensures`", "def foo → void\n  requires x ∧\n  ensures y\nend"
   end
 
   def test_syntax_errors
