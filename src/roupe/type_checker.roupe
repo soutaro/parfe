@@ -8,7 +8,7 @@ module Roupe
       let checker = new Checker(definitions)
       sources.each { |source| checker.check_program(source) }
       checker.close
-      definitions.diagnostics + checker.diagnostics.to_a
+      definitions.diagnostics.to_a + checker.diagnostics.to_a
     end
   end
 end

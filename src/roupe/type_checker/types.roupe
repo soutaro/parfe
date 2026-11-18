@@ -159,13 +159,13 @@ module Roupe
       end
 
       # Written without the leading `::`, as in the source
-      def self.name_with_arguments(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩) → String
+      pure def self.name_with_arguments(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩) → String
         let path = name.join("::")
         arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
       end
 
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
-      def self.union(types :: Array⟨t⟩) → t
+      pure def self.union(types :: Array⟨t⟩) → t
         let members = [] :: Array⟨t⟩
         types.each do |each_type|
           let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
@@ -191,12 +191,12 @@ module Roupe
         end
       end
 
-      def self.optional(subject :: t) → t
+      pure def self.optional(subject :: t) → t
         union([subject, new Nil()])
       end
 
       # Replaces the type variables
-      def self.substitute(subject :: t, mapping :: Hash⟨Symbol, t⟩) → t
+      pure def self.substitute(subject :: t, mapping :: Hash⟨Symbol, t⟩) → t
         if mapping.empty?
           return subject
         end
@@ -234,7 +234,7 @@ module Roupe
 
       # The type with the ownership `from` replaced with `to`, as another object sees it: the representation of the
       # receiver is a view from outside, and a parameter of the representation takes a new object
-      def self.adapt(subject :: t, from :: Symbol, to :: (:own | :view | :fresh)?) → t
+      pure def self.adapt(subject :: t, from :: Symbol, to :: (:own | :view | :fresh)?) → t
         case subject
         when ClassInstance
           let arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
@@ -260,7 +260,7 @@ module Roupe
       end
 
       # Replaces `self` and `instance` with the types of the receiver
-      def self.bind_self(subject :: t, receiver :: t, instance_type :: t) → t
+      pure def self.bind_self(subject :: t, receiver :: t, instance_type :: t) → t
         case subject
         when SelfType
           receiver
@@ -289,7 +289,7 @@ module Roupe
       end
 
       # The names of the classes, the interfaces, and the aliases in the type
-      def self.names(subject :: t) → Array⟨Array⟨Symbol⟩⟩
+      pure def self.names(subject :: t) → Array⟨Array⟨Symbol⟩⟩
         case subject
         when ClassInstance, Interface, Alias
           [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
@@ -309,7 +309,7 @@ module Roupe
       end
 
       # The type variables in the type
-      def self.variables(subject :: t) → Array⟨Symbol⟩
+      pure def self.variables(subject :: t) → Array⟨Symbol⟩
         case subject
         when Variable
           [subject.name]

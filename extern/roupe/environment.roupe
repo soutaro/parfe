@@ -26,10 +26,10 @@ extern "roupe"
       def add(program :: AST::ProgramNode) → void
 
       # The declaration at the absolute path, or nil
-      def declaration(path :: Array⟨Symbol⟩) → Declaration?
+      pure def declaration(path :: Array⟨Symbol⟩) → Declaration?
 
       # The absolute path of the constant `names`, or nil when it is not declared
-      def resolve(names :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Scope⟩) → Array⟨Symbol⟩?
+      pure def resolve(names :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Scope⟩) → Array⟨Symbol⟩?
     end
   end
 end
