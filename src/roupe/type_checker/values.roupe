@@ -46,6 +46,23 @@ module Roupe
       end
     end
 
+    # A table of what is computed once and kept, which the contracts do not see
+    class Memo⟨K, V⟩
+      let @table :: own Hash⟨K, V⟩
+
+      def initialize → void
+        @table = {}
+      end
+
+      pure def [](key :: K) → V?
+        @table[key]
+      end
+
+      trusted pure def store(key :: K, value :: V) → void
+        @table[key] = value
+      end
+    end
+
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
     # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
     # a `var` instance variable has a version for each change.

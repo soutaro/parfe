@@ -188,7 +188,8 @@ module Roupe
         variables.each do |name, local|
           let other_local = other.variables[name]
           if other_local
-            let joined_type = Types.union([local.current, other_local.current])
+            # Most variables have the same type in both branches
+            let joined_type = local.current.equal?(other_local.current) ? local.current : Types.union([local.current, other_local.current])
             var value = local.value
             if local.value != other_local.value
               let merged = SMT.name(values.fresh(name.to_s, joined_type))

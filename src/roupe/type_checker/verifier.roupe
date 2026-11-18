@@ -44,6 +44,10 @@ module Roupe
     # another class. An integer is `(v.int n)` of the number `n` of the sort `Int`, which `(int.of x)` gives back: a
     # query says it for the integers and the values of `Integer` in it.
     #
+    # In a query, the classes are numbered so that the numbers of a class and of the classes that inherit it are an
+    # interval, and `(|is C| x)` is written as `(class.of x)` in the interval of `C`: a class in another is its
+    # ancestor, and two classes apart do not have an object of both. A module keeps its predicate.
+    #
     # A field is a function from the objects to the values, with a version for each change. `(=frame f g o)` says that
     # the version `f` is `g` except at the object `o`, and `(=same f g)` that they are the same: a query writes them
     # for the objects in it. `(=kept f g r ...)` says that `f` is `g` at the objects that the receiver `r` of a call
@@ -61,6 +65,8 @@ module Roupe
       # `self` to other objects, under `:classes`
       let @gives :: own Hash⟨Array⟨Symbol⟩, bool⟩
       let @givers :: own Hash⟨Symbol, Array⟨Array⟨Symbol⟩⟩⟩
+      # The names of the ancestors of the classes
+      let @ancestors :: own Hash⟨Array⟨Symbol⟩, Array⟨Array⟨Symbol⟩⟩⟩
 
       def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Collector⟨Diagnostic⟩) → void
         @definitions = definitions
@@ -72,6 +78,7 @@ module Roupe
         @checked = {}
         @gives = {}
         @givers = {}
+        @ancestors = {}
       end
 
       def close → void
@@ -780,11 +787,18 @@ module Roupe
         end
         let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
         let predicates = functions.keys.select { |name| name.start_with?("is ") }
+        let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
+        let intervals = class_intervals(paths)
         let versions = functions.keys.select { |name| !@values.version(name).nil? || !@values.observer(name).nil? }
         let commands = ["(declare-sort Value 0)"]
         constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
-        predicates.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Bool)" }
+        commands << "(declare-fun class.of (Value) Int)"
+        predicates.each do |name|
+          unless intervals.key?(name.delete_prefix("is "))
+            commands << "(declare-fun #{SMT.quote(name)} (Value) Bool)"
+          end
+        end
         if numbered
           commands << "(declare-fun v.int (Int) Value)"
           commands << "(declare-fun int.of (Value) Int)"
@@ -795,11 +809,75 @@ module Roupe
         variables.each { |name| terms << SMT.name(name) }
         applications.uniq.each { |application| terms << application }
         integers.uniq.each { |integer| terms << integer }
-        class_facts(predicates, constants, terms).each { |fact| commands << "(assert #{fact})" }
-        all.each { |assertion| commands << "(assert #{assertion})" }
+        class_facts(paths, constants, terms, intervals).each { |fact| commands << "(assert #{numbered_classes(fact, intervals)})" }
+        all.each { |assertion| commands << "(assert #{numbered_classes(assertion, intervals)})" }
         # The numbers of the values shown, which are integers
         let numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : [] :: Array⟨SMT::term⟩
-        @solver.check(commands, (shown + numbers).map { |term| term.to_s } + constants.map { |name| SMT.quote(name) })
+        let asked = shown + numbers
+        let answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
+        # The values are of the terms as they are written here, with the predicates of the classes
+        let values = answer.values.dup
+        asked.each do |term|
+          let value = answer.values[numbered_classes(term, intervals).to_s]
+          if value
+            values[term.to_s] = value
+          end
+        end
+        answer.with(values: values)
+      end
+
+      # The intervals of the numbers of the classes among the paths, and of the classes of the constants, by their
+      # names: a class has the intervals of the classes that inherit it in its own
+      private def class_intervals(paths :: Array⟨Array⟨Symbol⟩⟩) → Hash⟨String, [Integer, Integer]⟩
+        let classes = (paths.select { |path| class?(path) } + [[:NilClass], [:TrueClass], [:FalseClass], [:Symbol]]).uniq
+        # The parent of a class is its nearest ancestor among the classes, which has the most ancestors among them
+        let depths = {} :: Hash⟨Array⟨Symbol⟩, Integer⟩
+        classes.each { |path| depths[path] = classes.count { |other| other != path && ancestor?(path, other) } }
+        let children = {} :: Hash⟨String, Array⟨String⟩⟩
+        let roots = [] :: Array⟨String⟩
+        classes.each do |path|
+          let depth = depths.fetch(path, 0)
+          let parent = classes.find { |other| other != path && ancestor?(path, other) && depths.fetch(other, 0) == depth - 1 }
+          if parent
+            let name = parent.join("::")
+            let known = children[name]
+            children[name] = known ? known + [path.join("::")] : [path.join("::")]
+          else
+            roots << path.join("::")
+          end
+        end
+        let intervals = {} :: Hash⟨String, [Integer, Integer]⟩
+        var counter = 0
+        roots.each { |root| counter = number_classes(root, children, intervals, counter) }
+        intervals
+      end
+
+      # Numbers the class from `start`, and the classes that inherit it after it. It returns the next number.
+      private def number_classes(name :: String, children :: Hash⟨String, Array⟨String⟩⟩, intervals :: Hash⟨String, [Integer, Integer]⟩, start :: Integer) → Integer
+        modifies intervals
+        var counter = start + 1
+        let inheriting = children[name]
+        if inheriting
+          inheriting.each { |child| counter = number_classes(child, children, intervals, counter) }
+        end
+        intervals[name] = [start, counter]
+        counter + 1
+      end
+
+      # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
+      private def numbered_classes(subject :: SMT::term, intervals :: Hash⟨String, [Integer, Integer]⟩) → SMT::term
+        unless subject.is_a?(SMT::Apply)
+          return subject
+        end
+        let arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals) }
+        let interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
+        let value = arguments[0]
+        if interval && value
+          let first, last = interval
+          let number = SMT.apply("class.of", [value])
+          return SMT.apply("and", [SMT.apply("<=", [SMT.number(first), number]), SMT.apply("<=", [number, SMT.number(last)])])
+        end
+        SMT.apply(subject.function, arguments)
       end
 
       # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
@@ -1172,25 +1250,34 @@ module Roupe
       end
 
       # Which classes the constants are, and how the classes of the values are related
-      private def class_facts(predicates :: Array⟨String⟩, constants :: Array⟨String⟩, terms :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
+      # The classes of the constants, and what the modules say: which constants are of them, and that an object of a
+      # class or a module that has a module is of the module. The intervals say the rest about the classes.
+      private def class_facts(paths :: Array⟨Array⟨Symbol⟩⟩, constants :: Array⟨String⟩, terms :: Array⟨SMT::term⟩, intervals :: Hash⟨String, [Integer, Integer]⟩) → Array⟨SMT::term⟩
         let facts = [] :: Array⟨SMT::term⟩
-        let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
-        paths.each do |path|
-          let class_type = new Types::ClassInstance(name: path, arguments: [])
-          constants.each do |constant|
-            let fact = instance_of(path, SMT.name(constant))
-            facts << (@subtyping.subtype?(constant_type(constant), class_type) ? fact : SMT.negation(fact))
+        constants.each do |constant|
+          let exact =
+            case constant
+            when "v.nil" then "NilClass"
+            when "v.true" then "TrueClass"
+            when "v.false" then "FalseClass"
+            else "Symbol"
+            end
+          let interval = intervals[exact]
+          if interval
+            let first, last = interval
+            facts << SMT.equality(SMT.apply("class.of", [SMT.name(constant)]), SMT.number(first))
           end
         end
-        paths.each do |sub|
-          paths.each do |sup|
-            let related = sub != sup && ancestor?(sub, sup)
-            let disjoint = sub != sup && !related && !ancestor?(sup, sub) && class?(sub) && class?(sup)
-            if related || disjoint
-              terms.each do |value|
-                let both = [instance_of(sub, value), instance_of(sup, value)]
-                facts << (related ? SMT.implication(both.fetch(0), both.fetch(1)) : SMT.negation(SMT.conjunction(both)))
-              end
+        let modules = paths.reject { |path| intervals.key?(path.join("::")) }
+        modules.each do |path|
+          let module_type = new Types::ClassInstance(name: path, arguments: [])
+          constants.each do |constant|
+            let fact = instance_of(path, SMT.name(constant))
+            facts << (@subtyping.subtype?(constant_type(constant), module_type) ? fact : SMT.negation(fact))
+          end
+          paths.each do |sub|
+            if sub != path && ancestor?(sub, path)
+              terms.each { |value| facts << SMT.implication(instance_of(sub, value), instance_of(path, value)) }
             end
           end
         end
@@ -1198,7 +1285,13 @@ module Roupe
       end
 
       private def ancestor?(sub :: Array⟨Symbol⟩, sup :: Array⟨Symbol⟩) → bool
-        @subtyping.ancestors(new Types::ClassInstance(name: sub, arguments: [])).any? { |ancestor| ancestor.name == sup }
+        let known = @ancestors[sub]
+        if known
+          return known.include?(sup)
+        end
+        let names = @subtyping.ancestors(new Types::ClassInstance(name: sub, arguments: [])).map { |ancestor| ancestor.name }
+        @ancestors[sub] = names
+        names.include?(sup)
       end
 
       private def class?(path :: Array⟨Symbol⟩) → bool

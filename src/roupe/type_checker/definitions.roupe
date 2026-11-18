@@ -152,6 +152,8 @@ module Roupe
       let @constants :: own Hash⟨Array⟨Symbol⟩, Types::t⟩
       # The types declared with `private`, which only their namespace sees
       let @private_types :: own Hash⟨Array⟨Symbol⟩, bool⟩
+      # The types of the aliases, which are resolved once
+      let @expanded :: Memo⟨Types::Alias, Types::t⟩
       let @diagnostics :: Collector⟨Diagnostic⟩
 
       def self.build(environment :: Environment, programs :: Array⟨AST::ProgramNode⟩) → Definitions
@@ -167,6 +169,7 @@ module Roupe
         @aliases = {}
         @constants = {}
         @private_types = {}
+        @expanded = new Memo⟨Types::Alias, Types::t⟩()
         @diagnostics = new Collector⟨Diagnostic⟩()
       end
 
@@ -778,13 +781,19 @@ module Roupe
 
       # The type of the alias, with its type arguments
       pure def expand(alias_type :: Types::Alias) → Types::t
+        let known = @expanded[alias_type]
+        if known
+          return known
+        end
         let definition = @aliases.fetch(alias_type.name)
         let context = new TypeContext(scopes: definition.scopes, variables: definition.type_parameters)
         let mapping = {} :: Hash⟨Symbol, Types::t⟩
         definition.type_parameters.each_with_index do |parameter, index|
           mapping[parameter] = alias_type.arguments[index] || new Types::Unknown()
         end
-        Types.substitute(resolve(definition.node.type, context), mapping)
+        let expanded = Types.substitute(resolve(definition.node.type, context), mapping)
+        @expanded.store(alias_type, expanded)
+        expanded
       end
     end
   end

@@ -331,6 +331,8 @@ extern
     pure def [](key :: K) → V?
     def []=(key :: K, value :: V) → V
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
+    def compare_by_identity → self
+      ensures size′ = size
     pure def fetch(key :: K) → V
     pure def fetch(key :: K, default :: V) → V
     pure def key?(key :: unknown) → bool

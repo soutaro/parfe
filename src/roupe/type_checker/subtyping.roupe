@@ -4,9 +4,14 @@ module Roupe
     # implements
     class Subtyping
       let @definitions :: Definitions
+      # The ancestors of the classes, which do not change after the definitions are read
+      let @ancestors :: Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
+      let @supertypes :: Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
 
       def initialize(definitions :: Definitions) → void
         @definitions = definitions
+        @ancestors = new Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩()
+        @supertypes = new Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩()
       end
 
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
@@ -22,6 +27,11 @@ module Roupe
       end
 
       private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
+        let memo = subtyping ? @supertypes : @ancestors
+        let known = memo[subject]
+        if known
+          return known
+        end
         let definition = @definitions.class_definition(subject.name)
         unless definition
           return [subject]
@@ -48,6 +58,7 @@ module Roupe
         elsif subject.name == [:Object]
           add_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping)
         end
+        memo.store(subject, found)
         found
       end
 

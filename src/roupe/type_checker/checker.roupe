@@ -88,6 +88,10 @@ module Roupe
       let @verifier :: own Verifier
       # The fields of the objects that the objects of each class own, which a call that changes the object can change
       let @represented :: own Hash⟨Array⟨Symbol⟩, Array⟨String⟩⟩
+      # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
+      # name can change, which are computed once
+      let @related :: own Hash⟨Array⟨Symbol⟩, Array⟨Array⟨Symbol⟩⟩⟩
+      let @called :: own Hash⟨Symbol, Array⟨String⟩⟩
 
       def initialize(definitions :: Definitions) → void
         @definitions = definitions
@@ -97,6 +101,8 @@ module Roupe
         @values = new Values()
         @verifier = new Verifier(definitions, @subtyping, @values, @diagnostics)
         @represented = {}
+        @related = {}
+        @called = {}
       end
 
       attr_reader :diagnostics
@@ -1182,7 +1188,12 @@ module Roupe
         else
           let value = synthesize(node.value, locals, context)
           let argument_value = value.value
-          let known = argument_value ? { node.value => argument_value } : {} :: Hash⟨AST::node, SMT::term⟩
+          # The nodes are the keys by their identity: the hash of a node is of all its tree
+          let known = {} :: Hash⟨AST::node, SMT::term⟩
+          known.compare_by_identity
+          if argument_value
+            known[node.value] = argument_value
+          end
           # The receiver is the variable, and not `self`
           let target = node.target
           let receiver =
@@ -1955,7 +1966,7 @@ module Roupe
           end
         end
         let typed = new Typed(type: Types.union(types), locals: called.locals)
-        let values = argument_values.merge(called.values)
+        let values = called.values.merge(argument_values)
         if found.size == 1
           return fresh_result(call_contract(method.overload(called.overload), receiver, receiver_type, receiver_value, arguments, values, typed, name_location, locals, context))
         end
@@ -2055,7 +2066,9 @@ module Roupe
             error("`#{name}` takes #{expected_count} arguments, but #{positional.size} given", name_location)
           end
         end
+        # The nodes are the keys by their identity: the hash of a node is of all its tree
         let values = {} :: Hash⟨AST::node, SMT::term⟩
+        values.compare_by_identity
         positional.each_with_index do |argument, index|
           let parameter = positional_parameters[index] || parameters.rest
           let given = argument_types ? argument_types[index] : nil
@@ -3084,12 +3097,17 @@ module Roupe
       # The class with its ancestors and the classes that inherit it: an object of the class can have the instance
       # variables of them
       private def related_classes(path :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
+        let known = @related[path]
+        if known
+          return known
+        end
         let related = @subtyping.ancestors(new Types::ClassInstance(name: path, arguments: [])).map { |ancestor| ancestor.name }
         @definitions.class_definitions.each do |definition|
           if !related.include?(definition.name) && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path }
             related << definition.name
           end
         end
+        @related[path] = related
         related
       end
 
@@ -3531,8 +3549,17 @@ module Roupe
         let self_names = [] :: Array⟨Symbol⟩
         collect_called(node, names, self_names)
         let families = [] :: Array⟨String⟩
-        @definitions.class_definitions.each do |definition|
-          names.uniq.each { |name| families.concat(method_families(definition, name)) }
+        names.uniq.each do |name|
+          let known = @called[name]
+          if known
+            families.concat(known)
+          else
+            let found = [] :: Array⟨String⟩
+            @definitions.class_definitions.each { |definition| found.concat(method_families(definition, name)) }
+            let unique = found.uniq
+            @called[name] = unique
+            families.concat(unique)
+          end
         end
         # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it
         let class_name = context.class_name
