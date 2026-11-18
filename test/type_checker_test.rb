@@ -388,7 +388,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Reader
-        def parse(text :: String) → Integer
+        pure def parse(text :: String) → Integer
           raises ParseError
           raise new ParseError("bad") if text.empty?
           text.size
@@ -959,7 +959,7 @@ class TypeCheckerTest < Minitest::Test
           def keep(counter :: Counter) → void
           end
 
-          def first → own Counter
+          pure def first → own Counter
             @first
           end
 
@@ -1021,7 +1021,7 @@ class TypeCheckerTest < Minitest::Test
           counter
         end
 
-        def points → own Array⟨own Point⟩
+        pure def points → own Array⟨own Point⟩
           @points
         end
 
@@ -1337,7 +1337,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          def items → own Array⟨Integer⟩
+          pure def items → own Array⟨Integer⟩
             @items
           end
         end
@@ -1403,8 +1403,8 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "89:4: cannot prove `@history.size > 0`, when @history.size = 0",
-        "97:4: cannot prove `@history.size > 0`, when @history.size = 0",
-        "104:4: cannot prove `leaky.count = 0`, when leaky.count = 2"
+        "98:4: cannot prove `@history.size > 0`, when @history.size = 0",
+        "105:4: cannot prove `leaky.count ≠ 1`, when leaky.count = 1"
       ],
       <<~ROUPE
         class Counter
@@ -1501,6 +1501,7 @@ class TypeCheckerTest < Minitest::Test
           # A shared shop can be `self`
           def through(shop :: Shop, xs :: Array⟨Integer⟩) → void
             requires @history.size > 0 ∧ xs.size > 0
+            modifies shop
             shop.refill
             assert xs.size > 0
             assert @history.size > 0
@@ -1510,7 +1511,7 @@ class TypeCheckerTest < Minitest::Test
           def leaked(leaky :: Leaky) → void
             requires leaky.count = 0
             @cart.add(1)
-            assert leaky.count = 0
+            assert leaky.count ≠ 1
           end
         end
       ROUPE
@@ -1520,13 +1521,13 @@ class TypeCheckerTest < Minitest::Test
   def test_new_objects_given
     assert_errors(
       [
-        "32:38: expected `fresh Counter`, but `Counter`",
-        "39:18: expected `fresh Counter`, but `Counter`",
-        "47:10: expected `own Counter`, but `Counter`",
-        "54:10: expected `own Counter`, but `Counter`",
-        "67:16: expected `fresh Counter`, but `Counter`",
-        "73:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "89:12: expected `own Counter`, but `view Counter`"
+        "33:38: expected `fresh Counter`, but `Counter`",
+        "41:18: expected `fresh Counter`, but `Counter`",
+        "49:10: expected `own Counter`, but `Counter`",
+        "56:10: expected `own Counter`, but `Counter`",
+        "70:16: expected `fresh Counter`, but `Counter`",
+        "77:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "95:12: expected `own Counter`, but `view Counter`"
       ],
       <<~ROUPE
         class Counter
@@ -1558,12 +1559,14 @@ class TypeCheckerTest < Minitest::Test
           def keep(counters :: Array⟨Counter⟩) → void
           end
 
-          def looped(others :: Array⟨Owner⟩) → void
+          def looped(other :: Owner, counts :: Array⟨Integer⟩) → void
+            modifies other
             let c = new Counter
-            others.each { |other| other.adopt(c) }
+            counts.each { |count| other.adopt(c) }
           end
 
           def whiled(other :: Owner, count :: Integer) → void
+            modifies other
             let c = new Counter
             var index = 0
             while index < count
@@ -1574,7 +1577,7 @@ class TypeCheckerTest < Minitest::Test
 
           def lambda_taken → void
             let c = new Counter
-            let bump = -> { c.increment }
+            let taken = -> { c }
             adopt(c)
           end
 
@@ -1593,18 +1596,21 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def aliased(other :: Owner) → void
+            modifies other
             let a = new Counter
             let b = a
             other.adopt(a)
           end
 
           def given(other :: Owner) → void
+            modifies other
             let c = new Counter
             other.adopt(c)
             c.increment
           end
 
           def moved(other :: Owner) → void
+            modifies other
             var c = new Counter
             let d = new Counter
             c = d
@@ -1612,6 +1618,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def rescued(other :: Owner) → void
+            modifies other
             let c = new Counter
             begin
               other.adopt(c)
@@ -1619,6 +1626,161 @@ class TypeCheckerTest < Minitest::Test
             rescue RuntimeError
               adopt(c)
             end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_effects_of_calls
+    assert_errors(
+      [
+        "43:10: `bump` changes what `@shop` owns, which is not in the `modifies` of `run`",
+        "54:9: `bump` changes what `shop` owns, which is not in the `modifies` of `undeclared`",
+        "62:4: cannot prove `another.counter.count ≠ 1`, when another.counter.count = 1",
+        "69:4: cannot prove `sub.counter.count ≠ 1`, when sub.counter.count = 1",
+        "73:11: `declared` changes what a shared object owns, which is not in the `modifies` of `through`",
+        "98:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "104:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "110:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
+        "128:9: a lambda cannot call `bump`, which is not pure",
+        "134:4: cannot prove `@count ≠ 1`, when @count = 1"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        # A shop changes what it owns without `modifies`
+        class Shop
+          let @counter :: own Counter
+          let @history :: own Array⟨Integer⟩
+          attr_reader :counter, :history
+
+          def initialize → void
+            @counter = new Counter
+            @history = []
+          end
+
+          def bump → void
+            @counter.increment
+            @history << 1
+          end
+        end
+
+        class Sub < Shop
+        end
+
+        class Helper
+          let @shop :: Shop
+
+          def initialize(shop :: Shop) → void
+            @shop = shop
+          end
+
+          def run → void
+            @shop.bump
+          end
+
+          def declared → void
+            modifies @shop
+            @shop.bump
+          end
+        end
+
+        class User
+          def undeclared(shop :: Shop) → void
+            shop.bump
+          end
+
+          def direct(shop :: Shop, another :: Shop, counter :: Counter) → void
+            requires shop.counter.count = 0 ∧ another.counter.count = 0 ∧ counter.count = 0
+            modifies shop
+            shop.bump
+            assert counter.count = 0
+            assert another.counter.count ≠ 1
+          end
+
+          def inherited(sub :: Sub) → void
+            requires sub.counter.count = 0
+            modifies sub
+            sub.bump
+            assert sub.counter.count ≠ 1
+          end
+
+          def through(shop :: Shop, helper :: Helper) → void
+            helper.declared
+          end
+        end
+
+        class Loops
+          let @shop :: own Shop
+          let @history :: own Array⟨Integer⟩
+          attr_reader :shop
+
+          def initialize → void
+            @shop = new Shop
+            @history = []
+          end
+
+          def refill → void
+            @history << 1
+          end
+
+          def looped(count :: Integer) → void
+            requires @shop.counter.count = 0
+            var index = 0
+            while index < count
+              @shop.bump
+              index += 1
+            end
+            assert @shop.counter.count ≠ 1
+          end
+
+          def blocked(xs :: Array⟨Integer⟩) → void
+            requires @shop.counter.count = 0
+            xs.each { |x| @shop.bump }
+            assert @shop.counter.count ≠ 1
+          end
+
+          def self_blocked(xs :: Array⟨Integer⟩) → void
+            requires @history.size = 0
+            xs.each { |x| refill }
+            assert @history.size ≠ 1
+          end
+        end
+
+        class Ticker
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def bump → void
+            modifies @count
+            @count += 1
+          end
+
+          def hook → λ() → void
+            -> { bump }
+          end
+
+          def each_tick(&blk :: λ() → void) → void
+            requires @count = 0
+            blk.call
+            assert @count ≠ 1
           end
         end
       ROUPE

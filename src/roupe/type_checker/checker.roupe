@@ -1401,7 +1401,7 @@ module Roupe
         # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
         let read = [] :: Array⟨Symbol⟩
         collect_read([condition_node, body], false, read)
-        var entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body]))
+        var entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], context))
         invariants.each do |clause|
           let term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -1513,7 +1513,7 @@ module Roupe
         # the body gives is only read in the clause
         let read = [] :: Array⟨Symbol⟩
         collect_read(node.statements, false, read)
-        let rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements))
+        let rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, context))
         let rescued_types = [] :: Array⟨Types::t⟩
         node.rescue_clauses.each do |clause|
           let exceptions = [] :: Array⟨Types::t⟩
@@ -1764,11 +1764,13 @@ module Roupe
         var current = locals
         var receiver_type = context.self_type
         var receiver_value = nil :: SMT::term?
+        var block_called = false
         if receiver.is_a?(AST::LocalVariableReadNode) && noescape_local?(receiver, current)
           # A block that does not escape can be called
           check_captured(receiver, current, context)
           let local = current.get(receiver.name)
           receiver_type = local ? local.current : invalid
+          block_called = true
         elsif receiver
           # A receiver does not take the object of a variable
           let typed = receiver.is_a?(AST::LocalVariableReadNode) ? local_read(receiver, current) : synthesize(receiver, current, context)
@@ -1787,10 +1789,12 @@ module Roupe
           receiver_type = refine(receiver_type, known_receiver, current)
         end
         let block = node.block
-        let called = call_method(
+        let returned = call_method(
           receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current, context, expected,
           known_receiver
         )
+        # A block that does not escape is the code of the caller, which changes what the caller can: any field
+        let called = block_called ? returned.with(locals: returned.locals.havoc_families(@values.mutable_families)) : returned
         let result_type = optional ? Types.optional(called.type) : called.type
         let defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
         if defining
@@ -2008,7 +2012,7 @@ module Roupe
         check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
       end
 
-      private def bind_receiver(subject :: Types::t, receiver_type :: Types::t) → Types::t
+      private pure def bind_receiver(subject :: Types::t, receiver_type :: Types::t) → Types::t
         let instance_type = receiver_type.is_a?(Types::ClassSingleton) ? new Types::ClassInstance(name: receiver_type.name, arguments: []) : receiver_type
         Types.bind_self(subject, receiver_type, instance_type)
       end
@@ -2278,7 +2282,7 @@ module Roupe
         # in it and after it. An escaping block runs after the method, which may have changed anything.
         let assigned = assigned_names(node.body)
         let fields = escapes ? [] : assigned_fields(node.body, context) :: Array⟨Symbol⟩
-        let families = escapes ? [] : changed_families(node.body) :: Array⟨String⟩
+        let families = escapes ? [] : changed_families(node.body, context) :: Array⟨String⟩
         # A new object that a round gives is shared, and an escaping block has the new objects that it reads
         let read = [] :: Array⟨Symbol⟩
         collect_read(node.body, escapes, read)
@@ -2791,7 +2795,7 @@ module Roupe
       private def changeable?(subject :: Types::t) → bool
         members(subject).any? do |member|
           let definition = member.is_a?(Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
-          member.is_a?(Types::ClassInstance) && (@verifier.observed?(member.name) || (definition ? definition.instance_variables.values.any? { |variable| variable.kind == :var } : false))
+          member.is_a?(Types::ClassInstance) && (@verifier.observed?(member.name) || !represented(member.name).empty? || (definition ? definition.instance_variables.values.any? { |variable| variable.kind == :var } : false))
         end
       end
 
@@ -2955,12 +2959,31 @@ module Roupe
             current = current.update(family, changed, found ? found.type : unknown_type)
           end
         end
+        # The objects in the `modifies` of the method as wholes change with what they own
+        let wholes = other_class ? [] : changed_objects(method, bound, parameters, pre) :: Array⟨Bound⟩
+        wholes.each do |whole|
+          members(whole.type).each do |member|
+            let whole_families = member.is_a?(Types::ClassInstance) ? represented(member.name) : [] :: Array⟨String⟩
+            unless whole_families.empty?
+              if frame && !frame.node.pure
+                check_object_covered(frame, current, whole.term, method, location)
+              end
+              current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+            end
+          end
+        end
         unless reads
           # The method can change the representation of its receiver, and not the objects that the receiver does not
           # own. A receiver that is `self`, of its representation, or new does not own `self`.
           let classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
           let inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :fresh) })
-          current = current.forget_families(represented(object_type.name), @verifier.kept(object, inside, current))
+          # A method of a class itself changes no object of the class
+          let receiver_families = method.singleton ? [] : represented(object_type.name) :: Array⟨String⟩
+          # A shared receiver changes with what it owns, which the `modifies` of the caller says
+          if frame && !frame.node.pure && !inside && !owned && !receiver_families.empty?
+            check_object_covered(frame, current, object, method, location)
+          end
+          current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
         end
         if frame && on_self && !changes.empty? && !other_class
           # The method keeps the invariants
@@ -3002,10 +3025,19 @@ module Roupe
           error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, which is only read", location)
           return
         end
+        let created = receiver_value.is_a?(SMT::Name) && locals.fresh.include?(receiver_value.name)
+        # A lambda and an escaping block run later, where no `modifies` says what they change: they change only the
+        # objects that they create
+        let place = context.escaping
+        if place
+          unless created
+            error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot call `#{method.name}`, which is not pure", location)
+          end
+          return
+        end
         let frame = context.frame
         let node = frame ? frame.node : nil
         if node && node.pure && !node.trusted
-          let created = receiver_value.is_a?(SMT::Name) && locals.fresh.include?(receiver_value.name)
           unless created
             error("`#{node.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
           end
@@ -3020,7 +3052,8 @@ module Roupe
         end
         @represented[path] = []
         let families = [] :: Array⟨String⟩
-        let definition = @definitions.class_definition(path)
+        related_classes(path).each do |related|
+        let definition = @definitions.class_definition(related)
         if definition
           definition.instance_variables.each do |name, variable|
             Types.names(variable.type).each do |owned_path|
@@ -3042,9 +3075,22 @@ module Roupe
             end
           end
         end
+        end
         let result_families = families.uniq
         @represented[path] = result_families
         result_families
+      end
+
+      # The class with its ancestors and the classes that inherit it: an object of the class can have the instance
+      # variables of them
+      private def related_classes(path :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
+        let related = @subtyping.ancestors(new Types::ClassInstance(name: path, arguments: [])).map { |ancestor| ancestor.name }
+        @definitions.class_definitions.each do |definition|
+          if !related.include?(definition.name) && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path }
+            related << definition.name
+          end
+        end
+        related
       end
 
       # Whether the type has `own` of the class
@@ -3164,6 +3210,70 @@ module Roupe
           end
         end
         changes.uniq
+      end
+
+      # The objects that a call of the method changes as wholes, with what they own: the parameters and the objects in
+      # the `let` instance variables that its `modifies` names
+      private def changed_objects(method :: MethodDefinition, receiver :: Bound, parameters :: Hash⟨Symbol, Bound⟩, locals :: Locals) → Array⟨Bound⟩
+        let objects = [] :: Array⟨Bound⟩
+        let node = method.node
+        unless node
+          return objects
+        end
+        node.contract.each do |clause|
+          if clause.is_a?(AST::ModifiesNode)
+            clause.targets.each do |target|
+              case target
+              when AST::Spec::InstanceVariable
+                let family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
+                let found = family ? @values.family(family) : nil
+                if family && found && !found.mutable
+                  objects << new Bound(term: locals.read(family, receiver.term), type: found.type)
+                end
+              when AST::Spec::Variable
+                let parameter = parameters[target.name]
+                if parameter
+                  objects << parameter
+                end
+              end
+            end
+          end
+        end
+        objects
+      end
+
+      # A method changes what a shared object owns only when it creates the object, or has it in its `modifies` as a
+      # whole: a parameter, or the object in a `let` instance variable
+      private def check_object_covered(frame :: Frame, locals :: Locals, object :: SMT::term, method :: MethodDefinition, location :: Location) → void
+        if object.is_a?(SMT::Name) && locals.fresh.include?(object.name)
+          return
+        end
+        let entry = frame.entry
+        let footprint = frame.footprint
+        var named = nil :: String?
+        entry.variables.each do |variable, local|
+          if local.value == object
+            if footprint.objects.include?(variable)
+              return
+            end
+            named = named || variable.to_s
+          end
+        end
+        let self_value = entry.receiver
+        let definition = @definitions.class_definition(frame.method.owner)
+        if self_value && definition
+          definition.instance_variables.each do |holder, variable|
+            let holder_family = entry.own_family(holder)
+            if holder_family && variable.kind == :let && object == entry.read(holder_family, SMT.name(self_value))
+              if footprint.held.include?(holder) || owns_all?(variable.type)
+                return
+              end
+              named = named || holder.to_s
+            end
+          end
+        end
+        let described = named ? "`#{named}`" : "a shared object"
+        error("`#{method.name}` changes what #{described} owns, which is not in the `modifies` of `#{frame.method.name}`", location)
       end
 
       # The method changes only `self`, the objects created in it, and the objects in its `modifies`
@@ -3416,42 +3526,73 @@ module Roupe
       end
 
       # The fields of the other objects that the calls in the code can change: those of the methods with the names
-      private def changed_families(node :: unknown) → Array⟨String⟩
+      private def changed_families(node :: unknown, context :: Context) → Array⟨String⟩
         let names = [] :: Array⟨Symbol⟩
-        collect_called(node, names)
+        let self_names = [] :: Array⟨Symbol⟩
+        collect_called(node, names, self_names)
         let families = [] :: Array⟨String⟩
         @definitions.class_definitions.each do |definition|
-          names.uniq.each do |name|
-            let method = definition.methods[name]
-            if method
-              let receiver = new Bound(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
-              let parameters = parameter_bounds(method, [], Locals.empty(@values), {})
-              footprint(method, receiver, parameters, Locals.empty(@values)).each do |change|
-                let family, changed = change
-                families << family
-              end
+          names.uniq.each { |name| families.concat(method_families(definition, name)) }
+        end
+        # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it
+        let class_name = context.class_name
+        if class_name
+          related_classes(class_name).each do |related|
+            let definition = @definitions.class_definition(related)
+            if definition
+              self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
             end
           end
         end
         families.uniq
       end
 
-      # The names of the methods called on receivers other than `self`
-      private def collect_called(value :: unknown, names :: Array⟨Symbol⟩) → void
-        modifies names
+      # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
+      # receiver and the objects in its `modifies` own, when it is not `pure`
+      private def method_families(definition :: view ClassDefinition, name :: Symbol) → Array⟨String⟩
+        let families = [] :: Array⟨String⟩
+        let method = definition.methods[name]
+        unless method
+          return families
+        end
+        let receiver = new Bound(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
+        let parameters = parameter_bounds(method, [], Locals.empty(@values), {})
+        footprint(method, receiver, parameters, Locals.empty(@values)).each do |change|
+          let family, changed = change
+          families << family
+        end
+        let node = method.node
+        if node && !node.pure
+          families.concat(represented(definition.name))
+        end
+        changed_objects(method, receiver, parameters, Locals.empty(@values)).each do |whole|
+          members(whole.type).each do |member|
+            if member.is_a?(Types::ClassInstance)
+              families.concat(represented(member.name))
+            end
+          end
+        end
+        families
+      end
+
+      # The names of the methods called on receivers other than `self`, and on `self`
+      private def collect_called(value :: unknown, names :: Array⟨Symbol⟩, self_names :: Array⟨Symbol⟩) → void
+        modifies names, self_names
         case value
         when AST::CallNode
           let receiver = value.receiver
           if receiver && !receiver.is_a?(AST::SelfNode)
             names << value.name
+          else
+            self_names << value.name
           end
-          value.to_h.each_value { |field| collect_called(field, names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names) }
         when ::Array
-          value.each { |element| collect_called(element, names) }
+          value.each { |element| collect_called(element, names, self_names) }
         when Location, AST::DefNode, AST::LambdaNode
           nil
         when ::Data
-          value.to_h.each_value { |field| collect_called(field, names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names) }
         end
       end
 
@@ -3464,7 +3605,7 @@ module Roupe
             changed << name
           end
         end
-        locals.with(facts: [], heap: {}).havoc(changed)
+        locals.with(facts: [], heap: {}, fresh: []).havoc(changed)
       end
     end
   end

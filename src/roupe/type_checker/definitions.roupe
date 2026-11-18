@@ -152,7 +152,7 @@ module Roupe
       let @constants :: own Hash⟨Array⟨Symbol⟩, Types::t⟩
       # The types declared with `private`, which only their namespace sees
       let @private_types :: own Hash⟨Array⟨Symbol⟩, bool⟩
-      let @diagnostics :: own Array⟨Diagnostic⟩
+      let @diagnostics :: Collector⟨Diagnostic⟩
 
       def self.build(environment :: Environment, programs :: Array⟨AST::ProgramNode⟩) → Definitions
         let definitions = new Definitions(environment)
@@ -167,15 +167,15 @@ module Roupe
         @aliases = {}
         @constants = {}
         @private_types = {}
-        @diagnostics = []
+        @diagnostics = new Collector⟨Diagnostic⟩()
       end
 
-      def private_type?(name :: Array⟨Symbol⟩) → bool
+      pure def private_type?(name :: Array⟨Symbol⟩) → bool
         @private_types.key?(name)
       end
 
       # A private type is seen in the lexical scope of the namespace that declares it
-      def visible?(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → bool
+      pure def visible?(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → bool
         unless private_type?(name)
           return true
         end
@@ -186,29 +186,29 @@ module Roupe
       attr_reader :environment, :diagnostics
 
       # The type of the constant at the absolute path
-      def constant(path :: Array⟨Symbol⟩) → Types::t?
+      pure def constant(path :: Array⟨Symbol⟩) → Types::t?
         @constants[path]
       end
 
       # The others see the classes as views
-      def class_definitions → Array⟨own ClassDefinition⟩
+      pure def class_definitions → Array⟨own ClassDefinition⟩
         @classes.values
       end
 
-      def class_definition(name :: Array⟨Symbol⟩) → own ClassDefinition?
+      pure def class_definition(name :: Array⟨Symbol⟩) → own ClassDefinition?
         @classes[name]
       end
 
-      def alias_definition(name :: Array⟨Symbol⟩) → AliasDefinition?
+      pure def alias_definition(name :: Array⟨Symbol⟩) → AliasDefinition?
         @aliases[name]
       end
 
-      def top_scopes → Array⟨Environment::Scope⟩
+      pure def top_scopes → Array⟨Environment::Scope⟩
         [new Environment::Scope(namespace: [], imports: {})]
       end
 
-      def error(message :: String, location :: Location) → void
-        @diagnostics << new Diagnostic(message: message, location: location)
+      pure def error(message :: String, location :: Location) → void
+        @diagnostics.add(new Diagnostic(message: message, location: location))
       end
 
       # --- The first pass: the names and the type parameters
@@ -254,12 +254,12 @@ module Roupe
         declare(body, name, inner_scopes(name, scopes))
       end
 
-      def inner_scopes(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
+      pure def inner_scopes(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
         [new Environment::Scope(namespace: name, imports: {})] + scopes
       end
 
       # `import A::B` adds `B` to the innermost scope
-      def with_import(node :: AST::ImportNode, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
+      pure def with_import(node :: AST::ImportNode, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
         let names, absolute = constant_names(node.namespace)
         let base = @environment.resolve(names, absolute, scopes)
         unless base
@@ -276,7 +276,7 @@ module Roupe
       end
 
       # The names of `A::B` and whether it starts with `::`
-      def constant_names(node :: AST::ConstantReadNode | AST::ConstantPathNode) → [Array⟨Symbol⟩, bool]
+      pure def constant_names(node :: AST::ConstantReadNode | AST::ConstantPathNode) → [Array⟨Symbol⟩, bool]
         let names = [] :: Array⟨Symbol⟩
         var current = node :: AST::node?
         while current.is_a?(AST::ConstantPathNode)
@@ -622,7 +622,7 @@ module Roupe
         end
       end
 
-      def nilable?(subject :: Types::t) → bool
+      pure def nilable?(subject :: Types::t) → bool
         case subject
         when Types::Nil
           true
@@ -638,7 +638,7 @@ module Roupe
       # --- Types
 
       # The type of the syntax, with the names resolved
-      def resolve(node :: AST::Types::t, context :: TypeContext) → Types::t
+      pure def resolve(node :: AST::Types::t, context :: TypeContext) → Types::t
         case node
         when AST::Types::Name
           resolve_name(node, context)
@@ -679,7 +679,7 @@ module Roupe
         end
       end
 
-      private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
+      private pure def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
         let resolved = resolve_plain_name(node, context)
         let ownership = node.ownership :: (:own | :view | :fresh)?
         if ownership.nil?
@@ -692,7 +692,7 @@ module Roupe
         resolved.with(ownership: ownership)
       end
 
-      private def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
+      private pure def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
         let path = node.path
         let arguments = node.arguments.map { |argument| resolve(argument, context) }
         if !node.absolute && path.size == 1 && context.variables.include?(path[0])
@@ -726,7 +726,7 @@ module Roupe
         end
       end
 
-      def check_visible(name :: Array⟨Symbol⟩, location :: Location, scopes :: Array⟨Environment::Scope⟩) → void
+      pure def check_visible(name :: Array⟨Symbol⟩, location :: Location, scopes :: Array⟨Environment::Scope⟩) → void
         unless visible?(name, scopes)
           error("`#{name.join("::")}` is private in `#{name.take(name.size - 1).join("::")}`", location)
         end
@@ -754,7 +754,7 @@ module Roupe
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
-      private def resolve_alias(path :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Environment::Scope⟩) → Array⟨Symbol⟩?
+      private pure def resolve_alias(path :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Environment::Scope⟩) → Array⟨Symbol⟩?
         if path.size > 1
           let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           let name = namespace ? namespace + [path.fetch(-1)] : nil
@@ -777,7 +777,7 @@ module Roupe
       end
 
       # The type of the alias, with its type arguments
-      def expand(alias_type :: Types::Alias) → Types::t
+      pure def expand(alias_type :: Types::Alias) → Types::t
         let definition = @aliases.fetch(alias_type.name)
         let context = new TypeContext(scopes: definition.scopes, variables: definition.type_parameters)
         let mapping = {} :: Hash⟨Symbol, Types::t⟩

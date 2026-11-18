@@ -33,15 +33,15 @@ module Roupe
         @items.slice!(count..)
       end
 
-      def size → Integer
+      pure def size → Integer
         @items.size
       end
 
-      def empty? → bool
+      pure def empty? → bool
         @items.empty?
       end
 
-      def to_a → fresh Array⟨T⟩
+      pure def to_a → fresh Array⟨T⟩
         @items.dup
       end
     end
@@ -83,8 +83,13 @@ module Roupe
         end
       end
 
-      def family(name :: String) → Family?
+      pure def family(name :: String) → Family?
         @families[name]
+      end
+
+      # The fields that change
+      pure def mutable_families → Array⟨String⟩
+        @families.values.select { |family| family.mutable }.map { |family| family.name }
       end
 
       # An observer of the state of an object, as `Array#size`, which is a function from the states to the values of
@@ -93,12 +98,12 @@ module Roupe
         @observers[name] = subject
       end
 
-      def observer(name :: String) → Types::t?
+      pure def observer(name :: String) → Types::t?
         @observers[name]
       end
 
       # The version of the field at the entry of a method, or the only one of a field that does not change
-      def base(name :: String) → String
+      pure def base(name :: String) → String
         let found = @families[name]
         found && !found.mutable ? name : "#{name}.0"
       end
@@ -110,7 +115,7 @@ module Roupe
         version
       end
 
-      def version(name :: String) → Version?
+      pure def version(name :: String) → Version?
         @versions[name]
       end
 
@@ -122,11 +127,11 @@ module Roupe
         name
       end
 
-      def type_of(name :: String) → Types::t?
+      pure def type_of(name :: String) → Types::t?
         @types[name]
       end
 
-      def label(name :: String) → String?
+      pure def label(name :: String) → String?
         @labels[name]
       end
     end
