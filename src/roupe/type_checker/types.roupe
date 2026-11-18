@@ -167,10 +167,16 @@ module Roupe
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
       pure def self.union(types :: Array⟨t⟩) → t
         let members = [] :: Array⟨t⟩
+        # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
+        let large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
+        let seen = {} :: Hash⟨t, bool⟩
         types.each do |each_type|
           let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
           flattened.each do |member|
-            unless member.is_a?(Bottom) || members.include?(member)
+            unless member.is_a?(Bottom) || (large ? seen.key?(member) : members.include?(member))
+              if large
+                seen[member] = true
+              end
               members << member
             end
           end
