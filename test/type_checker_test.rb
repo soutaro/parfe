@@ -1398,4 +1398,230 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_ownership_frames
+    assert_errors(
+      [
+        "89:4: cannot prove `@history.size > 0`, when @history.size = 0",
+        "97:4: cannot prove `@history.size > 0`, when @history.size = 0",
+        "104:4: cannot prove `leaky.count = 0`, when leaky.count = 2"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        # A counter that gives itself to a registry, so that a shared one can have an owner
+        class Leaky
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count += 1
+          end
+
+          def register(registry :: Array⟨Leaky⟩) → void
+            modifies registry
+            registry << self
+          end
+        end
+
+        class Cart
+          let @items :: own Array⟨Integer⟩
+          let @counter :: own Counter
+          let @leaky :: own Leaky
+
+          def initialize → void
+            @items = []
+            @counter = new Counter
+            @leaky = new Leaky
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+            @counter.increment
+            @leaky.increment
+          end
+        end
+
+        class Shop
+          let @cart :: own Cart
+          let @history :: own Array⟨Integer⟩
+          let @mine :: own Counter
+          let @log :: Array⟨String⟩
+
+          def initialize(log :: Array⟨String⟩) → void
+            @cart = new Cart
+            @history = []
+            @mine = new Counter
+            @log = log
+          end
+
+          # The cart changes what it owns: not the shared objects, and not the other objects that the shop owns
+          def checkout(xs :: Array⟨Integer⟩, other :: Counter, item :: Integer) → void
+            requires xs.size > 0 ∧ @log.size > 0 ∧ @history.size > 0
+            requires other.count = 0 ∧ @mine.count = 0
+            let ys = [1, 2]
+            @cart.add(item)
+            assert xs.size > 0
+            assert @log.size > 0
+            assert @history.size > 0
+            assert other.count = 0
+            assert @mine.count = 0
+            assert ys.size = 2
+          end
+
+          def refill → void
+            @history.clear
+          end
+
+          # A call on `self` changes what `self` owns
+          def again → void
+            requires @history.size > 0 ∧ @log.size > 0
+            refill
+            assert @log.size > 0
+            assert @history.size > 0
+          end
+
+          # A shared shop can be `self`
+          def through(shop :: Shop, xs :: Array⟨Integer⟩) → void
+            requires @history.size > 0 ∧ xs.size > 0
+            shop.refill
+            assert xs.size > 0
+            assert @history.size > 0
+          end
+
+          # A shared object of a class that gives `self` can be owned by the cart
+          def leaked(leaky :: Leaky) → void
+            requires leaky.count = 0
+            @cart.add(1)
+            assert leaky.count = 0
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_new_objects_given
+    assert_errors(
+      [
+        "32:38: expected `fresh Counter`, but `Counter`",
+        "39:18: expected `fresh Counter`, but `Counter`",
+        "47:10: expected `own Counter`, but `Counter`",
+        "54:10: expected `own Counter`, but `Counter`",
+        "67:16: expected `fresh Counter`, but `Counter`",
+        "73:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "89:12: expected `own Counter`, but `view Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Owner
+          let @first :: own Counter
+          let @all :: own Array⟨own Counter⟩
+
+          def initialize → void
+            @first = new Counter
+            @all = []
+          end
+
+          def adopt(counter :: own Counter) → void
+            @all << counter
+          end
+
+          def keep(counters :: Array⟨Counter⟩) → void
+          end
+
+          def looped(others :: Array⟨Owner⟩) → void
+            let c = new Counter
+            others.each { |other| other.adopt(c) }
+          end
+
+          def whiled(other :: Owner, count :: Integer) → void
+            let c = new Counter
+            var index = 0
+            while index < count
+              other.adopt(c)
+              index += 1
+            end
+          end
+
+          def lambda_taken → void
+            let c = new Counter
+            let bump = -> { c.increment }
+            adopt(c)
+          end
+
+          def generic(counters :: Array⟨Counter⟩) → void
+            modifies counters
+            let c = new Counter
+            counters << c
+            adopt(c)
+          end
+
+          def receiver_only(names :: Array⟨String⟩) → fresh Array⟨String⟩
+            let found = ["first"]
+            names.each { |name| found << name }
+            let text = "\#{found}"
+            found
+          end
+
+          def aliased(other :: Owner) → void
+            let a = new Counter
+            let b = a
+            other.adopt(a)
+          end
+
+          def given(other :: Owner) → void
+            let c = new Counter
+            other.adopt(c)
+            c.increment
+          end
+
+          def moved(other :: Owner) → void
+            var c = new Counter
+            let d = new Counter
+            c = d
+            other.adopt(c)
+          end
+
+          def rescued(other :: Owner) → void
+            let c = new Counter
+            begin
+              other.adopt(c)
+              raise "stop"
+            rescue RuntimeError
+              adopt(c)
+            end
+          end
+        end
+      ROUPE
+    )
+  end
 end

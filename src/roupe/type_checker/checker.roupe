@@ -430,25 +430,92 @@ module Roupe
           let created = new_instance(node, locals, context, expected)
           return check_typed(created, expected, node.location)
         end
-        let typed = check_typed(synthesize(node, locals, context), expected, node.location)
         if node.is_a?(AST::LocalVariableReadNode)
-          let local = locals.get(node.name)
-          if local && members(local.current).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
-            return typed.with(locals: typed.locals.narrow(node.name, transfer(local.current, expected)))
-          end
+          let read = local_read(node, locals)
+          let checked = check_typed(read, expected, node.location)
+          return new?(read.type) ? checked.with(locals: checked.locals.narrow(node.name, transfer(read.type, expected))) : checked
         end
-        typed
+        check_typed(synthesize(node, locals, context), expected, node.location)
       end
 
-      # A new object stored where the expected type is the representation or shared is that from then on
+      # A local variable as it is, which a receiver reads without taking its object
+      private def local_read(node :: AST::LocalVariableReadNode, locals :: Locals) → Typed
+        let local = locals.get(node.name)
+        unless local
+          error("`#{node.name}` is not declared", node.location)
+          return new Typed(type: invalid, locals: locals)
+        end
+        if local.noescape
+          error("`#{node.name}` is a block that does not escape: call it, or pass it as a block", node.location)
+        end
+        new Typed(type: local.current, locals: locals, value: local.value)
+      end
+
+      # Whether the type is of a new object
+      private def new?(subject :: Types::t) → bool
+        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+      end
+
+      # The type of a new object after it is given: of the representation, shared, which is nil, or only read
+      private def given(subject :: Types::t, ownership :: (:own | :view | :fresh)?) → Types::t
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: ownership) : member
+        end)
+      end
+
+      # A new object that is stored or given is, from then on, what the expected type where it goes says: of the
+      # representation or shared. A view only reads it, so it stays new. What takes a new object has it, as a parameter
+      # of the representation of another object, so it is only read from then on.
       private def transfer(subject :: Types::t, expected :: Types::t) → Types::t
         let target = members(expected).find { |member| member.is_a?(Types::ClassInstance) }
-        unless target.is_a?(Types::ClassInstance) && target.ownership != :view && target.ownership != :fresh
-          return subject
+        unless target.is_a?(Types::ClassInstance)
+          return given(subject, nil)
         end
-        Types.union(members(subject).map do |member|
-          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: target.ownership) : member
-        end)
+        case target.ownership
+        when :view
+          subject
+        when :fresh
+          given(subject, :view)
+        else
+          given(subject, target.ownership)
+        end
+      end
+
+      # The variables of new objects among the names are shared, or only read, from then on
+      private def release(locals :: Locals, names :: Array⟨Symbol⟩, ownership :: (:own | :view | :fresh)?) → Locals
+        var current = locals
+        names.uniq.each do |name|
+          let local = locals.get(name)
+          if local && new?(local.current)
+            current = current.narrow(name, given(local.current, ownership))
+          end
+        end
+        current
+      end
+
+      # The local variables that the code reads as values, and also as the receivers of calls with `receivers`. A
+      # lambda and a block can run later, so they have what they read.
+      private def collect_read(value :: unknown, receivers :: bool, names :: Array⟨Symbol⟩) → void
+        modifies names
+        case value
+        when AST::LocalVariableReadNode
+          names << value.name
+        when AST::LambdaNode, AST::BlockNode
+          value.to_h.each_value { |field| collect_read(field, true, names) }
+        when AST::CallNode
+          let receiver = value.receiver
+          value.to_h.each do |name, field|
+            unless name == :receiver && receiver.is_a?(AST::LocalVariableReadNode) && !receivers
+              collect_read(field, receivers, names)
+            end
+          end
+        when ::Array
+          value.each { |element| collect_read(element, receivers, names) }
+        when Location
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_read(field, receivers, names) }
+        end
       end
 
       # Checks the type of a value, which the facts about it can narrow
@@ -682,15 +749,9 @@ module Roupe
         when AST::LambdaNode
           lambda_node(node, nil, locals, context)
         when AST::LocalVariableReadNode
-          let local = locals.get(node.name)
-          unless local
-            error("`#{node.name}` is not declared", node.location)
-            return new Typed(type: invalid, locals: locals)
-          end
-          if local.noescape
-            error("`#{node.name}` is a block that does not escape: call it, or pass it as a block", node.location)
-          end
-          new Typed(type: local.current, locals: locals, value: local.value)
+          # What takes a new object as a value can keep it, so the variable is shared from then on
+          let read = local_read(node, locals)
+          new?(read.type) ? read.with(type: given(read.type, nil), locals: read.locals.narrow(node.name, given(read.type, nil))) : read
         when AST::LocalVariableWriteNode
           local_write(node, locals, context)
         when AST::LocalVariableDeclarationNode
@@ -773,7 +834,11 @@ module Roupe
         nodes.each do |part|
           if part.is_a?(AST::EmbeddedStatementsNode)
             let embedded = part.statements
-            if embedded
+            let only = embedded && embedded.body.size == 1 ? embedded.body[0] : nil
+            if only.is_a?(AST::LocalVariableReadNode)
+              # An interpolation reads the variable, and does not take its object
+              current = local_read(only, current).locals
+            elsif embedded
               current = statements(embedded, current, context, nil).locals
             end
           end
@@ -936,7 +1001,11 @@ module Roupe
       # `->(x :: Integer) { x + 1 }`, whose parameter types can come from the expected function
       private def lambda_node(node :: AST::LambdaNode, expected :: Types::Function?, locals :: Locals, context :: Context) → Typed
         let parameters = [] :: Array⟨Types::t⟩
-        var inner = escaped(locals)
+        # A lambda has the new objects of the variables that it reads, which are shared from then on
+        let read = [] :: Array⟨Symbol⟩
+        collect_read(node.body, true, read)
+        let released = release(locals, read, nil)
+        var inner = escaped(released)
         let parameters_node = node.parameters
         if parameters_node
           parameters_node.requireds.each_with_index do |parameter, index|
@@ -977,7 +1046,7 @@ module Roupe
         let function = new Types::Function(
           parameters: parameters, self_type: nil, return_type: return_type || widen(body.type), raises: expected ? expected.raises : exceptions
         )
-        new Typed(type: function, locals: locals)
+        new Typed(type: function, locals: released)
       end
 
       # --- Variables
@@ -1329,7 +1398,10 @@ module Roupe
         let invariants = contract.filter_map { |clause| clause.is_a?(AST::InvariantNode) ? clause : nil }
         invariants.each { |clause| translate(clause.formula, state_scope(locals, type_context(context)), {}, true) }
         check_loop_invariants(invariants, locals, "before the loop", context)
-        var entry = locals.reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body]))
+        # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
+        let read = [] :: Array⟨Symbol⟩
+        collect_read([condition_node, body], false, read)
+        var entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body]))
         invariants.each do |clause|
           let term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -1437,8 +1509,11 @@ module Roupe
         let body_context = clause_context.with(raised: raised, rescues: context.rescues + rescues)
         let body = statements(node.statements, locals, body_context, else_clause ? nil : expected)
         var typed = else_clause ? statements(else_clause.statements, body.locals, clause_context, expected) : body
-        # A rescue clause starts with the variables before the body, which may have stopped anywhere
-        let rescue_locals = locals.reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements))
+        # A rescue clause starts with the variables before the body, which may have stopped anywhere: a new object that
+        # the body gives is only read in the clause
+        let read = [] :: Array⟨Symbol⟩
+        collect_read(node.statements, false, read)
+        let rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements))
         let rescued_types = [] :: Array⟨Types::t⟩
         node.rescue_clauses.each do |clause|
           let exceptions = [] :: Array⟨Types::t⟩
@@ -1695,7 +1770,8 @@ module Roupe
           let local = current.get(receiver.name)
           receiver_type = local ? local.current : invalid
         elsif receiver
-          let typed = synthesize(receiver, current, context)
+          # A receiver does not take the object of a variable
+          let typed = receiver.is_a?(AST::LocalVariableReadNode) ? local_read(receiver, current) : synthesize(receiver, current, context)
           current = typed.locals
           receiver_type = typed.type
           receiver_value = typed.value
@@ -2203,7 +2279,11 @@ module Roupe
         let assigned = assigned_names(node.body)
         let fields = escapes ? [] : assigned_fields(node.body, context) :: Array⟨Symbol⟩
         let families = escapes ? [] : changed_families(node.body) :: Array⟨String⟩
-        var inner = escapes ? escaped(locals) : locals.havoc(assigned).havoc_fields(fields).havoc_families(families)
+        # A new object that a round gives is shared, and an escaping block has the new objects that it reads
+        let read = [] :: Array⟨Symbol⟩
+        collect_read(node.body, escapes, read)
+        let released = release(locals, read, nil)
+        var inner = escapes ? escaped(released) : released.havoc(assigned).havoc_fields(fields).havoc_families(families)
         let parameters = node.parameters
         if parameters
           let requireds = parameters.requireds
@@ -2246,7 +2326,7 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        locals.reset(assigned).havoc_fields(fields).havoc_families(families)
+        released.reset(assigned).havoc_fields(fields).havoc_families(families)
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -2876,8 +2956,11 @@ module Roupe
           end
         end
         unless reads
-          # The method can change the representation of its receiver
-          current = current.havoc_families(represented(object_type.name))
+          # The method can change the representation of its receiver, and not the objects that the receiver does not
+          # own. A receiver that is `self`, of its representation, or new does not own `self`.
+          let classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
+          let inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :fresh) })
+          current = current.forget_families(represented(object_type.name), @verifier.kept(object, inside, current))
         end
         if frame && on_self && !changes.empty? && !other_class
           # The method keeps the invariants

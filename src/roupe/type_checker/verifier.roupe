@@ -14,6 +14,13 @@ module Roupe
       end
     end
 
+    # What a call that changes the representation of its receiver keeps. `self_term` is `self` of the method that calls,
+    # and `inside` says that the receiver is `self`, of its representation, or new, so that it does not own `self`.
+    # `unowned` and `owned` are the objects of the local variables that are shared or new, and of the representation of
+    # `self`, by the types of the variables at the call.
+    data Kept(receiver :: SMT::term, self_term :: SMT::term?, inside :: bool, unowned :: Array⟨SMT::term⟩, owned :: Array⟨SMT::term⟩)
+    end
+
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
     # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
@@ -39,7 +46,9 @@ module Roupe
     #
     # A field is a function from the objects to the values, with a version for each change. `(=frame f g o)` says that
     # the version `f` is `g` except at the object `o`, and `(=same f g)` that they are the same: a query writes them
-    # for the objects in it.
+    # for the objects in it. `(=kept f g r ...)` says that `f` is `g` at the objects that the receiver `r` of a call
+    # does not own, directly or through their owners, which the types tell: a shared object has no owner, and the
+    # object in a field of type `own T` is owned by the object that has the field.
     class Verifier
       let @definitions :: Definitions
       let @subtyping :: Subtyping
@@ -48,6 +57,10 @@ module Roupe
       let @diagnostics :: Collector⟨Diagnostic⟩
       var @failed :: bool
       let @checked :: own Hash⟨String, bool⟩
+      # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
+      # `self` to other objects, under `:classes`
+      let @gives :: own Hash⟨Array⟨Symbol⟩, bool⟩
+      let @givers :: own Hash⟨Symbol, Array⟨Array⟨Symbol⟩⟩⟩
 
       def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Collector⟨Diagnostic⟩) → void
         @definitions = definitions
@@ -57,6 +70,8 @@ module Roupe
         @diagnostics = diagnostics
         @failed = false
         @checked = {}
+        @gives = {}
+        @givers = {}
       end
 
       def close → void
@@ -878,7 +893,8 @@ module Roupe
             objects[version.family] = found + [object]
           end
         end
-        if subject.function == "=frame"
+        if subject.function == "=frame" || subject.function == "=kept"
+          # The object that changes, and the receiver of the call
           let changed = subject.arguments[2]
           if changed
             collect_objects(changed, objects)
@@ -888,7 +904,7 @@ module Roupe
         subject.arguments.each { |argument| collect_objects(argument, objects) }
       end
 
-      # `=frame` and `=same` for the objects
+      # `=frame`, `=same`, and `=kept` for the objects
       private def expand(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → SMT::term
         unless subject.is_a?(SMT::Apply)
           return subject
@@ -904,6 +920,28 @@ module Roupe
             let equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
             changed && !separate?(object, changed) ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
           end)
+        end
+        if subject.function == "=kept" && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
+          let receiver = arguments[2]
+          let scope = arguments[3]
+          let unowned = arguments[4]
+          let owned = arguments[5]
+          let facts = [] :: Array⟨SMT::term⟩
+          if receiver && scope.is_a?(SMT::Apply) && unowned.is_a?(SMT::Apply) && owned.is_a?(SMT::Apply)
+            let kept = new Kept(
+              receiver: receiver, self_term: scope.arguments[0], inside: scope.function == "=inside", unowned: unowned.arguments,
+              owned: owned.arguments
+            )
+            let version = @values.version(first.name)
+            let applied = version ? objects[version.family] || [] : [] :: Array⟨SMT::term⟩
+            applied.each do |object|
+              let outside = not_owned_by(object, kept)
+              if outside
+                facts << SMT.implication(outside, SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object])))
+              end
+            end
+          end
+          return SMT.conjunction(facts)
         end
         SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects) })
       end
@@ -927,18 +965,199 @@ module Roupe
           else
             nil
           end
-        unless subject_type
-          return nil
-        end
+        subject_type ? type_ownership(subject_type) : nil
+      end
+
+      # The ownership of the objects of the type, when its members agree. An object of a class that gives `self` to
+      # other objects can be shared while it has an owner, so its type does not tell that it is shared.
+      private def type_ownership(subject :: Types::t) → (:own | :view | :fresh | :shared)?
         let found = [] :: Array⟨:own | :view | :fresh | :shared⟩
-        members(subject_type).each do |member|
+        members(subject).each do |member|
           if member.is_a?(Types::ClassInstance)
-            found << (member.ownership || :shared)
+            case member.ownership
+            when :own
+              found << :own
+            when :view
+              found << :view
+            when :fresh
+              found << :fresh
+            else
+              if gives_self?(member.name)
+                return nil
+              end
+              found << :shared
+            end
           elsif !member.is_a?(Types::Nil)
             return nil
           end
         end
         found.uniq.size == 1 ? found[0] : nil
+      end
+
+      # Whether an object of the class can be shared while it has an owner: a method of the class, of its ancestors, or
+      # of the classes that inherit it gives `self` to another object
+      def gives_self?(path :: Array⟨Symbol⟩) → bool
+        let known = @gives[path]
+        unless known.nil?
+          return known
+        end
+        let related = self_givers.any? { |giver| giver == path || ancestor?(path, giver) || ancestor?(giver, path) }
+        @gives[path] = related
+        related
+      end
+
+      # The classes and the modules whose methods give `self`. The objects of `data` do not change.
+      private def self_givers → Array⟨Array⟨Symbol⟩⟩
+        let known = @givers[:classes]
+        if known
+          return known
+        end
+        # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
+        let handing = {} :: Hash⟨Symbol, bool⟩
+        @definitions.class_definitions.each do |definition|
+          definition.methods.each do |name, method|
+            let nodes = method.overload_nodes || [method.node]
+            if nodes.any? { |node| node ? self_type_in?(node.return_type) || self_type_in?(node.parameters) : false }
+              handing[name] = true
+            end
+          end
+        end
+        let found = [] :: Array⟨Array⟨Symbol⟩⟩
+        @definitions.class_definitions.each do |definition|
+          if definition.kind != :data && definition.methods.values.any? { |method| method_gives_self?(method, handing) }
+            found << definition.name
+          end
+        end
+        @givers[:classes] = found
+        found
+      end
+
+      # Whether the type `self` is in the types of the syntax
+      private def self_type_in?(value :: unknown) → bool
+        case value
+        when AST::Types::Self
+          true
+        when ::Array
+          value.any? { |element| self_type_in?(element) }
+        when Location
+          false
+        when ::Data
+          value.to_h.values.any? { |field| self_type_in?(field) }
+        else
+          false
+        end
+      end
+
+      private def method_gives_self?(method :: MethodDefinition, handing :: Hash⟨Symbol, bool⟩) → bool
+        let node = method.node
+        let body = node ? node.body : nil
+        unless node && body
+          return false
+        end
+        # `self` at the end of a method that returns `self` is the receiver, as its caller has it
+        if node.return_type.is_a?(AST::Types::Self) && body.is_a?(AST::StatementsNode) && body.body[-1].is_a?(AST::SelfNode)
+          return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing) }
+        end
+        self_given?(body, handing)
+      end
+
+      # Whether `self` is a value in the code, and not only the receiver of calls
+      private def self_given?(value :: unknown, handing :: Hash⟨Symbol, bool⟩) → bool
+        case value
+        when AST::SelfNode
+          true
+        when AST::CallNode
+          let receiver = value.receiver
+          if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && handing.key?(value.name)
+            return true
+          end
+          value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(AST::SelfNode)) && self_given?(field, handing) }
+        when ::Array
+          value.any? { |element| self_given?(element, handing) }
+        when Location
+          false
+        when ::Data
+          value.to_h.values.any? { |field| self_given?(field, handing) }
+        else
+          false
+        end
+      end
+
+      # The objects that a call on the receiver keeps when it changes the representation of the receiver, as the
+      # arguments of `=kept` after the versions: see `Kept`
+      def kept(receiver :: SMT::term, inside :: bool, locals :: Locals) → Array⟨SMT::term⟩
+        let unowned = [] :: Array⟨SMT::term⟩
+        let owned = [] :: Array⟨SMT::term⟩
+        locals.variables.each do |name, local|
+          let value = local.value
+          if value.is_a?(SMT::Name)
+            case type_ownership(local.current)
+            when :own then owned << value
+            when :shared, :fresh then unowned << value
+            end
+          end
+        end
+        let self_name = locals.receiver
+        let scope = SMT.apply(inside ? "=inside" : "=outside", self_name ? [SMT.name(self_name)] : [])
+        [receiver, scope, SMT.apply("=unowned", unowned), SMT.apply("=owned", owned)]
+      end
+
+      # The condition that the receiver of the call is not an owner of the object, directly or through its owners, so
+      # that the call does not change the object when it changes its representation. It is nil when the owners of the
+      # object are not known.
+      private def not_owned_by(object :: SMT::term, kept :: Kept) → SMT::term?
+        if object == kept.self_term
+          # An owner of `self` is not known, but it is not `self`, of its representation, or new
+          return kept.inside ? SMT.truth : nil
+        end
+        if unowned?(object, kept)
+          return SMT.truth
+        end
+        let owner = owner_of(object, kept)
+        unless owner
+          return nil
+        end
+        let above = not_owned_by(owner, kept)
+        above ? SMT.conjunction([SMT.negation(SMT.equality(kept.receiver, owner)), above]) : nil
+      end
+
+      # Whether the object has no owner: it is shared, or new, by the type of its variable at the call, of its value, or
+      # of the field that has it
+      private def unowned?(object :: SMT::term, kept :: Kept) → bool
+        if kept.owned.include?(object)
+          return false
+        end
+        if kept.unowned.include?(object)
+          return true
+        end
+        case object
+        when SMT::Name
+          let declared = @values.type_of(object.name)
+          declared ? type_ownership(declared) == :shared : false
+        when SMT::Apply
+          let version = @values.version(object.function)
+          let family = version ? @values.family(version.family) : nil
+          family && state_class(family.name).nil? ? type_ownership(family.type) == :shared : false
+        else
+          false
+        end
+      end
+
+      # The owner of the object: `self` for the object of a variable of the representation, and the object that has
+      # the instance variable of type `own T` that the object is read from
+      private def owner_of(object :: SMT::term, kept :: Kept) → SMT::term?
+        if kept.owned.include?(object)
+          return kept.self_term
+        end
+        if object.is_a?(SMT::Apply)
+          let version = @values.version(object.function)
+          let family = version ? @values.family(version.family) : nil
+          let holder = object.arguments[0]
+          if family && holder && family.name.include?("@") && type_ownership(family.type) == :own
+            return holder
+          end
+        end
+        nil
       end
 
       # The terms that apply the versions of fields
