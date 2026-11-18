@@ -153,6 +153,22 @@ module Roupe
         current
       end
 
+      # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
+      # others, which `kept` tells: the receiver and what the types at the call say about the owners of the objects
+      def forget_families(names :: Array⟨String⟩, kept :: Array⟨SMT::term⟩) → Locals
+        var current = self
+        names.each do |name|
+          let found = values.family(name)
+          if found && found.mutable
+            let previous = current.version(name)
+            let forgotten = current.update(name, nil, found.type)
+            let versions = [SMT.name(forgotten.version(name)), SMT.name(previous)] :: Array⟨SMT::term⟩
+            current = forgotten.assume(SMT.apply("=kept", versions + kept))
+          end
+        end
+        current
+      end
+
       def assume(fact :: SMT::term) → Locals
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
