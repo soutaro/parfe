@@ -6,9 +6,11 @@ module Roupe
 
     # A field that a reader or a field of `data` reads, and the type of its values. An observer of `Array`, `Hash`, or
     # `String` is a function of the state of the object, which is the field `Array#`: `(Array#size (Array#.3 xs))`.
-    data Accessor(family :: String, type :: Types::t, observer :: String?)
+    # The state of a frozen object is of the version `frozen`, which does not change: `(Array#size (Array#frozen xs))`.
+    data Accessor(family :: String, type :: Types::t, observer :: String?, fixed :: String?)
       def read(locals :: Locals, object :: SMT::term) → SMT::term
-        let state = locals.read(family, object)
+        let version = fixed
+        let state = version ? SMT.apply(version, [object]) : locals.read(family, object)
         let function = observer
         function ? SMT.apply(function, [state]) : state
       end
@@ -188,7 +190,8 @@ module Roupe
         let functions = {} :: Hash⟨String, bool⟩
         SMT.functions(term, functions)
         let changing = functions.keys.any? do |function|
-          let version = @values.version(function)
+          # The state of a frozen object does not change
+          let version = @values.frozen_version?(function) ? nil : @values.version(function)
           let family = version ? @values.family(version.family) : nil
           family ? family.mutable : false
         end
@@ -260,8 +263,18 @@ module Roupe
         node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
-      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object
-      def accessor(receiver_type :: Types::t, name :: Symbol) → Accessor?
+      # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object. The
+      # type can be a refinement or an alias of a class.
+      def accessor(subject :: Types::t, name :: Symbol) → Accessor?
+        let receiver_type =
+          case subject
+          when Types::Refinement
+            return accessor(subject.base, name)
+          when Types::Alias
+            return accessor(@definitions.expand(subject), name)
+          else
+            subject
+          end
         unless receiver_type.is_a?(Types::ClassInstance)
           return nil
         end
@@ -274,7 +287,9 @@ module Roupe
               let function = "#{definition.name.join("::")}##{name}"
               let value_type = method.overloads.fetch(0).return_type
               @values.declare_observer(function, value_type)
-              return new Accessor(family: state_family(definition.name), type: value_type, observer: function)
+              let state = state_family(definition.name)
+              let fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
+              return new Accessor(family: state, type: value_type, observer: function, fixed: fixed)
             end
             if attribute.nil? || name.to_s.end_with?("=")
               return nil
@@ -954,7 +969,7 @@ module Roupe
       end
 
       # The ownership of the objects of the type of the term, when its members agree
-      private def ownership_of(subject :: SMT::term) → (:own | :view | :fresh | :shared)?
+      private def ownership_of(subject :: SMT::term) → (:own | :view | :fresh | :frozen | :shared)?
         let subject_type =
           case subject
           when SMT::Name
@@ -970,8 +985,8 @@ module Roupe
 
       # The ownership of the objects of the type, when its members agree. An object of a class that gives `self` to
       # other objects can be shared while it has an owner, so its type does not tell that it is shared.
-      private def type_ownership(subject :: Types::t) → (:own | :view | :fresh | :shared)?
-        let found = [] :: Array⟨:own | :view | :fresh | :shared⟩
+      private def type_ownership(subject :: Types::t) → (:own | :view | :fresh | :frozen | :shared)?
+        let found = [] :: Array⟨:own | :view | :fresh | :frozen | :shared⟩
         members(subject).each do |member|
           if member.is_a?(Types::ClassInstance)
             case member.ownership
@@ -981,6 +996,8 @@ module Roupe
               found << :view
             when :fresh
               found << :fresh
+            when :frozen
+              found << :frozen
             else
               if gives_self?(member.name)
                 return nil
@@ -1093,7 +1110,7 @@ module Roupe
           if value.is_a?(SMT::Name)
             case type_ownership(local.current)
             when :own then owned << value
-            when :shared, :fresh then unowned << value
+            when :shared, :fresh, :frozen then unowned << value
             end
           end
         end
@@ -1133,11 +1150,13 @@ module Roupe
         case object
         when SMT::Name
           let declared = @values.type_of(object.name)
-          declared ? type_ownership(declared) == :shared : false
+          let ownership = declared ? type_ownership(declared) : nil
+          ownership == :shared || ownership == :frozen
         when SMT::Apply
           let version = @values.version(object.function)
           let family = version ? @values.family(version.family) : nil
-          family && state_class(family.name).nil? ? type_ownership(family.type) == :shared : false
+          let ownership = family && state_class(family.name).nil? ? type_ownership(family.type) : nil
+          ownership == :shared || ownership == :frozen
         else
           false
         end

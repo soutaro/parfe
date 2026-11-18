@@ -24,7 +24,7 @@ extern "roupe"
           path :: Array⟨Symbol⟩,
           absolute :: bool,
           arguments :: Array⟨t⟩,
-          ownership :: (:own | :view | :fresh)?,
+          ownership :: (:own | :view | :fresh | :frozen)?,
           location :: Location
         )
         end

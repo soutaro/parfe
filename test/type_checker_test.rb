@@ -1786,4 +1786,95 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_frozen
+    assert_errors(
+      [
+        "74:25: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "13:35: `[3].take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
+        "47:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "51:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
+        "62:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`",
+        "67:4: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Counter
+        end
+
+        data Entry(name :: Symbol, overloads :: frozen Array⟨Integer⟩ where overloads.size > 0)
+        end
+
+        class User
+          def make → Entry
+            new Entry(name: :a, overloads: [1, 2].freeze)
+          end
+
+          def empty → Entry
+            new Entry(name: :a, overloads: [3].take(0).freeze)
+          end
+
+          def head(xs :: frozen Array⟨Integer⟩) → Integer
+            requires xs.size > 0
+            xs.fetch(0)
+          end
+
+          def first(method :: Entry) → Integer
+            assert method.overloads.size > 0
+            head(method.overloads)
+          end
+
+          def kept(xs :: frozen Array⟨Integer⟩, other :: Array⟨Integer⟩, count :: Integer) → void
+            requires xs.size = 2
+            modifies other
+            other << 1
+            assert xs.size = 2
+            var index = 0
+            while index < count
+              other << index
+              index += 1
+            end
+            assert xs.size = 2
+          end
+
+          def local → Integer
+            ensures result = 2
+            let xs = [1, 2]
+            let ys = xs.freeze
+            xs.size
+          end
+
+          def change(xs :: frozen Array⟨Integer⟩) → void
+            xs << 1
+          end
+
+          def shared(xs :: Array⟨Integer⟩) → frozen Array⟨Integer⟩
+            xs.freeze
+          end
+
+          def take(xs :: Array⟨Integer⟩) → void
+          end
+
+          def read(xs :: view Array⟨Integer⟩) → Integer
+            xs.size
+          end
+
+          def pass(xs :: frozen Array⟨Integer⟩) → Integer
+            take(xs)
+            read(xs)
+          end
+
+          def literal → frozen Array⟨Integer⟩
+            [1, 2]
+          end
+
+          def text → frozen String
+            "abc".freeze
+          end
+
+          def counter(counter :: frozen Counter) → void
+          end
+        end
+      ROUPE
+    )
+  end
 end

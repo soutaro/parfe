@@ -457,7 +457,7 @@ module Roupe
       end
 
       # The type of a new object after it is given: of the representation, shared, which is nil, or only read
-      private def given(subject :: Types::t, ownership :: (:own | :view | :fresh)?) → Types::t
+      private def given(subject :: Types::t, ownership :: (:own | :view | :fresh | :frozen)?) → Types::t
         Types.union(members(subject).map do |member|
           member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: ownership) : member
         end)
@@ -1795,6 +1795,12 @@ module Roupe
         )
         # A block that does not escape is the code of the caller, which changes what the caller can: any field
         let called = block_called ? returned.with(locals: returned.locals.havoc_families(@values.mutable_families)) : returned
+        if receiver && node.name == :freeze && node.arguments.empty? && block.nil? && !optional
+          let frozen_object = freeze_call(receiver, receiver_type, known_receiver, called, node.location)
+          if frozen_object
+            return frozen_object
+          end
+        end
         let result_type = optional ? Types.optional(called.type) : called.type
         let defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
         if defining
@@ -1803,6 +1809,36 @@ module Roupe
           return new Typed(type: result_type, locals: called.locals.assume(defined), value: value)
         end
         new Typed(type: result_type, locals: called.locals, value: optional ? nil : called.value)
+      end
+
+      # `xs.freeze` of a new array, hash, or string, which does not change from then on, as no other reference can
+      # change a new object. Its state is the state at `freeze`. It is nil for the objects of the other classes.
+      private def freeze_call(receiver :: AST::node, receiver_type :: Types::t, receiver_value :: SMT::term?, called :: Typed, location :: Location) → Typed?
+        let classes = members(receiver_type)
+        unless !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && @verifier.observed?(member.name) }
+          return nil
+        end
+        if classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
+          return called.with(type: receiver_type, value: receiver_value)
+        end
+        let frozen_type = Types.union(classes.map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: :frozen) : member })
+        # A string literal without interpolation is an object that nothing else has
+        unless new?(receiver_type) && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh } || receiver.is_a?(AST::StringNode)
+          error("only a new object can be frozen, and `#{receiver.location.text.gsub(/\s+/, " ")}` is `#{receiver_type}`", location)
+          return called.with(type: frozen_type, value: receiver_value)
+        end
+        let value = receiver_value || SMT.name(@values.fresh("frozen", frozen_type))
+        var current = called.locals
+        classes.each do |member|
+          if member.is_a?(Types::ClassInstance)
+            let family = @verifier.state_family(member.name)
+            current = current.assume(SMT.equality(SMT.apply(@values.frozen_version(family), [value]), current.read(family, value)))
+          end
+        end
+        if receiver.is_a?(AST::LocalVariableReadNode)
+          current = current.narrow(receiver.name, frozen_type)
+        end
+        new Typed(type: frozen_type, locals: current, value: value)
       end
 
       # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
@@ -2938,7 +2974,10 @@ module Roupe
           else
             receiver_value || @verifier.fresh("receiver", receiver_type)
           end
-        let object_type = receiver_type.is_a?(Types::ClassInstance) ? receiver_type : new Types::ClassInstance(name: method.owner, arguments: [])
+        # The class of the receiver, also of a refinement, with its ownership
+        let receiver_classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
+        let only_class = receiver_classes.size == 1 ? receiver_classes[0] : nil
+        let object_type = only_class.is_a?(Types::ClassInstance) ? only_class : new Types::ClassInstance(name: method.owner, arguments: [])
         let bound = new Bound(term: object, type: object_type)
         let parameters = parameter_bounds(method, arguments, before, values)
         check_requires(method, bound, parameters, current, location)
@@ -2946,7 +2985,7 @@ module Roupe
         let changes = footprint(method, bound, parameters, current)
         # The methods of other classes on `self` do not change its instance variables
         let other_class = on_self && method.owner != context.class_name
-        let owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view) }
+        let owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
         unless other_class
           changes.each do |change|
             let family, changed = change
@@ -3021,8 +3060,12 @@ module Roupe
 
       # A view is only read, and a `pure` method changes only the objects that it creates
       private def check_impure_call(method :: MethodDefinition, receiver_type :: Types::t, receiver_value :: SMT::term?, locals :: Locals, location :: Location, context :: Context) → void
-        if members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :view && !@subtyping.immutable?(member.name) }
-          error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, which is only read", location)
+        let read_only = members(receiver_type).find do |member|
+          member.is_a?(Types::ClassInstance) && (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+        end
+        if read_only.is_a?(Types::ClassInstance)
+          let reason = read_only.ownership == :frozen ? "which does not change" : "which is only read"
+          error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
           return
         end
         let created = receiver_value.is_a?(SMT::Name) && locals.fresh.include?(receiver_value.name)
