@@ -223,8 +223,9 @@ module Roupe
       # The number of the facts that both have from before the branches
       private def common_facts(other :: Locals) → Integer
         var count = 0
-        let limit = [facts.size, other.facts.size].min || 0
+        let limit = facts.size < other.facts.size ? facts.size : other.facts.size
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))
+          invariant count ≥ 0
           count += 1
         end
         count
