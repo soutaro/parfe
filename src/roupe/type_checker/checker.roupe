@@ -13,7 +13,7 @@ module Roupe
     data Context(
       class_name :: Array⟨Symbol⟩?,
       self_type :: Types::t,
-      scopes :: Array⟨Environment::Scope⟩,
+      scopes :: nesting,
       variables :: Array⟨Symbol⟩,
       method_name :: Symbol?,
       return_type :: Types::t?,
@@ -117,7 +117,7 @@ module Roupe
       end
 
       # The context of the code in a file or a class body, outside methods
-      private def body_context(class_name :: Array⟨Symbol⟩?, self_type :: Types::t, scopes :: Array⟨Environment::Scope⟩, variables :: Array⟨Symbol⟩) → Context
+      private def body_context(class_name :: Array⟨Symbol⟩?, self_type :: Types::t, scopes :: nesting, variables :: Array⟨Symbol⟩) → Context
         new Context(
           class_name: class_name, self_type: self_type, scopes: scopes, variables: variables, method_name: nil, return_type: nil,
           block: nil, raised: new Collector⟨Raised⟩(), rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer: [], frame: nil,
