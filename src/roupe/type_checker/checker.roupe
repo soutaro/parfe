@@ -1342,17 +1342,22 @@ module Roupe
         let subject_node = node.predicate
         var current = locals
         var subject = nil :: Types::t?
+        var subject_value = nil :: SMT::term?
         if subject_node
           let typed = synthesize(subject_node, current, context)
           current = typed.locals
           subject = typed.type
+          subject_value = typed.value
         end
         let variable = subject_node.is_a?(AST::LocalVariableReadNode) ? subject_node.name : nil
+        # `when 1` of an integer is an equality of integers. The other subjects have their own `===`.
+        let integer = subject && subtype?(subject, class_type(:Integer)) ? subject_value : nil
         var remaining = subject
         var joined = nil :: Typed?
         node.conditions.each do |clause|
           var branch = current
           let narrowed = [] :: Array⟨Types::t⟩
+          let equalities = [] :: Array⟨SMT::term⟩
           clause.conditions.each do |when_condition|
             let typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| new Typed(type: nil_type, locals: truthy) }
             branch = typed.locals
@@ -1360,6 +1365,16 @@ module Roupe
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, new Types::ClassInstance(name: checked.name, arguments: []))
             end
+            let when_value = typed.value
+            if integer && when_value && subtype?(checked, class_type(:Integer))
+              equalities << SMT.equality(integer, when_value)
+            end
+          end
+          # The subject is one of the integers of the clause in it, and none of them in the clauses after it
+          if equalities.size == clause.conditions.size && !equalities.empty?
+            let matched = SMT.disjunction(equalities)
+            branch = branch.assume(matched)
+            current = current.assume(SMT.negation(matched))
           end
           if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
             branch = branch.narrow(variable, Types.union(narrowed))

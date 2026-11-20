@@ -1921,4 +1921,73 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_case_of_integers
+    assert_errors(
+      [
+        "11:6: cannot prove `xs.size = 2`, when xs.size = 3",
+        "15:6: cannot prove `xs.size > 4`, when xs.size = 4",
+        "32:6: cannot prove `n = 1`",
+        "42:6: cannot prove `n = 1`"
+      ],
+      <<~ROUPE
+        class User
+          def pick(xs :: Array⟨Integer⟩) → Integer
+            case xs.size
+            when 0
+              0
+            when 1
+              assert xs.size = 1
+              1
+            when 2, 3
+              assert 2 ≤ xs.size ≤ 3
+              assert xs.size = 2
+              2
+            else
+              assert xs.size > 3
+              assert xs.size > 4
+              3
+            end
+          end
+
+          def count(n :: Integer) → Integer
+            ensures n = 1 ⇒ result = 10
+            ensures n ≠ 1 ⇒ result = 20
+            case n
+            when 1 then 10
+            else 20
+            end
+          end
+
+          def name(n :: Integer | String) → Integer
+            case n
+            when 1
+              assert n = 1
+              1
+            else
+              2
+            end
+          end
+
+          def number(n :: Integer | Float) → Integer
+            case n
+            when 1
+              assert n = 1
+              1
+            else
+              2
+            end
+          end
+
+          def limit(n :: Integer, m :: Integer) → Integer
+            ensures result = 1 ⇒ n = m
+            case n
+            when m then 1
+            else 2
+            end
+          end
+        end
+      ROUPE
+    )
+  end
 end
