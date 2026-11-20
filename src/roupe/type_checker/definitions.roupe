@@ -37,7 +37,7 @@ module Roupe
       owner :: Array⟨Symbol⟩,
       singleton :: bool,
       visibility :: AST::visibility,
-      overloads :: Array⟨MethodType⟩,
+      overloads :: frozen Array⟨MethodType⟩ where overloads.size > 0,
       node :: AST::DefNode?,
       type_context :: TypeContext?,
       attribute :: Symbol?,
@@ -50,7 +50,7 @@ module Roupe
         unless nodes && found
           return self
         end
-        with(overloads: [found], node: nodes[index], overload_nodes: nil)
+        with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
       end
     end
 
@@ -110,7 +110,7 @@ module Roupe
         let existing = methods[method.name]
         let existing_node = existing ? existing.node : nil
         if existing && node.body.nil? && existing_node && existing_node.body.nil?
-          methods[method.name] = existing.with(overloads: existing.overloads + method.overloads, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
+          methods[method.name] = existing.with(overloads: (existing.overloads + method.overloads).freeze, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
         else
           methods[method.name] = method
         end
@@ -484,7 +484,7 @@ module Roupe
       end
 
       private def method_with_type(name :: Symbol, owner :: Array⟨Symbol⟩, singleton :: bool, visibility :: AST::visibility, method_type :: MethodType) → MethodDefinition
-        new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type], node: nil)
+        new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type].freeze, node: nil)
       end
 
       # A method with positional parameters and no block
@@ -514,7 +514,7 @@ module Roupe
           check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
         end
         new MethodDefinition(
-          name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node,
+          name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type].freeze, node: node,
           type_context: inner
         )
       end

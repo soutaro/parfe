@@ -2460,7 +2460,7 @@ module Roupe
           requireds: function.parameters, optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil
         )
         let method_type = new MethodType(type_parameters: [], parameters: parameters, block: nil, return_type: function.return_type, raises: function.raises)
-        new Found(method: new MethodDefinition(name: name, owner: [:Proc], singleton: false, visibility: :public, overloads: [method_type], node: nil), mapping: {})
+        new Found(method: new MethodDefinition(name: name, owner: [:Proc], singleton: false, visibility: :public, overloads: [method_type].freeze, node: nil), mapping: {})
       end
 
       # `new C(...)` calls `initialize`. The type arguments of the class are inferred from the arguments when they are
