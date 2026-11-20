@@ -7,7 +7,7 @@ extern
     private def print(*objects :: Array⟨unknown⟩) → nil
     private def p(*objects :: Array⟨unknown⟩) → unknown
     private def warn(*messages :: Array⟨unknown⟩) → nil
-    private pure def format(format :: String, *arguments :: Array⟨unknown⟩) → String
+    private pure def format(format :: view String, *arguments :: Array⟨unknown⟩) → String
     private def loop(&blk :: λ() → void) → nil
     private pure def block_given? → bool
     private pure def Integer(value :: String | Integer | Float) → Integer
@@ -179,14 +179,14 @@ extern
   class Complex < Numeric
   end
   class String
-    pure def +(other :: String) → fresh String
+    pure def +(other :: view String) → fresh String
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
     def <<(other :: String | Integer) → String
       ensures size′ ≥ size
-    pure def <=>(other :: String) → Integer
-    pure def <(other :: String) → bool
-    pure def >(other :: String) → bool
+    pure def <=>(other :: view String) → Integer
+    pure def <(other :: view String) → bool
+    pure def >(other :: view String) → bool
     pure def =~(pattern :: Regexp) → Integer?
     pure def [](index :: Integer) → fresh String?
     pure def [](range :: Range⟨Integer⟩) → fresh String?
@@ -200,7 +200,7 @@ extern
     pure def bytesize → Integer
       ensures result ≥ size
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
-    pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
+    pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
     pure def empty? → bool
       ensures result ⇔ size = 0
@@ -208,27 +208,27 @@ extern
     pure def downcase → fresh String
     pure def capitalize → fresh String
     pure def strip → fresh String
-    pure def chomp(suffix = "\n" :: String) → fresh String
+    pure def chomp(suffix = "\n" :: view String) → fresh String
     pure def chars → fresh Array⟨String⟩
     pure def lines → fresh Array⟨String⟩
     pure def split(separator = " " :: String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
     pure def start_with?(*prefixes :: Array⟨String⟩) → bool
     pure def end_with?(*suffixes :: Array⟨String⟩) → bool
-    pure def include?(substring :: String) → bool
+    pure def include?(substring :: view String) → bool
     pure def index(substring :: String | Regexp, offset = 0 :: Integer) → Integer?
     pure def match?(pattern :: Regexp | String) → bool
-    pure def sub(pattern :: Regexp | String, replacement :: String) → fresh String
-    pure def gsub(pattern :: Regexp | String, replacement :: String) → fresh String
-    pure def delete_prefix(prefix :: String) → fresh String
-    pure def delete_suffix(suffix :: String) → fresh String
-    pure def count(characters :: String) → Integer
+    pure def sub(pattern :: Regexp | String, replacement :: view String) → fresh String
+    pure def gsub(pattern :: Regexp | String, replacement :: view String) → fresh String
+    pure def delete_prefix(prefix :: view String) → fresh String
+    pure def delete_suffix(suffix :: view String) → fresh String
+    pure def count(characters :: view String) → Integer
     pure def to_sym → Symbol
     pure def to_s → String
     pure def to_i → Integer
     pure def to_f → Float
     pure def inspect → fresh String
-    pure def ljust(width :: Integer, padding = " " :: String) → fresh String
-    pure def rjust(width :: Integer, padding = " " :: String) → fresh String
+    pure def ljust(width :: Integer, padding = " " :: view String) → fresh String
+    pure def rjust(width :: Integer, padding = " " :: view String) → fresh String
     pure def each_char(&blk :: λ(String) → void) → String
   end
   class Symbol
@@ -254,9 +254,10 @@ extern
       ensures size′ ≥ size
     def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
       ensures size′ ≥ size
-    pure def +(other :: Array⟨T⟩) → fresh Array⟨T⟩
-    pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
-    pure def *(separator :: String) → fresh String
+    pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
+      ensures result.size = size + other.size
+    pure def -⟨U⟩(other :: view Array⟨U⟩) → fresh Array⟨T⟩
+    pure def *(separator :: view String) → fresh String
     def pop → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
     def shift → T?
@@ -302,8 +303,8 @@ extern
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
     pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → nil
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
-    pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
-    pure def join(separator = "" :: String) → fresh String
+    pure def zip⟨U⟩(other :: view Array⟨U⟩) → fresh Array⟨[T, U?]⟩
+    pure def join(separator = "" :: view String) → fresh String
     pure def reverse → fresh Array⟨T⟩
     pure def sort → fresh Array⟨T⟩
     pure def uniq → fresh Array⟨T⟩
@@ -360,7 +361,7 @@ extern
     pure def find(&blk :: λ([K, V]) → unknown) → [K, V]?
     pure def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
     pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
-    pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
+    pure def merge(other :: view Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
     pure def dup → fresh Hash⟨K, V⟩
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
@@ -378,7 +379,7 @@ extern
   class Set
   end
   class Regexp
-    pure def match?(string :: String) → bool
+    pure def match?(string :: view String) → bool
     pure def source → String
   end
   class MatchData
@@ -429,11 +430,11 @@ extern
       raises SystemCallError
     def self.write(path :: String, content :: String) → Integer
       raises SystemCallError
-    pure def self.exist?(path :: String) → bool
+    pure def self.exist?(path :: view String) → bool
     pure def self.join(*parts :: Array⟨String⟩) → String
-    pure def self.dirname(path :: String) → String
-    pure def self.basename(path :: String) → String
-    pure def self.expand_path(path :: String, base = nil :: String?) → String
+    pure def self.dirname(path :: view String) → String
+    pure def self.basename(path :: view String) → String
+    pure def self.expand_path(path :: view String, base = nil :: String?) → String
   end
   class Dir
   end

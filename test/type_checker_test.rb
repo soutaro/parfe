@@ -1877,4 +1877,48 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_frozen_arguments
+    assert_errors(
+      [
+        "19:35: `(xs + ys).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
+        "23:22: `a.overloads.take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`"
+      ],
+      <<~ROUPE
+        data Entry(name :: Symbol, overloads :: frozen Array⟨Integer⟩ where overloads.size > 0)
+        end
+
+        class User
+          def joined(a :: Entry, b :: Entry) → Entry
+            new Entry(name: a.name, overloads: (a.overloads + b.overloads).freeze)
+          end
+
+          def replaced(a :: Entry, b :: Entry) → Entry
+            a.with(overloads: (a.overloads + b.overloads).freeze)
+          end
+
+          def appended(xs :: frozen Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Integer
+            ensures result = xs.size + ys.size
+            (xs + ys).size
+          end
+
+          def maybe(xs :: frozen Array⟨Integer⟩, ys :: frozen Array⟨Integer⟩) → Entry
+            new Entry(name: :a, overloads: (xs + ys).freeze)
+          end
+
+          def emptied(a :: Entry) → Entry
+            a.with(overloads: a.overloads.take(0).freeze)
+          end
+
+          def others(xs :: frozen Array⟨Integer⟩, table :: frozen Hash⟨Symbol, Integer⟩, text :: frozen String) → String
+            let rest = [1, 2] - xs
+            let pairs = rest.zip(xs)
+            let merged = { a: 1 }.merge(table)
+            let line = "a" + text
+            [line, merged.size.to_s, pairs.size.to_s].join(text)
+          end
+        end
+      ROUPE
+    )
+  end
 end
