@@ -3355,7 +3355,7 @@ module Roupe
       # The method changes only `self`, the objects created in it, and the objects in its `modifies`
       private def check_covered(frame :: Frame, locals :: Locals, family :: String, object :: SMT::term, method :: MethodDefinition, location :: Location) → void
         let state = @verifier.state_class(family)
-        let field = family.split("@").fetch(-1)
+        let field = family.split("@").last || family
         let name = :"@#{field}"
         let entry = frame.entry
         let self_value = entry.receiver

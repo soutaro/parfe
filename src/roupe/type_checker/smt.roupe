@@ -49,10 +49,8 @@ module Roupe
 
       # The number of the `Value`, which is an integer
       def self.number_of(value :: term) → term
-        if value.is_a?(Apply) && value.function == "v.int"
-          return value.arguments.fetch(0)
-        end
-        apply("int.of", [value])
+        let number = value.is_a?(Apply) && value.function == "v.int" ? value.arguments[0] : nil
+        number || apply("int.of", [value])
       end
 
       def self.truth → term
@@ -110,10 +108,8 @@ module Roupe
         if false?(subject)
           return truth
         end
-        if subject.is_a?(Apply) && subject.function == "not"
-          return subject.arguments.fetch(0)
-        end
-        apply("not", [subject])
+        let negated = subject.is_a?(Apply) && subject.function == "not" ? subject.arguments[0] : nil
+        negated || apply("not", [subject])
       end
 
       def self.implication(premise :: term, conclusion :: term) → term

@@ -774,12 +774,16 @@ module Roupe
         if absolute
           return @aliases.key?(path) ? path : nil
         end
+        let first = path[0]
+        unless first
+          return nil
+        end
         scopes.each do |scope|
           let name = scope.namespace + path
           if @aliases.key?(name)
             return name
           end
-          let imported = scope.imports[path.fetch(0)]
+          let imported = scope.imports[first]
           if imported && @aliases.key?(imported)
             return imported
           end
