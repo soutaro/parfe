@@ -26,7 +26,7 @@ module Roupe
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
       # `self`, `:view` for one that is only read, and `:fresh` for a new one, which can become any of them, as a method
       # that returns `fresh T` gives.
-      data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩, ownership :: (:own | :view | :fresh)?)
+      data ClassInstance(name :: Array⟨Symbol⟩, arguments :: Array⟨t⟩, ownership :: (:own | :view | :fresh | :frozen)?)
         override def to_s → String
           let ownership_text = ownership ? "#{ownership} " : ""
           "#{ownership_text}#{Types.name_with_arguments(name, arguments)}"

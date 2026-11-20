@@ -104,6 +104,19 @@ module Roupe
         @families[name]
       end
 
+      # The version of the states of the frozen objects of the class, which is one, as they do not change
+      trusted pure def frozen_version(family :: String) → String
+        let version = "#{family}frozen"
+        unless @versions.key?(version)
+          @versions[version] = new Version(family: family, type: new Types::Unknown())
+        end
+        version
+      end
+
+      pure def frozen_version?(name :: String) → bool
+        name.end_with?("#frozen")
+      end
+
       # The fields that change
       pure def mutable_families → Array⟨String⟩
         @families.values.select { |family| family.mutable }.map { |family| family.name }

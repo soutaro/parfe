@@ -201,8 +201,8 @@ module Roupe
 
       # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are
       # not each other.
-      private def ownership_subtype?(sub :: (:own | :view | :fresh)?, sup :: (:own | :view | :fresh)?) → bool
-        sub == sup || sup == :view || (sub == :fresh && sup != :fresh)
+      private def ownership_subtype?(sub :: (:own | :view | :fresh | :frozen)?, sup :: (:own | :view | :fresh | :frozen)?) → bool
+        sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen)
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is

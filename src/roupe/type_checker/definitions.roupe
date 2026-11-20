@@ -684,12 +684,17 @@ module Roupe
 
       private pure def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::t
         let resolved = resolve_plain_name(node, context)
-        let ownership = node.ownership :: (:own | :view | :fresh)?
+        let ownership = node.ownership :: (:own | :view | :fresh | :frozen)?
         if ownership.nil?
           return resolved
         end
         unless resolved.is_a?(Types::ClassInstance)
           error("`#{ownership}` takes a class: `#{ownership} #{resolved}`", node.location)
+          return resolved
+        end
+        # The objects of the classes whose states the contracts read can be frozen
+        if ownership == :frozen && ![[:Array], [:Hash], [:String]].include?(resolved.name)
+          error("only `Array`, `Hash`, and `String` can be `frozen`: `frozen #{resolved}`", node.location)
           return resolved
         end
         resolved.with(ownership: ownership)

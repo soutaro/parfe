@@ -648,6 +648,10 @@ class ParserTest < Minitest::Test
       statement("data Item(price :: Integer where price ≥ 0, name :: String)\nend")[1][:fields]
     )
     assert_syntax_error "expected `where` and the condition of the value, but found `}`", "type t = { n :: Integer }"
+    assert_equal(
+      [:Name, { path: [:Array], arguments: [named(:Symbol)], ownership: :frozen }],
+      statement("type names = frozen Array⟨Symbol⟩")[1][:type]
+    )
   end
 
   def spec_var(name)

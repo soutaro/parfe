@@ -29,7 +29,7 @@ module Roupe
     ROUPE_KEYWORDS = [
       "let", "var", "new", "interface", "extension", "implements", "data", "type", "import", "as", "extern",
       "mix", "overridable", "abstract", "override", "redefine", "final", "pure", "escaping", "private",
-      "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "trusted",
+      "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "frozen", "trusted",
       # Contracts and refinements
       "requires", "ensures", "modifies", "raises", "decreases", "invariant", "where", "result", "measure",
       "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
