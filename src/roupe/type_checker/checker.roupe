@@ -2507,15 +2507,38 @@ module Roupe
         end
         let found = lookup(receiver, :initialize)
         unless found
-          let created_type = receiver.with(ownership: :fresh)
+          # What `new` of a class of `extern` takes is not known until its `initialize` is declared
+          let undeclared = undeclared_initialize(receiver)
+          if undeclared
+            error("`#{undeclared.join("::")}` does not declare `initialize`, which `new` calls: declare it in `extern`", type_node.location)
+            return new Typed(type: receiver.with(ownership: :fresh), locals: synthesize_arguments(node.arguments, node.block, locals, context))
+          end
+          # A class without `initialize` has the one of `BasicObject`, which takes no arguments
+          let parameters = new Parameters(requireds: [], optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
+          let implicit = new MethodType(type_parameters: inferring, parameters: parameters, block: nil, return_type: receiver, raises: [])
+          let called = check_arguments(:new, implicit, {}, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true)
+          let called_type = called.type
+          let created_type = called_type.is_a?(Types::ClassInstance) ? called_type.with(ownership: :fresh) : called_type
           let name = @values.fresh("new", created_type)
-          let after = synthesize_arguments(node.arguments, node.block, locals, context)
-          return new Typed(type: created_type, locals: after.created(name), value: SMT.name(name))
+          return new Typed(type: created_type, locals: called.locals.created(name), value: SMT.name(name))
         end
         let overload = found.method.overloads.fetch(0)
         let constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: receiver)
         let called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true)
         new_object(found.method, definition, node.arguments, called.values, new Typed(type: called.type, locals: called.locals), type_node.location, locals)
+      end
+
+      # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
+      # `initialize` takes is not known. `Object` and `BasicObject` have the one without parameters.
+      private def undeclared_initialize(receiver :: Types::ClassInstance) → Array⟨Symbol⟩?
+        @subtyping.ancestors(receiver).each do |ancestor|
+          let definition = @definitions.class_definition(ancestor.name)
+          let declaration = @definitions.environment.declaration(ancestor.name)
+          if definition && declaration && definition.kind == :class && declaration.extern && ancestor.name != [:Object] && ancestor.name != [:BasicObject]
+            return ancestor.name
+          end
+        end
+        nil
       end
 
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a

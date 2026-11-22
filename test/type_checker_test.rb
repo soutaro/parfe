@@ -243,6 +243,125 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # A class without `initialize` takes no arguments, and a class of `extern` declares what its `initialize` takes
+  def test_new_without_initialize
+    assert_errors(
+      [
+        "20:8: `new` takes 0 arguments, but 1 given",
+        "24:14: `new` has no keyword `size`",
+        "28:16: `new` takes no block",
+        "32:8: `new` takes 0 arguments, but 1 given",
+        "36:8: `new` takes 1 arguments, but 0 given",
+        "40:8: `String` does not declare `initialize`, which `new` calls: declare it in `extern`",
+        "44:8: `Queue` does not declare `initialize`, which `new` calls: declare it in `extern`",
+        "48:8: `new` takes 0 arguments, but 1 given"
+      ],
+      <<~ROUPE
+        class Empty
+        end
+
+        class Box⟨T⟩
+        end
+
+        class Named
+          def initialize(name :: String) → void
+          end
+        end
+
+        class Inherited < Named
+        end
+
+        class Jobs < Queue
+        end
+
+        class Factory
+          def self.argument → Empty
+            new Empty(1)
+          end
+
+          def self.keyword → Empty
+            new Empty(size: 1)
+          end
+
+          def self.block → Empty
+            new Empty() { 1 }
+          end
+
+          def self.generic → Box⟨Integer⟩
+            new Box("a")
+          end
+
+          def self.inherited → Inherited
+            new Inherited()
+          end
+
+          def self.extern → String
+            new String(1, :two, [3])
+          end
+
+          def self.extern_superclass → Jobs
+            new Jobs()
+          end
+
+          def self.object → Object
+            new Object(1)
+          end
+        end
+      ROUPE
+    )
+
+    assert_errors([], <<~ROUPE)
+      class Empty
+      end
+
+      class Box⟨T⟩
+        def put(value :: T) → void
+        end
+      end
+
+      class Named
+        def initialize(name :: String) → void
+        end
+      end
+
+      class Inherited < Named
+      end
+
+      class Failure < StandardError
+      end
+
+      class Factory
+        def self.empty → Empty
+          new Empty()
+        end
+
+        # The type arguments are of the expected type
+        def self.generic → Box⟨Integer⟩
+          new Box()
+        end
+
+        def self.written → Box⟨Integer⟩
+          let box = new Box⟨Integer⟩()
+          box.put(1)
+          box
+        end
+
+        def self.inherited → Inherited
+          new Inherited("name")
+        end
+
+        # `Exception` declares `initialize`
+        def self.failure → Failure
+          new Failure("message")
+        end
+
+        def self.object → Object
+          new Object()
+        end
+      end
+    ROUPE
+  end
+
   def test_override
     assert_errors(
       [
