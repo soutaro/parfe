@@ -135,6 +135,7 @@ extern
     pure def to_s(base = 10 :: Integer) → String
     pure def to_i → Integer
     pure def to_f → Float
+    pure def chr → fresh String
     pure def abs → Integer
       ensures result ≥ 0 ∧ (result = self ∨ result = -self)
     pure def succ → Integer
@@ -202,6 +203,7 @@ extern
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
     pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
+    pure def bytes → fresh Array⟨Integer⟩
     pure def empty? → bool
       ensures result ⇔ size = 0
     pure def upcase → fresh String

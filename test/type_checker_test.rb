@@ -856,6 +856,67 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A name in a query is a symbol of SMT-LIB whatever characters it has, and different names are different symbols
+  def test_names_in_queries
+    template = <<~'ROUPE'
+      class Token
+        def good(kind :: Symbol) → Integer
+          ensures result = 1
+          if kind == SYMBOL
+            return 1
+          end
+          1
+        end
+
+        def bad(kind :: Symbol) → Symbol
+          ensures result = :other
+          if kind == SYMBOL
+            return kind
+          end
+          :other
+        end
+      end
+    ROUPE
+    symbols = [:"|", :"||", :"|=", :"a|b", :"\\\\", :"\\", :"a b", :"%", :"a\nend\nb", :"日本語"]
+    symbols.each do |symbol|
+      errors = ::Timeout.timeout(60) { check(template.gsub("SYMBOL") { ":#{symbol.to_s.inspect}" }) }
+      assert_equal ["13:6: the postcondition `result = :other` of `bad` does not hold, when result = #{symbol.inspect}"], errors
+    end
+
+    assert_errors(["28:4: the postcondition `result = 2` of `bad` does not hold, when result = 1"], <<~ROUPE)
+      class Mask
+        pure def |(other :: Mask) → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      class Masks
+        # `a|b` is not written as `a%7Cb` is
+        def different(kind :: Symbol) → Integer
+          ensures result = 1
+          if kind == :"a|b"
+            if kind == :"a%7Cb"
+              return 2
+            end
+          end
+          1
+        end
+
+        # The result of `|` has the name of the method
+        def good(a :: Mask, b :: Mask) → Integer
+          ensures result = 1
+          a | b
+        end
+
+        def bad(a :: Mask, b :: Mask) → Integer
+          ensures result = 2
+          a | b
+        end
+      end
+    ROUPE
+  end
+
   def test_invariants
     assert_errors(
       [

@@ -5,7 +5,7 @@ module Roupe
     module SMT
       type term = Name | Apply | Number
 
-      # A symbol, which is written in `| |` when it is not a simple symbol of SMT-LIB
+      # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       data Name(name :: String)
         override def to_s → String
           SMT.quote(name)
@@ -26,8 +26,24 @@ module Roupe
         end
       end
 
+      # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are
+      # different symbols, and a symbol is on one line, as the answers of Z3 are read by the line.
       def self.quote(name :: String) → String
-        name.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? name : "|#{name}|"
+        let escaped = escape(name)
+        escaped.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? escaped : "|#{escaped}|"
+      end
+
+      # The name with `%` and two hexadecimal digits for each byte that a symbol in `| |` cannot have: `|`, `\`, and
+      # what is not a printable character of ASCII, as a line break. `%` is written so too, to tell it from them.
+      def self.escape(name :: String) → String
+        if name.match?(/\A[ -$&-\[\]-{}~]*\z/)
+          return name
+        end
+        let parts = name.bytes.map do |byte|
+          let plain = 32 <= byte && byte <= 126 && byte != 37 && byte != 92 && byte != 124
+          plain ? byte.chr : "%#{byte.to_s(16).upcase.rjust(2, "0")}"
+        end
+        parts.join
       end
 
       def self.name(name :: String) → Name

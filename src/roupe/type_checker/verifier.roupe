@@ -721,14 +721,15 @@ module Roupe
 
       # `@x = nil, y = :paid, n = -1`: the values that are constants or integers
       private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, SMT::term⟩) → String
-        let constants = answer.values.keys.select { |text| constant?(text.delete_prefix("|").delete_suffix("|")) }
+        # The values of the constants are by their names
+        let constants = answer.values.keys.select { |name| constant?(name) }
         let shown = [] :: Array⟨String⟩
         labels.each do |label, term|
           let model = answer.values[term.to_s]
           let constant = constants.find { |candidate| answer.values[candidate] == model }
           let number = answer.values[SMT.apply("int.of", [term]).to_s]
           if model && constant
-            shown << "#{label} = #{constant.delete_prefix("|").delete_suffix("|").delete_prefix("v.")}"
+            shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
             shown << "#{label} = #{number.start_with?("(- ") ? "-#{number.delete_prefix("(- ").delete_suffix(")")}" : number}"
           end
@@ -738,6 +739,11 @@ module Roupe
 
       private def constant?(name :: String) → bool
         name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
+      end
+
+      # `nil`, `true`, `false`, or the symbol as Ruby writes it
+      private def constant_text(constant :: String) → String
+        constant.start_with?("v.:") ? constant.delete_prefix("v.:").to_sym.inspect : constant.delete_prefix("v.")
       end
 
       private def constant_type(constant :: String) → Types::t
@@ -830,12 +836,19 @@ module Roupe
         let numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : [] :: Array⟨SMT::term⟩
         let asked = shown + numbers
         let answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
-        # The values are of the terms as they are written here, with the predicates of the classes
+        # The values are of the terms as they are written here, with the predicates of the classes, and of the
+        # constants by their names, which are not what is written for a symbol as `:"a|b"`
         let values = answer.values.dup
         asked.each do |term|
           let value = answer.values[numbered_classes(term, intervals).to_s]
           if value
             values[term.to_s] = value
+          end
+        end
+        constants.each do |name|
+          let value = answer.values[SMT.quote(name)]
+          if value
+            values[name] = value
           end
         end
         answer.with(values: values)
