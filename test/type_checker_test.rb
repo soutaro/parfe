@@ -917,6 +917,81 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # The errors of `text` with the script as `z3`, or without `z3` when it is nil
+  def check_with_z3(script, text)
+    ::Dir.mktmpdir do |dir|
+      if script
+        path = ::File.join(dir, "z3")
+        ::File.write(path, script)
+        ::File.chmod(0o755, path)
+      end
+      saved = ::ENV["PATH"]
+      ::ENV["PATH"] = dir
+      begin
+        check(text)
+      ensure
+        ::ENV["PATH"] = saved
+      end
+    end
+  end
+
+  # An error of Z3 about a query is of that query, and Z3 that does not run is one error. The first proof here is of an
+  # argument of `+`, which has overloads: the errors of an overload that is tried are taken back.
+  def test_failures_of_z3
+    source = <<~ROUPE
+      class Account
+        def need(n :: Integer) → Integer
+          requires n > 0
+          n
+        end
+
+        def first(n :: Integer) → Integer
+          1 + need(n)
+        end
+
+        def second → Integer
+          ensures result = 1
+          2
+        end
+      end
+    ROUPE
+
+    assert_errors(
+      ["8:8: the precondition `n > 0` of `need` does not hold, when n = 0", "13:4: the postcondition `result = 1` of `second` does not hold, when result = 2"],
+      source
+    )
+
+    rejecting = <<~SH
+      #!/bin/sh
+      while read -r line; do
+        case "$line" in
+          "(check-sat)") echo '(error "line 1 column 1: not a query")' ;;
+          '(echo "end")') echo end ;;
+        esac
+      done
+    SH
+    assert_equal(
+      [
+        "8:8: the precondition `n > 0` of `need` does not hold: Z3 does not accept the query: (error \"line 1 column 1: not a query\")",
+        "13:4: the postcondition `result = 1` of `second` does not hold: Z3 does not accept the query: (error \"line 1 column 1: not a query\")"
+      ],
+      check_with_z3(rejecting, source)
+    )
+
+    assert_equal ["8:8: cannot check the contracts: cannot run `z3 -in`: No such file or directory - z3"], check_with_z3(nil, source)
+
+    stopping = <<~SH
+      #!/bin/sh
+      while read -r line; do
+        if [ "$line" = "(check-sat)" ]; then
+          echo "out of memory"
+          exit 1
+        fi
+      done
+    SH
+    assert_equal ["8:8: cannot check the contracts: `z3 -in` stopped: out of memory"], check_with_z3(stopping, source)
+  end
+
   def test_invariants
     assert_errors(
       [

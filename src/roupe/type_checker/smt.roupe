@@ -164,12 +164,14 @@ module Roupe
         end
       end
 
-      # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`
-      data Answer(status :: :sat | :unsat | :unknown | :failed, values :: Hash⟨String, String⟩, message :: String?)
+      # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
+      # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
+      # has what it answers, or why it does not run.
+      data Answer(status :: :sat | :unsat | :unknown | :rejected | :failed, values :: Hash⟨String, String⟩, message :: String?)
       end
 
       # `z3 -in`, which starts at the first query and runs until `close`. A query is between `(push 1)` and `(pop 1)`,
-      # so that it does not see the others.
+      # so that it does not see the others. When Z3 cannot start, or stops, the queries after it fail without it.
       class Solver
         var @io :: IO?
         var @failure :: String?
@@ -187,33 +189,48 @@ module Roupe
           unless io
             return new Answer(status: :failed, values: {}, message: @failure)
           end
-          io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
-          io.flush
-          let lines = read_lines(io)
-          let status = status_of(lines[0] || "") :: :sat | :unsat | :unknown | :failed
-          let values = {} :: Hash⟨String, String⟩
-          if status == :sat && !terms.empty?
-            terms.each do |term|
-              io.write("(get-value (#{term}))\n(echo \"end\")\n")
-              io.flush
-              let text = read_lines(io).join(" ").strip
-              values[term] = text.delete_prefix("((#{term} ").delete_suffix("))").strip
+          begin
+            io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
+            io.flush
+            let lines = [] :: Array⟨String⟩
+            unless read_lines(io, lines)
+              return stopped(io, lines.join("\n"))
             end
+            let status = status_of(lines) :: :sat | :unsat | :unknown | :rejected
+            let values = {} :: Hash⟨String, String⟩
+            if status == :sat
+              terms.each do |term|
+                io.write("(get-value (#{term}))\n(echo \"end\")\n")
+                io.flush
+                let answered = [] :: Array⟨String⟩
+                unless read_lines(io, answered)
+                  return stopped(io, answered.join("\n"))
+                end
+                values[term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip
+              end
+            end
+            io.write("(pop 1)\n")
+            io.flush
+            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
+          rescue SystemCallError => error
+            stopped(io, error.message)
           end
-          io.write("(pop 1)\n")
-          io.flush
-          new Answer(status: status, values: values, message: status == :failed ? lines.join("\n") : nil)
         end
 
         def close → void
           modifies @io
           let io = @io
-          if io
-            io.write("(exit)\n")
-            io.flush
-            io.close
-          end
           @io = nil
+          if io
+            begin
+              io.write("(exit)\n")
+              io.flush
+              io.close
+            rescue SystemCallError
+              # Z3 has stopped
+              nil
+            end
+          end
         end
 
         private def start → IO?
@@ -233,24 +250,42 @@ module Roupe
           end
         end
 
-        private def status_of(line :: String) → :sat | :unsat | :unknown | :failed
-          case line.strip
+        # Z3 does not answer any more, after `output`
+        private def stopped(io :: IO, output :: String) → Answer
+          modifies @io, @failure
+          @io = nil
+          let failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
+          @failure = failure
+          begin
+            io.close
+          rescue SystemCallError
+            nil
+          end
+          new Answer(status: :failed, values: {}, message: failure)
+        end
+
+        # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
+        private def status_of(lines :: Array⟨String⟩) → :sat | :unsat | :unknown | :rejected
+          unless lines.size == 1
+            return :rejected
+          end
+          case lines.fetch(0).strip
           when "sat" then :sat
           when "unsat" then :unsat
           when "unknown" then :unknown
-          else :failed
+          else :rejected
           end
         end
 
-        # The lines until `end`
-        private def read_lines(io :: IO) → Array⟨String⟩
-          let lines = [] :: Array⟨String⟩
+        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.
+        private def read_lines(io :: IO, lines :: Array⟨String⟩) → bool
+          modifies lines
           var line = io.gets
           while line && line.chomp != "end"
             lines << line.chomp
             line = io.gets
           end
-          lines
+          !line.nil?
         end
       end
     end

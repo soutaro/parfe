@@ -61,7 +61,8 @@ module Roupe
       let @values :: Values
       let @solver :: own SMT::Solver
       let @diagnostics :: Collector⟨Diagnostic⟩
-      var @failed :: bool
+      # The error of the first proof that Z3 did not run for, which `close` reports
+      var @unavailable :: Diagnostic?
       let @checked :: own Hash⟨String, bool⟩
       # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
       # `self` to other objects, under `:classes`
@@ -76,15 +77,22 @@ module Roupe
         @values = values
         @solver = new SMT::Solver()
         @diagnostics = diagnostics
-        @failed = false
+        @unavailable = nil
         @checked = {}
         @gives = {}
         @givers = {}
         @ancestors = {}
       end
 
+      # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
       def close → void
+        modifies @unavailable
         @solver.close
+        let unavailable = @unavailable
+        if unavailable
+          @diagnostics.add(unavailable)
+        end
+        @unavailable = nil
       end
 
       private def error(message :: String, location :: Location) → void
@@ -701,7 +709,7 @@ module Roupe
 
       # Reports `message` unless the answer shows that the goal holds, with the values that break it
       def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, SMT::term⟩) → void
-        modifies @failed
+        modifies @unavailable
         case answer.status
         when :unsat
           nil
@@ -710,12 +718,15 @@ module Roupe
           error(shown.empty? ? message : "#{message}, when #{shown}", location)
         when :unknown
           error("#{message}: Z3 cannot decide it", location)
+        when :rejected
+          # The query is wrong, and the others can be right: each of them is reported
+          error("#{message}: Z3 does not accept the query: #{answer.message || ""}", location)
         else
-          # Z3 does not run: the first error says so, and the others are not reported
-          unless @failed
-            error("cannot check the contracts: #{answer.message || "Z3 fails"}", location)
+          # Z3 does not run for any proof. The error is kept until `close`, as the errors of a check that is tried are
+          # taken back.
+          unless @unavailable
+            @unavailable = new Diagnostic(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
           end
-          @failed = true
         end
       end
 

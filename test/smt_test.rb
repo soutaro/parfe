@@ -47,4 +47,25 @@ class SMTTest < Minitest::Test
       solver.close
     end
   end
+
+  def test_solver
+    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    begin
+      answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
+      assert_equal :sat, answer.status
+      assert_equal({ "x" => "2" }, answer.values)
+
+      # An error of a command is of its query, though the rest of the query has an answer
+      answer = solver.check(["(declare-const x Int)", "(assert (< y 1))", "(assert (< x x))"], [])
+      assert_equal :rejected, answer.status
+      assert_match(/\A\(error "line \d+ column \d+: unknown constant y"\)\nunsat\z/, answer.message)
+
+      # The query after it does not see it
+      answer = solver.check(["(declare-const x Int)", "(assert (< x x))"], [])
+      assert_equal :unsat, answer.status
+      assert_nil answer.message
+    ensure
+      solver.close
+    end
+  end
 end
