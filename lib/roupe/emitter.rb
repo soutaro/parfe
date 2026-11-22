@@ -185,7 +185,15 @@ module Roupe
         erase_lines(node.location.start_pos, node.location.end_pos)
         return
       end
-      prefix = node.visibility == :public ? "def " : "#{node.visibility} def "
+      prefix =
+        if node.visibility == :public
+          "def "
+        elsif node.singleton && node.visibility == :private
+          # `private` takes a method of the instances, and fails with the name of a method of the class
+          "private_class_method def "
+        else
+          "#{node.visibility} def "
+        end
       replace(node.location.start_pos, node.name_location.start_pos, node.singleton ? prefix + "self." : prefix)
       erase_location(node.type_parameters_location)
       inner = context.with(singleton: node.singleton, load_time: false)

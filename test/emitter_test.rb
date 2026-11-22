@@ -192,6 +192,8 @@ class EmitterTest < Minitest::Test
         end
         protected def self.b
         end
+        private_class_method def self.e
+        end
         def c
         end
         def ==(other)
@@ -207,6 +209,8 @@ class EmitterTest < Minitest::Test
         private overridable def a → void
         end
         protected def self.b → void
+        end
+        private def self.e → void
         end
         override def c → void
         end
