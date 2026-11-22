@@ -285,7 +285,7 @@ extern
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
     pure def each(&blk :: λ(T) → void) → self
     pure def each_with_index(&blk :: λ(T, Integer) → void) → self
-    pure def each_with_index → Enumerator⟨[T, Integer]⟩
+    pure def each_with_index → IndexedEnumerator⟨T⟩
     pure def reverse_each(&blk :: λ(T) → void) → self
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
     pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
@@ -407,6 +407,17 @@ extern
     pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
     pure def find(&blk :: λ(T) → unknown) → T?
     pure def to_a → fresh Array⟨T⟩
+  end
+  # The `Enumerator` of `each_with_index`, which gives a block two values, the element and its index: a block with one
+  # parameter takes the element. `select` and `find` give their blocks one array of the two. Ruby has no class for it.
+  interface IndexedEnumerator⟨T⟩
+    pure def each(&blk :: λ(T, Integer) → void) → self
+    pure def map⟨U⟩(&blk :: λ(T, Integer) → U) → fresh Array⟨U⟩
+    pure def all?(&blk :: λ(T, Integer) → unknown) → bool
+    pure def any?(&blk :: λ(T, Integer) → unknown) → bool
+    pure def select(&blk :: λ([T, Integer]) → unknown) → fresh Array⟨[T, Integer]⟩
+    pure def find(&blk :: λ([T, Integer]) → unknown) → [T, Integer]?
+    pure def to_a → fresh Array⟨[T, Integer]⟩
   end
   class Random
   end

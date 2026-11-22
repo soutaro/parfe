@@ -598,6 +598,69 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # The enumerator of `each_with_index` gives a block two values, and a block with one parameter takes the element
+  def test_enumerator_of_each_with_index
+    assert_errors(["5:6: expected `Integer`, but `nil`", "10:39: expected `Integer`, but `Symbol`"], <<~ROUPE)
+      class Indexes
+        def self.pair(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map do |pair|
+            let item, index = pair
+            index
+          end
+        end
+
+        def self.element(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map { |element| element }
+        end
+      end
+    ROUPE
+
+    assert_errors([], <<~ROUPE)
+      class Indexes
+        def self.indexes(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map { |element, index| index }
+        end
+
+        def self.elements(xs :: Array⟨Symbol⟩) → Array⟨Symbol⟩
+          xs.each_with_index.map { |element| element }
+        end
+
+        def self.sorted?(xs :: Array⟨Integer⟩) → bool
+          xs.each_with_index.all? { |element, index| index == 0 || xs.fetch(index - 1) <= element } && xs.each_with_index.any? { |element| element > 0 }
+        end
+
+        # `select` and `find` give one array of the two
+        def self.later(xs :: Array⟨Symbol⟩) → Array⟨[Symbol, Integer]⟩
+          xs.each_with_index.select { |element, index| index > 0 } + xs.each_with_index.select { |pair| pair.size == 2 }
+        end
+
+        def self.second(xs :: Array⟨Symbol⟩) → Symbol?
+          let found = xs.each_with_index.find { |pair| pair.size == 2 }
+          if found
+            let element, index = found
+            return index > 0 ? element : nil
+          end
+          nil
+        end
+
+        def self.pairs(xs :: Array⟨Symbol⟩) → Array⟨[Symbol, Integer]⟩
+          xs.each_with_index.to_a
+        end
+
+        # `Hash#each` gives one array of the key and the value
+        def self.total(table :: Hash⟨Symbol, Integer⟩) → Integer
+          var sum = 0
+          table.each do |pair|
+            let key, value = pair
+            sum += value
+          end
+          table.each { |key, value| sum += value }
+          sum
+        end
+      end
+    ROUPE
+  end
+
   def test_preconditions_and_postconditions
     assert_errors(
       [
