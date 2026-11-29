@@ -29,7 +29,11 @@ extern "roupe"
       pure def declaration(path :: Array⟨Symbol⟩) → Declaration?
 
       # The absolute path of the constant `names`, or nil when it is not declared
-      pure def resolve(names :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Scope⟩) → Array⟨Symbol⟩?
+      pure def resolve(
+        names :: Array⟨Symbol⟩,
+        absolute :: bool,
+        scopes :: view Array⟨Scope⟩
+      ) → Array⟨Symbol⟩?
     end
   end
 end
