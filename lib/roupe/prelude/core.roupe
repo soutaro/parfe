@@ -350,9 +350,9 @@ extern
       ensures result = size
     pure def empty? → bool
       ensures result ⇔ size = 0
-    pure def any?(&blk :: λ(K, V) → unknown) → bool
-    pure def all?(&blk :: λ(K, V) → unknown) → bool
-    pure def count(&blk :: λ(K, V) → unknown) → Integer
+    pure def any?(&blk :: λ([K, V]) → unknown) → bool
+    pure def all?(&blk :: λ([K, V]) → unknown) → bool
+    pure def count(&blk :: λ([K, V]) → unknown) → Integer
     pure def each(&blk :: λ([K, V]) → void) → self
     pure def each_key(&blk :: λ(K) → void) → self
     pure def each_value(&blk :: λ(V) → void) → self

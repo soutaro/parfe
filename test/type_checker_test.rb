@@ -780,6 +780,57 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # `any?`, `all?`, and `count` of a hash give a block with one parameter one array of the key and the value, and
+  # `select` and `reject` give it the key
+  def test_blocks_of_hash
+    assert_errors(
+      [
+        "7:30: expected `Symbol`, but `[Symbol, Integer]`",
+        "11:30: expected `Symbol`, but `[Symbol, Integer]`",
+        "15:31: expected `Symbol`, but `[Symbol, Integer]`"
+      ],
+      <<~ROUPE
+        class Tables
+          def self.named?(key :: Symbol) → bool
+            key == :a
+          end
+
+          def self.any(table :: Hash⟨Symbol, Integer⟩) → bool
+            table.any? { |key| named?(key) }
+          end
+
+          def self.all(table :: Hash⟨Symbol, Integer⟩) → bool
+            table.all? { |key| named?(key) }
+          end
+
+          def self.count(table :: Hash⟨Symbol, Integer⟩) → Integer
+            table.count { |key| named?(key) }
+          end
+        end
+      ROUPE
+    )
+
+    assert_errors([], <<~ROUPE)
+      class Tables
+        def self.any(table :: Hash⟨Symbol, Integer⟩) → bool
+          table.any? { |key, value| key == :a && value > 0 } || table.any? { |pair| pair.size == 2 }
+        end
+
+        def self.all(table :: Hash⟨Symbol, Integer⟩) → bool
+          table.all? { |key, value| key == :a && value > 0 }
+        end
+
+        def self.count(table :: Hash⟨Symbol, Integer⟩) → Integer
+          table.count { |key, value| key == :a && value > 0 }
+        end
+
+        def self.selected(table :: Hash⟨Symbol, Integer⟩) → Hash⟨Symbol, Integer⟩
+          table.select { |key| key == :a }.reject { |key, value| value > 0 }
+        end
+      end
+    ROUPE
+  end
+
   def test_preconditions_and_postconditions
     assert_errors(
       [
