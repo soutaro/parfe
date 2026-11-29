@@ -2105,6 +2105,28 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `+` only reads the other array, which can be frozen, and the new array has the size of both
+  def test_sum_of_arrays
+    assert_errors(["14:4: `(xs + ys).freeze` may not be `items`"], <<~ROUPE)
+      type items = { items :: frozen Array⟨Integer⟩ where items.size > 0 }
+
+      class Lists
+        def added(first :: Integer, rest :: items) → items
+          ([first] + rest).freeze
+        end
+
+        def size(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Integer
+          ensures result = xs.size + ys.size
+          (xs + ys).size
+        end
+
+        def empty(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → items
+          (xs + ys).freeze
+        end
+      end
+    ROUPE
+  end
+
   def test_frozen
     assert_errors(
       [

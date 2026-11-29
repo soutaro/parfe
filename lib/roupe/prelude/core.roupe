@@ -256,7 +256,8 @@ extern
       ensures size′ ≥ size
     def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
       ensures size′ ≥ size
-    pure def +(other :: Array⟨T⟩) → fresh Array⟨T⟩
+    pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
+      ensures result.size = size + other.size
     pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
     pure def *(separator :: String) → fresh String
     def pop → T?
