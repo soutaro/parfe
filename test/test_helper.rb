@@ -1,4 +1,5 @@
 require "roupe"
 require "stringio"
+require "timeout"
 require "tmpdir"
 require "minitest/autorun"

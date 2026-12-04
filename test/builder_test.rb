@@ -165,6 +165,36 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # A private method of a class is loaded, and is called only in the class
+  def test_private_class_method
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/counter.roupe" => <<~ROUPE
+        class Counter
+          private def self.helper(value :: Integer) → Integer
+            value + 1
+          end
+
+          def self.call_helper → Integer
+            helper(1)
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      output = run_ruby(project, <<~RUBY)
+        puts Counter.call_helper
+        begin
+          Counter.helper(1)
+        rescue NoMethodError => error
+          puts error.message
+        end
+      RUBY
+      assert_equal "2\nprivate method 'helper' called for class Counter\n", output
+    end
+  end
+
   def test_features_of_extern
     files = {
       "roupe.yml" => CONFIG,

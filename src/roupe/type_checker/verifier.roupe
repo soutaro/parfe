@@ -61,7 +61,8 @@ module Roupe
       let @values :: Values
       let @solver :: own SMT::Solver
       let @diagnostics :: Collector⟨Diagnostic⟩
-      var @failed :: bool
+      # The error of the first proof that Z3 did not run for, which `close` reports
+      var @unavailable :: Diagnostic?
       let @checked :: own Hash⟨String, bool⟩
       # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
       # `self` to other objects, under `:classes`
@@ -76,15 +77,22 @@ module Roupe
         @values = values
         @solver = new SMT::Solver()
         @diagnostics = diagnostics
-        @failed = false
+        @unavailable = nil
         @checked = {}
         @gives = {}
         @givers = {}
         @ancestors = {}
       end
 
+      # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
       def close → void
+        modifies @unavailable
         @solver.close
+        let unavailable = @unavailable
+        if unavailable
+          @diagnostics.add(unavailable)
+        end
+        @unavailable = nil
       end
 
       private def error(message :: String, location :: Location) → void
@@ -701,7 +709,7 @@ module Roupe
 
       # Reports `message` unless the answer shows that the goal holds, with the values that break it
       def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, SMT::term⟩) → void
-        modifies @failed
+        modifies @unavailable
         case answer.status
         when :unsat
           nil
@@ -710,25 +718,29 @@ module Roupe
           error(shown.empty? ? message : "#{message}, when #{shown}", location)
         when :unknown
           error("#{message}: Z3 cannot decide it", location)
+        when :rejected
+          # The query is wrong, and the others can be right: each of them is reported
+          error("#{message}: Z3 does not accept the query: #{answer.message || ""}", location)
         else
-          # Z3 does not run: the first error says so, and the others are not reported
-          unless @failed
-            error("cannot check the contracts: #{answer.message || "Z3 fails"}", location)
+          # Z3 does not run for any proof. The error is kept until `close`, as the errors of a check that is tried are
+          # taken back.
+          unless @unavailable
+            @unavailable = new Diagnostic(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
           end
-          @failed = true
         end
       end
 
       # `@x = nil, y = :paid, n = -1`: the values that are constants or integers
       private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, SMT::term⟩) → String
-        let constants = answer.values.keys.select { |text| constant?(text.delete_prefix("|").delete_suffix("|")) }
+        # The values of the constants are by their names
+        let constants = answer.values.keys.select { |name| constant?(name) }
         let shown = [] :: Array⟨String⟩
         labels.each do |label, term|
           let model = answer.values[term.to_s]
           let constant = constants.find { |candidate| answer.values[candidate] == model }
           let number = answer.values[SMT.apply("int.of", [term]).to_s]
           if model && constant
-            shown << "#{label} = #{constant.delete_prefix("|").delete_suffix("|").delete_prefix("v.")}"
+            shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
             shown << "#{label} = #{number.start_with?("(- ") ? "-#{number.delete_prefix("(- ").delete_suffix(")")}" : number}"
           end
@@ -738,6 +750,11 @@ module Roupe
 
       private def constant?(name :: String) → bool
         name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
+      end
+
+      # `nil`, `true`, `false`, or the symbol as Ruby writes it
+      private def constant_text(constant :: String) → String
+        constant.start_with?("v.:") ? constant.delete_prefix("v.:").to_sym.inspect : constant.delete_prefix("v.")
       end
 
       private def constant_type(constant :: String) → Types::t
@@ -830,12 +847,19 @@ module Roupe
         let numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : [] :: Array⟨SMT::term⟩
         let asked = shown + numbers
         let answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
-        # The values are of the terms as they are written here, with the predicates of the classes
+        # The values are of the terms as they are written here, with the predicates of the classes, and of the
+        # constants by their names, which are not what is written for a symbol as `:"a|b"`
         let values = answer.values.dup
         asked.each do |term|
           let value = answer.values[numbered_classes(term, intervals).to_s]
           if value
             values[term.to_s] = value
+          end
+        end
+        constants.each do |name|
+          let value = answer.values[SMT.quote(name)]
+          if value
+            values[name] = value
           end
         end
         answer.with(values: values)

@@ -243,6 +243,125 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # A class without `initialize` takes no arguments, and a class of `extern` declares what its `initialize` takes
+  def test_new_without_initialize
+    assert_errors(
+      [
+        "20:8: `new` takes 0 arguments, but 1 given",
+        "24:14: `new` has no keyword `size`",
+        "28:16: `new` takes no block",
+        "32:8: `new` takes 0 arguments, but 1 given",
+        "36:8: `new` takes 1 arguments, but 0 given",
+        "40:8: `String` does not declare `initialize`, which `new` calls: declare it in `extern`",
+        "44:8: `Queue` does not declare `initialize`, which `new` calls: declare it in `extern`",
+        "48:8: `new` takes 0 arguments, but 1 given"
+      ],
+      <<~ROUPE
+        class Empty
+        end
+
+        class Box⟨T⟩
+        end
+
+        class Named
+          def initialize(name :: String) → void
+          end
+        end
+
+        class Inherited < Named
+        end
+
+        class Jobs < Queue
+        end
+
+        class Factory
+          def self.argument → Empty
+            new Empty(1)
+          end
+
+          def self.keyword → Empty
+            new Empty(size: 1)
+          end
+
+          def self.block → Empty
+            new Empty() { 1 }
+          end
+
+          def self.generic → Box⟨Integer⟩
+            new Box("a")
+          end
+
+          def self.inherited → Inherited
+            new Inherited()
+          end
+
+          def self.extern → String
+            new String(1, :two, [3])
+          end
+
+          def self.extern_superclass → Jobs
+            new Jobs()
+          end
+
+          def self.object → Object
+            new Object(1)
+          end
+        end
+      ROUPE
+    )
+
+    assert_errors([], <<~ROUPE)
+      class Empty
+      end
+
+      class Box⟨T⟩
+        def put(value :: T) → void
+        end
+      end
+
+      class Named
+        def initialize(name :: String) → void
+        end
+      end
+
+      class Inherited < Named
+      end
+
+      class Failure < StandardError
+      end
+
+      class Factory
+        def self.empty → Empty
+          new Empty()
+        end
+
+        # The type arguments are of the expected type
+        def self.generic → Box⟨Integer⟩
+          new Box()
+        end
+
+        def self.written → Box⟨Integer⟩
+          let box = new Box⟨Integer⟩()
+          box.put(1)
+          box
+        end
+
+        def self.inherited → Inherited
+          new Inherited("name")
+        end
+
+        # `Exception` declares `initialize`
+        def self.failure → Failure
+          new Failure("message")
+        end
+
+        def self.object → Object
+          new Object()
+        end
+      end
+    ROUPE
+  end
+
   def test_override
     assert_errors(
       [
@@ -598,6 +717,120 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # The enumerator of `each_with_index` gives a block two values, and a block with one parameter takes the element
+  def test_enumerator_of_each_with_index
+    assert_errors(["5:6: expected `Integer`, but `nil`", "10:39: expected `Integer`, but `Symbol`"], <<~ROUPE)
+      class Indexes
+        def self.pair(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map do |pair|
+            let item, index = pair
+            index
+          end
+        end
+
+        def self.element(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map { |element| element }
+        end
+      end
+    ROUPE
+
+    assert_errors([], <<~ROUPE)
+      class Indexes
+        def self.indexes(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
+          xs.each_with_index.map { |element, index| index }
+        end
+
+        def self.elements(xs :: Array⟨Symbol⟩) → Array⟨Symbol⟩
+          xs.each_with_index.map { |element| element }
+        end
+
+        def self.sorted?(xs :: Array⟨Integer⟩) → bool
+          xs.each_with_index.all? { |element, index| index == 0 || xs.fetch(index - 1) <= element } && xs.each_with_index.any? { |element| element > 0 }
+        end
+
+        # `select` and `find` give one array of the two
+        def self.later(xs :: Array⟨Symbol⟩) → Array⟨[Symbol, Integer]⟩
+          xs.each_with_index.select { |element, index| index > 0 } + xs.each_with_index.select { |pair| pair.size == 2 }
+        end
+
+        def self.second(xs :: Array⟨Symbol⟩) → Symbol?
+          let found = xs.each_with_index.find { |pair| pair.size == 2 }
+          if found
+            let element, index = found
+            return index > 0 ? element : nil
+          end
+          nil
+        end
+
+        def self.pairs(xs :: Array⟨Symbol⟩) → Array⟨[Symbol, Integer]⟩
+          xs.each_with_index.to_a
+        end
+
+        # `Hash#each` gives one array of the key and the value
+        def self.total(table :: Hash⟨Symbol, Integer⟩) → Integer
+          var sum = 0
+          table.each do |pair|
+            let key, value = pair
+            sum += value
+          end
+          table.each { |key, value| sum += value }
+          sum
+        end
+      end
+    ROUPE
+  end
+
+  # `any?`, `all?`, and `count` of a hash give a block with one parameter one array of the key and the value, and
+  # `select` and `reject` give it the key
+  def test_blocks_of_hash
+    assert_errors(
+      [
+        "7:30: expected `Symbol`, but `[Symbol, Integer]`",
+        "11:30: expected `Symbol`, but `[Symbol, Integer]`",
+        "15:31: expected `Symbol`, but `[Symbol, Integer]`"
+      ],
+      <<~ROUPE
+        class Tables
+          def self.named?(key :: Symbol) → bool
+            key == :a
+          end
+
+          def self.any(table :: Hash⟨Symbol, Integer⟩) → bool
+            table.any? { |key| named?(key) }
+          end
+
+          def self.all(table :: Hash⟨Symbol, Integer⟩) → bool
+            table.all? { |key| named?(key) }
+          end
+
+          def self.count(table :: Hash⟨Symbol, Integer⟩) → Integer
+            table.count { |key| named?(key) }
+          end
+        end
+      ROUPE
+    )
+
+    assert_errors([], <<~ROUPE)
+      class Tables
+        def self.any(table :: Hash⟨Symbol, Integer⟩) → bool
+          table.any? { |key, value| key == :a && value > 0 } || table.any? { |pair| pair.size == 2 }
+        end
+
+        def self.all(table :: Hash⟨Symbol, Integer⟩) → bool
+          table.all? { |key, value| key == :a && value > 0 }
+        end
+
+        def self.count(table :: Hash⟨Symbol, Integer⟩) → Integer
+          table.count { |key, value| key == :a && value > 0 }
+        end
+
+        def self.selected(table :: Hash⟨Symbol, Integer⟩) → Hash⟨Symbol, Integer⟩
+          table.select { |key| key == :a }.reject { |key, value| value > 0 }
+        end
+      end
+    ROUPE
+  end
+
   def test_preconditions_and_postconditions
     assert_errors(
       [
@@ -672,6 +905,142 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  # A name in a query is a symbol of SMT-LIB whatever characters it has, and different names are different symbols
+  def test_names_in_queries
+    template = <<~'ROUPE'
+      class Token
+        def good(kind :: Symbol) → Integer
+          ensures result = 1
+          if kind == SYMBOL
+            return 1
+          end
+          1
+        end
+
+        def bad(kind :: Symbol) → Symbol
+          ensures result = :other
+          if kind == SYMBOL
+            return kind
+          end
+          :other
+        end
+      end
+    ROUPE
+    symbols = [:"|", :"||", :"|=", :"a|b", :"\\\\", :"\\", :"a b", :"%", :"a\nend\nb", :"日本語"]
+    symbols.each do |symbol|
+      errors = ::Timeout.timeout(60) { check(template.gsub("SYMBOL") { ":#{symbol.to_s.inspect}" }) }
+      assert_equal ["13:6: the postcondition `result = :other` of `bad` does not hold, when result = #{symbol.inspect}"], errors
+    end
+
+    assert_errors(["28:4: the postcondition `result = 2` of `bad` does not hold, when result = 1"], <<~ROUPE)
+      class Mask
+        pure def |(other :: Mask) → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      class Masks
+        # `a|b` is not written as `a%7Cb` is
+        def different(kind :: Symbol) → Integer
+          ensures result = 1
+          if kind == :"a|b"
+            if kind == :"a%7Cb"
+              return 2
+            end
+          end
+          1
+        end
+
+        # The result of `|` has the name of the method
+        def good(a :: Mask, b :: Mask) → Integer
+          ensures result = 1
+          a | b
+        end
+
+        def bad(a :: Mask, b :: Mask) → Integer
+          ensures result = 2
+          a | b
+        end
+      end
+    ROUPE
+  end
+
+  # The errors of `text` with the script as `z3`, or without `z3` when it is nil
+  def check_with_z3(script, text)
+    ::Dir.mktmpdir do |dir|
+      if script
+        path = ::File.join(dir, "z3")
+        ::File.write(path, script)
+        ::File.chmod(0o755, path)
+      end
+      saved = ::ENV["PATH"]
+      ::ENV["PATH"] = dir
+      begin
+        check(text)
+      ensure
+        ::ENV["PATH"] = saved
+      end
+    end
+  end
+
+  # An error of Z3 about a query is of that query, and Z3 that does not run is one error. The first proof here is of an
+  # argument of `+`, which has overloads: the errors of an overload that is tried are taken back.
+  def test_failures_of_z3
+    source = <<~ROUPE
+      class Account
+        def need(n :: Integer) → Integer
+          requires n > 0
+          n
+        end
+
+        def first(n :: Integer) → Integer
+          1 + need(n)
+        end
+
+        def second → Integer
+          ensures result = 1
+          2
+        end
+      end
+    ROUPE
+
+    assert_errors(
+      ["8:8: the precondition `n > 0` of `need` does not hold, when n = 0", "13:4: the postcondition `result = 1` of `second` does not hold, when result = 2"],
+      source
+    )
+
+    rejecting = <<~SH
+      #!/bin/sh
+      while read -r line; do
+        case "$line" in
+          "(check-sat)") echo '(error "line 1 column 1: not a query")' ;;
+          '(echo "end")') echo end ;;
+        esac
+      done
+    SH
+    assert_equal(
+      [
+        "8:8: the precondition `n > 0` of `need` does not hold: Z3 does not accept the query: (error \"line 1 column 1: not a query\")",
+        "13:4: the postcondition `result = 1` of `second` does not hold: Z3 does not accept the query: (error \"line 1 column 1: not a query\")"
+      ],
+      check_with_z3(rejecting, source)
+    )
+
+    assert_equal ["8:8: cannot check the contracts: cannot run `z3 -in`: No such file or directory - z3"], check_with_z3(nil, source)
+
+    stopping = <<~SH
+      #!/bin/sh
+      while read -r line; do
+        if [ "$line" = "(check-sat)" ]; then
+          echo "out of memory"
+          exit 1
+        fi
+      done
+    SH
+    assert_equal ["8:8: cannot check the contracts: `z3 -in` stopped: out of memory"], check_with_z3(stopping, source)
   end
 
   def test_invariants
@@ -1785,6 +2154,28 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  # `+` only reads the other array, which can be frozen, and the new array has the size of both
+  def test_sum_of_arrays
+    assert_errors(["14:4: `(xs + ys).freeze` may not be `items`"], <<~ROUPE)
+      type items = { items :: frozen Array⟨Integer⟩ where items.size > 0 }
+
+      class Lists
+        def added(first :: Integer, rest :: items) → items
+          ([first] + rest).freeze
+        end
+
+        def size(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Integer
+          ensures result = xs.size + ys.size
+          (xs + ys).size
+        end
+
+        def empty(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → items
+          (xs + ys).freeze
+        end
+      end
+    ROUPE
   end
 
   def test_frozen

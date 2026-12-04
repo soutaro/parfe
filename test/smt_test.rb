@@ -1,0 +1,71 @@
+require_relative "test_helper"
+require "roupe/compiled"
+
+class SMTTest < Minitest::Test
+  def quote(name)
+    ::Roupe::TypeChecker::SMT.quote(name)
+  end
+
+  def test_quote
+    assert_equal "x.1", quote("x.1")
+    assert_equal "<=", quote("<=")
+    assert_equal "Cart@state.3", quote("Cart@state.3")
+    assert_equal "|Shop::Cart@state.3|", quote("Shop::Cart@state.3")
+    assert_equal "|v.:paid|", quote("v.:paid")
+    assert_equal "|is Shop::Cart|", quote("is Shop::Cart")
+    assert_equal "|Array#size|", quote("Array#size")
+    assert_equal "|1st|", quote("1st")
+    assert_equal "||", quote("")
+
+    # `|` and `\` cannot be in `| |`
+    assert_equal "|v.:%7C|", quote("v.:|")
+    assert_equal "|v.:%7C%7C|", quote("v.:||")
+    assert_equal "|v.:%5C%5C|", quote("v.:\\\\")
+    assert_equal "%7C.8", quote("|.8")
+    # A symbol is on one line, of ASCII
+    assert_equal "|v.:a%0Aend%0Ab|", quote("v.:a\nend\nb")
+    assert_equal "|v.:%E6%97%A5%E6%9C%AC|", quote("v.:日本")
+    # `%` is not taken for the `%` of another name
+    assert_equal "%25.3", quote("%.3")
+    assert_equal "|v.:a%257Cb|", quote("v.:a%7Cb")
+    refute_equal quote("v.:a|b"), quote("v.:a%7Cb")
+  end
+
+  # Z3 reads each name as one symbol, and writes it as it is written here
+  def test_names
+    names = (0..127).map { |byte| "n#{byte.chr}" } + (0..127).map { |byte| "#{byte.chr}.1" } + ["é", "日本語", "v.:😀", "a|b", "a%7Cb", "\\|", "|\\"]
+    assert_equal names.size, names.map { |name| quote(name) }.uniq.size
+    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    begin
+      commands = names.each_with_index.flat_map do |name, index|
+        ["(declare-const #{quote(name)} Int)", "(assert (= #{quote(name)} #{index}))"]
+      end
+      answer = ::Timeout.timeout(60) { solver.check(commands, names.map { |name| quote(name) }) }
+      assert_equal :sat, answer.status, answer.message
+      names.each_with_index { |name, index| assert_equal index.to_s, answer.values[quote(name)], name.inspect }
+    ensure
+      solver.close
+    end
+  end
+
+  def test_solver
+    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    begin
+      answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
+      assert_equal :sat, answer.status
+      assert_equal({ "x" => "2" }, answer.values)
+
+      # An error of a command is of its query, though the rest of the query has an answer
+      answer = solver.check(["(declare-const x Int)", "(assert (< y 1))", "(assert (< x x))"], [])
+      assert_equal :rejected, answer.status
+      assert_match(/\A\(error "line \d+ column \d+: unknown constant y"\)\nunsat\z/, answer.message)
+
+      # The query after it does not see it
+      answer = solver.check(["(declare-const x Int)", "(assert (< x x))"], [])
+      assert_equal :unsat, answer.status
+      assert_nil answer.message
+    ensure
+      solver.close
+    end
+  end
+end

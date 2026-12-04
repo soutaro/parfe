@@ -28,7 +28,7 @@ module Roupe
     )
     end
 
-    # A method of a class or a module. `overloads` has more than one type only in `extern`, where `overload_nodes` are
+    # A method of a class or a module. `overloads` has one type, and more only in `extern`, where `overload_nodes` are
     # their declarations, with their contracts. A method of `def` has the context of its types, where its contract is
     # read. The methods of `attr_reader` and `attr_writer` have their instance variable in `attribute`, and the readers
     # of the fields of `data` their fields.
@@ -37,7 +37,7 @@ module Roupe
       owner :: Array⟨Symbol⟩,
       singleton :: bool,
       visibility :: AST::visibility,
-      overloads :: Array⟨MethodType⟩,
+      overloads :: frozen Array⟨MethodType⟩ where overloads.size > 0,
       node :: AST::DefNode?,
       type_context :: TypeContext?,
       attribute :: Symbol?,
@@ -50,7 +50,7 @@ module Roupe
         unless nodes && found
           return self
         end
-        with(overloads: [found], node: nodes[index], overload_nodes: nil)
+        with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
       end
     end
 
@@ -60,12 +60,16 @@ module Roupe
     data Mixin(kind :: :mix | :append | :prepend, type :: Types::ClassInstance)
     end
 
+    # The namespaces where a name is resolved, from the innermost, which is first. The last is of the top of a file, so
+    # they are never empty, and they do not change: an inner namespace and an `import` make new ones.
+    type scopes = { scopes :: frozen Array⟨Environment::Scope⟩ where scopes.size > 0 }
+
     # `type pair⟨A, B⟩ = [A, B]`, resolved when it is used
-    data AliasDefinition(name :: Array⟨Symbol⟩, type_parameters :: Array⟨Symbol⟩, node :: AST::TypeAliasNode, scopes :: Array⟨Environment::Scope⟩)
+    data AliasDefinition(name :: Array⟨Symbol⟩, type_parameters :: Array⟨Symbol⟩, node :: AST::TypeAliasNode, scopes :: scopes)
     end
 
     # Where a type is written: the namespaces for the names, and the type parameters
-    data TypeContext(scopes :: Array⟨Environment::Scope⟩, variables :: Array⟨Symbol⟩)
+    data TypeContext(scopes :: scopes, variables :: Array⟨Symbol⟩)
     end
 
     # A class, a module, a data, or an interface, collected from its declarations
@@ -110,7 +114,7 @@ module Roupe
         let existing = methods[method.name]
         let existing_node = existing ? existing.node : nil
         if existing && node.body.nil? && existing_node && existing_node.body.nil?
-          methods[method.name] = existing.with(overloads: existing.overloads + method.overloads, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
+          methods[method.name] = existing.with(overloads: (existing.overloads + method.overloads).freeze, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
         else
           methods[method.name] = method
         end
@@ -178,7 +182,7 @@ module Roupe
       end
 
       # A private type is seen in the lexical scope of the namespace that declares it
-      pure def visible?(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → bool
+      pure def visible?(name :: Array⟨Symbol⟩, scopes :: scopes) → bool
         unless private_type?(name)
           return true
         end
@@ -206,8 +210,8 @@ module Roupe
         @aliases[name]
       end
 
-      pure def top_scopes → Array⟨Environment::Scope⟩
-        [new Environment::Scope(namespace: [], imports: {})]
+      pure def top_scopes → scopes
+        [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
       pure def error(message :: String, location :: Location) → void
@@ -216,7 +220,7 @@ module Roupe
 
       # --- The first pass: the names and the type parameters
 
-      def declare(statements :: AST::StatementsNode, namespace :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → void
+      def declare(statements :: AST::StatementsNode, namespace :: Array⟨Symbol⟩, scopes :: scopes) → void
         var current = scopes
         statements.body.each do |statement|
           case statement
@@ -244,7 +248,7 @@ module Roupe
         end
       end
 
-      private def declare_class(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface, visibility :: AST::visibility, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def declare_class(name :: Array⟨Symbol⟩, kind :: :class | :module | :data | :interface, visibility :: AST::visibility, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: scopes) → void
         let definition = @classes[name] || new ClassDefinition(name, kind)
         @classes[name] = definition
         if visibility != :public
@@ -257,12 +261,12 @@ module Roupe
         declare(body, name, inner_scopes(name, scopes))
       end
 
-      pure def inner_scopes(name :: Array⟨Symbol⟩, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
-        [new Environment::Scope(namespace: name, imports: {})] + scopes
+      pure def inner_scopes(name :: Array⟨Symbol⟩, scopes :: scopes) → scopes
+        ([new Environment::Scope(namespace: name, imports: {})] + scopes).freeze
       end
 
       # `import A::B` adds `B` to the innermost scope
-      pure def with_import(node :: AST::ImportNode, scopes :: Array⟨Environment::Scope⟩) → Array⟨Environment::Scope⟩
+      pure def with_import(node :: AST::ImportNode, scopes :: scopes) → scopes
         let names, absolute = constant_names(node.namespace)
         let base = @environment.resolve(names, absolute, scopes)
         unless base
@@ -275,7 +279,7 @@ module Roupe
             imports[imported.alias_name || imported.name] = path
           end
         end
-        [scopes.fetch(0).with(imports: imports)] + scopes.drop(1)
+        ([scopes.fetch(0).with(imports: imports)] + scopes.drop(1)).freeze
       end
 
       # The names of `A::B` and whether it starts with `::`
@@ -295,7 +299,7 @@ module Roupe
 
       # --- The second pass: the members
 
-      def define(statements :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      def define(statements :: AST::StatementsNode, scopes :: scopes) → void
         var current = scopes
         statements.body.each do |statement|
           case statement
@@ -321,7 +325,7 @@ module Roupe
         end
       end
 
-      private def define_class(node :: AST::ClassNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_class(node :: AST::ClassNode, scopes :: scopes) → void
         let name = scopes.fetch(0).namespace + [node.name]
         let definition = @classes.fetch(name)
         let superclass = node.superclass
@@ -338,7 +342,7 @@ module Roupe
         define_namespace(node.name, node.type_parameters, node.body, scopes)
       end
 
-      private def define_namespace(name :: Symbol, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_namespace(name :: Symbol, parameters :: Array⟨AST::TypeParameterNode⟩, body :: AST::StatementsNode, scopes :: scopes) → void
         let path = scopes.fetch(0).namespace + [name]
         let definition = @classes.fetch(path)
         let inner = inner_scopes(path, scopes)
@@ -347,7 +351,7 @@ module Roupe
       end
 
       # The bounds of the type parameters, which can refer to any name
-      private def define_bounds(definition :: own ClassDefinition, parameters :: Array⟨AST::TypeParameterNode⟩, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_bounds(definition :: own ClassDefinition, parameters :: Array⟨AST::TypeParameterNode⟩, scopes :: scopes) → void
         if parameters.empty?
           return
         end
@@ -358,7 +362,7 @@ module Roupe
         end
       end
 
-      private def define_data(node :: AST::DataNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_data(node :: AST::DataNode, scopes :: scopes) → void
         let name = scopes.fetch(0).namespace + [node.name]
         let definition = @classes.fetch(name)
         definition.superclass = new Types::ClassInstance(name: [:Data], arguments: [])
@@ -393,7 +397,7 @@ module Roupe
         define_members(definition, node.body, inner)
       end
 
-      private def define_extension(node :: AST::ExtensionNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_extension(node :: AST::ExtensionNode, scopes :: scopes) → void
         let names = node.type.path
         let path = @environment.resolve(names, node.type.absolute, scopes)
         let definition = path ? @classes[path] : nil
@@ -405,7 +409,7 @@ module Roupe
       end
 
       # The methods, the instance variables, and the other members in the body of a class or a module
-      private def define_members(definition :: own ClassDefinition, body :: AST::StatementsNode, scopes :: Array⟨Environment::Scope⟩) → void
+      private def define_members(definition :: own ClassDefinition, body :: AST::StatementsNode, scopes :: scopes) → void
         var current = scopes
         let variables = definition.type_parameters.map { |parameter| parameter.name }
         let attributes = [] :: Array⟨AST::CallNode⟩
@@ -484,7 +488,7 @@ module Roupe
       end
 
       private def method_with_type(name :: Symbol, owner :: Array⟨Symbol⟩, singleton :: bool, visibility :: AST::visibility, method_type :: MethodType) → MethodDefinition
-        new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type], node: nil)
+        new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type].freeze, node: nil)
       end
 
       # A method with positional parameters and no block
@@ -514,7 +518,7 @@ module Roupe
           check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
         end
         new MethodDefinition(
-          name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type], node: node,
+          name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type].freeze, node: node,
           type_context: inner
         )
       end
@@ -608,7 +612,7 @@ module Roupe
       end
 
       # `MAX = 100 :: Integer`
-      private def constant_type(node :: AST::ConstantWriteNode, scopes :: Array⟨Environment::Scope⟩) → Types::t
+      private def constant_type(node :: AST::ConstantWriteNode, scopes :: scopes) → Types::t
         let value = node.value
         case value
         when AST::AnnotationNode
@@ -734,7 +738,7 @@ module Roupe
         end
       end
 
-      pure def check_visible(name :: Array⟨Symbol⟩, location :: Location, scopes :: Array⟨Environment::Scope⟩) → void
+      pure def check_visible(name :: Array⟨Symbol⟩, location :: Location, scopes :: scopes) → void
         unless visible?(name, scopes)
           error("`#{name.join("::")}` is private in `#{name.take(name.size - 1).join("::")}`", location)
         end
@@ -762,7 +766,7 @@ module Roupe
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
-      private pure def resolve_alias(path :: Array⟨Symbol⟩, absolute :: bool, scopes :: Array⟨Environment::Scope⟩) → Array⟨Symbol⟩?
+      private pure def resolve_alias(path :: Array⟨Symbol⟩, absolute :: bool, scopes :: scopes) → Array⟨Symbol⟩?
         if path.size > 1
           let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           let name = namespace ? namespace + [path.fetch(-1)] : nil
