@@ -2404,6 +2404,35 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # An error of the type of a field, an instance variable, or a type alias is reported once
+  def test_errors_of_declared_types
+    assert_errors(
+      [
+        "4:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "10:18: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "12:28: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "7:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+        end
+
+        data Entry(counter :: frozen Counter)
+        end
+
+        type counters = Array⟨frozen Counter⟩
+
+        class Holder
+          let @counter :: frozen Counter
+
+          def initialize(counter :: frozen Counter) → void
+            @counter = counter
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The methods of the core that the parts of Roupe written in Roupe use
   def test_core
     assert_errors([], <<~ROUPE)

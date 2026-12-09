@@ -178,7 +178,8 @@ module Roupe
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [])
           when AST::TypeAliasNode
-            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name })
+            # The definitions read the type of an alias where it is used
+            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false)
           when AST::MixNode, AST::SelfTypeNode, AST::ExternNode, AST::ConstantDeclarationNode
             nil
           when AST::CallNode
@@ -191,12 +192,14 @@ module Roupe
         end
       end
 
-      # Reports the errors of the formulas of the refinements in a declared type
-      private def check_refinements(node :: AST::Types::t, context :: Context, parameters :: Array⟨Symbol⟩) → void
-        # The errors of the type are reported where the definitions read it
-        let count = @diagnostics.size
+      # Reports the errors of the formulas of the refinements in a declared type. The definitions have reported the
+      # errors of the type that they read, which is `defined`.
+      private def check_refinements(node :: AST::Types::t, context :: Context, parameters :: Array⟨Symbol⟩, defined = true :: bool) → void
+        let count = @definitions.diagnostics.size
         let resolved = @definitions.resolve(node, new TypeContext(scopes: context.scopes, variables: context.variables + parameters))
-        @diagnostics.truncate(count)
+        if defined
+          @definitions.diagnostics.truncate(count)
+        end
         deep_refinements(resolved).each { |refinement| @verifier.check_refinement(refinement) }
       end
 
