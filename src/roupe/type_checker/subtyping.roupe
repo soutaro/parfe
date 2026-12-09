@@ -16,17 +16,17 @@ module Roupe
 
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
       # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
-      def ancestors(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+      pure def ancestors(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, false)
       end
 
       # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
       # but it is an `Object`
-      def supertypes(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+      pure def supertypes(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, true)
       end
 
-      private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
+      private pure def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
         let memo = subtyping ? @supertypes : @ancestors
         let known = memo[subject]
         if known
@@ -41,42 +41,38 @@ module Roupe
         let mixins = definition.mixins.reverse
         mixins.each do |mixin|
           if mixin.kind == :prepend
-            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
+            more_ancestors(found, substitute_class(mixin.type, mapping), subtyping).each { |ancestor| found << ancestor }
           end
         end
         found << subject
         mixins.each do |mixin|
           if mixin.kind != :prepend
-            add_ancestors(found, substitute_class(mixin.type, mapping), subtyping)
+            more_ancestors(found, substitute_class(mixin.type, mapping), subtyping).each { |ancestor| found << ancestor }
           end
         end
         let superclass = definition.superclass
         if superclass && !(subtyping && definition.redefines)
-          add_ancestors(found, substitute_class(superclass, mapping), subtyping)
+          more_ancestors(found, substitute_class(superclass, mapping), subtyping).each { |ancestor| found << ancestor }
         elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
-          add_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping)
+          more_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping).each { |ancestor| found << ancestor }
         elsif subject.name == [:Object]
-          add_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping)
+          more_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping).each { |ancestor| found << ancestor }
         end
         memo.store(subject, found)
         found
       end
 
-      private def add_ancestors(found :: Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → void
-        modifies found
-        collect_ancestors(subject, subtyping).each do |ancestor|
-          unless found.any? { |existing| existing.name == ancestor.name }
-            found << ancestor
-          end
-        end
+      # The ancestors of `subject` that are not found yet
+      private pure def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, subtyping).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
       end
 
-      private def substitute_class(subject :: Types::ClassInstance, mapping :: Hash⟨Symbol, Types::t⟩) → Types::ClassInstance
+      private pure def substitute_class(subject :: Types::ClassInstance, mapping :: Hash⟨Symbol, Types::t⟩) → Types::ClassInstance
         let substituted = Types.substitute(subject, mapping)
         substituted.is_a?(Types::ClassInstance) ? substituted : subject
       end
 
-      def mapping(parameters :: Array⟨TypeParameter⟩, arguments :: Array⟨Types::t⟩) → Hash⟨Symbol, Types::t⟩
+      pure def mapping(parameters :: Array⟨TypeParameter⟩, arguments :: Array⟨Types::t⟩) → Hash⟨Symbol, Types::t⟩
         let mapping = {} :: Hash⟨Symbol, Types::t⟩
         parameters.each_with_index do |parameter, index|
           mapping[parameter.name] = arguments[index] || new Types::Unknown()
@@ -85,7 +81,7 @@ module Roupe
       end
 
       # The class of the values of a literal
-      def literal_class(literal :: Types::Literal) → Types::ClassInstance
+      pure def literal_class(literal :: Types::Literal) → Types::ClassInstance
         let value = literal.value
         let name =
           case value
@@ -99,11 +95,11 @@ module Roupe
       end
 
       # `bool` is `true | false`
-      def bool_classes → Types::t
+      pure def bool_classes → Types::t
         Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
       end
 
-      def subtype?(sub :: Types::t, sup :: Types::t) → bool
+      pure def subtype?(sub :: Types::t, sup :: Types::t) → bool
         if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
           return true
         end
@@ -133,7 +129,7 @@ module Roupe
       end
 
       # Neither type is a union or an alias
-      private def subtype_of_member?(sub :: Types::t, sup :: Types::t) → bool
+      private pure def subtype_of_member?(sub :: Types::t, sup :: Types::t) → bool
         if sup.is_a?(Types::Bool)
           return subtype?(sub, bool_classes)
         end
@@ -194,23 +190,23 @@ module Roupe
       end
 
       # The objects of `data` do not change, and have no owners
-      def immutable?(name :: Array⟨Symbol⟩) → bool
+      pure def immutable?(name :: Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(name)
         definition ? definition.kind == :data : false
       end
 
       # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are
       # not each other.
-      private def ownership_subtype?(sub :: (:own | :view | :fresh | :frozen)?, sup :: (:own | :view | :fresh | :frozen)?) → bool
+      private pure def ownership_subtype?(sub :: (:own | :view | :fresh | :frozen)?, sup :: (:own | :view | :fresh | :frozen)?) → bool
         sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen)
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
-      private def object?(subject :: Types::t) → bool
+      private pure def object?(subject :: Types::t) → bool
         subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
       end
 
-      private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
+      private pure def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
         case sup
         when Types::ClassInstance
           unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
@@ -237,7 +233,7 @@ module Roupe
       end
 
       # The type arguments, compared by the variance of the parameters
-      private def arguments_subtype?(name :: Array⟨Symbol⟩, subs :: Array⟨Types::t⟩, sups :: Array⟨Types::t⟩) → bool
+      private pure def arguments_subtype?(name :: Array⟨Symbol⟩, subs :: Array⟨Types::t⟩, sups :: Array⟨Types::t⟩) → bool
         let definition = @definitions.class_definition(name)
         let parameters = definition ? definition.type_parameters : [] :: Array⟨TypeParameter⟩
         subs.each_with_index.all? do |sub, index|
@@ -259,7 +255,7 @@ module Roupe
       end
 
       # The class and its superclasses
-      private def singleton_ancestors(name :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
+      private pure def singleton_ancestors(name :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
         let names = [] :: Array⟨Array⟨Symbol⟩⟩
         var current = name :: Array⟨Symbol⟩?
         while current
