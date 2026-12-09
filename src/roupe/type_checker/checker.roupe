@@ -1749,7 +1749,9 @@ module Roupe
         end)
       end
 
-      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype
+      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype. A value of a
+      # type parameter can be of any class, and an object of a class can be of a module or an interface that the class
+      # does not have, as a subclass has it: they are of `target`.
       private def intersect(subject :: Types::t, target :: Types::t) → Types::t
         if subject.is_a?(Types::Unknown)
           return target
@@ -1759,10 +1761,32 @@ module Roupe
             member
           elsif subtype?(target, member)
             target
+          elsif member.is_a?(Types::Variable)
+            target
+          elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
+            target
           else
             nil
           end
         end)
+      end
+
+      # A class, a module, or an interface
+      private def named?(subject :: Types::t) → bool
+        subject.is_a?(Types::ClassInstance) || subject.is_a?(Types::Interface)
+      end
+
+      # A module or an interface, which the objects of classes that are not related can be
+      private def mixed_in?(subject :: Types::t) → bool
+        case subject
+        when Types::Interface
+          true
+        when Types::ClassInstance
+          let definition = @definitions.class_definition(subject.name)
+          definition ? definition.kind == :module || definition.kind == :interface : false
+        else
+          false
+        end
       end
 
       # The members that are not `target`

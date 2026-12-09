@@ -2433,6 +2433,88 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A value of a type parameter, and an object that is of a module or an interface, keep a type after `is_a?`
+  def test_is_a_of_type_parameters_and_modules
+    assert_errors(
+      [
+        "30:13: expected `Integer`, but `String`",
+        "46:13: expected `Integer`, but `Named`",
+        "57:13: expected `Integer`, but `Animal`"
+      ],
+      <<~ROUPE
+        module Named
+          def label → String
+            "named"
+          end
+        end
+
+        interface Shown
+          abstract def show → String
+        end
+
+        class Animal
+        end
+
+        class Dog < Animal
+          mix Named
+          implements Shown
+
+          def show → String
+            "dog"
+          end
+        end
+
+        class Stone
+        end
+
+        class Zoo
+          # A value of a type parameter that is a string is a string, and not an integer
+          def self.variable⟨T⟩(value :: T) → Integer
+            if value.is_a?(String)
+              return value
+            end
+            0
+          end
+
+          def self.size⟨T⟩(value :: T) → Integer
+            case value
+            when String then value.size
+            when Array then value.size
+            else 0
+            end
+          end
+
+          # An animal that is `Named` is a dog, as a subclass can mix the module
+          def self.mixed(animal :: Animal) → Integer
+            if animal.is_a?(Named)
+              return animal
+            end
+            0
+          end
+
+          def self.label(animal :: Animal) → String
+            animal.is_a?(Named) ? animal.label : "animal"
+          end
+
+          def self.animal(shown :: Shown) → Integer
+            if shown.is_a?(Animal)
+              return shown
+            end
+            0
+          end
+
+          # The classes that are not related have no object of both
+          def self.stone(animal :: Animal) → Integer
+            if animal.is_a?(Stone)
+              return animal
+            end
+            0
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The methods of the core that the parts of Roupe written in Roupe use
   def test_core
     assert_errors([], <<~ROUPE)
