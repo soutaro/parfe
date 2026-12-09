@@ -323,6 +323,22 @@ module Roupe
         nil
       end
 
+      # The condition that an `Array` or a `String` has an element at the index, which counts from the first or, when
+      # it is negative, from the last: `-size ≤ index < size`. Without an index, it is that it has a first and a last
+      # element: `size > 0`. It is nil for a type whose `size` is not an observer.
+      def within_size(subject :: Types::t, object :: SMT::term, index :: SMT::term?, state :: Locals) → SMT::term?
+        let size = accessor(subject, :size)
+        unless size && size.observer
+          return nil
+        end
+        let count = SMT.number_of(size.read(state, object))
+        unless index
+          return SMT.apply("<", [SMT.number(0), count])
+        end
+        let number = SMT.number_of(index)
+        SMT.conjunction([SMT.apply("<=", [SMT.apply("-", [count]), number]), SMT.apply("<", [number, count])])
+      end
+
       # --- Formulas
 
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes

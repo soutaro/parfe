@@ -2195,7 +2195,10 @@ module Roupe
         let typed = new Typed(type: Types.union(types), locals: called.locals)
         let values = called.values.merge(argument_values)
         if found.size == 1
-          return fresh_result(call_contract(method.overload(called.overload), receiver, receiver_type, receiver_value, arguments, values, typed, name_location, locals, context))
+          let chosen = method.overload(called.overload)
+          let element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
+          let narrowed = element ? typed.with(type: element) : typed
+          return fresh_result(call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context))
         end
         # A receiver of a union calls one of the methods, whose postconditions are not known
         found.each do |pair|
@@ -2204,6 +2207,32 @@ module Roupe
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), typed.locals, name_location)
         end
         typed
+      end
+
+      # The type of `xs[i]`, `xs.first`, and `xs.last` of an `Array`, and of `s[i]` of a `String`, where the facts show
+      # that the element is there: the declared `T?` without its `nil`. An index is within the size, from the first or
+      # from the last, `-xs.size ≤ i < xs.size`, and the first and the last elements are of `xs.size > 0`. It is nil
+      # for the other calls, and where the facts do not show it.
+      private def element_type(method :: MethodDefinition, found :: Found, receiver_type :: Types::t, receiver :: SMT::term, arguments :: Array⟨AST::node⟩, values :: Hash⟨AST::node, SMT::term⟩, locals :: Locals, foreign :: bool) → Types::t?
+        let method_type = method.overloads.fetch(0)
+        let requireds = method_type.parameters.requireds
+        let parameter = requireds[0]
+        let argument = arguments[0]
+        let indexed = method.name == :[] && (method.owner == [:Array] || method.owner == [:String]) && arguments.size == 1 && requireds.size == 1
+        let ended = (method.name == :first || method.name == :last) && method.owner == [:Array] && arguments.empty? && requireds.empty?
+        var index = nil :: SMT::term?
+        if indexed && argument && parameter.is_a?(Types::ClassInstance) && parameter.name == [:Integer]
+          index = values[argument]
+        end
+        unless ended || index
+          return nil
+        end
+        let goal = @verifier.within_size(receiver_type, receiver, index, locals)
+        unless goal && @verifier.prove(locals.facts, goal, {}).status == :unsat
+          return nil
+        end
+        let element = Types.union(members(method_type.return_type).reject { |member| member.is_a?(Types::Nil) })
+        bind_receiver(Types.substitute(foreign ? Types.adapt(element, :own, :view) : element, found.mapping), receiver_type)
       end
 
       # One error for the members of the receiver without the method

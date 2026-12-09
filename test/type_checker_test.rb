@@ -2912,6 +2912,200 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An element read is not nil where the facts show that the index is within the size: `xs[i]` of `-xs.size ≤ i < xs.size`, and `xs.first` and `xs.last` of `xs.size > 0`. It is the type of the elements, which can have nil.
+  def test_elements_within_the_size
+    assert_errors(
+      [
+        "46:13: expected `String`, but `String | nil`",
+        "58:14: expected `String`, but `String | nil`",
+        "68:4: expected `String`, but `String | nil`",
+        "72:46: expected `String`, but `String | nil`",
+        "72:55: expected `String`, but `String | nil`",
+        "77:6: expected `String`, but `String | nil`",
+        "112:13: expected `Integer`, but `Integer | nil`",
+        "123:12: expected `String`, but `String | nil`",
+        "132:6: expected `String`, but `String | nil`",
+        "144:21: expected `String`, but `String | nil`",
+        "157:11: expected `String`, but `String | nil`",
+        "166:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def add → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Counters
+          let @counters :: own Array⟨own Counter⟩
+          let @names :: own Array⟨String⟩
+
+          def initialize → void
+            @counters = [new Counter]
+            @names = []
+          end
+
+          pure def counters → own Array⟨own Counter⟩
+            @counters
+          end
+
+          def first → Integer
+            if @counters.size > 0
+              let counter = @counters[0]
+              counter.add
+              counter.count
+            else
+              0
+            end
+          end
+
+          def clear → void
+            @names.clear
+          end
+
+          def name → String
+            if @names.size == 1
+              let name = @names[0]
+              clear
+              name + @names[0]
+            else
+              ""
+            end
+          end
+        end
+
+        class Elements
+          type some = { xs :: frozen Array⟨String⟩ where xs.size > 0 }
+
+          def self.only(xs :: Array⟨String⟩) → String
+            if xs.size == 1
+              xs[0] + xs[1]
+            else
+              ""
+            end
+          end
+
+          def self.ends(xs :: Array⟨String⟩) → String
+            unless xs.empty?
+              return xs.first + xs.last + xs[-1]
+            end
+            xs.first
+          end
+
+          def self.from_last(xs :: Array⟨String⟩) → String
+            xs.size == 2 ? xs[-2] + xs[xs.size - 1] + xs[-3] + xs[xs.size] : ""
+          end
+
+          def self.optional(xs :: Array⟨String?⟩) → String
+            if xs.size == 1
+              xs[0]
+            else
+              ""
+            end
+          end
+
+          def self.pair(xs :: Array⟨String⟩) → Array⟨String⟩
+            if xs.size > 1
+              let a = xs[0]
+              let b = xs[1]
+              [a, b]
+            else
+              []
+            end
+          end
+
+          def self.generic⟨N⟩(xs :: Array⟨N⟩, default :: N) → N
+            xs.size > 0 ? xs[0] : default
+          end
+
+          def self.sum(xs :: Array⟨Integer⟩) → Integer
+            var sum = 0
+            var i = 0
+            while i < xs.size
+              invariant i ≥ 0
+              sum += xs[i]
+              i += 1
+            end
+            sum
+          end
+
+          def self.unbounded(xs :: Array⟨Integer⟩) → Integer
+            var sum = 0
+            var i = 0
+            while i < xs.size
+              sum += xs[i]
+              i += 1
+            end
+            sum
+          end
+
+          def self.changed(xs :: Array⟨String⟩) → String
+            modifies xs
+            xs << "a"
+            let first = xs[0]
+            xs.pop
+            first + xs[0]
+          end
+
+          def self.character(text :: String) → String
+            text.size > 2 ? text[2] : ""
+          end
+
+          def self.keyed(names :: Hash⟨Integer, String⟩) → String
+            if names.size == 1
+              names[0]
+            else
+              ""
+            end
+          end
+
+          def self.at(xs :: Array⟨String⟩, i :: Integer) → String
+            requires 0 ≤ i < xs.size
+            xs[i]
+          end
+
+          def self.anywhere(xs :: Array⟨String⟩, i :: Integer) → String
+            xs.empty? ? "" : xs[i]
+          end
+
+          def self.literal(a :: String, b :: String) → String
+            [a, b][1]
+          end
+
+          def self.refined(xs :: some) → String
+            xs[0]
+          end
+
+          def self.later(xs :: Array⟨String⟩) → λ() → String
+            if xs.size == 1
+              -> { xs[0] }
+            else
+              -> { "" }
+            end
+          end
+
+          def self.outside(counters :: Counters) → Integer
+            let all = counters.counters
+            if all.size > 0
+              all[0].add
+              all[0].count
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The methods of the core that the parts of Roupe written in Roupe use
   def test_core
     assert_errors([], <<~ROUPE)
