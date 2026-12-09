@@ -201,6 +201,83 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # `when nil` takes nil, and the other branches have the variable without it
+  def test_case_of_nil
+    assert_errors(
+      [
+        "14:11: `size` is called on `nil`, which can be nil",
+        "30:4: expected `Symbol`, but `nil`"
+      ],
+      <<~ROUPE
+        class Reader
+          def size(body :: String?) → Integer
+            case body
+            when nil
+              0
+            else
+              body.size
+            end
+          end
+
+          def none(body :: String?) → Integer
+            case body
+            when nil
+              body.size
+            else
+              0
+            end
+          end
+
+          # The `when`s cover every member, so the case does not give nil
+          def kind(body :: String | Integer | nil) → Symbol
+            case body
+            when nil then :none
+            when String, Integer then :some
+            end
+          end
+
+          # The `when`s do not cover `Integer`
+          def missing(body :: String | Integer | nil) → Symbol
+            case body
+            when nil, String then :some
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A literal tells the type of a constant, and the other values need an annotation
+  def test_constants
+    assert_errors(
+      [
+        "8:2: the constant needs its type: `NAMES = ... :: T`",
+        "9:2: the constant needs its type: `LIMIT = ... :: T`",
+        "16:4: expected `String`, but `Regexp`"
+      ],
+      <<~ROUPE
+        class Lexer
+          WORD = /[a-z]+/
+          NAME = /\#{"a"}+/m
+          RATIO = 1.5
+          DEBUG = false
+          COUNT = 10
+          TITLE = "lexer"
+          NAMES = ["a"]
+          LIMIT = COUNT + 1
+
+          def self.ratio(text :: String) → Float
+            DEBUG || WORD.match?(text) || NAME.match?(text) ? RATIO : COUNT.to_f
+          end
+
+          def self.bad → String
+            WORD
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_classes
     # `Base` does not implement `Named`
     assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
@@ -2267,5 +2344,92 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  # The expected type of `[a, b].freeze` and `{ a => b }.freeze` tells the types of the elements
+  def test_frozen_literals
+    assert_errors(
+      [
+        "5:12: expected `Integer`, but `String`",
+        "6:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`",
+        "17:41: expected `Integer | nil`, but `String`"
+      ],
+      <<~ROUPE
+        class Table
+          PAIRS = { "a" => ["x", "y"] }.freeze :: frozen Hash⟨String, [String, String]⟩
+          CLASSES = [String, Integer].freeze :: frozen Array⟨Class⟩
+          EMPTY = [].freeze :: frozen Array⟨String⟩
+          BAD = [1, "a"].freeze :: frozen Array⟨Integer⟩
+          OPEN = [1, 2] :: frozen Array⟨Integer⟩
+
+          def self.pair(key :: String) → [String, String]?
+            PAIRS[key]
+          end
+
+          def self.count(xs :: view Array⟨Integer?⟩) → Integer
+            xs.size
+          end
+
+          def self.counts → Integer
+            count([1, nil].freeze) + count([nil, "a"].freeze) + EMPTY.size + CLASSES.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # `dup` of a string is a new string, which a literal without interpolation is not
+  def test_new_strings
+    assert_errors(["11:31: `<<` changes an object of `String`, which is not in the `modifies` of `shared`"], <<~ROUPE)
+      class Printer
+        def render(parts :: Array⟨String⟩) → String
+          let output = "".dup
+          parts.each { |part| output << part }
+          output << "."
+          output
+        end
+
+        def shared(parts :: Array⟨String⟩) → String
+          let output = ""
+          parts.each { |part| output << part }
+          output
+        end
+
+        def copy(text :: String) → String
+          let copied = text.dup
+          copied << "!"
+          copied
+        end
+      end
+    ROUPE
+  end
+
+  # The methods of the core that the parts of Roupe written in Roupe use
+  def test_core
+    assert_errors([], <<~ROUPE)
+      class Reader
+        def self.text(text :: String, name :: Symbol, code :: Integer) → void
+          let number = text.ord + text.hex + text.oct
+          let utf8 = text.encoding == Encoding::UTF_8 && text.valid_encoding?
+          let binary = text.b.force_encoding(Encoding::BINARY)
+          let char = code.chr(Encoding::UTF_8) + code.chr
+          let matched = name.match?(/a/) || name.match?("a")
+          let pattern = new Regexp(Regexp.escape(text), Regexp::MULTILINE)
+          puts number, utf8, binary, char, matched, pattern
+        end
+
+        def self.array(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          let index = xs.bsearch_index { |x| x > 1 }
+          let copy = xs.dup
+          let removed = copy.slice!(0, 1)
+          removed && index ? removed + [index, xs.count(1)] : copy
+        end
+
+        def self.files(directory :: String) → Array⟨String⟩
+          raises SystemCallError
+          Dir.glob("**/*.roupe", base: directory).map { |name| File.read(File.join(directory, name), encoding: "UTF-8") }
+        end
+      end
+    ROUPE
   end
 end

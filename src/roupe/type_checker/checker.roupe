@@ -1359,6 +1359,8 @@ module Roupe
             let checked = typed.type
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, new Types::ClassInstance(name: checked.name, arguments: []))
+            elsif when_condition.is_a?(AST::NilNode) && subject
+              narrowed << intersect(subject, nil_type)
             end
           end
           if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
@@ -1390,8 +1392,11 @@ module Roupe
         previous ? branches(previous, else_typed) : else_typed
       end
 
-      # The type without the instances of the class of `when C`
+      # The type without the instances of the class of `when C`, and without nil of `when nil`
       private def subtract_class(subject :: Types::t, condition :: AST::node, context :: Context) → Types::t
+        if condition.is_a?(AST::NilNode)
+          return subtract(subject, nil_type)
+        end
         if condition.is_a?(AST::ConstantReadNode) || condition.is_a?(AST::ConstantPathNode)
           let checked = constant(condition, context)
           if checked.is_a?(Types::ClassSingleton)
@@ -1783,8 +1788,16 @@ module Roupe
           receiver_type = local ? local.current : invalid
           block_called = true
         elsif receiver
-          # A receiver does not take the object of a variable
-          let typed = receiver.is_a?(AST::LocalVariableReadNode) ? local_read(receiver, current) : synthesize(receiver, current, context)
+          let literal_type = expected ? frozen_literal(node, expected) : nil
+          let typed =
+            if receiver.is_a?(AST::LocalVariableReadNode)
+              # A receiver does not take the object of a variable
+              local_read(receiver, current)
+            elsif literal_type
+              check(receiver, literal_type, current, context)
+            else
+              synthesize(receiver, current, context)
+            end
           current = typed.locals
           receiver_type = typed.type
           receiver_value = typed.value
@@ -1820,6 +1833,22 @@ module Roupe
           return new Typed(type: result_type, locals: called.locals.assume(defined), value: value)
         end
         new Typed(type: result_type, locals: called.locals, value: optional ? nil : called.value)
+      end
+
+      # The type that the expected type of `[a, b].freeze` or `{ a => b }.freeze` tells of the literal: the array or the
+      # hash of the expected type, before it is frozen. It is nil for the other calls, and when no array or hash is
+      # expected.
+      private def frozen_literal(node :: AST::CallNode, expected :: Types::t) → Types::t?
+        unless node.name == :freeze && node.arguments.empty? && node.block.nil? && !node.safe_navigation
+          return nil
+        end
+        let receiver = node.receiver
+        let name = receiver.is_a?(AST::ArrayNode) ? :Array : (receiver.is_a?(AST::HashNode) ? :Hash : nil)
+        unless name
+          return nil
+        end
+        let found = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [name] }
+        found.is_a?(Types::ClassInstance) ? found.with(ownership: nil) : nil
       end
 
       # `xs.freeze` of a new array, hash, or string, which does not change from then on, as no other reference can

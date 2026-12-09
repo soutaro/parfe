@@ -611,7 +611,7 @@ module Roupe
         end
       end
 
-      # `MAX = 100 :: Integer`
+      # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type.
       private def constant_type(node :: AST::ConstantWriteNode, scopes :: scopes) → Types::t
         let value = node.value
         case value
@@ -619,10 +619,16 @@ module Roupe
           resolve(value.type, new TypeContext(scopes: scopes, variables: []))
         when AST::IntegerNode
           new Types::ClassInstance(name: [:Integer], arguments: [])
+        when AST::FloatNode
+          new Types::ClassInstance(name: [:Float], arguments: [])
         when AST::StringNode, AST::InterpolatedStringNode
           new Types::ClassInstance(name: [:String], arguments: [])
         when AST::SymbolNode
           new Types::ClassInstance(name: [:Symbol], arguments: [])
+        when AST::RegularExpressionNode, AST::InterpolatedRegularExpressionNode
+          new Types::ClassInstance(name: [:Regexp], arguments: [])
+        when AST::TrueNode, AST::FalseNode
+          new Types::Bool()
         else
           error("the constant needs its type: `#{node.name} = ... :: T`", node.location)
           new Types::Invalid()
