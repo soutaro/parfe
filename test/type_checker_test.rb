@@ -201,6 +201,52 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # `when nil` takes nil, and the other branches have the variable without it
+  def test_case_of_nil
+    assert_errors(
+      [
+        "14:11: `size` is called on `nil`, which can be nil",
+        "30:4: expected `Symbol`, but `nil`"
+      ],
+      <<~ROUPE
+        class Reader
+          def size(body :: String?) → Integer
+            case body
+            when nil
+              0
+            else
+              body.size
+            end
+          end
+
+          def none(body :: String?) → Integer
+            case body
+            when nil
+              body.size
+            else
+              0
+            end
+          end
+
+          # The `when`s cover every member, so the case does not give nil
+          def kind(body :: String | Integer | nil) → Symbol
+            case body
+            when nil then :none
+            when String, Integer then :some
+            end
+          end
+
+          # The `when`s do not cover `Integer`
+          def missing(body :: String | Integer | nil) → Symbol
+            case body
+            when nil, String then :some
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_classes
     # `Base` does not implement `Named`
     assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)

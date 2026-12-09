@@ -1359,6 +1359,8 @@ module Roupe
             let checked = typed.type
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, new Types::ClassInstance(name: checked.name, arguments: []))
+            elsif when_condition.is_a?(AST::NilNode) && subject
+              narrowed << intersect(subject, nil_type)
             end
           end
           if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
@@ -1390,8 +1392,11 @@ module Roupe
         previous ? branches(previous, else_typed) : else_typed
       end
 
-      # The type without the instances of the class of `when C`
+      # The type without the instances of the class of `when C`, and without nil of `when nil`
       private def subtract_class(subject :: Types::t, condition :: AST::node, context :: Context) → Types::t
+        if condition.is_a?(AST::NilNode)
+          return subtract(subject, nil_type)
+        end
         if condition.is_a?(AST::ConstantReadNode) || condition.is_a?(AST::ConstantPathNode)
           let checked = constant(condition, context)
           if checked.is_a?(Types::ClassSingleton)
