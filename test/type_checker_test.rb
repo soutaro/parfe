@@ -2345,4 +2345,36 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # The expected type of `[a, b].freeze` and `{ a => b }.freeze` tells the types of the elements
+  def test_frozen_literals
+    assert_errors(
+      [
+        "5:12: expected `Integer`, but `String`",
+        "6:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`",
+        "17:41: expected `Integer | nil`, but `String`"
+      ],
+      <<~ROUPE
+        class Table
+          PAIRS = { "a" => ["x", "y"] }.freeze :: frozen Hash⟨String, [String, String]⟩
+          CLASSES = [String, Integer].freeze :: frozen Array⟨Class⟩
+          EMPTY = [].freeze :: frozen Array⟨String⟩
+          BAD = [1, "a"].freeze :: frozen Array⟨Integer⟩
+          OPEN = [1, 2] :: frozen Array⟨Integer⟩
+
+          def self.pair(key :: String) → [String, String]?
+            PAIRS[key]
+          end
+
+          def self.count(xs :: view Array⟨Integer?⟩) → Integer
+            xs.size
+          end
+
+          def self.counts → Integer
+            count([1, nil].freeze) + count([nil, "a"].freeze) + EMPTY.size + CLASSES.size
+          end
+        end
+      ROUPE
+    )
+  end
 end
