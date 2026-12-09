@@ -2377,4 +2377,30 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # `dup` of a string is a new string, which a literal without interpolation is not
+  def test_new_strings
+    assert_errors(["11:31: `<<` changes an object of `String`, which is not in the `modifies` of `shared`"], <<~ROUPE)
+      class Printer
+        def render(parts :: Array⟨String⟩) → String
+          let output = "".dup
+          parts.each { |part| output << part }
+          output << "."
+          output
+        end
+
+        def shared(parts :: Array⟨String⟩) → String
+          let output = ""
+          parts.each { |part| output << part }
+          output
+        end
+
+        def copy(text :: String) → String
+          let copied = text.dup
+          copied << "!"
+          copied
+        end
+      end
+    ROUPE
+  end
 end

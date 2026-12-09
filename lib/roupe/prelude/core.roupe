@@ -204,6 +204,7 @@ extern
     pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
     pure def bytes → fresh Array⟨Integer⟩
+    pure def dup → fresh String
     pure def empty? → bool
       ensures result ⇔ size = 0
     pure def upcase → fresh String
