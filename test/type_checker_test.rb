@@ -247,6 +247,37 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A literal tells the type of a constant, and the other values need an annotation
+  def test_constants
+    assert_errors(
+      [
+        "8:2: the constant needs its type: `NAMES = ... :: T`",
+        "9:2: the constant needs its type: `LIMIT = ... :: T`",
+        "16:4: expected `String`, but `Regexp`"
+      ],
+      <<~ROUPE
+        class Lexer
+          WORD = /[a-z]+/
+          NAME = /\#{"a"}+/m
+          RATIO = 1.5
+          DEBUG = false
+          COUNT = 10
+          TITLE = "lexer"
+          NAMES = ["a"]
+          LIMIT = COUNT + 1
+
+          def self.ratio(text :: String) → Float
+            DEBUG || WORD.match?(text) || NAME.match?(text) ? RATIO : COUNT.to_f
+          end
+
+          def self.bad → String
+            WORD
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_classes
     # `Base` does not implement `Named`
     assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
