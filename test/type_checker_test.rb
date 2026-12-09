@@ -2403,4 +2403,33 @@ class TypeCheckerTest < Minitest::Test
       end
     ROUPE
   end
+
+  # The methods of the core that the parts of Roupe written in Roupe use
+  def test_core
+    assert_errors([], <<~ROUPE)
+      class Reader
+        def self.text(text :: String, name :: Symbol, code :: Integer) → void
+          let number = text.ord + text.hex + text.oct
+          let utf8 = text.encoding == Encoding::UTF_8 && text.valid_encoding?
+          let binary = text.b.force_encoding(Encoding::BINARY)
+          let char = code.chr(Encoding::UTF_8) + code.chr
+          let matched = name.match?(/a/) || name.match?("a")
+          let pattern = new Regexp(Regexp.escape(text), Regexp::MULTILINE)
+          puts number, utf8, binary, char, matched, pattern
+        end
+
+        def self.array(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          let index = xs.bsearch_index { |x| x > 1 }
+          let copy = xs.dup
+          let removed = copy.slice!(0, 1)
+          removed && index ? removed + [index, xs.count(1)] : copy
+        end
+
+        def self.files(directory :: String) → Array⟨String⟩
+          raises SystemCallError
+          Dir.glob("**/*.roupe", base: directory).map { |name| File.read(File.join(directory, name), encoding: "UTF-8") }
+        end
+      end
+    ROUPE
+  end
 end

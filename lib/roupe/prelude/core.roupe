@@ -136,6 +136,7 @@ extern
     pure def to_i → Integer
     pure def to_f → Float
     pure def chr → fresh String
+    pure def chr(encoding :: Encoding) → fresh String
     pure def abs → Integer
       ensures result ≥ 0 ∧ (result = self ∨ result = -self)
     pure def succ → Integer
@@ -204,7 +205,14 @@ extern
     pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
     pure def bytes → fresh Array⟨Integer⟩
+    pure def ord → Integer
+    pure def hex → Integer
+    pure def oct → Integer
+    pure def b → fresh String
     pure def dup → fresh String
+    pure def encoding → Encoding
+    pure def valid_encoding? → bool
+    def force_encoding(encoding :: Encoding) → self
     pure def empty? → bool
       ensures result ⇔ size = 0
     pure def upcase → fresh String
@@ -239,6 +247,7 @@ extern
     pure def to_sym → Symbol
     pure def to_proc → Proc
     pure def <=>(other :: Symbol) → Integer
+    pure def match?(pattern :: Regexp | String) → bool
     pure def size → Integer
     pure def length → Integer
     pure def inspect → String
@@ -282,11 +291,13 @@ extern
     pure def none?(&blk :: λ(T) → unknown) → bool
     pure def count → Integer
     pure def count(&blk :: λ(T) → unknown) → Integer
+    pure def count(element :: unknown) → Integer
     pure def include?(element :: unknown) → bool
     pure def index(element :: unknown) → Integer?
     pure def index(&blk :: λ(T) → unknown) → Integer?
     pure def find(&blk :: λ(T) → unknown) → T?
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
+    pure def bsearch_index(&blk :: λ(T) → bool) → Integer?
     pure def each(&blk :: λ(T) → void) → self
     pure def each_with_index(&blk :: λ(T, Integer) → void) → self
     pure def each_with_index → IndexedEnumerator⟨T⟩
@@ -325,6 +336,8 @@ extern
     def clear → self
       ensures size′ = 0
     def slice!(range :: Range⟨Integer⟩) → Array⟨T⟩?
+      ensures size′ ≤ size
+    def slice!(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
       ensures size′ ≤ size
     pure def min → T?
     pure def max → T?
@@ -382,12 +395,18 @@ extern
   class Set
   end
   class Regexp
+    MULTILINE :: Integer
+
+    pure def self.escape(string :: String) → fresh String
+    def initialize(source :: String, options = 0 :: Integer) → void
     pure def match?(string :: String) → bool
     pure def source → String
   end
   class MatchData
   end
   class Encoding
+    UTF_8 :: Encoding
+    BINARY :: Encoding
   end
   class Proc
     pure def arity → Integer
@@ -440,7 +459,7 @@ extern
     def close → nil
   end
   class File < IO
-    def self.read(path :: String) → String
+    def self.read(path :: String, encoding: nil :: String?) → String
       raises SystemCallError
     def self.write(path :: String, content :: String) → Integer
       raises SystemCallError
@@ -451,6 +470,7 @@ extern
     pure def self.expand_path(path :: String, base = nil :: String?) → String
   end
   class Dir
+    def self.glob(pattern :: String, base: nil :: String?) → fresh Array⟨String⟩
   end
   class Thread
   end
