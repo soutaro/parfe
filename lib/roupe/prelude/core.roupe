@@ -356,6 +356,8 @@ extern
     pure def include?(key :: unknown) → bool
     def delete(key :: K) → V?
       ensures size - 1 ≤ size′ ≤ size
+    def clear → self
+      ensures size′ = 0
     pure def keys → fresh Array⟨K⟩
     pure def values → fresh Array⟨V⟩
     pure def size → Integer
