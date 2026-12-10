@@ -4,3 +4,4 @@
 /vendor/
 *.gem
 /examples/*/build/
+/goals/*/build/

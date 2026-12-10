@@ -1,0 +1,11 @@
+module Ledger
+  # An amount of money that moves in one entry
+  type amount = { n :: Integer where n > 0 }
+
+  # One line of the history of an account
+  data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+  end
+
+  class Overdraft < StandardError
+  end
+end

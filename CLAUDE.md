@@ -44,6 +44,7 @@ bundle exec exe/roupe check [CONFIG]     # check the types of the project
 - `lib/roupe/type_checker.rb`, `lib/roupe/type_checker/`: the type checker. `types.rb` has the types, `definitions.rb` the classes and methods from the declarations, `subtyping.rb` the subtyping, and `checker.rb` checks the code, with bidirectional checking and the narrowing of local variables.
 - `lib/roupe/type_checker/locals.rb` keeps the facts at each point of a method, `verifier.rb` translates the formulas of contracts and proves them, `values.rb` names the values and the fields in SMT-LIB, and `smt.rb` writes SMT-LIB and runs `z3 -in`, which starts at the first query.
 - `examples/`: programs in Roupe, each a project with its own `roupe.yml`, that show what the type checker proves. `test/examples_test.rb` checks them and runs their Ruby.
+- `goals/`: programs in Roupe with the contracts that the type checker should prove and does not yet. Each README lists what is missing, and the changes of the bodies that the contracts should reject. No test checks them.
 
 ## Ruby and Roupe
 
