@@ -1477,17 +1477,25 @@ module Roupe
         let subject_node = node.predicate
         var current = locals
         var subject = nil :: Types::t?
+        var subject_value = nil :: SMT::term?
         if subject_node
           let typed = synthesize(subject_node, current, context)
           current = typed.locals
           subject = typed.type
+          subject_value = typed.value
         end
         let variable = subject_node.is_a?(AST::LocalVariableReadNode) ? subject_node.name : nil
+        # An integer that is `===` to the subject is the subject when the subject is an integer
+        let whole = subject ? members(subject).all? { |member| subtype?(member, class_type(:Integer)) } : false
         var remaining = subject
         var joined = nil :: Typed?
         node.conditions.each do |clause|
           var branch = current
           let narrowed = [] :: Array⟨Types::t⟩
+          # The facts that the subject is the literal of a `when`, which is the subject of the branch when each of
+          # its conditions is one, and is not the subject after the clause
+          let matches = [] :: Array⟨SMT::term⟩
+          var exact = true
           clause.conditions.each do |when_condition|
             let typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| new Typed(type: nil_type, locals: truthy) }
             branch = typed.locals
@@ -1497,7 +1505,19 @@ module Roupe
             elsif when_condition.is_a?(AST::NilNode) && subject
               narrowed << intersect(subject, nil_type)
             end
+            let known = subject_value
+            let literal = known ? when_value(when_condition, branch) : nil
+            if known && literal
+              matches << SMT.equality(known, literal)
+              exact = exact && (whole || !when_condition.is_a?(AST::IntegerNode))
+            else
+              exact = false
+            end
           end
+          if exact && !matches.empty?
+            branch = branch.assume(SMT.disjunction(matches))
+          end
+          matches.each { |match| current = current.assume(SMT.negation(match)) }
           if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
             branch = branch.narrow(variable, Types.union(narrowed))
             let current_remaining = remaining
@@ -1525,6 +1545,17 @@ module Roupe
           end
         let previous = joined
         previous ? branches(previous, else_typed) : else_typed
+      end
+
+      # The value of a literal of `when` that only itself matches: `nil`, `true`, `false`, and a symbol. An integer
+      # matches the numbers that are equal to it, which are itself among the integers.
+      private def when_value(node :: AST::node, locals :: Locals) → SMT::term?
+        case node
+        when AST::NilNode, AST::TrueNode, AST::FalseNode, AST::SymbolNode, AST::IntegerNode
+          simple_value(node, locals)
+        else
+          nil
+        end
       end
 
       # The type without the instances of the class of `when C`, and without nil of `when nil`

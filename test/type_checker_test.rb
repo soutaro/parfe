@@ -3106,6 +3106,88 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A `when` of `nil`, `true`, `false`, a symbol, or an integer tells that the subject is the literal in its branch, and that it is not in the clauses after it. An integer tells the first only of a subject that is an integer.
+  def test_case_of_literals
+    assert_errors(
+      [
+        "26:14: expected `String`, but `String | nil`",
+        "28:6: expected `String`, but `String | nil`",
+        "37:12: the precondition `status = :paid` of `paid` does not hold, when status = :new",
+        "39:12: the precondition `status = :paid` of `paid` does not hold",
+        "52:12: the precondition `number = 1` of `one` does not hold",
+        "61:12: the precondition `number = 1` of `one` does not hold, when number = 3"
+      ],
+      <<~ROUPE
+        class Cases
+          def self.paid(status :: Symbol) → Integer
+            requires status = :paid
+            1
+          end
+
+          def self.one(number :: Integer | Float) → Integer
+            requires number = 1
+            1
+          end
+
+          def self.by_size(xs :: Array⟨String⟩) → String
+            case xs.size
+            when 0
+              ""
+            when 1
+              xs[0]
+            else
+              xs[0] + xs[1]
+            end
+          end
+
+          def self.some(xs :: Array⟨String⟩) → String
+            case xs.size
+            when 1, 2
+              xs[0] + xs[1]
+            else
+              xs[0]
+            end
+          end
+
+          def self.by_status(status :: Symbol) → Integer
+            case status
+            when :paid
+              Cases.paid(status)
+            when :new, :paid
+              Cases.paid(status)
+            else
+              Cases.paid(status)
+            end
+          end
+
+          def self.by_number(number :: Integer, other :: Integer | Float) → Integer
+            case number
+            when 1
+              Cases.one(number)
+            else
+              0
+            end
+            case other
+            when 1
+              Cases.one(other)
+            else
+              0
+            end
+          end
+
+          def self.by_variable(number :: Integer, limit :: Integer) → Integer
+            case number
+            when limit
+              Cases.one(number)
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The methods of the core that the parts of Roupe written in Roupe use
   def test_core
     assert_errors([], <<~ROUPE)
