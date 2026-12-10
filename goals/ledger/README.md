@@ -10,7 +10,7 @@ bundle exec exe/roupe build goals/ledger/roupe.yml   # builds without checking
 ruby goals/ledger/build/loader.rb
 ```
 
-The specification of `Account` is 29 clauses and an invariant, for 15 lines of code. It is not cheaper to read than the code yet; see "Length of the specification" below.
+The specification of `Account` is 29 clauses and an invariant, for 15 lines of code. "The specification in layers" below sorts them into what a reviewer reads and what only the proof needs.
 
 ## What the checker cannot do yet
 
@@ -53,8 +53,74 @@ Each row is one change of `account.roupe`. "Today" is `roupe check` on this exam
 
 7 of 18 are rejected today, and 17 of 18 at the goal.
 
-## Length of the specification
+## The specification in layers
 
-`deposit` and `withdraw` each spend 4 lines on the entries: the ones before stay, and the new one has these fields. A formula of sequences, `@entries′ = @entries + [Entry(kind: :deposit, amount: amount, memo: memo)]`, says the same in one line, and also rules out changes that the 4 lines miss. The same holds for `recent`, which is `result = @entries.last(count)` with a meaning of `last` in the specification. With values of sequences in formulas, the contracts here are about as long as the bodies, and they say what the code does without how.
+The contracts in `src/` are flat: 29 clauses of the same weight, most of which only help the proof, as the size after `deposit` or a field of the new entry. A reviewer wants to read only what the account promises. The same specification falls into three layers.
 
-The syntax of measures, lemmas, and sequences in formulas is a design decision that the design memo makes; the code above uses `signed_sum(@entries)` only as the call that the parser reads today.
+1. **Read**: the model of the state, the invariants and constraints of the class, and what each public method does to the model. A reviewer reads this.
+2. **Proved**: what links the representation to the model, lemmas, and the facts that follow from the model. The checker proves them, and a reviewer does not read them.
+3. **Trusted**: the contracts of `extern` and the prelude that the proofs use, and anything `trusted`. A reviewer reads this too, or trusts that someone did.
+
+The syntax below is a sketch, not Roupe: `model`, `measure` with a body, `Seq`, `Σ`, `constraint`, `⊑`, `raises … when`, and a `pure def` whose body is its specification are all open in the design.
+
+### Read
+
+```ruby
+data Entry(kind :: :deposit | :withdrawal, amount :: { n :: Integer where n > 0 }, memo :: String)
+
+measure signed_sum(es :: Seq⟨Entry⟩) → Integer =
+  Σ e ∈ es. if e.kind = :deposit then e.amount else -e.amount
+
+class Account
+  model entries :: Seq⟨Entry⟩
+
+  invariant  signed_sum(entries) ≥ 0     # the balance is never negative
+  constraint entries ⊑ entries′          # the history only grows, in every method
+
+  def initialize
+    ensures entries′ = []
+  pure def balance = signed_sum(entries)
+  def deposit(amount, memo)
+    ensures entries′ = entries + [Entry(:deposit, amount, memo)]
+  def withdraw(amount, memo)
+    raises  Overdraft when amount > balance   # and changes nothing
+    ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
+  pure def recent(count :: Integer where count ≥ 0) = entries.last(count)
+  pure def largest_deposit → Entry?
+    ensures result = nil ⇔ ¬(∃ e ∈ entries. e.kind = :deposit)
+    ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+    ensures result ≠ nil ⇒ ∀ e ∈ entries. e.kind = :deposit ⇒ e.amount ≤ result.amount
+  pure def statement → Array⟨String⟩
+    ensures result.size = entries.size      # the format of a line is read in the body
+end
+```
+
+`recent` and `balance` have no contract apart from their bodies, written in the language of the specification: a contract would be as long as the body. A contract is worth writing where the code is not the simplest way to say it, as `largest_deposit`.
+
+`constraint entries ⊑ entries′` follows from the contracts of the methods, so it adds nothing to the proof. It is the sentence a reviewer looks for, and it also holds a method added later.
+
+### Proved
+
+```ruby
+model entries = @entries                         # the representation is the history itself
+invariant @balance = signed_sum(entries)          # the cache of the balance
+lemma signed_sum(es + [e]) = signed_sum(es) + (if e.kind = :deposit then e.amount else -e.amount)
+```
+
+The sizes, the elements before the new one, and the fields of the new one, which are 10 of the 29 clauses in `src/`, follow from `entries′ = entries + [Entry(…)]`. `@balance ≥ 0` follows from the invariants. None of these needs a reviewer: if the abstraction `model entries = @entries` were wrong, a contract of a method that reads the model, as `balance` or `recent`, would not be proved. That holds as long as every public method that returns something is specified with the model, which `statement` is only in part.
+
+### Trusted
+
+The contracts of `Array#<<`, `Array#last(count)`, `select`, `max_by`, and `map` in the prelude, which say what these return in terms of `Seq`. None of them is written today.
+
+### What a reviewer reads
+
+| | Flat, in `src/` | In layers |
+| --- | --- | --- |
+| What to read | 29 clauses and an invariant | 10 clauses, the model, a measure, and 2 bodies |
+| Changes of the bodies that are rejected | 17 of 18 | 17 of 18 |
+| Left to the reviewer | the format of a line of `statement` | the same |
+
+Each change is rejected by a line of the read layer, or by the invariant of the cache, which protects `balance = signed_sum(entries)`: the changes of `deposit` and `withdraw` by their `entries′ = …` and the cache, the overdraft by `raises … when` and `signed_sum(entries) ≥ 0`, the changes of `recent` by its body, those of `largest_deposit` by its three clauses, and the dropped line of `statement` by its size.
+
+The read layer is about as long as the 15 lines of code. Each line now says something about the whole account, and none says how the code does it, but on code this simple the implementation is nearly the specification. The layers pay where the code is not the simplest way to say what it does: a cache, an index, an incremental update, a search. A next goal should have that gap.
