@@ -81,7 +81,8 @@ module Roupe
       UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError] :: Array⟨Symbol⟩
 
       let @definitions :: Definitions
-      let @subtyping :: Subtyping
+      # The subtyping with the type parameters where the checked code is
+      let @subtyping :: own Subtyping
       let @diagnostics :: Collector⟨Diagnostic⟩
       let @counter :: own Counter
       let @values :: Values
@@ -99,7 +100,8 @@ module Roupe
         @diagnostics = new Collector⟨Diagnostic⟩()
         @counter = new Counter()
         @values = new Values()
-        @verifier = new Verifier(definitions, @subtyping, @values, @diagnostics)
+        # The contracts are read without the type parameters of the code
+        @verifier = new Verifier(definitions, new Subtyping(definitions), @values, @diagnostics)
         @represented = {}
         @related = {}
         @called = {}
@@ -157,18 +159,27 @@ module Roupe
         var current_context = context
         var current_locals = locals
         statements.body.each do |statement|
+          # A class and a method in the statements before this one have set the type parameters of their own
+          scope(context, [])
           case statement
           when AST::ImportNode
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
-          when AST::ClassNode, AST::ModuleNode, AST::InterfaceNode
+          when AST::ClassNode
+            check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            class_body(statement.name, statement.body, current_context)
+          when AST::ModuleNode, AST::InterfaceNode
+            check_header(statement.name, statement.type_parameters, nil, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::DataNode
+            # The fields are read with the type parameters of the data
+            check_header(statement.name, statement.type_parameters, nil, current_context)
             let parameters = statement.type_parameters.map { |parameter| parameter.name }
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters) }
             class_body(statement.name, statement.body, current_context)
           when AST::ExtensionNode
             extension_body(statement, current_context)
           when AST::DefNode
+            check_signature(statement, current_context)
             check_override(statement, current_context)
             method_body(statement, current_context)
           when AST::ImplementsNode
@@ -178,8 +189,11 @@ module Roupe
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [])
           when AST::TypeAliasNode
-            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name })
-          when AST::MixNode, AST::SelfTypeNode, AST::ExternNode, AST::ConstantDeclarationNode
+            # The definitions read the type of an alias where it is used
+            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false)
+          when AST::MixNode, AST::ConstantDeclarationNode
+            check_declared(statement.type, type_context(current_context))
+          when AST::SelfTypeNode, AST::ExternNode
             nil
           when AST::CallNode
             unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -191,13 +205,133 @@ module Roupe
         end
       end
 
-      # Reports the errors of the formulas of the refinements in a declared type
-      private def check_refinements(node :: AST::Types::t, context :: Context, parameters :: Array⟨Symbol⟩) → void
-        # The errors of the type are reported where the definitions read it
-        let count = @diagnostics.size
-        let resolved = @definitions.resolve(node, new TypeContext(scopes: context.scopes, variables: context.variables + parameters))
-        @diagnostics.truncate(count)
+      # The type parameters where the code is checked from here on: those of the class of the context, and those of a
+      # method
+      private def scope(context :: Context, parameters :: Array⟨TypeParameter⟩) → void
+        let class_name = context.class_name
+        let definition = class_name ? @definitions.class_definition(class_name) : nil
+        let class_parameters = definition ? definition.type_parameters : [] :: Array⟨TypeParameter⟩
+        @subtyping.scope(class_parameters, parameters)
+      end
+
+      # Reports the errors of the formulas of the refinements in a declared type, and of its type arguments
+      private def check_refinements(node :: AST::Types::t, context :: Context, parameters :: Array⟨Symbol⟩, defined = true :: bool) → void
+        let resolved = check_declared(node, new TypeContext(scopes: context.scopes, variables: context.variables + parameters), defined)
         deep_refinements(resolved).each { |refinement| @verifier.check_refinement(refinement) }
+      end
+
+      # A type in a declaration, whose type arguments are subtypes of the upper bounds of the type parameters. The
+      # definitions have reported the errors of the type that they read, which is `defined`.
+      private def check_declared(node :: AST::Types::t, type_context :: TypeContext, defined = true :: bool) → Types::t
+        let count = @definitions.diagnostics.size
+        let resolved = @definitions.resolve(node, type_context)
+        if defined
+          @definitions.diagnostics.truncate(count)
+        end
+        check_type_arguments(resolved, node.location)
+        resolved
+      end
+
+      # The type of the syntax in the code
+      private def resolve(node :: AST::Types::t, context :: Context) → Types::t
+        let resolved = @definitions.resolve(node, type_context(context))
+        check_type_arguments(resolved, node.location)
+        resolved
+      end
+
+      # The type arguments of the classes in the type are subtypes of the upper bounds of the type parameters, which
+      # the code of the classes relies on. The bounds can refer to the type parameters.
+      private def check_type_arguments(subject :: Types::t, location :: Location) → void
+        case subject
+        when Types::ClassInstance, Types::Interface
+          let definition = @definitions.class_definition(subject.name)
+          if definition
+            let mapping = @subtyping.mapping(definition.type_parameters, subject.arguments)
+            definition.type_parameters.each_with_index do |parameter, index|
+              let bound = parameter.upper_bound
+              let argument = subject.arguments[index]
+              if bound && argument
+                let expected = Types.substitute(bound, mapping)
+                unless subtype?(argument, expected)
+                  error("the type parameter `#{parameter.name}` of `#{subject.name.join("::")}` is `#{argument}`, which is not `#{expected}`", location)
+                end
+              end
+            end
+          end
+          subject.arguments.each { |argument| check_type_arguments(argument, location) }
+        when Types::Alias
+          subject.arguments.each { |argument| check_type_arguments(argument, location) }
+        when Types::Union, Types::Tuple
+          subject.types.each { |member| check_type_arguments(member, location) }
+        when Types::Record
+          subject.fields.each_value { |field| check_type_arguments(field, location) }
+        when Types::Refinement
+          check_type_arguments(subject.base, location)
+        when Types::Function
+          subject.parameters.each { |parameter| check_type_arguments(parameter, location) }
+          let binding = subject.self_type
+          if binding
+            check_type_arguments(binding, location)
+          end
+          check_type_arguments(subject.return_type, location)
+          subject.raises.each { |exception| check_type_arguments(exception, location) }
+        end
+      end
+
+      # The types in the header of a class: the upper bounds of its type parameters, and its superclass
+      private def check_header(name :: Symbol, parameters :: Array⟨AST::TypeParameterNode⟩, superclass :: AST::Types::t?, context :: Context) → void
+        let path = context.scopes.fetch(0).namespace + [name]
+        let definition = @definitions.class_definition(path)
+        unless definition
+          return
+        end
+        @subtyping.scope(definition.type_parameters, [])
+        let variables = definition.type_parameters.map { |parameter| parameter.name }
+        let inner = new TypeContext(scopes: @definitions.inner_scopes(path, context.scopes), variables: variables)
+        parameters.each do |parameter|
+          let bound = parameter.upper_bound
+          if bound
+            check_declared(bound, inner)
+          end
+        end
+        if superclass
+          check_declared(superclass, new TypeContext(scopes: context.scopes, variables: variables))
+        end
+      end
+
+      # The types of a method: of its parameters, its result, and its exceptions, and the upper bounds of its type
+      # parameters
+      private def check_signature(node :: AST::DefNode, context :: Context) → void
+        let class_name = context.class_name
+        let definition = class_name ? @definitions.class_definition(class_name) : nil
+        let found = definition ? (node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]) : nil
+        let type_context = found ? found.type_context : nil
+        unless found && found.node == node && type_context
+          return
+        end
+        scope(context, found.overloads.fetch(0).type_parameters)
+        let written = [] :: Array⟨AST::Types::t?⟩
+        node.type_parameters.each { |parameter| written << parameter.upper_bound }
+        let parameters = node.parameters
+        if parameters
+          parameters.requireds.each { |parameter| written << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.type : nil) }
+          parameters.optionals.each { |parameter| written << parameter.type }
+          parameters.keywords.each { |parameter| written << parameter.type }
+          written << parameters.rest&.type
+          written << parameters.keyword_rest&.type
+          written << parameters.block&.type
+        end
+        written << node.return_type
+        node.contract.each do |clause|
+          if clause.is_a?(AST::RaisesNode)
+            clause.types.each { |exception| written << exception }
+          end
+        end
+        written.each do |type_node|
+          if type_node
+            check_declared(type_node, type_context)
+          end
+        end
       end
 
       # The refinements in the type and in its type arguments, but not in the aliases
@@ -249,6 +383,7 @@ module Roupe
           return
         end
         let method_type = found.overloads.fetch(0)
+        scope(context, method_type.type_parameters)
         let parameters = method_type.parameters
         let signature = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values + [method_type.return_type]
         signature.each { |declared| deep_refinements(declared).each { |refinement| @verifier.check_refinement(refinement) } }
@@ -788,7 +923,7 @@ module Roupe
         when AST::NewNode
           new_instance(node, locals, context, nil)
         when AST::AnnotationNode
-          let annotated = @definitions.resolve(node.type, new TypeContext(scopes: context.scopes, variables: context.variables))
+          let annotated = resolve(node.type, context)
           let typed = check(node.expression, annotated, locals, context)
           new Typed(type: annotated, locals: typed.locals, value: typed.value)
         when AST::AndNode, AST::OrNode
@@ -1020,7 +1155,7 @@ module Roupe
               let expected_parameter = expected ? expected.parameters[index] : nil
               let parameter_type =
                 if annotation
-                  @definitions.resolve(annotation, new TypeContext(scopes: context.scopes, variables: context.variables))
+                  resolve(annotation, context)
                 elsif expected_parameter
                   expected_parameter
                 else
@@ -1746,7 +1881,9 @@ module Roupe
         end)
       end
 
-      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype
+      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype. A value of a
+      # type parameter that is of `target` is what its upper bound gives, and of `target` without a bound. An object
+      # of a class can be of a module or an interface that the class does not have, as a subclass has it.
       private def intersect(subject :: Types::t, target :: Types::t) → Types::t
         if subject.is_a?(Types::Unknown)
           return target
@@ -1756,10 +1893,33 @@ module Roupe
             member
           elsif subtype?(target, member)
             target
+          elsif member.is_a?(Types::Variable)
+            let bound = @subtyping.upper_bound(member)
+            bound ? intersect(bound, target) : target
+          elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
+            target
           else
             nil
           end
         end)
+      end
+
+      # A class, a module, or an interface
+      private def named?(subject :: Types::t) → bool
+        subject.is_a?(Types::ClassInstance) || subject.is_a?(Types::Interface)
+      end
+
+      # A module or an interface, which the objects of classes that are not related can be
+      private def mixed_in?(subject :: Types::t) → bool
+        case subject
+        when Types::Interface
+          true
+        when Types::ClassInstance
+          let definition = @definitions.class_definition(subject.name)
+          definition ? definition.kind == :module || definition.kind == :interface : false
+        else
+          false
+        end
       end
 
       # The members that are not `target`
@@ -1802,6 +1962,8 @@ module Roupe
           receiver_type = typed.type
           receiver_value = typed.value
         end
+        # The methods of a value of `N < Node` are those of `Node`, which is also the `self` of their types
+        receiver_type = @subtyping.bounded(receiver_type)
         var optional = false
         if node.safe_navigation
           optional = members(receiver_type).any? { |member| member.is_a?(Types::Nil) }
@@ -2033,7 +2195,10 @@ module Roupe
         let typed = new Typed(type: Types.union(types), locals: called.locals)
         let values = called.values.merge(argument_values)
         if found.size == 1
-          return fresh_result(call_contract(method.overload(called.overload), receiver, receiver_type, receiver_value, arguments, values, typed, name_location, locals, context))
+          let chosen = method.overload(called.overload)
+          let element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
+          let narrowed = element ? typed.with(type: element) : typed
+          return fresh_result(call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context))
         end
         # A receiver of a union calls one of the methods, whose postconditions are not known
         found.each do |pair|
@@ -2042,6 +2207,32 @@ module Roupe
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), typed.locals, name_location)
         end
         typed
+      end
+
+      # The type of `xs[i]`, `xs.first`, and `xs.last` of an `Array`, and of `s[i]` of a `String`, where the facts show
+      # that the element is there: the declared `T?` without its `nil`. An index is within the size, from the first or
+      # from the last, `-xs.size ≤ i < xs.size`, and the first and the last elements are of `xs.size > 0`. It is nil
+      # for the other calls, and where the facts do not show it.
+      private def element_type(method :: MethodDefinition, found :: Found, receiver_type :: Types::t, receiver :: SMT::term, arguments :: Array⟨AST::node⟩, values :: Hash⟨AST::node, SMT::term⟩, locals :: Locals, foreign :: bool) → Types::t?
+        let method_type = method.overloads.fetch(0)
+        let requireds = method_type.parameters.requireds
+        let parameter = requireds[0]
+        let argument = arguments[0]
+        let indexed = method.name == :[] && (method.owner == [:Array] || method.owner == [:String]) && arguments.size == 1 && requireds.size == 1
+        let ended = (method.name == :first || method.name == :last) && method.owner == [:Array] && arguments.empty? && requireds.empty?
+        var index = nil :: SMT::term?
+        if indexed && argument && parameter.is_a?(Types::ClassInstance) && parameter.name == [:Integer]
+          index = values[argument]
+        end
+        unless ended || index
+          return nil
+        end
+        let goal = @verifier.within_size(receiver_type, receiver, index, locals)
+        unless goal && @verifier.prove(locals.facts, goal, {}).status == :unsat
+          return nil
+        end
+        let element = Types.union(members(method_type.return_type).reject { |member| member.is_a?(Types::Nil) })
+        bind_receiver(Types.substitute(foreign ? Types.adapt(element, :own, :view) : element, found.mapping), receiver_type)
       end
 
       # One error for the members of the receiver without the method
@@ -2222,10 +2413,26 @@ module Roupe
           end
         end
 
-        # The type parameters that nothing decided are `unknown`
-        free.each do |variable|
+        # The type parameters that nothing decided are their upper bounds, and `unknown` without one. The others are
+        # subtypes of their upper bounds, which can refer to the type parameters.
+        let decided = inferred.keys
+        method_type.type_parameters.each_with_index do |parameter, index|
+          let variable = free.fetch(index)
+          let declared = parameter.upper_bound
           unless inferred.key?(variable)
-            inferred[variable] = unknown_type
+            inferred[variable] = declared ? closed_type(Types.substitute(bind_receiver(Types.substitute(declared, renaming), receiver_type), inferred), free) : unknown_type
+          end
+        end
+        method_type.type_parameters.each_with_index do |parameter, index|
+          let variable = free.fetch(index)
+          let declared = parameter.upper_bound
+          let argument = inferred[variable]
+          if declared && argument && decided.include?(variable)
+            let bound = Types.substitute(bind_receiver(Types.substitute(declared, renaming), receiver_type), inferred)
+            unless subtype?(argument, bound)
+              let owner = name == :new && receiver_type.is_a?(Types::ClassInstance) ? receiver_type.name.join("::") : name.to_s
+              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which is not `#{bound}`", name_location)
+            end
           end
         end
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
@@ -2378,7 +2585,7 @@ module Roupe
             case parameter
             when AST::RequiredParameterNode
               let annotation = parameter.type
-              let declared = annotation ? @definitions.resolve(annotation, new TypeContext(scopes: context.scopes, variables: context.variables)) : parameter_type
+              let declared = annotation ? resolve(annotation, context) : parameter_type
               inner = declare_local(parameter.name, :let, declared, inner, parameter.name_location)
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
@@ -2502,7 +2709,7 @@ module Roupe
           let self_type = context.self_type
           instance_type = self_type.is_a?(Types::ClassSingleton) ? @definitions.class_definition(self_type.name)&.self_type : (self_type.is_a?(Types::ClassInstance) ? self_type : nil)
         else
-          let resolved = @definitions.resolve(type_node, new TypeContext(scopes: context.scopes, variables: context.variables))
+          let resolved = resolve(type_node, context)
           if resolved.is_a?(Types::ClassInstance)
             instance_type = resolved
           else
@@ -2662,6 +2869,8 @@ module Roupe
         end
         let method = definition.methods[node.name]
         if method
+          # The types are compared with the type parameters of the method
+          scope(context, method.overloads.fetch(0).type_parameters)
           let reason = incompatibility(method.overloads.fetch(0), {}, parent.method.overloads.fetch(0), parent.mapping)
           if reason
             error("`#{node.name}` is not compatible with `#{parent_name}`: #{reason}", node.name_location)
@@ -2703,6 +2912,14 @@ module Roupe
         let renaming = parent_mapping.dup
         parent.type_parameters.each_with_index do |parameter, index|
           renaming[parameter.name] = new Types::Variable(name: child.type_parameters.fetch(index).name)
+        end
+        parent.type_parameters.each_with_index do |parameter, index|
+          let parent_bound = parameter.upper_bound
+          let child_bound = child.type_parameters.fetch(index).upper_bound
+          let expected_bound = parent_bound ? Types.substitute(parent_bound, renaming) : nil
+          if (child_bound ? Types.substitute(child_bound, child_mapping) : nil) != expected_bound
+            return "the upper bounds of the type parameters are different"
+          end
         end
         let parent_parameters = parent.parameters
         let child_parameters = child.parameters
@@ -2774,7 +2991,7 @@ module Roupe
       private def check_implements(node :: AST::ImplementsNode, context :: Context) → void
         let class_name = context.class_name
         let definition = class_name ? @definitions.class_definition(class_name) : nil
-        let implemented = @definitions.resolve(node.type, new TypeContext(scopes: context.scopes, variables: context.variables))
+        let implemented = resolve(node.type, context)
         let interface_definition = implemented.is_a?(Types::Interface) ? @definitions.class_definition(implemented.name) : nil
         unless definition && interface_definition && implemented.is_a?(Types::Interface)
           return
@@ -2865,7 +3082,7 @@ module Roupe
                   end
                 when AST::Spec::Variable
                   let local = locals.get(receiver.name)
-                  if local && var_field?(local.declared, target.name)
+                  if local && var_field?(@subtyping.bounded(local.declared), target.name)
                     object_fields << [receiver.name, target.name]
                   else
                     error("`#{target.location.text}` is not a `var` instance variable of a parameter", target.location)
@@ -2880,7 +3097,7 @@ module Roupe
                 end
               when AST::Spec::Variable
                 let local = locals.get(target.name)
-                if local && local.declared.is_a?(Types::ClassInstance)
+                if local && @subtyping.bounded(local.declared).is_a?(Types::ClassInstance)
                   objects << target.name
                 else
                   error("`#{target.name}` is not a parameter of a class", target.location)
@@ -2912,7 +3129,7 @@ module Roupe
       private def enter(frame :: Frame, locals :: Locals) → Locals
         var current = locals
         let entry_scope = state_scope(locals, frame.type_context)
-        let returned = new Bound(term: @verifier.fresh("result", frame.return_type), type: frame.return_type)
+        let returned = new Bound(term: @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         frame.node.contract.each do |clause|
           case clause
           when AST::RequiresNode
@@ -2935,7 +3152,7 @@ module Roupe
       # The postconditions and the invariants hold where the method returns
       private def check_exit(frame :: Frame, locals :: Locals, value :: SMT::term?, location :: Location, context :: Context) → void
         let current = locals.havoc_fields(context.cleanup)
-        let returned = new Bound(term: value || @verifier.fresh("result", frame.return_type), type: frame.return_type)
+        let returned = new Bound(term: value || @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         let scope = exit_scope(frame, current, returned)
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::EnsuresNode)
@@ -3110,7 +3327,7 @@ module Roupe
         end
         let returned = @verifier.fresh(method.name.to_s, typed.type)
         let scope = new SpecScope(
-          variables: parameters, receiver: bound, state: pre, post: current, result: new Bound(term: returned, type: typed.type),
+          variables: parameters, receiver: bound, state: pre, post: current, result: new Bound(term: returned, type: @subtyping.bounded(typed.type)),
           type_context: type_context,
           narrowed: {}
         )
@@ -3496,7 +3713,11 @@ module Roupe
         unless parameters
           return bounds
         end
-        let method_parameters = method.overloads.fetch(0).parameters
+        let method_type = method.overloads.fetch(0)
+        let method_parameters = method_type.parameters
+        # The contract reads a value of a type parameter of the method or its class as one of its upper bound
+        let owner = @definitions.class_definition(method.owner)
+        let upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [] :: Array⟨TypeParameter⟩, method_type.type_parameters)
         let last = arguments[-1]
         let keywords = last.is_a?(AST::KeywordHashNode) ? last : nil
         let positional = keywords ? arguments.take(arguments.size - 1) : arguments
@@ -3507,14 +3728,14 @@ module Roupe
         parameters.optionals.each { |parameter| names << parameter.name }
         names.each_with_index do |name, index|
           if name
-            let declared = types[index] || unknown_type
+            let declared = @subtyping.bounded_by(types[index] || unknown_type, upper_bounds)
             let argument = splat ? nil : positional[index]
             let value = argument ? values[argument] || simple_value(argument, locals) : nil
             bounds[name] = new Bound(term: value || @verifier.fresh(name.to_s, declared), type: declared)
           end
         end
         parameters.keywords.each do |parameter|
-          let declared = method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type
+          let declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
           var value = nil :: SMT::term?
           if keywords
             keywords.elements.each do |element|
@@ -3539,7 +3760,8 @@ module Roupe
       private def variable_bounds(locals :: Locals) → Hash⟨Symbol, Bound⟩
         let bounds = {} :: Hash⟨Symbol, Bound⟩
         locals.variables.each do |name, local|
-          bounds[name] = new Bound(term: local.value, type: local.current)
+          # The contract reads a value of a type parameter as one of its upper bound
+          bounds[name] = new Bound(term: local.value, type: @subtyping.bounded(local.current))
         end
         bounds
       end

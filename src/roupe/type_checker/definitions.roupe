@@ -356,9 +356,52 @@ module Roupe
           return
         end
         let context = new TypeContext(scopes: scopes, variables: parameters.map { |parameter| parameter.name })
-        definition.type_parameters = parameters.map do |parameter|
-          let bound = parameter.upper_bound
-          new TypeParameter(name: parameter.name, variance: parameter.variance, upper_bound: bound ? resolve(bound, context) : nil)
+        definition.type_parameters = type_parameters(parameters, context)
+      end
+
+      # The type parameters with their upper bounds, which can refer to the parameters. A parameter whose bound is the
+      # parameter itself, through the bounds of the others, has no bound.
+      private def type_parameters(nodes :: Array⟨AST::TypeParameterNode⟩, context :: TypeContext) → Array⟨TypeParameter⟩
+        let bounds = {} :: Hash⟨Symbol, Types::t⟩
+        nodes.each do |node|
+          let bound = node.upper_bound
+          if bound
+            bounds[node.name] = resolve(bound, context)
+          end
+        end
+        nodes.map do |node|
+          var reached = [node.name] :: Array⟨Symbol⟩
+          let seen = [] :: Array⟨Symbol⟩
+          var circular = false
+          until reached.empty?
+            let nexts = reached.flat_map do |name|
+              let bound = bounds[name]
+              bound ? bound_variables(bound) : [] :: Array⟨Symbol⟩
+            end
+            circular ||= nexts.include?(node.name)
+            reached = nexts.reject { |name| seen.include?(name) }
+            seen.concat(reached)
+          end
+          if circular
+            error("the upper bound of `#{node.name}` is `#{node.name}` itself", node.location)
+          end
+          new TypeParameter(name: node.name, variance: node.variance, upper_bound: circular ? nil : bounds[node.name])
+        end
+      end
+
+      # The type variables that a value of the type can be a value of: the type itself, and the members of a union
+      private pure def bound_variables(subject :: Types::t) → Array⟨Symbol⟩
+        case subject
+        when Types::Variable
+          [subject.name]
+        when Types::Union
+          subject.types.flat_map { |member| bound_variables(member) }
+        when Types::Alias
+          bound_variables(expand(subject))
+        when Types::Refinement
+          bound_variables(subject.base)
+        else
+          []
         end
       end
 
@@ -499,10 +542,7 @@ module Roupe
 
       private def method_definition(node :: AST::DefNode, owner :: Array⟨Symbol⟩, context :: TypeContext) → MethodDefinition
         let inner = context.with(variables: context.variables + node.type_parameters.map { |parameter| parameter.name })
-        let type_parameters = node.type_parameters.map do |parameter|
-          let bound = parameter.upper_bound
-          new TypeParameter(name: parameter.name, variance: parameter.variance, upper_bound: bound ? resolve(bound, inner) : nil)
-        end
+        let type_parameters = type_parameters(node.type_parameters, inner)
         let return_type = node.return_type
         unless return_type
           error("the method needs its return type: `def #{node.name} → T`", node.name_location)

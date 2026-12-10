@@ -2404,6 +2404,708 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # An error of the type of a field, an instance variable, or a type alias is reported once
+  def test_errors_of_declared_types
+    assert_errors(
+      [
+        "4:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "10:18: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "12:28: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "7:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+        end
+
+        data Entry(counter :: frozen Counter)
+        end
+
+        type counters = Array⟨frozen Counter⟩
+
+        class Holder
+          let @counter :: frozen Counter
+
+          def initialize(counter :: frozen Counter) → void
+            @counter = counter
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A value of a type parameter, and an object that is of a module or an interface, keep a type after `is_a?`
+  def test_is_a_of_type_parameters_and_modules
+    assert_errors(
+      [
+        "30:13: expected `Integer`, but `String`",
+        "46:13: expected `Integer`, but `Named`",
+        "57:13: expected `Integer`, but `Animal`"
+      ],
+      <<~ROUPE
+        module Named
+          def label → String
+            "named"
+          end
+        end
+
+        interface Shown
+          abstract def show → String
+        end
+
+        class Animal
+        end
+
+        class Dog < Animal
+          mix Named
+          implements Shown
+
+          def show → String
+            "dog"
+          end
+        end
+
+        class Stone
+        end
+
+        class Zoo
+          # A value of a type parameter that is a string is a string, and not an integer
+          def self.variable⟨T⟩(value :: T) → Integer
+            if value.is_a?(String)
+              return value
+            end
+            0
+          end
+
+          def self.size⟨T⟩(value :: T) → Integer
+            case value
+            when String then value.size
+            when Array then value.size
+            else 0
+            end
+          end
+
+          # An animal that is `Named` is a dog, as a subclass can mix the module
+          def self.mixed(animal :: Animal) → Integer
+            if animal.is_a?(Named)
+              return animal
+            end
+            0
+          end
+
+          def self.label(animal :: Animal) → String
+            animal.is_a?(Named) ? animal.label : "animal"
+          end
+
+          def self.animal(shown :: Shown) → Integer
+            if shown.is_a?(Animal)
+              return shown
+            end
+            0
+          end
+
+          # The classes that are not related have no object of both
+          def self.stone(animal :: Animal) → Integer
+            if animal.is_a?(Stone)
+              return animal
+            end
+            0
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A value of a type parameter is a value of its upper bound, and a call gives the parameter a subtype of the bound
+  def test_upper_bounds_of_methods
+    assert_errors(
+      [
+        "52:17: expected `Array⟨Node⟩`, but `Array⟨N⟩`",
+        "53:27: `text` is not a method of `Node`",
+        "54:4: expected `N`, but `fresh Node`",
+        "80:4: the type parameter `N` of `first` is `N`, which is not `Node`",
+        "80:25: `location` is not a method of `N`",
+        "85:10: `grow` is not pure, and cannot be called on `view Shape`, which is only read",
+        "92:9: the type parameter `N` of `first` is `Leaf`, which is not `Node`",
+        "93:9: the type parameter `N` of `first` is `Integer`, which is not `Node`",
+        "94:20: expected `Node`, but `Leaf`",
+        "95:9: the type parameter `N` of `either` is `String`, which is not `Node | Leaf`",
+        "96:9: the type parameter `T` of `max` is `Integer`, which is not `Ordered⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        data Node(location :: Integer)
+        end
+
+        data Leaf(location :: Integer, text :: String)
+        end
+
+        interface Ordered⟨T⟩
+          abstract def before?(other :: T) → bool
+        end
+
+        data Version(number :: Integer)
+          implements Ordered⟨Version⟩
+
+          def before?(other :: Version) → bool
+            number < other.number
+          end
+        end
+
+        class Shape
+          var @sides :: Integer
+
+          def initialize(sides :: Integer) → void
+            @sides = sides
+          end
+
+          attr_reader :sides
+
+          def grow → void
+            modifies @sides
+            @sides += 1
+          end
+        end
+
+        class Tree
+          # The methods of the upper bound
+          def self.first⟨N < Node⟩(nodes :: Array⟨N⟩) → Integer
+            nodes.fetch(0).location
+          end
+
+          def self.location(node :: Node) → Integer
+            node.location
+          end
+
+          # A value of `N` is a `Node`, also in a block and in a lambda
+          def self.sum⟨N < Node⟩(node :: N, others :: Array⟨N⟩, last :: N?) → Integer
+            let read = ->(other :: N) { other.location }
+            location(node) + others.sum { |other| other.location } + read.call(node) + (last&.location || 0)
+          end
+
+          # A `Node` is not an `N`, and an array of `N` is not an array of `Node`
+          def self.wrong⟨N < Node⟩(node :: N, nodes :: Array⟨N⟩) → N
+            let others = nodes :: Array⟨Node⟩
+            puts others.size, node.text
+            new Node(location: 1)
+          end
+
+          def self.either⟨N < Node | Leaf⟩(node :: N) → Node | Leaf
+            puts node.location
+            node
+          end
+
+          def self.narrowed⟨N < Node | Leaf⟩(node :: N) → String
+            case node
+            when Leaf then node.text
+            else node.location.to_s
+            end
+          end
+
+          # The bound of `B` is another parameter, and the bound of `T` refers to `T`
+          def self.chain⟨A < Node, B < A⟩(node :: B) → Integer
+            node.location
+          end
+
+          def self.max⟨T < Ordered⟨T⟩⟩(a :: T, b :: T) → T
+            a.before?(b) ? b : a
+          end
+
+          # A parameter without a bound has the methods of `Object`
+          def self.unbounded⟨N⟩(node :: N) → Integer
+            first([node]) + node.location
+          end
+
+          # A view is only read
+          def self.sides⟨S < view Shape⟩(shape :: S) → Integer
+            shape.grow
+            shape.sides
+          end
+
+          def self.run(node :: Node, leaf :: Leaf, shape :: Shape, seen :: view Shape) → void
+            puts first([node]), sum(node, [node], nil), chain(node), sides(shape), sides(seen)
+            puts either(leaf).location, narrowed(leaf), max(new Version(number: 1), new Version(number: 2)).number
+            puts first([leaf])
+            puts first([1, 2])
+            puts sum(node, [leaf], nil)
+            puts either("leaf")
+            puts max(1, 2)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A type parameter that nothing decides is its upper bound. An overriding method has the same bounds, and a bound is not the parameter itself.
+  def test_upper_bounds_in_calls
+    assert_errors(
+      [
+        "49:22: the upper bound of `A` is `A` itself",
+        "49:29: the upper bound of `B` is `B` itself",
+        "53:20: the upper bound of `A` is `A` itself",
+        "23:17: the type parameter `N` of `none` is `Leaf`, which is not `Node`",
+        "43:15: `read` is not compatible with `Base#read`: the upper bounds of the type parameters are different",
+        "65:24: the type parameter `B` of `later` is `Leaf`, which is not `Node`"
+      ],
+      <<~ROUPE
+        data Node(location :: Integer)
+        end
+
+        data Leaf(location :: Integer, text :: String)
+        end
+
+        class Tree
+          # Nothing decides `N`, which is its upper bound
+          def self.none⟨N < Node⟩ → Array⟨N⟩
+            []
+          end
+
+          def self.wrap⟨N < Node⟩(node :: N) → Array⟨N⟩
+            [node]
+          end
+
+          def self.outer⟨M < Node⟩(node :: M) → Array⟨M⟩
+            wrap(node)
+          end
+
+          def self.run(node :: Node) → Integer
+            let nodes = none
+            let leaves = none :: Array⟨Leaf⟩
+            nodes.size + leaves.size + outer(node).fetch(0).location
+          end
+        end
+
+        class Base
+          overridable def pick⟨N < Node⟩(node :: N) → N
+            node
+          end
+
+          overridable def read⟨N < Node⟩(node :: N) → Integer
+            node.location
+          end
+        end
+
+        class Sub < Base
+          override def pick⟨M < Node⟩(node :: M) → M
+            node
+          end
+
+          override def read⟨N < Leaf⟩(node :: N) → Integer
+            node.location
+          end
+        end
+
+        class Circular
+          def self.each_other⟨A < B, B < A⟩(a :: A, b :: B) → void
+            puts a, b
+          end
+
+          def self.optional⟨A < A?⟩(a :: A) → void
+            puts a
+          end
+        end
+
+        class Order
+          # The bound of `B` is a parameter after it
+          def self.later⟨B < A, A < Node⟩(b :: B, a :: A) → Integer
+            a.location + b.location
+          end
+
+          def self.run(node :: Node, leaf :: Leaf) → Integer
+            later(node, node) + later(leaf, node)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The contracts and `modifies` read a value of a type parameter as a value of its upper bound
+  def test_upper_bounds_in_contracts
+    assert_errors(
+      [
+        "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = 0, a.location = 0",
+        "39:22: the precondition `number > 0` of `positive` does not hold, when number = 0",
+        "61:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
+        "73:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
+      ],
+      <<~ROUPE
+        data Node(location :: Integer)
+        end
+
+        class Shape
+          var @sides :: Integer
+
+          def initialize(sides :: Integer) → void
+            @sides = sides
+          end
+
+          attr_reader :sides
+
+          def grow → void
+            modifies @sides
+            ensures @sides′ = @sides + 1
+            @sides += 1
+          end
+        end
+
+        class Tree
+          # The contract reads a value of `N` as a `Node`
+          def self.later⟨N < Node⟩(a :: N, b :: N) → N
+            ensures result.location ≥ a.location ∧ result.location ≥ b.location
+            a.location > b.location ? a : b
+          end
+
+          def self.earlier⟨N < Node⟩(a :: N, b :: N) → N
+            ensures result.location < a.location
+            a.location > b.location ? b : a
+          end
+
+          def self.positive⟨I < Integer⟩(number :: I) → I
+            requires number > 0
+            number
+          end
+
+          def self.run(a :: Node, b :: Node) → Integer
+            ensures result ≥ a.location
+            puts positive(1), positive(0)
+            later(a, b).location
+          end
+
+          # A method changes the object of a parameter of `S` as one of a `Shape`
+          def self.grow⟨S < Shape⟩(shape :: S) → S
+            modifies shape
+            shape.grow
+            shape
+          end
+
+          def self.grow_sides⟨S < Shape⟩(shape :: S) → void
+            modifies shape.@sides
+            ensures shape.sides′ = shape.sides + 1
+            shape.grow
+          end
+
+          def self.forgotten(shape :: Shape) → Integer
+            modifies shape
+            requires shape.sides = 4
+            ensures result = 4
+            grow(shape)
+            shape.sides
+          end
+
+          def self.known(shape :: Shape) → Integer
+            modifies shape
+            requires shape.sides = 4
+            ensures result = 5
+            grow_sides(shape)
+            shape.sides
+          end
+
+          def self.missing(shape :: Shape) → void
+            grow(shape)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The type arguments of a class are subtypes of the upper bounds, where they are written and where they are inferred
+  def test_upper_bounds_of_classes
+    assert_errors(
+      [
+        "30:10: `location` is not a method of `T`",
+        "40:14: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
+        "43:16: the type parameter `T` of `Box` is `String`, which is not `Node`",
+        "46:16: the type parameter `T` of `Box` is `T`, which is not `Node`",
+        "48:16: the type parameter `T` of `Box` is `String`, which is not `Node`",
+        "49:16: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "67:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "71:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "71:39: the type parameter `B` of `Pair` is `Leaf`, which is not `Node`",
+        "74:28: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "74:44: the type parameter `T` of `Box` is `String`, which is not `Node`",
+        "75:22: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
+        "80:31: the type parameter `T` of `Box` is `N`, which is not `Node`"
+      ],
+      <<~ROUPE
+        data Node(location :: Integer)
+        end
+
+        data Leaf(location :: Integer, text :: String)
+        end
+
+        class Box⟨T < Node⟩
+          let @item :: T
+
+          def initialize(item :: T) → void
+            @item = item
+          end
+
+          attr_reader :item
+
+          def location → Integer
+            @item.location
+          end
+
+          def same?(other :: Box⟨T⟩) → bool
+            other.location == location
+          end
+
+          def twice → Array⟨Box⟨T⟩⟩
+            [new Box(@item), new Box⟨T⟩(@item)]
+          end
+
+          # A parameter of the method hides the one of the class
+          def hidden⟨T⟩(other :: T) → Integer
+            other.location
+          end
+        end
+
+        data Pair⟨A < Node, B < A⟩(first :: A, second :: B)
+          def sum → Integer
+            first.location + second.location
+          end
+        end
+
+        class Shelf < Box⟨Leaf⟩
+        end
+
+        class Strings < Box⟨String⟩
+        end
+
+        type boxes⟨T⟩ = Array⟨Box⟨T⟩⟩
+
+        class Store⟨S < Box⟨String⟩⟩
+          let @boxes :: Array⟨Box⟨Integer⟩⟩
+
+          def initialize → void
+            @boxes = []
+          end
+
+          def self.good(node :: Node, leaf :: Leaf) → Integer
+            let box = new Box(node)
+            let written = new Box⟨Node⟩(node)
+            let pair = new Pair(first: node, second: node)
+            box.location + written.location + box.item.location + pair.sum
+          end
+
+          def self.generic⟨N < Node⟩(box :: Box⟨N⟩) → N
+            box.item
+          end
+
+          def self.inferred → Integer
+            new Box(1).location
+          end
+
+          def self.written(node :: Node) → Integer
+            new Box⟨Integer⟩(1).location + new Pair⟨Node, Leaf⟩(first: node, second: new Leaf(location: 1, text: "a")).sum
+          end
+
+          def self.parameter(box :: Box⟨Integer⟩) → Box⟨String⟩?
+            let boxes = [] :: Array⟨Box⟨Leaf⟩⟩
+            puts box.location, boxes.size
+            nil
+          end
+
+          def self.unbounded⟨N⟩(box :: Box⟨N⟩) → N
+            box.item
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # An element read is not nil where the facts show that the index is within the size: `xs[i]` of `-xs.size ≤ i < xs.size`, and `xs.first` and `xs.last` of `xs.size > 0`. It is the type of the elements, which can have nil.
+  def test_elements_within_the_size
+    assert_errors(
+      [
+        "46:13: expected `String`, but `String | nil`",
+        "58:14: expected `String`, but `String | nil`",
+        "68:4: expected `String`, but `String | nil`",
+        "72:46: expected `String`, but `String | nil`",
+        "72:55: expected `String`, but `String | nil`",
+        "77:6: expected `String`, but `String | nil`",
+        "112:13: expected `Integer`, but `Integer | nil`",
+        "123:12: expected `String`, but `String | nil`",
+        "132:6: expected `String`, but `String | nil`",
+        "144:21: expected `String`, but `String | nil`",
+        "157:11: expected `String`, but `String | nil`",
+        "166:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def add → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Counters
+          let @counters :: own Array⟨own Counter⟩
+          let @names :: own Array⟨String⟩
+
+          def initialize → void
+            @counters = [new Counter]
+            @names = []
+          end
+
+          pure def counters → own Array⟨own Counter⟩
+            @counters
+          end
+
+          def first → Integer
+            if @counters.size > 0
+              let counter = @counters[0]
+              counter.add
+              counter.count
+            else
+              0
+            end
+          end
+
+          def clear → void
+            @names.clear
+          end
+
+          def name → String
+            if @names.size == 1
+              let name = @names[0]
+              clear
+              name + @names[0]
+            else
+              ""
+            end
+          end
+        end
+
+        class Elements
+          type some = { xs :: frozen Array⟨String⟩ where xs.size > 0 }
+
+          def self.only(xs :: Array⟨String⟩) → String
+            if xs.size == 1
+              xs[0] + xs[1]
+            else
+              ""
+            end
+          end
+
+          def self.ends(xs :: Array⟨String⟩) → String
+            unless xs.empty?
+              return xs.first + xs.last + xs[-1]
+            end
+            xs.first
+          end
+
+          def self.from_last(xs :: Array⟨String⟩) → String
+            xs.size == 2 ? xs[-2] + xs[xs.size - 1] + xs[-3] + xs[xs.size] : ""
+          end
+
+          def self.optional(xs :: Array⟨String?⟩) → String
+            if xs.size == 1
+              xs[0]
+            else
+              ""
+            end
+          end
+
+          def self.pair(xs :: Array⟨String⟩) → Array⟨String⟩
+            if xs.size > 1
+              let a = xs[0]
+              let b = xs[1]
+              [a, b]
+            else
+              []
+            end
+          end
+
+          def self.generic⟨N⟩(xs :: Array⟨N⟩, default :: N) → N
+            xs.size > 0 ? xs[0] : default
+          end
+
+          def self.sum(xs :: Array⟨Integer⟩) → Integer
+            var sum = 0
+            var i = 0
+            while i < xs.size
+              invariant i ≥ 0
+              sum += xs[i]
+              i += 1
+            end
+            sum
+          end
+
+          def self.unbounded(xs :: Array⟨Integer⟩) → Integer
+            var sum = 0
+            var i = 0
+            while i < xs.size
+              sum += xs[i]
+              i += 1
+            end
+            sum
+          end
+
+          def self.changed(xs :: Array⟨String⟩) → String
+            modifies xs
+            xs << "a"
+            let first = xs[0]
+            xs.pop
+            first + xs[0]
+          end
+
+          def self.character(text :: String) → String
+            text.size > 2 ? text[2] : ""
+          end
+
+          def self.keyed(names :: Hash⟨Integer, String⟩) → String
+            if names.size == 1
+              names[0]
+            else
+              ""
+            end
+          end
+
+          def self.at(xs :: Array⟨String⟩, i :: Integer) → String
+            requires 0 ≤ i < xs.size
+            xs[i]
+          end
+
+          def self.anywhere(xs :: Array⟨String⟩, i :: Integer) → String
+            xs.empty? ? "" : xs[i]
+          end
+
+          def self.literal(a :: String, b :: String) → String
+            [a, b][1]
+          end
+
+          def self.refined(xs :: some) → String
+            xs[0]
+          end
+
+          def self.later(xs :: Array⟨String⟩) → λ() → String
+            if xs.size == 1
+              -> { xs[0] }
+            else
+              -> { "" }
+            end
+          end
+
+          def self.outside(counters :: Counters) → Integer
+            let all = counters.counters
+            if all.size > 0
+              all[0].add
+              all[0].count
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The methods of the core that the parts of Roupe written in Roupe use
   def test_core
     assert_errors([], <<~ROUPE)
