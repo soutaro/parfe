@@ -3349,7 +3349,7 @@ class TypeCheckerTest < Minitest::Test
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
         "16:13: `thrice` is not a measure",
-        "17:4: `check!` runs its formula, and a measure is not of the program that runs: use `assert`"
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"
       ],
       <<~ROUPE
         module Main
@@ -3380,6 +3380,247 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       ["2:8: `twice` is already declared"],
       "measure twice(x :: Integer) → Integer ≜ x + x\nmeasure twice(x :: Integer) → Integer ≜ x\n"
+    )
+  end
+
+  # `check!` runs when the program runs, where the models are not
+  def test_check_of_model
+    assert_errors(
+      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"],
+      <<~ROUPE
+        class Door
+          model state :: :open | :closed
+          var @state :: :open | :closed
+          model state = @state
+
+          def initialize → void
+            @state = :open
+          end
+
+          def close → void
+            modifies state
+            check! @state = :open
+            check! state = :open
+            @state = :closed
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The sequences of the specifications
+  def test_sequence
+    assert_errors(
+      [
+        "14:4: cannot prove `[a, b] = [b, a]`",
+        "15:4: cannot prove `[a, b][2] = a`"
+      ],
+      <<~ROUPE
+        class Box
+          def run(a :: Integer, b :: Integer) → void
+            assert [a, b].size = 2
+            assert [a, b][0] = a ∧ [a, b][1] = b
+            assert [a] + [b] = [a, b]
+            assert [a] + [] = [a]
+            assert ([a] + [b]).size = 2
+            assert a ∈ [a, b]
+            assert a ≠ b ⇒ a ∉ [b]
+            assert [a, b] ≠ [a]
+            assert [a] = [b] ⇒ a = b
+            assert [a, b][0] ≥ a
+            assert [1, 2][1] > 1
+            assert [a, b] = [b, a]
+            assert [a, b][2] = a
+          end
+        end
+      ROUPE
+    )
+    assert_errors(
+      [
+        "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
+        "4:15: `first` is not of a sequence, which has `size` and `[i]`",
+        "5:15: `a` is `Integer`, which is not a sequence",
+        "6:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`",
+        "7:15: `:x` is `:x`, which is not an integer"
+      ],
+      <<~ROUPE
+        class Box
+          def run(a :: Integer) → void
+            assert [a] + a = [a]
+            assert [a].first = a
+            assert a ∈ a
+            check! [a] = [a]
+            assert [a][:x] = a
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The elements of an `Array` are a sequence, which the contracts of its methods say
+  def test_array_elements
+    assert_errors([], <<~ROUPE)
+      class Queue
+        def add(xs :: Array⟨Integer⟩, a :: Integer) → void
+          modifies xs
+          ensures  xs.elements′ = xs.elements + [a]
+          xs << a
+        end
+
+        def take(xs :: Array⟨Integer⟩) → Integer?
+          modifies xs
+          ensures  xs.size > 0 ⇒ xs.elements = xs.elements′ + [result]
+          xs.pop
+        end
+
+        pure def head(xs :: Array⟨Integer⟩) → Integer?
+          ensures xs.size > 0 ⇒ result = xs.elements[0]
+          xs.first
+        end
+
+        pure def both(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          ensures result.elements = xs.elements + ys.elements
+          xs + ys
+        end
+
+        def literal(a :: Integer, b :: Integer) → void
+          let xs = [a, b]
+          assert xs.elements = [a, b]
+          xs << a
+          assert xs.elements = [a, b, a]
+          let x = xs.fetch(1)
+          assert x = b
+          let y = xs[0]
+          assert y = a
+          assert xs.elements[2] ≥ a
+          let ys = xs.dup
+          assert ys.elements = [a, b, a]
+          xs.clear
+          assert xs.elements = []
+        end
+      end
+    ROUPE
+    errors = check(<<~ROUPE)
+      class Queue
+        def add(xs :: Array⟨Integer⟩, a :: Integer) → void
+          modifies xs
+          ensures  xs.elements′ = xs.elements + [a]
+          xs.unshift(a)
+        end
+
+        def twice(xs :: Array⟨Integer⟩, a :: Integer) → void
+          modifies xs
+          ensures  xs.elements′ = xs.elements + [a]
+          xs << a
+          xs << a
+        end
+
+        pure def head(xs :: Array⟨Integer⟩) → Integer?
+          ensures xs.size > 0 ⇒ result = xs.elements[0]
+          xs.last
+        end
+      end
+    ROUPE
+    assert_equal 3, errors.size
+    assert_match(/\A5:4: the postcondition `xs.elements′ = xs.elements \+ \[a\]` of `add` does not hold/, errors[0])
+    assert_match(/\A12:4: the postcondition `xs.elements′ = xs.elements \+ \[a\]` of `twice` does not hold/, errors[1])
+    assert_match(/\A17:4: the postcondition `xs.size > 0 ⇒ result = xs.elements\[0\]` of `head` does not hold/, errors[2])
+  end
+
+  # A model of a sequence is the elements of the `Array` of its instance variable
+  def test_sequence_model
+    assert_errors([], <<~ROUPE)
+      class Cart
+        model items :: Seq⟨Integer⟩
+        let @items :: own Array⟨Integer⟩
+        model items = @items
+
+        def initialize → void
+          ensures items′ = []
+          @items = []
+        end
+
+        def add(item :: Integer) → void
+          ensures items′ = items + [item]
+          @items << item
+        end
+
+        pure def count → Integer
+          ensures result = items.size
+          @items.size
+        end
+
+        pure def newest → Integer?
+          ensures items.size > 0 ⇒ result = items[items.size - 1]
+          @items.last
+        end
+
+        pure def only?(item :: Integer) → bool
+          requires items.size = 1
+          ensures  result ⇒ item ∈ items
+          @items.fetch(0) == item
+        end
+      end
+
+      class Shopper
+        def buy(cart :: Cart) → void
+          requires cart.items = []
+          modifies cart
+          ensures  cart.items′ = [1, 2]
+          cart.add(1)
+          cart.add(2)
+          let count = cart.count
+          assert count = 2
+          let newest = cart.newest
+          assert newest = 2
+        end
+      end
+    ROUPE
+    errors = check(<<~ROUPE)
+      class Cart
+        model items :: Seq⟨Integer⟩
+        let @items :: own Array⟨Integer⟩
+        model items = @items
+
+        def initialize → void
+          ensures items′ = []
+          @items = [1]
+        end
+
+        def add(item :: Integer) → void
+          ensures items′ = items + [item]
+          @items.unshift(item)
+        end
+
+        def other(item :: Integer, other :: Integer) → void
+          ensures items′ = items + [item]
+          @items << other
+        end
+
+        pure def newest → Integer?
+          ensures items.size > 0 ⇒ result = items[items.size - 1]
+          @items.first
+        end
+      end
+    ROUPE
+    assert_equal 4, errors.size
+    assert_match(/\A8:4: the postcondition `items′ = \[\]` of `initialize` does not hold/, errors[0])
+    assert_match(/\A13:4: the postcondition `items′ = items \+ \[item\]` of `add` does not hold/, errors[1])
+    assert_match(/\A18:4: the postcondition `items′ = items \+ \[item\]` of `other` does not hold/, errors[2])
+    assert_match(/\A23:4: the postcondition `items.size > 0 ⇒ result = items\[items.size - 1\]` of `newest` does not hold/, errors[3])
+    assert_errors(
+      ["2:8: the model `items` is `Seq⟨Integer⟩`, and `@items` is `own Array⟨String⟩`"],
+      <<~ROUPE
+        class Cart
+          model items :: Seq⟨Integer⟩
+          let @items :: own Array⟨String⟩
+          model items = @items
+
+          def initialize → void
+            @items = []
+          end
+        end
+      ROUPE
     )
   end
 end

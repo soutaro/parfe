@@ -1124,6 +1124,9 @@ module Roupe
         spec_call_doc(node)
       when ::Roupe::AST::Spec::Post
         concat(spec_doc(node.subject, ::Roupe::Formatter::SPEC_POSTFIX), "′")
+      when ::Roupe::AST::Spec::Sequence
+        elements = node.elements.map { |element| spec_doc(element, ::Roupe::Formatter::SPEC_SUM) }
+        concat("[", join(elements, ", "), "]")
       when ::Roupe::AST::Spec::RubyExpression
         concat("⟦", expression(node.expression, ::Roupe::Formatter::STATEMENT), "⟧")
       when ::Roupe::AST::Spec::Variable

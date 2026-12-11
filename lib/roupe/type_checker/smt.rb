@@ -1,7 +1,9 @@
 module Roupe
   module TypeChecker
     # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
-    # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`.
+    # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`, and
+    # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
+    # `(Seq Value)`.
     #
     # A term is a `Name`, an `Apply`, or a `Number`.
     module SMT
@@ -69,6 +71,24 @@ module Roupe
           return value.arguments.fetch(0)
         end
         apply("int.of", [value])
+      end
+
+      # The `Value` of the sequence, which is of the sort `(Seq Value)`
+      def self.sequence(elements)
+        apply("v.seq", [elements])
+      end
+
+      # The sequence of the `Value`, which is a sequence
+      def self.sequence_of(value)
+        if value.is_a?(Apply) && value.function == "v.seq"
+          return value.arguments.fetch(0)
+        end
+        apply("seq.of", [value])
+      end
+
+      # The sequence without elements
+      def self.empty_sequence
+        name("seq.none")
       end
 
       def self.truth

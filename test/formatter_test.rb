@@ -461,6 +461,19 @@ class FormatterTest < Minitest::Test
       end
     ROUPE
     assert_format(<<~ROUPE, <<~INPUT)
+      def add(item :: Integer) → void
+        ensures items′ = items + [item, 1]
+        ensures [item][0] = item ∧ [] ≠ [item] ∧ item ∈ [item]
+      end
+    ROUPE
+      def add(item :: Integer) → void
+        ensures items′ = items + [ item,1 ]
+        ensures [item][0] = item ∧ [  ] ≠ [
+          item
+        ] ∧ item ∈ [item]
+      end
+    INPUT
+    assert_format(<<~ROUPE, <<~INPUT)
       import Ledger::{Entry, signed as amount_of}
 
       measure signed(entry :: Entry, sign :: Integer) → Integer ≜ if sign > 0 then entry.amount else 0

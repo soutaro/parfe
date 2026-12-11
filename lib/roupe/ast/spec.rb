@@ -39,7 +39,7 @@ module Roupe
       # `InstanceVariable`
       InstanceVariable = ::Data.define(:receiver, :name, :location)
 
-      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `sorted(xs)` of a measure or a predicate whose `receiver` is nil
+      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
       Call = ::Data.define(:receiver, :name, :name_location, :arguments, :location)
 
       # `@balance′`, the value after the method
@@ -50,6 +50,9 @@ module Roupe
 
       # `1`, `:paid`, `"a"`, `true`, and `false`
       Literal = ::Data.define(:value, :location)
+
+      # `[a, b]` and `[]`: the sequence of the values
+      Sequence = ::Data.define(:elements, :location)
 
       Nil = ::Data.define(:location)
       Self = ::Data.define(:location)

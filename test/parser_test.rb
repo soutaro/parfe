@@ -807,6 +807,31 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
+  def test_sequence
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Post, { subject: spec_var(:items) }],
+        :"=",
+        [:Binary, { operator: :+, left: spec_var(:items), right: [:Sequence, { elements: [spec_var(:item), spec_int(1)] }] }]
+      ) }],
+      statement("def add(item :: Integer) → void
+  ensures items′ = items + [item, 1]
+end")[1][:contract][0]
+    )
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Call, { receiver: [:Sequence, { elements: [spec_var(:a)] }], name: :[], arguments: [spec_int(0)] }],
+        :"=",
+        [:Sequence]
+      ) }],
+      statement("def add(a :: Integer) → void
+  ensures [
+    a
+  ][0] = []
+end")[1][:contract][0]
+    )
+  end
+
   def test_class_invariant
     assert_equal(
       [:ClassNode, { name: :Account, body: [:StatementsNode, { body: [
