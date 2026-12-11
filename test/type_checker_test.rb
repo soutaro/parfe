@@ -3623,4 +3623,162 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # `==` is `=` of the proofs where it is whether the two are the same object, and not where it compares the contents
+  def test_equality_of_contents
+    errors = check(<<~ROUPE)
+      data Point(x :: Integer, tag :: Symbol?)
+      end
+
+      data Path(points :: Array⟨Point⟩)
+      end
+
+      interface Shape
+        abstract def area → Integer
+      end
+
+      class Square
+        implements Shape
+
+        def initialize → void
+        end
+
+        def area → Integer
+          1
+        end
+      end
+
+      class Money
+        def initialize → void
+        end
+
+        override pure def ==(other :: unknown) → bool
+          true
+        end
+      end
+
+      class Base
+        def initialize → void
+        end
+      end
+
+      class Derived < Base
+        override pure def ==(other :: unknown) → bool
+          true
+        end
+      end
+
+      class Reader
+        def strings(s :: String?, t :: String) → void
+          if s != nil
+            assert s ≠ nil
+          end
+          if s == t
+            assert s = t
+          end
+        end
+
+        def arrays(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs
+          if xs == ys
+            xs << 1
+            assert ys.size = xs.size
+          end
+        end
+
+        def symbols(s :: Symbol | String) → void
+          if s == :open
+            assert s = :open
+          end
+        end
+
+        def points(a :: Point, b :: Point) → void
+          if a == b
+            assert a = b
+          else
+            assert a ≠ b
+          end
+        end
+
+        def paths(a :: Path, b :: Path?) → void
+          if a == b
+            assert a = b
+          end
+          if b != nil
+            assert b ≠ nil
+          end
+        end
+
+        def shapes(a :: Shape, b :: Shape) → void
+          if a == b
+            assert a = b
+          end
+        end
+
+        def moneys(a :: Money, b :: Money?) → void
+          if a == b
+            assert a = b
+          end
+          if b == nil
+            assert b = nil
+          end
+        end
+
+        def bases(a :: Base, b :: Base) → void
+          if a == b
+            assert a = b
+          end
+        end
+
+        def objects(a :: Object, b :: Object) → void
+          if a == b
+            assert a = b
+          end
+        end
+      end
+    ROUPE
+    assert_equal 7, errors.size
+    assert_match(/\A48:6: cannot prove `s = t`/, errors[0])
+    assert_match(/\A56:6: cannot prove `ys.size = xs.size`/, errors[1])
+    assert_match(/\A76:6: cannot prove `a = b`/, errors[2])
+    assert_match(/\A91:6: cannot prove `a = b`/, errors[3])
+    assert_match(/\A94:6: cannot prove `b = nil`/, errors[4])
+    assert_match(/\A100:6: cannot prove `a = b`/, errors[5])
+    assert_match(/\A106:6: cannot prove `a = b`/, errors[6])
+  end
+
+  # `check!` runs `=` as `==` of Ruby
+  def test_check_of_equality
+    assert_errors(
+      [
+        "18:4: `check!` runs `=` as `==`, which is not `=` of `String`: use `assert`",
+        "19:4: `check!` runs `=` as `==`, which is not `=` of `Array⟨Integer⟩`: use `assert`",
+        "20:4: `check!` runs `=` as `==`, which is not `=` of `Float`: use `assert`"
+      ],
+      <<~ROUPE
+        data Point(x :: Integer)
+        end
+
+        class Plain
+          def initialize → void
+          end
+        end
+
+        class Reader
+          def read(
+            s :: String?, t :: String, n :: Integer, f :: Float, a :: Point, b :: Point, p :: Plain, q :: Plain, xs :: Array⟨Integer⟩
+          ) → void
+            check! s ≠ nil
+            check! n = 1
+            check! a = b
+            check! p ≠ q
+            check! xs ≠ nil ∧ n ≠ nil
+            check! s = t
+            check! xs = xs
+            check! n = f
+          end
+        end
+      ROUPE
+    )
+  end
 end

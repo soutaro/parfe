@@ -15,6 +15,8 @@ extern
     private pure def String(value :: unknown) → String
   end
   module Comparable
+    # By `<=>` of the class
+    pure def ==(other :: unknown) → bool
   end
   module Enumerable
   end
@@ -35,6 +37,8 @@ extern
   module Warning
   end
   class BasicObject
+    # Whether the two are the same object, which the type checker reads as `=`. A class whose `==` compares the
+    # contents of the objects declares its own, which is not read so.
     pure def ==(other :: unknown) → bool
     pure def !=(other :: unknown) → bool
     pure def ! → bool
@@ -181,6 +185,7 @@ extern
   class Complex < Numeric
   end
   class String
+    pure def ==(other :: unknown) → bool
     pure def +(other :: String) → fresh String
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
@@ -260,6 +265,7 @@ extern
     # The elements in their order
     model elements :: Seq⟨T⟩
 
+    pure def ==(other :: unknown) → bool
     pure def [](index :: Integer) → T?
       ensures 0 ≤ index < size ⇒ result = elements[index]
     pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
@@ -363,6 +369,7 @@ extern
     pure def each_index(&blk :: λ(Integer) → void) → self
   end
   class Hash⟨K, V⟩
+    pure def ==(other :: unknown) → bool
     pure def [](key :: K) → V?
     def []=(key :: K, value :: V) → V
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
@@ -403,6 +410,7 @@ extern
     pure def to_h → Hash⟨K, V⟩
   end
   class Range⟨T⟩
+    pure def ==(other :: unknown) → bool
     pure def first → T
     pure def last → T
     pure def begin → T?
@@ -413,27 +421,33 @@ extern
     pure def to_a → fresh Array⟨T⟩
   end
   class Set
+    pure def ==(other :: unknown) → bool
   end
   class Regexp
     MULTILINE :: Integer
 
+    pure def ==(other :: unknown) → bool
     pure def self.escape(string :: String) → fresh String
     def initialize(source :: String, options = 0 :: Integer) → void
     pure def match?(string :: String) → bool
     pure def source → String
   end
   class MatchData
+    pure def ==(other :: unknown) → bool
   end
   class Encoding
     UTF_8 :: Encoding
     BINARY :: Encoding
   end
   class Proc
+    pure def ==(other :: unknown) → bool
     pure def arity → Integer
   end
   class Method
+    pure def ==(other :: unknown) → bool
   end
   class UnboundMethod
+    pure def ==(other :: unknown) → bool
   end
   class Binding
   end
@@ -441,6 +455,7 @@ extern
     pure def to_h → Hash⟨Symbol, unknown⟩
   end
   class Struct
+    pure def ==(other :: unknown) → bool
   end
   class Enumerator⟨T⟩
     pure def each(&blk :: λ(T) → void) → self
@@ -463,8 +478,10 @@ extern
     pure def to_a → fresh Array⟨[T, Integer]⟩
   end
   class Random
+    pure def ==(other :: unknown) → bool
   end
   class Time
+    pure def ==(other :: unknown) → bool
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
@@ -507,6 +524,7 @@ extern
   class Ractor
   end
   class Exception
+    pure def ==(other :: unknown) → bool
     def initialize(message = nil :: String?) → void
     pure def message → String
     pure def full_message → String

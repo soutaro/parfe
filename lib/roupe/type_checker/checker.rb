@@ -58,6 +58,8 @@ module Roupe
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
         @related = {}
+        # What `==` of the objects of each class compares, by the path of the class
+        @equalities = {}
         @called = {}
       end
 
@@ -927,9 +929,16 @@ module Roupe
           Typed.new(type: nil_type, locals: locals)
         when AST::CheckNode
           reads = @verifier.ghost_reads
+          compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
             error("`check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`", node.location)
+          end
+          @verifier.compared.drop(compared).each do |left, right|
+            other = run_equality(left, right)
+            if other
+              error("`check!` runs `=` as `==`, which is not `=` of `#{other}`: use `assert`", node.location)
+            end
           end
           Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
         when AST::BreakNode
@@ -2026,7 +2035,7 @@ module Roupe
       end
 
       # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
-      # the core compares by identity.
+      # are compared by identity, where it is `=`.
       private def predicate_fact(node, receiver, receiver_type, locals, context)
         arguments = node.arguments
         argument = arguments[0]
@@ -2046,9 +2055,19 @@ module Roupe
           path = class_constant(argument, context)
           return path ? @verifier.instance_of(path, receiver) : nil
         end
-        if (node.name == :== || node.name == :!=) && members(receiver_type).all? { |member| identity_compared?(member) || identity_equal?(member) }
+        if node.name == :== || node.name == :!=
           other = simple_value(argument, locals)
           unless other
+            return nil
+          end
+          # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
+          # are equal to no such value
+          constant = argument.is_a?(AST::NilNode) || argument.is_a?(AST::TrueNode) || argument.is_a?(AST::FalseNode) || argument.is_a?(AST::SymbolNode)
+          read = members(receiver_type).all? do |member|
+            compared = equality_of(member)
+            compared == :identity || (constant && compared == :contents)
+          end
+          unless read
             return nil
           end
           equality = SMT.equality(receiver, other)
@@ -2072,10 +2091,105 @@ module Roupe
         end
       end
 
-      # `==` of `BasicObject`, which compares the identities
-      private def identity_equal?(member)
-        found = lookup(member, :==)
-        found ? found.method.owner == [:BasicObject] : false
+      # What `==` of the values of the type compares. `:identity`: whether the two are the same object, which is `=`,
+      # as `==` of `BasicObject`. `:contents`: the contents of the objects, by a declaration of `extern`, which is not
+      # `=`, and is false with a value that is not such an object. `:unknown`: what a `def` says, or a class that is
+      # not known. It is of the class of the type and of the classes that inherit it, whose objects the value can be,
+      # and of the classes that implement an interface.
+      private def equality_of(member)
+        if identity_compared?(member)
+          return :identity
+        end
+        case member
+        when Types::ClassInstance
+          class_equality(member.name, [])
+        when Types::Interface
+          implementers = @definitions.class_definitions.select do |definition|
+            definition.implements.any? { |implemented| implemented.is_a?(Types::Interface) && implemented.name == member.name }
+          end
+          implementers.empty? ? :unknown : weakest_equality(implementers.map { |definition| class_equality(definition.name, []) })
+        when Types::Tuple
+          class_equality([:Array], [])
+        when Types::Record
+          class_equality([:Hash], [])
+        when Types::Literal
+          class_equality(@subtyping.literal_class(member).name, [])
+        else
+          :unknown
+        end
+      end
+
+      # The type of the two whose `==` is not `=` of its values, when `==` runs for `=` of the two types, or nil. `==`
+      # is `=` of the integers and of the values that are compared by identity, and of the others with `nil`, `true`,
+      # `false`, and a symbol.
+      private def run_equality(left, right)
+        constant = members(left).all? { |member| identity_compared?(member) } || members(right).all? { |member| identity_compared?(member) }
+        (members(left) + members(right)).find do |member|
+          integer = (member.is_a?(Types::ClassInstance) && member.name == [:Integer]) || (member.is_a?(Types::Literal) && member.value.is_a?(Integer))
+          compared = equality_of(member)
+          !(integer || compared == :identity || (constant && compared == :contents))
+        end
+      end
+
+      private def weakest_equality(equalities)
+        if equalities.include?(:unknown)
+          :unknown
+        elsif equalities.include?(:contents)
+          :contents
+        else
+          :identity
+        end
+      end
+
+      # `seen` are the `data` whose fields are being read
+      private def class_equality(path, seen)
+        known = @equalities[path]
+        if known
+          return known
+        end
+        if seen.include?(path)
+          return :identity
+        end
+        ancestors = @subtyping.ancestors(Types::ClassInstance.new(name: path, arguments: [])).map { |ancestor| ancestor.name }
+        classes = related_classes(path).select { |related| related == path || !ancestors.include?(related) }
+        compared = weakest_equality(classes.map do |related|
+          definition = @definitions.class_definition(related)
+          found = lookup(Types::ClassInstance.new(name: related, arguments: []), :==)
+          if found.nil?
+            :unknown
+          elsif found.method.owner != [:BasicObject]
+            # `==` of `Comparable` is by `<=>` of the class, which is of a `def`
+            declaration = @definitions.environment.declaration(found.method.owner)
+            declaration && declaration.extern && found.method.owner != [:Comparable] ? :contents : :unknown
+          elsif definition && definition.kind == :data
+            # `==` of a `data` compares its fields, which is `=` when it is so of each field
+            constructor = definition.methods[:initialize]
+            parameters = constructor ? constructor.overloads.fetch(0).parameters : nil
+            fields = parameters ? parameters.required_keywords.values + parameters.optional_keywords.values : []
+            fields.all? { |field| field_equal?(field, seen + [path]) } ? :identity : :contents
+          else
+            :identity
+          end
+        end)
+        if seen.empty?
+          @equalities[path] = compared
+        end
+        compared
+      end
+
+      # `==` of the values of the type of a field of a `data` is `=`: of the values that the core compares by identity,
+      # of the integers, and of the objects that are compared by identity
+      private def field_equal?(subject, seen)
+        members(subject).all? do |member|
+          case member
+          when Types::ClassInstance
+            member.name == [:Integer] || identity_compared?(member) || class_equality(member.name, seen) == :identity
+          when Types::Literal
+            member.value.is_a?(Integer) || identity_compared?(member)
+          else
+            identity_compared?(member)
+          end
+        end
       end
 
       # The class of a constant, without reporting errors
