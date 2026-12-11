@@ -4261,7 +4261,10 @@ class TypeCheckerTest < Minitest::Test
         "30:9: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩`",
         "34:4: `add` takes 2 arguments, but 3 given",
         "35:4: `add` takes 2 arguments, but 1 given",
-        "39:4: `add` takes 2 arguments, but 3 or more given"
+        "39:4: `add` takes 2 arguments, but 3 or more given",
+        "45:14: expected `Integer`, but `String`",
+        "46:14: `options` has no keyword `size`",
+        "47:14: expected `Integer`, but `String`"
       ],
       <<~ROUPE
         class Calls
@@ -4303,6 +4306,14 @@ class TypeCheckerTest < Minitest::Test
             add(*one, 1)
             add(1, 2, *numbers)
             add(1, 2, 3, *numbers)
+          end
+
+          def keywords(given :: { name: String, count: String }, name :: { name: String }, size :: { name: String, size: Integer }, strings :: Hash⟨Symbol, String⟩) → void
+            options(**name)
+            options(count: 1, **name)
+            options(**given)
+            options(**size)
+            options(**strings)
           end
         end
       ROUPE
