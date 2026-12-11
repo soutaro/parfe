@@ -7,12 +7,12 @@
 | `src/ledger/entry.roupe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
 | `src/ledger/account.roupe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
 | `src/ledger/account.roupeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, the bodies, and a lemma |
-| `src/main.roupe` | a reviewer and the checker | the program, unchanged: top-level code is read |
+| `src/main.roupeb` | the checker only | the program, unchanged: top-level code has no specification |
 
 The rules the draft follows:
 
 - A reviewer reads the `.roupe` files, and only them. A `.roupeb` file is what only the checker reads, and it can hold nothing that is not proved: `trusted`, `axiom`, and `extern` are written only in `.roupe` files.
-- A class is split when a `.roupe` file declares its specification and a `.roupeb` file its implementation. They are linked by the name of the constant, not by the path.
+- Every class with methods has its specification in a `.roupe` file and its implementation in a `.roupeb` file, linked by the name of the constant, not by the path. A `.roupe` file has no bodies and no top-level code.
 - A specification never reads an instance variable, and names only what `.roupe` files, `extern`, and the prelude declare.
 - The implementation of a method in the specification writes the names of the parameters, not their types. It may add `ensures` for the proof, not `requires`. A public method that is not in the specification is an error.
 - `pure def m(…) → T = formula` in a specification is the contract `ensures result = formula`, and lets other formulas call `m`.
