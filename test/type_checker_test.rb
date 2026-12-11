@@ -3781,4 +3781,225 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # A new object is not any value that was there before it, so what changes one keeps the state of the other
+  def test_new_objects
+    assert_errors([], <<~ROUPE)
+      class Counter
+        var @count :: Integer
+
+        def initialize → void
+          ensures @count′ = 0
+          @count = 0
+        end
+
+        def add → void
+          modifies @count
+          ensures  @count′ = @count + 1
+          @count = @count + 1
+        end
+
+        attr_reader :count
+      end
+
+      class Box
+        let @first :: own Array⟨Integer⟩
+        let @second :: own Array⟨Integer⟩
+        var @kept :: Array⟨Integer⟩
+        invariant @first ≠ @second
+
+        def initialize → void
+          @first = []
+          @second = []
+          @kept = []
+        end
+
+        attr_reader :kept
+
+        def push(n :: Integer) → void
+          ensures @second.size′ = @second.size
+          @first << n
+        end
+
+        def keep(xs :: Array⟨Integer⟩) → void
+          modifies @kept
+          ensures  @kept′ = xs
+          @kept = xs
+        end
+
+        def literals(a :: Integer, b :: Integer) → void
+          let xs = [a, b]
+          let ys = [a, b]
+          xs.clear
+          assert ys.elements = [a, b]
+        end
+
+        def copies(xs :: Array⟨Integer⟩) → void
+          ensures xs.size′ = xs.size
+          let ys = xs.dup
+          let zs = xs + xs
+          ys << 1
+          assert zs.elements = xs.elements + xs.elements
+        end
+
+        def parameters(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          let ys = [2]
+          xs << 1
+          assert ys.size = 1
+        end
+
+        def fields → void
+          ensures @first.size′ = @first.size
+          let ys = [2]
+          ys << 1
+          @second << 1
+          assert ys.size = 2
+        end
+
+        def objects → void
+          let first = new Counter()
+          let second = new Counter()
+          first.add
+          assert second.count = 0
+        end
+
+        def made → fresh Array⟨Integer⟩
+          ensures result.size′ = 1
+          [1]
+        end
+
+        def results → void
+          let xs = made
+          let ys = made
+          xs << 2
+          assert ys.size = 1
+        end
+
+        def loops(count :: Integer) → void
+          var last = [0]
+          var index = 0
+          while index < count
+            let next_one = [index]
+            assert next_one ≠ last
+            last = next_one
+            index = index + 1
+          end
+        end
+
+        def later(box :: Box) → void
+          modifies box
+          box.keep([1])
+          let xs = [2]
+          assert box.kept ≠ xs
+        end
+      end
+    ROUPE
+  end
+
+  # What can be another name of an object is not known from it
+  def test_objects_that_can_be_the_same
+    errors = check(<<~ROUPE)
+      data Point(x :: Integer)
+      end
+
+      class Counter
+        def initialize → void
+        end
+      end
+
+      class Box
+        let @first :: own Array⟨Integer⟩
+        let @second :: own Array⟨Integer⟩
+        var @kept :: Array⟨Integer⟩
+
+        def initialize(other :: Box?, same :: bool) → void
+          @second = []
+          @kept = []
+          var seen = other
+          if same
+            seen = self
+          end
+          @first = [1]
+          if seen
+            assert @first ≠ seen.kept
+            assert @first ≠ seen.first
+          end
+        end
+
+        attr_reader :first, :kept
+
+        def push(n :: Integer) → void
+          ensures @second.size′ = @second.size
+          @first << n
+        end
+
+        def keep(xs :: Array⟨Integer⟩) → void
+          modifies @kept
+          ensures  @kept′ = xs
+          @kept = xs
+        end
+
+        def parameters(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs
+          ensures  ys.size′ = ys.size
+          xs << 1
+        end
+
+        def same⟨T⟩(value :: T) → T
+          value
+        end
+
+        def results(text :: String) → void
+          let xs = [1]
+          let ys = same(xs)
+          assert xs ≠ ys
+          let first = text[0]
+          let second = text[5]
+          assert first ≠ second
+          let point = new Point(x: 1)
+          let other = new Point(x: 1)
+          assert point ≠ other
+          let counter = new Counter()
+          let kept = counter.freeze
+          assert counter ≠ kept
+        end
+
+        def literals(count :: Integer) → void
+          var last = [1, 2].freeze
+          var index = 0
+          while index < count
+            let next_one = [1, 2].freeze
+            assert next_one ≠ last
+            last = next_one
+            index = index + 1
+          end
+        end
+
+        def later(box :: Box) → void
+          modifies box
+          let xs = [1]
+          box.keep(xs)
+          assert box.kept ≠ xs
+          box.keep([2])
+          assert box.kept ≠ xs
+        end
+
+        def again → void
+          initialize(nil, false)
+        end
+      end
+    ROUPE
+    assert_equal 10, errors.size
+    assert_equal "24:6: cannot prove `@first ≠ seen.first`", errors[0]
+    assert_match(/\A32:4: the postcondition `@second.size′ = @second.size` of `push` does not hold/, errors[1])
+    assert_match(/\A44:4: the postcondition `ys.size′ = ys.size` of `parameters` does not hold/, errors[2])
+    assert_equal "54:4: cannot prove `xs ≠ ys`", errors[3]
+    assert_match(/\A57:4: cannot prove `first ≠ second`/, errors[4])
+    assert_equal "60:4: cannot prove `point ≠ other`", errors[5]
+    assert_equal "63:4: cannot prove `counter ≠ kept`", errors[6]
+    assert_equal "71:6: cannot prove `next_one ≠ last`", errors[7]
+    assert_equal "81:4: cannot prove `box.kept ≠ xs`", errors[8]
+    assert_equal "87:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[9]
+  end
 end
