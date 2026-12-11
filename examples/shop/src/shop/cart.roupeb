@@ -1,0 +1,68 @@
+module Shop
+  class Cart
+    var @state :: :open | :ordered
+    var @order_number :: Integer?
+    let @items :: own Array⟨item⟩
+
+    invariant @state = :open ⇔ @order_number = nil
+
+    def initialize
+      @items = []
+      @state = :open
+    end
+
+    def open?
+      @state == :open
+    end
+
+    def add(item)
+      @items << item
+    end
+
+    def total
+      @items.sum { |item| price(item) }
+    end
+
+    def labels
+      @items.map do |item|
+        case item
+        when Book then "#{item.title} (book)"
+        when Food
+          let date = item.best_before
+          if date
+            "#{item.name} (best before #{date})"
+          else
+            item.name
+          end
+        end
+      end
+    end
+
+    def order(number)
+      raise new EmptyCart("the cart is empty") if @items.empty?
+      @state = :ordered
+      @order_number = number
+      number
+    end
+
+    # The invariant says that an ordered cart has its number
+    def order_number
+      @order_number
+    end
+
+    def summary
+      if open?
+        "open: #{total}"
+      else
+        "order ##{order_number}: #{total}"
+      end
+    end
+
+    private def price(item :: item) → cents
+      case item
+      when Book then item.price
+      when Food then item.price
+      end
+    end
+  end
+end

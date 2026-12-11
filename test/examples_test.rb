@@ -11,7 +11,7 @@ class ExamplesTest < Minitest::Test
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
     loaded = ::Roupe::Builder.new(project).load
     assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.units.map { |unit| unit.program })
+    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
     assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
     ::Dir.mktmpdir do |dir|
       result = ::Roupe::Builder.new(project.with(output: dir)).build

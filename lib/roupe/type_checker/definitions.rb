@@ -121,15 +121,17 @@ module Roupe
 
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
     class Definitions
-      def self.build(environment, programs)
-        definitions = Definitions.new(environment)
+      # `linkage` has the methods of the implementations for their declarations in the specifications
+      def self.build(environment, programs, linkage = Linker::Linkage.new)
+        definitions = Definitions.new(environment, linkage)
         programs.each { |program| definitions.declare(program.statements, [], definitions.top_scopes) }
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions
       end
 
-      def initialize(environment)
+      def initialize(environment, linkage = Linker::Linkage.new)
         @environment = environment
+        @linkage = linkage
         # The definitions build their classes, which the others only read
         @classes = {}
         @aliases = {}
@@ -426,11 +428,20 @@ module Roupe
           when AST::ImportNode
             current = with_import(statement, current)
           when AST::DefNode
+            # A method of an implementation is declared in its specification, where its types are read
+            if @linkage.linked?(statement)
+              next
+            end
             method = method_definition(statement, definition.name, context)
             if statement.modifier == :redefine
               definition.redefines = true
             end
-            definition.add_method(method, statement)
+            implementation = @linkage.implementation(statement)
+            if implementation
+              definition.add_method(method.with(node: implementation), implementation)
+            else
+              definition.add_method(method, statement)
+            end
           when AST::InstanceVariableDeclarationNode
             definition.add_instance_variable(InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
@@ -485,12 +496,23 @@ module Roupe
           end
           if call.name == :attr_reader || call.name == :attr_accessor
             reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], variable.type))
+            check_declared_attribute(definition, reader, argument)
             definition.define_method(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
-            writer = :"#{argument.value}="
-            definition.define_method(method_with_type(writer, definition.name, false, :public, simple_method([variable.type], variable.type)).with(attribute: variable.name))
+            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([variable.type], variable.type))
+            check_declared_attribute(definition, writer, argument)
+            definition.define_method(writer.with(attribute: variable.name))
           end
+        end
+      end
+
+      # A reader or a writer that a specification declares has the type of its declaration
+      private def check_declared_attribute(definition, attribute, argument)
+        declared = definition.methods[attribute.name]
+        node = declared ? declared.node : nil
+        if declared && node && node.body.nil? && declared.overloads != attribute.overloads
+          error("`#{attribute.name}` is `#{node.location.text}` in the specification, and `#{argument.location.text}` is not of this type", argument.location)
         end
       end
 
@@ -737,6 +759,9 @@ module Roupe
           return Types::Invalid.new
         end
         check_visible(name, node.location, context.scopes)
+        if @environment.internal?(name) && !@environment.implementation_source?(node.location.source)
+          error("`#{name.join("::")}` is internal to the implementation, and a specification cannot name it", node.location)
+        end
         case declaration.kind
         when :interface
           Types::Interface.new(name: name, arguments: arguments)

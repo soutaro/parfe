@@ -105,12 +105,23 @@ module Roupe
       "f" => "\f", "v" => "\v"
     }
 
-    def self.parse(source)
-      ::Roupe::Parser.new(source).parse
+    # The statements of a specification, which is a `.roupe` file: the declarations, with the methods without bodies
+    SPECIFICATION_STATEMENTS = [
+      ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
+      ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
+      ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
+      ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
+    ]
+
+    # A `specification` is a `.roupe` file, which has the declarations and no code: its methods have no bodies, which
+    # are in the `.roupeb` files
+    def self.parse(source, specification: false)
+      ::Roupe::Parser.new(source, specification: specification).parse
     end
 
-    def initialize(source)
+    def initialize(source, specification: false)
       @source = source
+      @specification = specification
       @lexer = ::Roupe::Lexer.new(source)
       @mode = :expr_beg
       # The next token, read with `@token_mode`, and the lexer state before it
@@ -130,7 +141,7 @@ module Roupe
     end
 
     def parse
-      statements = parse_statements([:eof])
+      statements = parse_statements([:eof], true)
       program = ::Roupe::AST::ProgramNode.new(statements: statements, location: location(0, @source.content.bytesize))
       ::Roupe::ParseResult.new(program: program, comments: @lexer.comments)
     end
@@ -285,7 +296,8 @@ module Roupe
 
     # --- Statements
 
-    private def parse_statements(terminators)
+    # `declarations` are the statements of a file or of the body of a class, which a specification has no code in
+    private def parse_statements(terminators, declarations = false)
       skip_separators
       start = peek.location.start_pos
       body = []
@@ -294,7 +306,11 @@ module Roupe
           closing = terminators.last == :interpolation_end ? :"}" : terminators.last
           raise_expected("`#{closing}`")
         end
-        body << parse_statement
+        statement = parse_statement
+        if declarations && @specification && !@in_extern
+          check_specification_statement(statement)
+        end
+        body << statement
         # A method without body has read the newlines after it
         unless terminators.include?(peek.type) || separator?(peek) || separator?(@previous)
           raise_unexpected
@@ -303,6 +319,21 @@ module Roupe
       end
       end_pos = body.empty? ? start : body.last.location.end_pos
       ::Roupe::AST::StatementsNode.new(body: body, location: location(start, end_pos))
+    end
+
+    private def check_specification_statement(statement)
+      case statement
+      when ::Roupe::AST::InstanceVariableDeclarationNode
+        raise ::Roupe::SyntaxError.new("an instance variable is declared in the implementation, the `.roupeb` file", statement.location)
+      when ::Roupe::AST::DefNode
+        if statement.visibility == :private
+          raise ::Roupe::SyntaxError.new("a private method is declared in the implementation, the `.roupeb` file", statement.location)
+        end
+      else
+        unless ::Roupe::Parser::SPECIFICATION_STATEMENTS.any? { |klass| statement.is_a?(klass) }
+          raise ::Roupe::SyntaxError.new("a specification has no code: write it in the implementation, the `.roupeb` file", statement.location)
+        end
+      end
     end
 
     # The body of a method or a `do` block, which may have `rescue`, `else`, and `ensure`
@@ -1962,6 +1993,9 @@ module Roupe
         signature_end = @previous.location.end_pos
         if peek.type == :"="
           # `def foo = expr`
+          if @specification && !@in_extern
+            raise_error("a method of a specification has no body: write it in the implementation, the `.roupeb` file", peek)
+          end
           advance(:expr_beg)
           skip_newlines
           value = parse_assignment_value
@@ -1982,7 +2016,7 @@ module Roupe
             signature_end = contract_location.end_pos
             end_clause
           end
-          unless modifier == :abstract || @in_extern
+          unless modifier == :abstract || @in_extern || @specification
             body = parse_body
             expect(:end)
           end
@@ -2344,7 +2378,11 @@ module Roupe
             new_visibility = :private
             new_visibility_location = location_from(private_start)
           else
-            statements << parse_statement
+            statement = parse_statement
+            if @specification && !@in_extern
+              check_specification_statement(statement)
+            end
+            statements << statement
           end
           # A method without body has read the newlines after it
           unless peek.type == :end || separator?(peek) || separator?(@previous)
@@ -2457,7 +2495,7 @@ module Roupe
         outer = @declaration_body
         @declaration_body = true
         begin
-          body = parse_statements([:end])
+          body = parse_statements([:end], true)
         ensure
           @declaration_body = outer
         end

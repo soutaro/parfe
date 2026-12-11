@@ -4,6 +4,10 @@ module Roupe
   #
   # A class or a module can be opened in many places, but only one of them is its definition, which has the members:
   # the superclass, the methods, the instance variables, `mix`, and so on. The others only nest declarations in it.
+  #
+  # The definition of a class with a specification is in its `.roupe` file, and the `.roupeb` files that implement it
+  # open it with the bodies of its methods. A class that only `.roupeb` files declare is internal: a specification
+  # cannot name it.
   class Environment
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`, and `kind` is `:class`, `:module`, `:data`,
     # `:interface`, or `:constant`. `extern` tells whether it is declared in `extern`, whose `feature` is the name to
@@ -25,11 +29,42 @@ module Roupe
     def initialize
       @declarations = {}
       @diagnostics = []
+      # The names of the files that implement each class of a specification
+      @implementations = {}
+      # The classes and the constants that only the implementations declare
+      @internal = {}
+      @implementation = false
+      # The names of the files of the implementations
+      @implementation_sources = {}
     end
 
-    # Adds the declarations of a file
+    # Adds the declarations of a specification, or of a file of `extern`
     def add(program)
+      @implementation = false
       collect(program.statements, [], false, nil)
+    end
+
+    # Adds the declarations of an implementation, after the specifications
+    def add_implementation(program)
+      @implementation = true
+      @implementation_sources[program.location.source.name] = true
+      collect(program.statements, [], false, nil)
+      @implementation = false
+    end
+
+    # The names of the files that implement the class at the absolute path
+    def implementations(path)
+      @implementations[path] || []
+    end
+
+    # Whether only the implementations declare the constant at the absolute path
+    def internal?(path)
+      @internal.key?(path)
+    end
+
+    # Whether the source is of an implementation, which can name what is internal
+    def implementation_source?(source)
+      @implementation_sources.key?(source.name)
     end
 
     # The declaration at the absolute path, or nil
@@ -106,6 +141,27 @@ module Roupe
       )
       existing = @declarations[path]
       name = path.join("::")
+      if @implementation && existing && !@internal.key?(path)
+        # The implementation of a class of a specification, which is `class` for `data` too
+        if existing.extern
+          @diagnostics << ::Roupe::Diagnostic.new(message: "`#{name}` is of `extern`, which has no implementation", location: location)
+        elsif kind == :class && (existing.kind == :class || existing.kind == :data) || kind == :module && existing.kind == :module
+          if definition
+            files = (@implementations[path] ||= [])
+            unless files.include?(location.source.name)
+              files << location.source.name
+            end
+          end
+        else
+          @diagnostics << ::Roupe::Diagnostic.new(
+            message: "`#{name}` is declared as a #{existing.kind} at #{existing.location}", location: location
+          )
+        end
+        return
+      end
+      if @implementation
+        @internal[path] = true
+      end
       if existing.nil?
         @declarations[path] = declaration
       elsif existing.kind != kind
