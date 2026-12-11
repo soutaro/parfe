@@ -72,6 +72,10 @@ module Roupe
         @givers = {}
         # The names of the ancestors of the classes
         @ancestors = {}
+        # The measures whose terms are being read, which do not call themselves
+        @measuring = []
+        # The number of the calls of measures that the formulas had, which `check!` does not have
+        @measure_calls = 0
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -579,10 +583,15 @@ module Roupe
             if receiver && reader
               Bound.new(term: reader.read(scope.state, receiver.term), type: reader.type)
             else
-              unless variable
-                error("`#{node.name}` is not a parameter or a variable", node.location)
+              measure = variable.nil? ? @definitions.resolve_measure(node.name, scope.type_context.scopes) : nil
+              if measure
+                measure_value(measure, [], node, scope, labels)
+              else
+                unless variable
+                  error("`#{node.name}` is not a parameter or a variable", node.location)
+                end
+                variable
               end
-              variable
             end
           when AST::Spec::InstanceVariable
             if node.receiver
@@ -627,6 +636,19 @@ module Roupe
             else
               return unsupported_value(node)
             end
+          when AST::Spec::If
+            test = formula(node.condition, scope, labels)
+            unless test
+              return nil
+            end
+            then_branch = value(node.then_branch, narrow(node.condition, true, scope, labels), labels)
+            else_branch = value(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+            unless then_branch && else_branch
+              return nil
+            end
+            return Bound.new(
+              term: SMT.condition(test, then_branch.term, else_branch.term), type: Types.union([then_branch.type, else_branch.type])
+            )
           when AST::Spec::Unary, AST::Spec::Binary
             unless arithmetic?(node)
               return unsupported_value(node)
@@ -662,7 +684,15 @@ module Roupe
       # `cart.state`, `order.customer`: a reader or a field of `data` of a value
       private def path_value(node, scope, labels)
         receiver = node.receiver
-        unless receiver && node.arguments.empty?
+        unless receiver
+          measure = @definitions.resolve_measure(node.name, scope.type_context.scopes)
+          unless measure
+            error("`#{node.name}` is not a measure", node.name_location)
+            return nil
+          end
+          return measure_value(measure, node.arguments, node, scope, labels)
+        end
+        unless node.arguments.empty?
           return unsupported_value(node)
         end
         object = value(receiver, scope, labels)
@@ -675,6 +705,93 @@ module Roupe
           return nil
         end
         Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # --- Measures
+      #
+      # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
+      # does not call itself.
+
+      attr_reader :measure_calls
+
+      # Reports the errors of the declaration of a measure, with any values of the types of its parameters
+      def check_measure(definition)
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        variables = {}
+        definition.node.parameters.each do |parameter|
+          if variables.key?(parameter.name)
+            error("the parameter `#{parameter.name}` is already declared", parameter.location)
+          end
+          declared = @definitions.resolve(parameter.type, context)
+          variables[parameter.name] = Bound.new(term: fresh(parameter.name.to_s, declared), type: declared)
+        end
+        measure_term(definition, variables, Locals.empty(@values))
+      end
+
+      # `signed(entry)`, and `limit` of a measure without parameters
+      private def measure_value(definition, arguments, node, scope, labels)
+        name = definition.node.name
+        parameters = definition.node.parameters
+        source = node.location.source
+        @measure_calls += 1
+        if @definitions.environment.implementation_source?(definition.node.location.source) &&
+            !@definitions.environment.implementation_source?(source)
+          error("`#{name}` is internal to the implementation, and a specification cannot name it", node.location)
+          return nil
+        end
+        unless parameters.size == arguments.size
+          error("`#{name}` takes #{parameters.size} #{parameters.size == 1 ? "argument" : "arguments"}", node.location)
+          return nil
+        end
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        variables = {}
+        parameters.each_with_index do |parameter, index|
+          argument = arguments.fetch(index)
+          bound = value(argument, scope, labels)
+          unless bound
+            return nil
+          end
+          declared = @definitions.resolve(parameter.type, context)
+          unless @subtyping.subtype?(bound.type, declared)
+            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
+            return nil
+          end
+          variables[parameter.name] = Bound.new(term: bound.term, type: declared)
+        end
+        if @measuring.include?(definition.name)
+          error("the measure `#{name}` calls itself, which is not supported yet", node.location)
+          return nil
+        end
+        # The errors of the term are of the declaration, which `check_measure` reports
+        count = @diagnostics.size
+        found = measure_term(definition, variables, scope.state)
+        if @diagnostics.size > count
+          @diagnostics.slice!(count..)
+        end
+        found
+      end
+
+      # The term of the measure with the values of its parameters. A measure of `bool` is a formula.
+      private def measure_term(definition, variables, state)
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        node = definition.node
+        scope = SpecScope.new(variables: variables, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {})
+        declared = @definitions.resolve(node.return_type, context)
+        @measuring << definition.name
+        found =
+          if @subtyping.subtype?(declared, Types::Bool.new)
+            term = formula(node.body, scope, {})
+            term ? Bound.new(term: SMT.condition(term, true_value, false_value), type: declared) : nil
+          else
+            bound = value(node.body, scope, {})
+            if bound && !@subtyping.subtype?(bound.type, declared)
+              error("`#{node.name}` is `#{declared}`, and its term is `#{bound.type}`", node.body.location)
+              bound = nil
+            end
+            bound ? bound.with(type: declared) : nil
+          end
+        @measuring.pop
+        found
       end
 
       # The class or the module of `is C`

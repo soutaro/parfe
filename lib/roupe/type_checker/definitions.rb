@@ -62,6 +62,9 @@ module Roupe
     # inner namespace and an `import` make new ones.
     AliasDefinition = Data.define(:name, :type_parameters, :node, :scopes)
 
+    # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
+    MeasureDefinition = Data.define(:name, :node, :scopes)
+
     # Where a type is written: the namespaces for the names, and the type parameters
     TypeContext = Data.define(:scopes, :variables)
 
@@ -149,6 +152,7 @@ module Roupe
         # The definitions build their classes, which the others only read
         @classes = {}
         @aliases = {}
+        @measures = {}
         @constants = {}
         # The types declared with `private`, which only their namespace sees
         @private_types = {}
@@ -190,6 +194,25 @@ module Roupe
         @aliases[name]
       end
 
+      def measure_definitions
+        @measures.values
+      end
+
+      # The measure of the name, which is looked up like a type alias: in each namespace and then in its imports
+      def resolve_measure(name, scopes)
+        scopes.each do |scope|
+          path = scope.namespace + [name]
+          if @measures.key?(path)
+            return @measures[path]
+          end
+          imported = scope.imports[name]
+          if imported && @measures.key?(imported)
+            return @measures[imported]
+          end
+        end
+        nil
+      end
+
       def top_scopes
         [Environment::Scope.new(namespace: [], imports: {})].freeze
       end
@@ -222,6 +245,13 @@ module Roupe
             @aliases[name] = AliasDefinition.new(
               name: name, type_parameters: statement.type_parameters.map { |parameter| parameter.name }, node: statement, scopes: current
             )
+          when AST::MeasureNode
+            name = namespace + [statement.name]
+            if @measures.key?(name) || @aliases.key?(name)
+              error("`#{name.join("::")}` is already declared", statement.name_location)
+            else
+              @measures[name] = MeasureDefinition.new(name: name, node: statement, scopes: current)
+            end
           when AST::ExternNode
             declare(statement.statements, namespace, current)
           end
@@ -255,7 +285,7 @@ module Roupe
         imports = scopes.fetch(0).imports.dup
         node.names.each do |imported|
           path = base + [imported.name]
-          if @environment.declaration(path) || @aliases.key?(path)
+          if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path)
             imports[imported.alias_name || imported.name] = path
           end
         end

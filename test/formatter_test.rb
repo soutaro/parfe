@@ -461,6 +461,25 @@ class FormatterTest < Minitest::Test
       end
     ROUPE
     assert_format(<<~ROUPE, <<~INPUT)
+      import Ledger::{Entry, signed as amount_of}
+
+      measure signed(entry :: Entry, sign :: Integer) → Integer ≜ if sign > 0 then entry.amount else 0
+
+      measure limit → Integer ≜ 100
+
+      measure long_name_of_a_measure(first_parameter :: Integer, second_parameter :: Integer) → Integer ≜
+        if first_parameter > second_parameter then first_parameter else second_parameter
+    ROUPE
+      import Ledger::{Entry,signed as amount_of}
+
+      measure signed(entry  ::  Entry,sign :: Integer) → Integer ≜
+        if sign > 0 then entry.amount else 0
+
+      measure limit  →  Integer  ≜  100
+
+      measure long_name_of_a_measure(first_parameter :: Integer, second_parameter :: Integer) → Integer ≜ if first_parameter > second_parameter then first_parameter else second_parameter
+    INPUT
+    assert_format(<<~ROUPE, <<~INPUT)
       class Cart
         model items :: Array⟨String⟩
         model items = @items

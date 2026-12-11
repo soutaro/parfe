@@ -345,6 +345,14 @@ module Roupe
     # `model state = @state` in a class body: the instance variable whose value the model is
     ModelValueNode = ::Data.define(:name, :name_location, :variable, :variable_location, :location)
 
+    # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`: a
+    # function of the specifications, which the contracts call and the code does not. `body` is a term or a formula of
+    # `Spec`.
+    MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :location)
+
+    # `entry :: Entry` of a measure
+    MeasureParameterNode = ::Data.define(:name, :type, :location)
+
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
     InvariantNode = ::Data.define(:formula, :location)
 

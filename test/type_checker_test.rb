@@ -3265,4 +3265,121 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_measure
+    assert_errors([], <<~ROUPE)
+      module Ledger
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+        end
+
+        # What an entry adds to the balance
+        measure signed(entry :: Entry) → Integer ≜
+          if entry.kind = :deposit then entry.amount else -entry.amount
+
+        measure deposit?(entry :: Entry) → bool ≜ entry.kind = :deposit
+
+        measure limit → Integer ≜ 100
+
+        class Account
+          var @balance :: Integer
+
+          def initialize → void
+            ensures @balance′ = 0
+            @balance = 0
+          end
+
+          def record(entry :: Entry) → void
+            modifies @balance
+            ensures  @balance′ = @balance + signed(entry)
+            ensures  deposit?(entry) ⇒ @balance′ = @balance + entry.amount
+            if entry.kind == :deposit
+              @balance = @balance + entry.amount
+            else
+              @balance = @balance - entry.amount
+            end
+          end
+
+          pure def room → Integer
+            ensures result = limit - @balance
+            100 - @balance
+          end
+        end
+      end
+
+      import Ledger::{Entry, Account, signed}
+
+      let entry = new Entry(kind: :withdrawal, amount: 3)
+      assert signed(entry) = -3
+    ROUPE
+  end
+
+  def test_measure_rejects
+    errors = check(<<~ROUPE)
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+      end
+
+      measure signed(entry :: Entry) → Integer ≜
+        if entry.kind = :deposit then entry.amount else -entry.amount
+
+      class Account
+        var @balance :: Integer
+
+        def initialize → void
+          @balance = 0
+        end
+
+        def record(entry :: Entry) → void
+          modifies @balance
+          ensures  @balance′ = @balance + signed(entry)
+          @balance = @balance + entry.amount
+        end
+      end
+    ROUPE
+    assert_equal 1, errors.size
+    assert_match(/\A17:4: the postcondition `@balance′ = @balance \+ signed\(entry\)` of `record` does not hold, when /, errors[0])
+  end
+
+  def test_measure_declarations
+    assert_errors(
+      [
+        "4:39: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
+        "5:42: `symbol` is `Symbol`, and its term is `Integer`",
+        "6:42: the measure `again` calls itself, which is not supported yet",
+        "7:42: `@x` is not declared in the class",
+        "14:13: `twice` takes 1 argument",
+        "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
+        "16:13: `thrice` is not a measure",
+        "17:4: `check!` runs its formula, and a measure is not of the program that runs: use `assert`"
+      ],
+      <<~ROUPE
+        module Main
+          measure twice(x :: Integer) → Integer ≜ x + x
+          measure once(x :: Integer) → Integer ≜ twice(x) - x
+          measure wrong(x :: Integer) → bool ≜ x
+          measure symbol(x :: Integer) → Symbol ≜ x
+          measure again(x :: Integer) → Integer ≜ again(x)
+          measure field(x :: Integer) → Integer ≜ @x
+        end
+
+        class Runner
+          import Main::{twice, once}
+
+          def run(n :: Integer) → void
+            requires twice(n, n) = 0
+            requires twice(:a) = 0
+            requires thrice(n) = 0
+            check! once(n) = n
+          end
+        end
+      ROUPE
+    )
+    assert_errors(
+      ["3:4: a measure is declared at the top of a file, or in the body of a module or a class"],
+      "class Runner\n  def run → void\n    measure one → Integer ≜ 1\n  end\nend\n"
+    )
+    assert_errors(
+      ["2:8: `twice` is already declared"],
+      "measure twice(x :: Integer) → Integer ≜ x + x\nmeasure twice(x :: Integer) → Integer ≜ x\n"
+    )
+  end
 end

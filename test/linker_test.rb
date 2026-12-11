@@ -137,6 +137,26 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation))
   end
 
+  # A measure of a specification is read by the specifications and the implementations, and one of an implementation
+  # only by the implementations
+  def test_measures
+    measure = "# The balance after a deposit\nmeasure after(funds :: Integer, amount :: Integer) → Integer ≜\n  funds + amount\n\n"
+    specification = measure + SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
+    main = "let account = new Account\naccount.deposit(10)\nassert account.funds = after(0, 10)\n"
+    assert_equal [], check(files(specification: specification, main: main))
+    errors = check(files(specification: specification, implementation: IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")))
+    assert_equal 1, errors.size
+    assert_match(/\Asrc\/account\.roupeb:16:4: the postcondition `funds′ = after\(funds, amount\)` of `deposit` does not hold, when /, errors[0])
+
+    specification = SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
+    assert_equal(
+      ["src/account.roupe:13:22: `after` is internal to the implementation, and a specification cannot name it"],
+      check(files(specification: specification, implementation: measure + IMPLEMENTATION, main: ""))
+    )
+    implementation = measure + IMPLEMENTATION.sub("    add(amount)\n", "    add(amount)\n    assert @balance = after(0, @balance)\n")
+    assert_equal [], check(files(implementation: implementation))
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(

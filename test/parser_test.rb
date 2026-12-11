@@ -628,7 +628,7 @@ class ParserTest < Minitest::Test
   end
 
   def test_not_supported_yet
-    assert_syntax_error "`measure` is not supported yet", "class A\n  measure size → Integer ≜ 1\nend"
+    assert_syntax_error "`lemma` is not supported yet", "class A\n  lemma size_is_one\nend"
   end
 
   def test_refinements
@@ -774,6 +774,37 @@ end")
   modifies items, cart.state
 end")[1][:contract][0]
     )
+  end
+
+  def test_measure
+    assert_equal(
+      [:MeasureNode, {
+        name: :signed,
+        parameters: [[:MeasureParameterNode, { name: :entry, type: named(:Entry) }], [:MeasureParameterNode, { name: :sign, type: named(:Integer) }]],
+        return_type: named(:Integer),
+        body: [:If, {
+          condition: compare(spec_var(:sign), :>, spec_int(0)),
+          then_branch: [:Call, { receiver: spec_var(:entry), name: :amount }],
+          else_branch: spec_int(0)
+        }]
+      }],
+      statement("measure signed(entry :: Entry, sign :: Integer) → Integer ≜
+  if sign > 0 then entry.amount else 0")
+    )
+    assert_equal(
+      [:MeasureNode, { name: :limit, return_type: named(:Integer), body: spec_int(100) }],
+      statement("module Shop
+  measure limit → Integer ≜ 100
+end")[1][:body][1][:body][0]
+    )
+    assert_equal(
+      [:ImportNode, { namespace: [:ConstantReadNode, { name: :Shop }], names: [
+        [:ImportedNameNode, { name: :Cart }], [:ImportedNameNode, { name: :limit, alias_name: :most }]
+      ] }],
+      statement("import Shop::{Cart, limit as most}")
+    )
+    assert_syntax_error "expected `→` and the type of the measure, but found `≜`", "measure limit ≜ 100"
+    assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
   def test_class_invariant
