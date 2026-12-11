@@ -37,8 +37,9 @@ module Roupe
       end
     end
 
-    # A class or a module of a specification, with the declarations of its methods by `[name, singleton]`
-    Specified = Data.define(:path, :methods, :implemented)
+    # A class or a module of a specification, with the declarations of its methods by `[name, singleton]`, and of its
+    # models by their names
+    Specified = Data.define(:path, :methods, :implemented, :models, :modeled)
 
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor]
 
@@ -63,6 +64,14 @@ module Roupe
             error("`#{method_name(specified.path, declaration)}` has no implementation", declaration.name_location)
           end
         end
+        specified.models.each do |name, model|
+          unless specified.modeled[name]
+            error(
+              "the model `#{name}` of `#{specified.path.join("::")}` has no instance variable: write `model #{name} = @#{name}` in the implementation",
+              model.name_location
+            )
+          end
+        end
       end
       Result.new(implementations: linked, linkage: @linkage, diagnostics: @diagnostics)
     end
@@ -82,19 +91,89 @@ module Roupe
         case statement
         when AST::ClassNode, AST::ModuleNode, AST::DataNode
           path = namespace + [statement.name]
-          specified = (@specified[path] ||= Specified.new(path: path, methods: {}, implemented: {}))
+          specified = (@specified[path] ||= Specified.new(path: path, methods: {}, implemented: {}, models: {}, modeled: {}))
           statement.body.body.each do |member|
-            if member.is_a?(AST::DefNode)
+            case member
+            when AST::DefNode
               key = [member.name, member.singleton]
               if specified.methods.key?(key)
                 error("`#{method_name(path, member)}` is already declared", member.name_location)
               else
                 specified.methods[key] = member
               end
+              member.contract.each { |clause| check_clause(clause) }
+            when AST::InvariantNode
+              check_formula(member.formula)
+            when AST::ModelNode
+              specified.models[member.name] ||= member
             end
           end
           collect(statement.body, path)
         end
+      end
+    end
+
+    # A specification does not read the instance variables, which are of the implementation: it reads the models
+
+    private def check_clause(clause)
+      case clause
+      when AST::RequiresNode, AST::EnsuresNode
+        check_formula(clause.formula)
+      when AST::RaisesNode
+        formula = clause.formula
+        if formula
+          check_formula(formula)
+        end
+      when AST::ModifiesNode
+        clause.targets.each { |target| check_formula(target) }
+      when AST::DecreasesNode
+        clause.terms.each { |term| check_formula(term) }
+      end
+    end
+
+    private def check_formula(node)
+      case node
+      when AST::Spec::InstanceVariable
+        error("a specification does not read `#{node.name}`, which is of the implementation: declare a `model`", node.location)
+        receiver = node.receiver
+        if receiver
+          check_formula(receiver)
+        end
+      when AST::Spec::Quantifier
+        node.binders.each do |binder|
+          domain = binder.domain
+          if domain.is_a?(AST::Spec::Range)
+            check_formula(domain.left)
+            check_formula(domain.right)
+          else
+            check_formula(domain)
+          end
+        end
+        check_formula(node.body)
+      when AST::Spec::Binary
+        check_formula(node.left)
+        check_formula(node.right)
+      when AST::Spec::Unary
+        check_formula(node.operand)
+      when AST::Spec::Comparison
+        node.operands.each { |operand| check_formula(operand) }
+      when AST::Spec::Is
+        check_formula(node.subject)
+      when AST::Spec::If
+        check_formula(node.condition)
+        check_formula(node.then_branch)
+        check_formula(node.else_branch)
+      when AST::Spec::Let
+        check_formula(node.value)
+        check_formula(node.body)
+      when AST::Spec::Call
+        receiver = node.receiver
+        if receiver
+          check_formula(receiver)
+        end
+        node.arguments.each { |argument| check_formula(argument) }
+      when AST::Spec::Post
+        check_formula(node.subject)
       end
     end
 
@@ -153,6 +232,18 @@ module Roupe
           else
             statement
           end
+        when AST::ModelNode
+          if specified
+            error("the model `#{statement.name}` is declared in the specification of `#{path.join("::")}`", statement.location)
+            nil
+          else
+            statement
+          end
+        when AST::ModelValueNode
+          if specified
+            specified.modeled[statement.name] = true
+          end
+          statement
         when AST::CallNode
           if specified && statement.receiver.nil? && ATTRIBUTES.include?(statement.name)
             attributes(statement, path, specified)

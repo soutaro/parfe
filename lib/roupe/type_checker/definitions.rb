@@ -45,6 +45,14 @@ module Roupe
 
     InstanceVariable = Data.define(:name, :kind, :type)
 
+    # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
+    # variable. `type` is nil without the declaration, and `variable` without the instance variable.
+    Model = Data.define(:name, :type, :variable, :location) do
+      def initialize(type: nil, variable: nil, **fields)
+        super
+      end
+    end
+
     Mixin = Data.define(:kind, :type)
 
     # `type pair⟨A, B⟩ = [A, B]`, resolved when it is used.
@@ -74,10 +82,11 @@ module Roupe
         # A data with `private new` is created only in its own methods
         @private_new = false
         @invariants = []
+        @models = {}
       end
 
       attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables, :redefines, :private_new, :invariants
+      attr_reader :instance_variables, :redefines, :private_new, :invariants, :models
       attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
       # A method of `def`, which is an overload of the method before it in `extern`
@@ -105,6 +114,10 @@ module Roupe
         @invariants << node
       end
 
+      def set_model(model)
+        @models[model.name] = model
+      end
+
       def add_mixin(mixin)
         @mixins << mixin
       end
@@ -126,6 +139,7 @@ module Roupe
         definitions = Definitions.new(environment, linkage)
         programs.each { |program| definitions.declare(program.statements, [], definitions.top_scopes) }
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
+        definitions.check_models
         definitions
       end
 
@@ -446,6 +460,21 @@ module Roupe
             definition.add_instance_variable(InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
             definition.add_invariant(statement)
+          when AST::ModelNode
+            existing = definition.models[statement.name]
+            if existing && existing.type
+              error("the model `#{statement.name}` is already declared", statement.name_location)
+            else
+              declared = resolve(statement.type, context)
+              definition.set_model(existing ? existing.with(type: declared, location: statement.name_location) : Model.new(name: statement.name, type: declared, location: statement.name_location))
+            end
+          when AST::ModelValueNode
+            existing = definition.models[statement.name]
+            if existing && existing.variable
+              error("the model `#{statement.name}` already has its instance variable", statement.name_location)
+            else
+              definition.set_model(existing ? existing.with(variable: statement.variable) : Model.new(name: statement.name, variable: statement.variable, location: statement.name_location))
+            end
           when AST::MixNode
             mixed = resolve(statement.type, context)
             if mixed.is_a?(Types::ClassInstance)
@@ -480,6 +509,47 @@ module Roupe
         end
         # The attributes are typed by the instance variables, which can be declared after them
         attributes.each { |call| define_attributes(definition, call) }
+      end
+
+      # A model is declared with its type, and is the value of an instance variable of this type
+      def check_models
+        @classes.each_value do |definition|
+          definition.models.each_value do |model|
+            name = model.variable
+            declared = model.type
+            variable = name ? definition.instance_variables[name] : nil
+            if definition.methods.key?(model.name)
+              error("`#{model.name}` is a method of `#{definition.name.join("::")}`, and a model has another name", model.location)
+            elsif declared.nil?
+              error("the model `#{model.name}` is not declared: `model #{model.name} :: T`", model.location)
+            elsif name.nil?
+              error("the model `#{model.name}` has no instance variable: `model #{model.name} = @#{model.name}`", model.location)
+            elsif variable.nil?
+              error("`#{name}` of the model `#{model.name}` is not declared in the class", model.location)
+            elsif shared(variable.type) != shared(declared)
+              error("the model `#{model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", model.location)
+            end
+          end
+        end
+      end
+
+      # The type without `own`, which a model does not say
+      private def shared(subject)
+        subject.is_a?(Types::ClassInstance) && subject.ownership == :own ? subject.with(ownership: nil) : subject
+      end
+
+      # The instance variable of the model of the class, or nil when the class has no model of the name
+      def model_variable(path, name)
+        definition = @classes[path]
+        while definition
+          model = definition.models[name]
+          if model
+            return model.variable
+          end
+          superclass = definition.superclass
+          definition = superclass ? @classes[superclass.name] : nil
+        end
+        nil
       end
 
       # `attr_reader :name` reads `@name`

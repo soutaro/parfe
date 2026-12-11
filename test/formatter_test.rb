@@ -461,6 +461,25 @@ class FormatterTest < Minitest::Test
       end
     ROUPE
     assert_format(<<~ROUPE, <<~INPUT)
+      class Cart
+        model items :: Array⟨String⟩
+        model items = @items
+
+        def move(cart :: Cart) → void
+          modifies items, cart.state
+        end
+      end
+    ROUPE
+      class Cart
+        model  items  ::  Array⟨String⟩
+        model items=@items
+
+        def move(cart :: Cart) → void
+          modifies items,cart.state
+        end
+      end
+    INPUT
+    assert_format(<<~ROUPE, <<~INPUT)
       class Account
         invariant @balance ≥ 0
 

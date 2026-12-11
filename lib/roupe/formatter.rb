@@ -534,6 +534,10 @@ module Roupe
         concat("#{node.kind} ", target, " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
       when ::Roupe::AST::InstanceVariableDeclarationNode
         concat("#{node.kind} #{node.name} :: ", declared_type_doc(node.name, node.type))
+      when ::Roupe::AST::ModelNode
+        concat("model #{node.name} :: ", type_doc(node.type, false))
+      when ::Roupe::AST::ModelValueNode
+        text("model #{node.name} = #{node.variable}")
       when ::Roupe::AST::ConstantDeclarationNode
         concat("#{node.name} :: ", type_doc(node.type, false))
       when ::Roupe::AST::CallNode

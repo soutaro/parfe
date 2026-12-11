@@ -147,7 +147,7 @@ module Roupe
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false)
           when AST::MixNode, AST::ConstantDeclarationNode
             check_declared(statement.type, type_context(current_context))
-          when AST::SelfTypeNode, AST::ExternNode
+          when AST::SelfTypeNode, AST::ExternNode, AST::ModelNode, AST::ModelValueNode
             nil
           when AST::CallNode
             unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -3009,8 +3009,11 @@ module Roupe
         held = []
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
-            clause.targets.each do |target|
+            clause.targets.each do |written|
+              target = model_target(written, definition.name, ->(name) { local_type(locals, name) })
               case target
+              when AST::Spec::Call
+                error("`#{target.location.text}` is not a model of a parameter", target.location)
               when AST::Spec::InstanceVariable
                 receiver = target.receiver
                 case receiver
@@ -3053,6 +3056,43 @@ module Roupe
           end
         end
         Footprint.new(fields: fields, objects: objects, object_fields: object_fields, field_paths: field_paths, held: held)
+      end
+
+      # The names of the parameters of the method, which are not its models
+      private def parameter_names(node)
+        parameters = node.parameters
+        unless parameters
+          return []
+        end
+        named = parameters.requireds + parameters.optionals + parameters.keywords + [parameters.rest, parameters.keyword_rest, parameters.block]
+        named.filter_map { |parameter| parameter.is_a?(AST::MultiTargetNode) || parameter.nil? ? nil : parameter.name }
+      end
+
+      private def local_type(locals, name)
+        local = locals.get(name)
+        local ? @subtyping.bounded(local.declared) : nil
+      end
+
+      private def parameter_type(parameters, name)
+        parameter = parameters[name]
+        parameter ? parameter.type : nil
+      end
+
+      # The target of `modifies` with a model as its instance variable: `state` is `@state` of the class at `owner`, and
+      # `cart.state` is `cart.@state`. `type_of` gives the type of a parameter, or nil.
+      private def model_target(target, owner, type_of)
+        case target
+        when AST::Spec::Variable
+          variable = type_of.call(target.name).nil? ? @definitions.model_variable(owner, target.name) : nil
+          variable ? AST::Spec::InstanceVariable.new(receiver: nil, name: variable, location: target.location) : target
+        when AST::Spec::Call
+          receiver = target.receiver
+          receiver_type = receiver.is_a?(AST::Spec::Variable) ? type_of.call(receiver.name) : nil
+          variable = receiver_type.is_a?(Types::ClassInstance) ? @definitions.model_variable(receiver_type.name, target.name) : nil
+          variable ? AST::Spec::InstanceVariable.new(receiver: receiver, name: variable, location: target.location) : target
+        else
+          target
+        end
       end
 
       # Whether the objects of the type have fields or a state that change
@@ -3421,7 +3461,8 @@ module Roupe
         end
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
-            clause.targets.each do |target|
+            clause.targets.each do |written|
+              target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
               case target
               when AST::Spec::InstanceVariable
                 target_receiver = target.receiver
@@ -3497,7 +3538,8 @@ module Roupe
         end
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
-            clause.targets.each do |target|
+            clause.targets.each do |written|
+              target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
               case target
               when AST::Spec::InstanceVariable
                 family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
@@ -3791,7 +3833,8 @@ module Roupe
         if node
           node.contract.each do |clause|
             if clause.is_a?(AST::ModifiesNode)
-              clause.targets.each do |target|
+              clause.targets.each do |written|
+                target = model_target(written, method.owner, ->(name) { parameter_names(node).include?(name) ? Types::Unknown.new : nil })
                 if target.is_a?(AST::Spec::InstanceVariable) && target.receiver.nil?
                   names << target.name
                 end
