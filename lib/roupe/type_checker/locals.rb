@@ -2,7 +2,7 @@ module Roupe
   module TypeChecker
     # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT term of
     # its value. A block parameter that does not escape is `noescape`.
-    Local = ::Data.define(:kind, :declared, :current, :noescape, :value)
+    Local = Data.define(:kind, :declared, :current, :noescape, :value)
 
     # The state at a point of a method: the local variables, the versions of the fields, and the facts that hold there.
     #
@@ -10,13 +10,13 @@ module Roupe
     # - `receiver` is the SMT name of `self`, whose instance variables are those of `owner`.
     # - `fresh` are the objects created in the method, which it can change without `modifies`.
     # - `values` names the new values.
-    Locals = ::Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh) do
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh) do
       def initialize(receiver: nil, owner: nil, **fields)
         super
       end
 
       def self.empty(values)
-        ::Roupe::TypeChecker::Locals.new(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
+        Locals.new(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
       end
 
       def get(name)
@@ -24,18 +24,18 @@ module Roupe
       end
 
       def declare(name, kind, declared)
-        declare_value(name, kind, declared, ::Roupe::TypeChecker::SMT.name(values.fresh(name.to_s, declared)))
+        declare_value(name, kind, declared, SMT.name(values.fresh(name.to_s, declared)))
       end
 
       # A variable whose value is the term
       def declare_value(name, kind, declared, value)
-        local = ::Roupe::TypeChecker::Local.new(kind: kind, declared: declared, current: declared, noescape: false, value: value)
+        local = Local.new(kind: kind, declared: declared, current: declared, noescape: false, value: value)
         with(variables: variables.merge({ name => local }))
       end
 
       # A block parameter that does not escape
       def declare_block(name, declared)
-        local = ::Roupe::TypeChecker::Local.new(kind: :let, declared: declared, current: declared, noescape: true, value: ::Roupe::TypeChecker::SMT.name(values.fresh(name.to_s, declared)))
+        local = Local.new(kind: :let, declared: declared, current: declared, noescape: true, value: SMT.name(values.fresh(name.to_s, declared)))
         with(variables: variables.merge({ name => local }))
       end
 
@@ -58,7 +58,7 @@ module Roupe
         names.each do |name|
           local = variables[name]
           if local
-            reset_variables[name] = local.with(current: local.declared, value: ::Roupe::TypeChecker::SMT.name(values.fresh(name.to_s, local.declared)))
+            reset_variables[name] = local.with(current: local.declared, value: SMT.name(values.fresh(name.to_s, local.declared)))
           end
         end
         with(variables: reset_variables)
@@ -70,7 +70,7 @@ module Roupe
         names.each do |name|
           local = variables[name]
           if local
-            havoced[name] = local.with(value: ::Roupe::TypeChecker::SMT.name(values.fresh(name.to_s, local.current)))
+            havoced[name] = local.with(value: SMT.name(values.fresh(name.to_s, local.current)))
           end
         end
         with(variables: havoced)
@@ -83,7 +83,7 @@ module Roupe
 
       # The value of the field of the object
       def read(family, object)
-        ::Roupe::TypeChecker::SMT.apply(version(family), [object])
+        SMT.apply(version(family), [object])
       end
 
       # The family of an instance variable of `self`
@@ -96,7 +96,7 @@ module Roupe
       def field(name)
         family = own_family(name)
         object = receiver
-        family && object ? read(family, ::Roupe::TypeChecker::SMT.name(object)) : nil
+        family && object ? read(family, SMT.name(object)) : nil
       end
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
@@ -104,10 +104,10 @@ module Roupe
       def update(family, object, subject)
         previous = version(family)
         found = values.version(previous)
-        version_type = found ? ::Roupe::TypeChecker::Types.union([found.type, subject]) : subject
+        version_type = found ? Types.union([found.type, subject]) : subject
         updated = values.fresh_version(family, version_type)
         changed = with(heap: heap.merge({ family => updated }))
-        object ? changed.assume(::Roupe::TypeChecker::SMT.apply("=frame", [::Roupe::TypeChecker::SMT.name(updated), ::Roupe::TypeChecker::SMT.name(previous), object])) : changed
+        object ? changed.assume(SMT.apply("=frame", [SMT.name(updated), SMT.name(previous), object])) : changed
       end
 
       # The instance variable of `self` is assigned the value
@@ -118,8 +118,8 @@ module Roupe
           return self
         end
         found = values.family(family)
-        updated = found && found.mutable ? update(family, ::Roupe::TypeChecker::SMT.name(object), subject) : self
-        updated.assume(::Roupe::TypeChecker::SMT.equality(updated.read(family, ::Roupe::TypeChecker::SMT.name(object)), value))
+        updated = found && found.mutable ? update(family, SMT.name(object), subject) : self
+        updated.assume(SMT.equality(updated.read(family, SMT.name(object)), value))
       end
 
       # The instance variables of `self` have unknown values of their types
@@ -130,7 +130,7 @@ module Roupe
           family = own_family(name)
           found = family ? values.family(family) : nil
           if family && object && found && found.mutable
-            current = current.update(family, ::Roupe::TypeChecker::SMT.name(object), found.type)
+            current = current.update(family, SMT.name(object), found.type)
           end
         end
         current
@@ -157,15 +157,15 @@ module Roupe
           if found && found.mutable
             previous = current.version(name)
             forgotten = current.update(name, nil, found.type)
-            versions = [::Roupe::TypeChecker::SMT.name(forgotten.version(name)), ::Roupe::TypeChecker::SMT.name(previous)]
-            current = forgotten.assume(::Roupe::TypeChecker::SMT.apply("=kept", versions + kept))
+            versions = [SMT.name(forgotten.version(name)), SMT.name(previous)]
+            current = forgotten.assume(SMT.apply("=kept", versions + kept))
           end
         end
         current
       end
 
       def assume(fact)
-        ::Roupe::TypeChecker::SMT.true?(fact) ? self : with(facts: facts + [fact])
+        SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
 
       def created(object)
@@ -184,12 +184,12 @@ module Roupe
           other_local = other.variables[name]
           if other_local
             # Most variables have the same type in both branches
-            joined_type = local.current.equal?(other_local.current) ? local.current : ::Roupe::TypeChecker::Types.union([local.current, other_local.current])
+            joined_type = local.current.equal?(other_local.current) ? local.current : Types.union([local.current, other_local.current])
             value = local.value
             if local.value != other_local.value
-              merged = ::Roupe::TypeChecker::SMT.name(values.fresh(name.to_s, joined_type))
-              mine << ::Roupe::TypeChecker::SMT.equality(merged, local.value)
-              theirs << ::Roupe::TypeChecker::SMT.equality(merged, other_local.value)
+              merged = SMT.name(values.fresh(name.to_s, joined_type))
+              mine << SMT.equality(merged, local.value)
+              theirs << SMT.equality(merged, other_local.value)
               value = merged
             end
             joined[name] = local.with(current: joined_type, value: value)
@@ -204,15 +204,15 @@ module Roupe
           else
             found = values.version(version)
             other_found = other.values.version(other_version)
-            merged_type = ::Roupe::TypeChecker::Types.union([found ? found.type : ::Roupe::TypeChecker::Types::Unknown.new, other_found ? other_found.type : ::Roupe::TypeChecker::Types::Unknown.new])
+            merged_type = Types.union([found ? found.type : Types::Unknown.new, other_found ? other_found.type : Types::Unknown.new])
             merged = values.fresh_version(family, merged_type)
-            mine << ::Roupe::TypeChecker::SMT.apply("=same", [::Roupe::TypeChecker::SMT.name(merged), ::Roupe::TypeChecker::SMT.name(version)])
-            theirs << ::Roupe::TypeChecker::SMT.apply("=same", [::Roupe::TypeChecker::SMT.name(merged), ::Roupe::TypeChecker::SMT.name(other_version)])
+            mine << SMT.apply("=same", [SMT.name(merged), SMT.name(version)])
+            theirs << SMT.apply("=same", [SMT.name(merged), SMT.name(other_version)])
             joined_heap[family] = merged
           end
         end
-        fact = ::Roupe::TypeChecker::SMT.disjunction([::Roupe::TypeChecker::SMT.conjunction(mine), ::Roupe::TypeChecker::SMT.conjunction(theirs)])
-        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (::Roupe::TypeChecker::SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq)
+        fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
+        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq)
       end
 
       # The number of the facts that both have from before the branches
@@ -227,13 +227,13 @@ module Roupe
     end
 
     # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it
-    Typed = ::Data.define(:type, :locals, :value) do
+    Typed = Data.define(:type, :locals, :value) do
       def initialize(value: nil, **fields)
         super
       end
     end
 
     # The type of a condition, and the variables after it is true and after it is false
-    Condition = ::Data.define(:type, :truthy, :falsy)
+    Condition = Data.define(:type, :truthy, :falsy)
   end
 end

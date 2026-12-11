@@ -6,21 +6,21 @@ module Roupe
     # A term is a `Name`, an `Apply`, or a `Number`.
     module SMT
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
-      Name = ::Data.define(:name) do
+      Name = Data.define(:name) do
         def to_s
-          ::Roupe::TypeChecker::SMT.quote(name)
+          SMT.quote(name)
         end
       end
 
       # `(f a b)`
-      Apply = ::Data.define(:function, :arguments) do
+      Apply = Data.define(:function, :arguments) do
         def to_s
-          "(#{::Roupe::TypeChecker::SMT.quote(function)} #{arguments.map { |argument| argument.to_s }.join(" ")})"
+          "(#{SMT.quote(function)} #{arguments.map { |argument| argument.to_s }.join(" ")})"
         end
       end
 
       # A number of the sort `Int`
-      Number = ::Data.define(:value) do
+      Number = Data.define(:value) do
         def to_s
           value < 0 ? "(- #{-value})" : value.to_s
         end
@@ -47,15 +47,15 @@ module Roupe
       end
 
       def self.name(name)
-        ::Roupe::TypeChecker::SMT::Name.new(name: name)
+        Name.new(name: name)
       end
 
       def self.apply(function, arguments)
-        ::Roupe::TypeChecker::SMT::Apply.new(function: function, arguments: arguments)
+        Apply.new(function: function, arguments: arguments)
       end
 
       def self.number(value)
-        ::Roupe::TypeChecker::SMT::Number.new(value: value)
+        Number.new(value: value)
       end
 
       # The `Value` of the number
@@ -65,7 +65,7 @@ module Roupe
 
       # The number of the `Value`, which is an integer
       def self.number_of(value)
-        if value.is_a?(::Roupe::TypeChecker::SMT::Apply) && value.function == "v.int"
+        if value.is_a?(Apply) && value.function == "v.int"
           return value.arguments.fetch(0)
         end
         apply("int.of", [value])
@@ -80,16 +80,16 @@ module Roupe
       end
 
       def self.true?(subject)
-        subject.is_a?(::Roupe::TypeChecker::SMT::Name) && subject.name == "true"
+        subject.is_a?(Name) && subject.name == "true"
       end
 
       def self.false?(subject)
-        subject.is_a?(::Roupe::TypeChecker::SMT::Name) && subject.name == "false"
+        subject.is_a?(Name) && subject.name == "false"
       end
 
       # `(and a b)`, without `true`
       def self.conjunction(terms)
-        operands = terms.flat_map { |operand| operand.is_a?(::Roupe::TypeChecker::SMT::Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
+        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
         if operands.any? { |operand| false?(operand) }
           return falsity
         end
@@ -105,7 +105,7 @@ module Roupe
 
       # `(or a b)`, without `false`
       def self.disjunction(terms)
-        operands = terms.flat_map { |operand| operand.is_a?(::Roupe::TypeChecker::SMT::Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
+        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
         if operands.any? { |operand| true?(operand) }
           return truth
         end
@@ -126,7 +126,7 @@ module Roupe
         if false?(subject)
           return truth
         end
-        if subject.is_a?(::Roupe::TypeChecker::SMT::Apply) && subject.function == "not"
+        if subject.is_a?(Apply) && subject.function == "not"
           return subject.arguments.fetch(0)
         end
         apply("not", [subject])
@@ -147,16 +147,16 @@ module Roupe
       # The names in the term
       def self.names(subject, found)
         case subject
-        when ::Roupe::TypeChecker::SMT::Name
+        when Name
           found[subject.name] = true
-        when ::Roupe::TypeChecker::SMT::Apply
+        when Apply
           subject.arguments.each { |argument| names(argument, found) }
         end
       end
 
       # The functions in the term
       def self.functions(subject, found)
-        if subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
+        if subject.is_a?(Apply)
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         end
@@ -165,7 +165,7 @@ module Roupe
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
       # has what it answers, or why it does not run.
-      Answer = ::Data.define(:status, :values, :message) do
+      Answer = Data.define(:status, :values, :message) do
         def initialize(message: nil, **fields)
           super
         end
@@ -184,7 +184,7 @@ module Roupe
         def check(commands, terms)
           io = start
           unless io
-            return ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}, message: @failure)
+            return Answer.new(status: :failed, values: {}, message: @failure)
           end
           begin
             io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
@@ -208,8 +208,8 @@ module Roupe
             end
             io.write("(pop 1)\n")
             io.flush
-            ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
-          rescue ::SystemCallError => error
+            Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
+          rescue SystemCallError => error
             stopped(io, error.message)
           end
         end
@@ -222,7 +222,7 @@ module Roupe
               io.write("(exit)\n")
               io.flush
               io.close
-            rescue ::SystemCallError
+            rescue SystemCallError
               # Z3 has stopped
               nil
             end
@@ -235,11 +235,11 @@ module Roupe
             return current
           end
           begin
-            io = ::IO.popen(["z3", "-in"], "r+")
+            io = IO.popen(["z3", "-in"], "r+")
             io.write("(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n")
             @io = io
             io
-          rescue ::SystemCallError => error
+          rescue SystemCallError => error
             @failure = "cannot run `z3 -in`: #{error.message}"
             nil
           end
@@ -252,10 +252,10 @@ module Roupe
           @failure = failure
           begin
             io.close
-          rescue ::SystemCallError
+          rescue SystemCallError
             nil
           end
-          ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}, message: failure)
+          Answer.new(status: :failed, values: {}, message: failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.

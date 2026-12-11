@@ -56,7 +56,7 @@ Write Ruby that maps directly onto Roupe and onto Roupe's Ruby output:
 
 - No metaprogramming: no `send`, `define_method`, `method_missing`, `instance_variable_get`, `eval`, or monkey patching.
 - AST nodes and other immutable values are `Data.define`.
-- Refer to constants by absolute path: `::Roupe::CLI`, `::STDOUT`.
+- Refer to constants by the shortest name that resolves to them from the enclosing `module` / `class` declarations: `Types::Union` and `Diagnostic` in `module Roupe; module TypeChecker`.
 - Nest `module` / `class` declarations; don't write `class A::B`.
 - Class methods are `def self.foo`; don't use `class << self`.
 - No global variables, class variables, `alias`, `defined?`, `_1` / `it`, or `proc {}` / `Proc.new` (use `->`).

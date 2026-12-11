@@ -3,10 +3,10 @@ module Roupe
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
     # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
     # a `var` instance variable has a version for each change.
-    Family = ::Data.define(:name, :type, :mutable)
+    Family = Data.define(:name, :type, :mutable)
 
     # A version of a field, whose values are of the type
-    Version = ::Data.define(:family, :type)
+    Version = Data.define(:family, :type)
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
     # that errors show
@@ -24,7 +24,7 @@ module Roupe
       def declare_family(family)
         unless @families.key?(family.name)
           @families[family.name] = family
-          @versions[base(family.name)] = ::Roupe::TypeChecker::Version.new(family: family.name, type: family.type)
+          @versions[base(family.name)] = Version.new(family: family.name, type: family.type)
         end
       end
 
@@ -36,7 +36,7 @@ module Roupe
       def frozen_version(family)
         version = "#{family}frozen"
         unless @versions.key?(version)
-          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: ::Roupe::TypeChecker::Types::Unknown.new)
+          @versions[version] = Version.new(family: family, type: Types::Unknown.new)
         end
         version
       end
@@ -69,7 +69,7 @@ module Roupe
       # A new version of a field
       def fresh_version(name, subject)
         version = "#{name}.#{@counter += 1}"
-        @versions[version] = ::Roupe::TypeChecker::Version.new(family: name, type: subject)
+        @versions[version] = Version.new(family: name, type: subject)
         version
       end
 

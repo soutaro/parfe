@@ -27,7 +27,7 @@ module Roupe
         class_parameters.each do |parameter|
           bound = parameter.upper_bound
           # The bound of a parameter of the class does not refer to a parameter of the method
-          if bound && !hidden.include?(parameter.name) && ::Roupe::TypeChecker::Types.variables(bound).none? { |name| hidden.include?(name) }
+          if bound && !hidden.include?(parameter.name) && Types.variables(bound).none? { |name| hidden.include?(name) }
             bounds[parameter.name] = bound
           end
         end
@@ -57,12 +57,12 @@ module Roupe
           return subject
         end
         case subject
-        when ::Roupe::TypeChecker::Types::Variable
+        when Types::Variable
           bound = bounds[subject.name]
           bound ? bounded_by(bound, bounds) : subject
-        when ::Roupe::TypeChecker::Types::Union
-          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| bounded_by(member, bounds) })
-        when ::Roupe::TypeChecker::Types::Alias
+        when Types::Union
+          Types.union(subject.types.map { |member| bounded_by(member, bounds) })
+        when Types::Alias
           expanded = @definitions.expand(subject)
           replaced = bounded_by(expanded, bounds)
           replaced == expanded ? subject : replaced
@@ -111,9 +111,9 @@ module Roupe
         if superclass && !(subtyping && definition.redefines)
           more_ancestors(found, substitute_class(superclass, mapping), subtyping).each { |ancestor| found << ancestor }
         elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
-          more_ancestors(found, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Object], arguments: []), subtyping).each { |ancestor| found << ancestor }
+          more_ancestors(found, Types::ClassInstance.new(name: [:Object], arguments: []), subtyping).each { |ancestor| found << ancestor }
         elsif subject.name == [:Object]
-          more_ancestors(found, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:BasicObject], arguments: []), subtyping).each { |ancestor| found << ancestor }
+          more_ancestors(found, Types::ClassInstance.new(name: [:BasicObject], arguments: []), subtyping).each { |ancestor| found << ancestor }
         end
         memo.store(subject, found)
         found
@@ -125,14 +125,14 @@ module Roupe
       end
 
       private def substitute_class(subject, mapping)
-        substituted = ::Roupe::TypeChecker::Types.substitute(subject, mapping)
-        substituted.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? substituted : subject
+        substituted = Types.substitute(subject, mapping)
+        substituted.is_a?(Types::ClassInstance) ? substituted : subject
       end
 
       def mapping(parameters, arguments)
         mapping = {}
         parameters.each_with_index do |parameter, index|
-          mapping[parameter.name] = arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new
+          mapping[parameter.name] = arguments[index] || Types::Unknown.new
         end
         mapping
       end
@@ -142,41 +142,41 @@ module Roupe
         value = literal.value
         name =
           case value
-          when ::Integer then :Integer
-          when ::String then :String
-          when ::Symbol then :Symbol
+          when Integer then :Integer
+          when String then :String
+          when Symbol then :Symbol
           when true then :TrueClass
           else :FalseClass
           end
-        ::Roupe::TypeChecker::Types::ClassInstance.new(name: [name], arguments: [])
+        Types::ClassInstance.new(name: [name], arguments: [])
       end
 
       # `bool` is `true | false`
       def bool_classes
-        ::Roupe::TypeChecker::Types.union([::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass], arguments: []), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass], arguments: [])])
+        Types.union([Types::ClassInstance.new(name: [:TrueClass], arguments: []), Types::ClassInstance.new(name: [:FalseClass], arguments: [])])
       end
 
       def subtype?(sub, sup)
-        if sub == sup || sub.is_a?(::Roupe::TypeChecker::Types::Invalid) || sup.is_a?(::Roupe::TypeChecker::Types::Invalid)
+        if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
           return true
         end
         case sup
-        when ::Roupe::TypeChecker::Types::Unknown, ::Roupe::TypeChecker::Types::Void
+        when Types::Unknown, Types::Void
           return true
-        when ::Roupe::TypeChecker::Types::Alias
+        when Types::Alias
           return subtype?(sub, @definitions.expand(sup))
         end
         case sub
-        when ::Roupe::TypeChecker::Types::Bottom
+        when Types::Bottom
           true
-        when ::Roupe::TypeChecker::Types::Alias
+        when Types::Alias
           subtype?(@definitions.expand(sub), sup)
-        when ::Roupe::TypeChecker::Types::Union
+        when Types::Union
           sub.types.all? { |member| subtype?(member, sup) }
-        when ::Roupe::TypeChecker::Types::Refinement
+        when Types::Refinement
           # A refinement is a subtype of its base, and the checker proves that a value is of another refinement
           subtype?(sub.base, sup)
-        when ::Roupe::TypeChecker::Types::Variable
+        when Types::Variable
           # A type parameter is a subtype of what its upper bound is, and of a union with the parameter
           bound = @bounds[sub.name]
           (bound ? subtype?(bound, sup) : false) || subtype_of_members?(sub, sup)
@@ -187,7 +187,7 @@ module Roupe
 
       # `sub` is not a union or an alias, and is a subtype of a member of `sup`
       private def subtype_of_members?(sub, sup)
-        if sup.is_a?(::Roupe::TypeChecker::Types::Union)
+        if sup.is_a?(Types::Union)
           sup.types.any? { |member| subtype?(sub, member) }
         else
           subtype_of_member?(sub, sup)
@@ -196,58 +196,58 @@ module Roupe
 
       # Neither type is a union or an alias
       private def subtype_of_member?(sub, sup)
-        if sup.is_a?(::Roupe::TypeChecker::Types::Bool)
+        if sup.is_a?(Types::Bool)
           return subtype?(sub, bool_classes)
         end
-        if sup.is_a?(::Roupe::TypeChecker::Types::Refinement)
+        if sup.is_a?(Types::Refinement)
           return false
         end
         case sub
-        when ::Roupe::TypeChecker::Types::Unknown, ::Roupe::TypeChecker::Types::Void
+        when Types::Unknown, Types::Void
           false
-        when ::Roupe::TypeChecker::Types::Nil
-          subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass], arguments: []), sup)
-        when ::Roupe::TypeChecker::Types::Bool
+        when Types::Nil
+          subtype?(Types::ClassInstance.new(name: [:NilClass], arguments: []), sup)
+        when Types::Bool
           subtype?(bool_classes, sup)
-        when ::Roupe::TypeChecker::Types::Literal
+        when Types::Literal
           subtype?(literal_class(sub), sup)
-        when ::Roupe::TypeChecker::Types::ClassInstance
+        when Types::ClassInstance
           class_subtype?(sub, sup)
-        when ::Roupe::TypeChecker::Types::Interface
-          if sup.is_a?(::Roupe::TypeChecker::Types::Interface)
+        when Types::Interface
+          if sup.is_a?(Types::Interface)
             sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments)
           else
             object?(sup)
           end
-        when ::Roupe::TypeChecker::Types::ClassSingleton
-          if sup.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+        when Types::ClassSingleton
+          if sup.is_a?(Types::ClassSingleton)
             singleton_ancestors(sub.name).include?(sup.name)
           else
-            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Class], arguments: []), sup)
+            subtype?(Types::ClassInstance.new(name: [:Class], arguments: []), sup)
           end
-        when ::Roupe::TypeChecker::Types::Tuple
+        when Types::Tuple
           case sup
-          when ::Roupe::TypeChecker::Types::Tuple
+          when Types::Tuple
             sub.types.size == sup.types.size && sub.types.each_with_index.all? { |member, index| subtype?(member, sup.types.fetch(index)) }
           else
-            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array], arguments: [::Roupe::TypeChecker::Types.union(sub.types)]), sup)
+            subtype?(Types::ClassInstance.new(name: [:Array], arguments: [Types.union(sub.types)]), sup)
           end
-        when ::Roupe::TypeChecker::Types::Record
+        when Types::Record
           case sup
-          when ::Roupe::TypeChecker::Types::Record
+          when Types::Record
             sub.fields.keys.sort == sup.fields.keys.sort && sub.fields.all? { |name, field| subtype?(field, sup.fields.fetch(name)) }
           else
-            symbol = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Symbol], arguments: [])
-            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash], arguments: [symbol, ::Roupe::TypeChecker::Types.union(sub.fields.values)]), sup)
+            symbol = Types::ClassInstance.new(name: [:Symbol], arguments: [])
+            subtype?(Types::ClassInstance.new(name: [:Hash], arguments: [symbol, Types.union(sub.fields.values)]), sup)
           end
-        when ::Roupe::TypeChecker::Types::Function
+        when Types::Function
           case sup
-          when ::Roupe::TypeChecker::Types::Function
+          when Types::Function
             sub.parameters.size == sup.parameters.size &&
               sub.parameters.each_with_index.all? { |parameter, index| subtype?(sup.parameters.fetch(index), parameter) } &&
               subtype?(sub.return_type, sup.return_type)
           else
-            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Proc], arguments: []), sup)
+            subtype?(Types::ClassInstance.new(name: [:Proc], arguments: []), sup)
           end
         else
           # A type variable, `self`, and `instance` are subtypes only of themselves, and of the top types
@@ -269,25 +269,25 @@ module Roupe
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
       private def object?(subject)
-        subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
+        subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
       end
 
       private def class_subtype?(sub, sup)
         case sup
-        when ::Roupe::TypeChecker::Types::ClassInstance
+        when Types::ClassInstance
           unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
             return false
           end
           ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
           ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
-        when ::Roupe::TypeChecker::Types::Interface
+        when Types::Interface
           supertypes(sub).any? do |ancestor|
             definition = @definitions.class_definition(ancestor.name)
             if definition
               mapping = mapping(definition.type_parameters, ancestor.arguments)
               definition.implements.any? do |implemented|
-                substituted = ::Roupe::TypeChecker::Types.substitute(implemented, mapping)
-                substituted.is_a?(::Roupe::TypeChecker::Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
+                substituted = Types.substitute(implemented, mapping)
+                substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
               end
             else
               false
