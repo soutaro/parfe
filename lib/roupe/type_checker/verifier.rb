@@ -1,17 +1,20 @@
 module Roupe
   module TypeChecker
     # What a name stands for in a formula: the SMT term of its value, and its type
-    data Bound(term :: SMT::term, type :: Types::t)
-    end
+    Bound = Data.define(:term, :type)
 
     # A field that a reader or a field of `data` reads, and the type of its values. An observer of `Array`, `Hash`, or
     # `String` is a function of the state of the object, which is the field `Array#`: `(Array#size (Array#.3 xs))`.
     # The state of a frozen object is of the version `frozen`, which does not change: `(Array#size (Array#frozen xs))`.
-    data Accessor(family :: String, type :: Types::t, observer :: String?, fixed :: String?)
-      def read(locals :: Locals, object :: SMT::term) → SMT::term
-        let version = fixed
-        let state = version ? SMT.apply(version, [object]) : locals.read(family, object)
-        let function = observer
+    Accessor = Data.define(:family, :type, :observer, :fixed) do
+      def initialize(observer: nil, fixed: nil, **fields)
+        super
+      end
+
+      def read(locals, object)
+        version = fixed
+        state = version ? SMT.apply(version, [object]) : locals.read(family, object)
+        function = observer
         function ? SMT.apply(function, [state]) : state
       end
     end
@@ -20,22 +23,20 @@ module Roupe
     # and `inside` says that the receiver is `self`, of its representation, or new, so that it does not own `self`.
     # `unowned` and `owned` are the objects of the local variables that are shared or new, and of the representation of
     # `self`, by the types of the variables at the call.
-    data Kept(receiver :: SMT::term, self_term :: SMT::term?, inside :: bool, unowned :: Array⟨SMT::term⟩, owned :: Array⟨SMT::term⟩)
+    Kept = Data.define(:receiver, :self_term, :inside, :unowned, :owned) do
+      def initialize(self_term: nil, **fields)
+        super
+      end
     end
 
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
     # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
     # `x ≠ nil` in `x ≠ nil ⇒ x > 0`.
-    data SpecScope(
-      variables :: Hash⟨Symbol, Bound⟩,
-      receiver :: Bound?,
-      state :: Locals,
-      post :: Locals?,
-      result :: Bound?,
-      type_context :: TypeContext,
-      narrowed :: Hash⟨String, Types::t⟩
-    )
+    SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed) do
+      def initialize(receiver: nil, post: nil, result: nil, **fields)
+        super
+      end
     end
 
     # Translates the formulas of contracts into SMT terms, and proves them with Z3.
@@ -56,106 +57,94 @@ module Roupe
     # does not own, directly or through their owners, which the types tell: a shared object has no owner, and the
     # object in a field of type `own T` is owned by the object that has the field.
     class Verifier
-      let @definitions :: Definitions
-      let @subtyping :: Subtyping
-      let @values :: Values
-      let @solver :: own SMT::Solver
-      let @diagnostics :: Collector⟨Diagnostic⟩
-      # The error of the first proof that Z3 did not run for, which `close` reports
-      var @unavailable :: Diagnostic?
-      let @checked :: own Hash⟨String, bool⟩
-      # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
-      # `self` to other objects, under `:classes`
-      let @gives :: own Hash⟨Array⟨Symbol⟩, bool⟩
-      let @givers :: own Hash⟨Symbol, Array⟨Array⟨Symbol⟩⟩⟩
-      # The names of the ancestors of the classes
-      let @ancestors :: own Hash⟨Array⟨Symbol⟩, Array⟨Array⟨Symbol⟩⟩⟩
-
-      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Collector⟨Diagnostic⟩) → void
+      def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
         @subtyping = subtyping
         @values = values
-        @solver = new SMT::Solver()
+        @solver = SMT::Solver.new
         @diagnostics = diagnostics
+        # The error of the first proof that Z3 did not run for, which `close` reports
         @unavailable = nil
         @checked = {}
+        # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
+        # `self` to other objects, under `:classes`
         @gives = {}
         @givers = {}
+        # The names of the ancestors of the classes
         @ancestors = {}
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
-      def close → void
-        modifies @unavailable
+      def close
         @solver.close
-        let unavailable = @unavailable
+        unavailable = @unavailable
         if unavailable
-          @diagnostics.add(unavailable)
+          @diagnostics << unavailable
         end
         @unavailable = nil
       end
 
-      private def error(message :: String, location :: Location) → void
-        @diagnostics.add(new Diagnostic(message: message, location: location))
+      private def error(message, location)
+        @diagnostics << Diagnostic.new(message: message, location: location)
       end
 
       # --- Values
 
-      def nil_value → SMT::term
+      def nil_value
         SMT.name("v.nil")
       end
 
-      def true_value → SMT::term
+      def true_value
         SMT.name("v.true")
       end
 
-      def false_value → SMT::term
+      def false_value
         SMT.name("v.false")
       end
 
-      def symbol_value(symbol :: Symbol) → SMT::term
+      def symbol_value(symbol)
         SMT.name("v.:#{symbol}")
       end
 
-      def integer_value(number :: Integer) → SMT::term
+      def integer_value(number)
         SMT.integer(SMT.number(number))
       end
 
       # Neither `nil` nor `false`
-      def truthy(value :: SMT::term) → SMT::term
+      def truthy(value)
         SMT.conjunction([SMT.negation(SMT.equality(value, nil_value)), SMT.negation(SMT.equality(value, false_value))])
       end
 
-      def instance_of(path :: Array⟨Symbol⟩, value :: SMT::term) → SMT::term
+      def instance_of(path, value)
         SMT.apply("is #{path.join("::")}", [value])
       end
 
       # A new value of the type
-      def fresh(label :: String, subject :: Types::t) → SMT::term
+      def fresh(label, subject)
         SMT.name(@values.fresh(label, subject))
       end
 
       # The fact that the value has the type
-      def type_fact(value :: SMT::term, subject :: Types::t) → SMT::term
+      def type_fact(value, subject)
         SMT.disjunction(members(subject).map { |member| member_fact(value, member) })
       end
 
-      private def member_fact(value :: SMT::term, member :: Types::t) → SMT::term
+      private def member_fact(value, member)
         case member
         when Types::Nil
           SMT.equality(value, nil_value)
         when Types::Bool
           SMT.disjunction([SMT.equality(value, true_value), SMT.equality(value, false_value)])
         when Types::Literal
-          let literal = member.value
+          literal = member.value
           case literal
           when true
             SMT.equality(value, true_value)
           when false
             SMT.equality(value, false_value)
-          when ::Symbol
+          when Symbol
             SMT.equality(value, symbol_value(literal))
-          when ::Integer
+          when Integer
             SMT.equality(value, integer_value(literal))
           else
             instance_of(@subtyping.literal_class(member).name, value)
@@ -179,11 +168,11 @@ module Roupe
 
       # The formula of the refinement about the value, or nil when it cannot be translated, as the errors of the formula
       # are reported where the refinement is declared
-      def refinement_fact(refinement :: Types::Refinement, value :: SMT::term) → SMT::term?
-        let count = @diagnostics.size
-        let term = refinement_formula(refinement, value)
+      def refinement_fact(refinement, value)
+        count = @diagnostics.size
+        term = refinement_formula(refinement, value)
         if @diagnostics.size > count
-          @diagnostics.truncate(count)
+          @diagnostics.slice!(count..)
           return nil
         end
         term
@@ -191,41 +180,41 @@ module Roupe
 
       # Reports the errors of the formula of the refinement, which reads its value, the fields that do not change, and
       # constants, once for each refinement
-      def check_refinement(refinement :: Types::Refinement) → void
-        let location = refinement.formula.location
-        let key = "#{location.source.name}:#{location.start_pos}"
+      def check_refinement(refinement)
+        location = refinement.formula.location
+        key = "#{location.source.name}:#{location.start_pos}"
         if @checked.key?(key)
           return
         end
         @checked[key] = true
-        let term = refinement_formula(refinement, SMT.name("value"))
+        term = refinement_formula(refinement, SMT.name("value"))
         unless term
           return
         end
-        let functions = {} :: Hash⟨String, bool⟩
+        functions = {}
         SMT.functions(term, functions)
-        let changing = functions.keys.any? do |function|
+        changing = functions.keys.any? do |function|
           # The state of a frozen object does not change
-          let version = @values.frozen_version?(function) ? nil : @values.version(function)
-          let family = version ? @values.family(version.family) : nil
+          version = @values.frozen_version?(function) ? nil : @values.version(function)
+          family = version ? @values.family(version.family) : nil
           family ? family.mutable : false
         end
         if changing
-          let node = refinement.formula
+          node = refinement.formula
           error("`#{node.location.text.gsub(/\s+/, " ")}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
         end
       end
 
       # The formula of the refinement, whose name is the value
-      private def refinement_formula(refinement :: Types::Refinement, value :: SMT::term) → SMT::term?
-        let scope = new SpecScope(
-          variables: { refinement.name => new Bound(term: value, type: refinement.base) }, receiver: nil, state: Locals.empty(@values),
+      private def refinement_formula(refinement, value)
+        scope = SpecScope.new(
+          variables: { refinement.name => Bound.new(term: value, type: refinement.base) }, receiver: nil, state: Locals.empty(@values),
           post: nil, result: nil, type_context: refinement.context, narrowed: {}
         )
         formula(refinement.formula, scope, {})
       end
 
-      private def members(subject :: Types::t) → Array⟨Types::t⟩
+      private def members(subject)
         case subject
         when Types::Alias
           members(@definitions.expand(subject))
@@ -239,49 +228,49 @@ module Roupe
       # --- Fields
 
       # The field of an instance variable of the class
-      def instance_family(path :: Array⟨Symbol⟩, name :: Symbol) → String?
-        let definition = @definitions.class_definition(path)
-        let variable = definition ? definition.instance_variables[name] : nil
+      def instance_family(path, name)
+        definition = @definitions.class_definition(path)
+        variable = definition ? definition.instance_variables[name] : nil
         unless variable
           return nil
         end
-        let family = "#{path.join("::")}#{name}"
-        @values.declare_family(new Family(name: family, type: variable.type, mutable: variable.kind == :var))
+        family = "#{path.join("::")}#{name}"
+        @values.declare_family(Family.new(name: family, type: variable.type, mutable: variable.kind == :var))
         family
       end
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      def observed?(path :: Array⟨Symbol⟩) → bool
+      def observed?(path)
         [[:Array], [:Hash], [:String]].include?(path)
       end
 
       # The field of the states of the objects of the class
-      def state_family(path :: Array⟨Symbol⟩) → String
-        let family = "#{path.join("::")}#"
-        @values.declare_family(new Family(name: family, type: new Types::Unknown(), mutable: true))
+      def state_family(path)
+        family = "#{path.join("::")}#"
+        @values.declare_family(Family.new(name: family, type: Types::Unknown.new, mutable: true))
         family
       end
 
       # The class whose states the field has
-      def state_class(family :: String) → Array⟨Symbol⟩?
+      def state_class(family)
         [[:Array], [:Hash], [:String]].find { |path| family == "#{path.join("::")}#" }
       end
 
       # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or
       # a boolean
-      def observer?(method :: MethodDefinition) → bool
-        let node = method.node
-        let method_type = method.overloads.fetch(0)
-        let parameters = method_type.parameters
-        let return_type = method_type.return_type
-        let value = return_type.is_a?(Types::Bool) || (return_type.is_a?(Types::ClassInstance) && return_type.name == [:Integer])
+      def observer?(method)
+        node = method.node
+        method_type = method.overloads.fetch(0)
+        parameters = method_type.parameters
+        return_type = method_type.return_type
+        value = return_type.is_a?(Types::Bool) || (return_type.is_a?(Types::ClassInstance) && return_type.name == [:Integer])
         node ? node.pure && method.overloads.size == 1 && method_type.block.nil? && value && parameters.requireds.empty? && parameters.optionals.empty? && parameters.rest.nil? && parameters.required_keywords.empty? && parameters.optional_keywords.empty? && parameters.keyword_rest.nil? : false
       end
 
       # The field that a reader or a field of `data` of the type reads, or the observer of the state of an object. The
       # type can be a refinement or an alias of a class.
-      def accessor(subject :: Types::t, name :: Symbol) → Accessor?
-        let receiver_type =
+      def accessor(subject, name)
+        receiver_type =
           case subject
           when Types::Refinement
             return accessor(subject.base, name)
@@ -294,30 +283,30 @@ module Roupe
           return nil
         end
         @subtyping.ancestors(receiver_type).each do |ancestor|
-          let definition = @definitions.class_definition(ancestor.name)
-          let method = definition ? definition.methods[name] : nil
-          let attribute = method ? method.attribute : nil
+          definition = @definitions.class_definition(ancestor.name)
+          method = definition ? definition.methods[name] : nil
+          attribute = method ? method.attribute : nil
           if definition && method
             if observed?(definition.name) && observer?(method)
-              let function = "#{definition.name.join("::")}##{name}"
-              let value_type = method.overloads.fetch(0).return_type
+              function = "#{definition.name.join("::")}##{name}"
+              value_type = method.overloads.fetch(0).return_type
               @values.declare_observer(function, value_type)
-              let state = state_family(definition.name)
-              let fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
-              return new Accessor(family: state, type: value_type, observer: function, fixed: fixed)
+              state = state_family(definition.name)
+              fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
+              return Accessor.new(family: state, type: value_type, observer: function, fixed: fixed)
             end
             if attribute.nil? || name.to_s.end_with?("=")
               return nil
             end
-            let mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
-            let value_type = Types.substitute(method.overloads.fetch(0).return_type, mapping)
+            mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            value_type = Types.substitute(method.overloads.fetch(0).return_type, mapping)
             if attribute.to_s.start_with?("@")
-              let family = instance_family(definition.name, attribute)
-              return family ? new Accessor(family: family, type: value_type) : nil
+              family = instance_family(definition.name, attribute)
+              return family ? Accessor.new(family: family, type: value_type) : nil
             end
-            let family = "#{definition.name.join("::")}.#{attribute}"
-            @values.declare_family(new Family(name: family, type: method.overloads.fetch(0).return_type, mutable: false))
-            return new Accessor(family: family, type: value_type)
+            family = "#{definition.name.join("::")}.#{attribute}"
+            @values.declare_family(Family.new(name: family, type: method.overloads.fetch(0).return_type, mutable: false))
+            return Accessor.new(family: family, type: value_type)
           end
         end
         nil
@@ -326,16 +315,16 @@ module Roupe
       # The condition that an `Array` or a `String` has an element at the index, which counts from the first or, when
       # it is negative, from the last: `-size ≤ index < size`. Without an index, it is that it has a first and a last
       # element: `size > 0`. It is nil for a type whose `size` is not an observer.
-      def within_size(subject :: Types::t, object :: SMT::term, index :: SMT::term?, state :: Locals) → SMT::term?
-        let size = accessor(subject, :size)
+      def within_size(subject, object, index, state)
+        size = accessor(subject, :size)
         unless size && size.observer
           return nil
         end
-        let count = SMT.number_of(size.read(state, object))
+        count = SMT.number_of(size.read(state, object))
         unless index
           return SMT.apply("<", [SMT.number(0), count])
         end
-        let number = SMT.number_of(index)
+        number = SMT.number_of(index)
         SMT.conjunction([SMT.apply("<=", [SMT.apply("-", [count]), number]), SMT.apply("<", [number, count])])
       end
 
@@ -343,26 +332,25 @@ module Roupe
 
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
-      def formula(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
-        modifies labels
+      def formula(node, scope, labels)
         case node
         when AST::Spec::Binary
-          let operator = node.operator
+          operator = node.operator
           unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
             return unsupported(node)
           end
-          let left = formula(node.left, scope, labels)
+          left = formula(node.left, scope, labels)
           unless left
             return nil
           end
           # The right of `∧` and `⇒` is where the left holds, and the right of `∨` where it does not
-          let right_scope =
+          right_scope =
             case operator
             when :"∧", :"⇒" then narrow(node.left, true, scope, labels)
             when :"∨" then narrow(node.left, false, scope, labels)
             else scope
             end
-          let right = formula(node.right, right_scope, labels)
+          right = formula(node.right, right_scope, labels)
           unless right
             return nil
           end
@@ -376,24 +364,24 @@ module Roupe
           unless node.operator == :"¬"
             return unsupported(node)
           end
-          let operand = formula(node.operand, scope, labels)
+          operand = formula(node.operand, scope, labels)
           operand ? SMT.negation(operand) : nil
         when AST::Spec::Comparison
           comparison(node, scope, labels)
         when AST::Spec::Is
-          let subject = value(node.subject, scope, labels)
-          let path = class_path(node.type, scope)
+          subject = value(node.subject, scope, labels)
+          path = class_path(node.type, scope)
           subject && path ? instance_of(path, subject.term) : nil
         when AST::Spec::If
-          let test = formula(node.condition, scope, labels)
+          test = formula(node.condition, scope, labels)
           unless test
             return nil
           end
-          let then_branch = formula(node.then_branch, narrow(node.condition, true, scope, labels), labels)
-          let else_branch = formula(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+          then_branch = formula(node.then_branch, narrow(node.condition, true, scope, labels), labels)
+          else_branch = formula(node.else_branch, narrow(node.condition, false, scope, labels), labels)
           then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
         when AST::Spec::Literal
-          let literal = node.value
+          literal = node.value
           if literal == true
             return SMT.truth
           end
@@ -403,11 +391,11 @@ module Roupe
           error("`#{node.location.text}` is not a condition", node.location)
           nil
         when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call
-          let bound = value(node, scope, labels)
+          bound = value(node, scope, labels)
           unless bound
             return nil
           end
-          unless @subtyping.subtype?(bound.type, new Types::Bool())
+          unless @subtyping.subtype?(bound.type, Types::Bool.new)
             error("`#{node.location.text}` is `#{bound.type}`, which is not a condition: compare it, as `#{node.location.text} ≠ nil`", node.location)
             return nil
           end
@@ -418,32 +406,31 @@ module Roupe
       end
 
       # `x = nil`, `x ≠ :paid`, `0 ≤ i < n`, and their chains. The order is of integers.
-      private def comparison(node :: AST::Spec::Comparison, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
-        modifies labels
-        let operands = [] :: Array⟨Bound⟩
+      private def comparison(node, scope, labels)
+        operands = []
         node.operands.each do |operand|
-          let bound = value(operand, scope, labels)
+          bound = value(operand, scope, labels)
           unless bound
             return nil
           end
           operands << bound
         end
-        let relations = [] :: Array⟨SMT::term⟩
+        relations = []
         node.operators.each_with_index do |operator, index|
-          let left = operands.fetch(index)
-          let right = operands.fetch(index + 1)
+          left = operands.fetch(index)
+          right = operands.fetch(index + 1)
           case operator
           when :"="
             relations << SMT.equality(left.term, right.term)
           when :"≠"
             relations << SMT.negation(SMT.equality(left.term, right.term))
           else
-            let left_number = integer_number(left, node.operands.fetch(index))
-            let right_number = integer_number(right, node.operands.fetch(index + 1))
+            left_number = integer_number(left, node.operands.fetch(index))
+            right_number = integer_number(right, node.operands.fetch(index + 1))
             unless left_number && right_number
               return nil
             end
-            let function =
+            function =
               case operator
               when :< then "<"
               when :"≤" then "<="
@@ -458,27 +445,26 @@ module Roupe
 
       # The number of an integer, of the sort `Int`: `x + 1`, `2 * x`, `x / 2`, `x % 2`, and `-x`. A multiplication
       # needs an integer literal on one side, and a division a positive integer literal on the right.
-      private def number(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SMT::term?
-        modifies labels
+      private def number(node, scope, labels)
         case node
         when AST::Spec::Literal
-          let literal = node.value
-          if literal.is_a?(::Integer)
+          literal = node.value
+          if literal.is_a?(Integer)
             return SMT.number(literal)
           end
         when AST::Spec::Unary
           if node.operator == :-
-            let operand = number(node.operand, scope, labels)
+            operand = number(node.operand, scope, labels)
             unless operand
               return nil
             end
             return operand.is_a?(SMT::Number) ? SMT.number(-operand.value) : SMT.apply("-", [operand])
           end
         when AST::Spec::Binary
-          let operator = node.operator
+          operator = node.operator
           if operator == :+ || operator == :- || operator == :* || operator == :/ || operator == :%
-            let left = number(node.left, scope, labels)
-            let right = number(node.right, scope, labels)
+            left = number(node.left, scope, labels)
+            right = number(node.right, scope, labels)
             unless left && right
               return nil
             end
@@ -500,18 +486,18 @@ module Roupe
             end
           end
         end
-        let bound = value(node, scope, labels)
+        bound = value(node, scope, labels)
         bound ? integer_number(bound, node) : nil
       end
 
       # The number of the value, which must be an integer
-      private def integer_number(bound :: Bound, node :: AST::Spec::t) → SMT::term?
-        let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
+      private def integer_number(bound, node)
+        integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
         if @subtyping.subtype?(bound.type, integer)
           return SMT.number_of(bound.term)
         end
-        let text = node.location.text
-        let others = members(bound.type).reject { |member| member.is_a?(Types::Nil) }
+        text = node.location.text
+        others = members(bound.type).reject { |member| member.is_a?(Types::Nil) }
         if others.size < members(bound.type).size && @subtyping.subtype?(Types.union(others), integer)
           error("`#{text}` can be nil, which is not an integer: write `#{text} ≠ nil ⇒` before it", node.location)
         else
@@ -521,7 +507,7 @@ module Roupe
       end
 
       # Whether the node is arithmetic, whose value is an integer
-      private def arithmetic?(node :: AST::Spec::t) → bool
+      private def arithmetic?(node)
         case node
         when AST::Spec::Unary
           node.operator == :-
@@ -534,19 +520,18 @@ module Roupe
 
       # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
       # `∧`, `∨`, and `¬`
-      private def narrow(node :: AST::Spec::t, truthy :: bool, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → SpecScope
-        modifies labels
+      private def narrow(node, truthy, scope, labels)
         case node
         when AST::Spec::Comparison
-          let operator = node.operators[0]
-          let left = node.operands[0]
-          let right = node.operands[1]
+          operator = node.operators[0]
+          left = node.operands[0]
+          right = node.operands[1]
           if node.operators.size == 1 && left && right && (left.is_a?(AST::Spec::Nil) || right.is_a?(AST::Spec::Nil))
-            let subject = left.is_a?(AST::Spec::Nil) ? right : left
+            subject = left.is_a?(AST::Spec::Nil) ? right : left
             if (operator == :"≠") == truthy
-              let bound = value(subject, scope, labels)
+              bound = value(subject, scope, labels)
               if bound
-                let narrowed = Types.union(members(bound.type).reject { |member| member.is_a?(Types::Nil) })
+                narrowed = Types.union(members(bound.type).reject { |member| member.is_a?(Types::Nil) })
                 return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s => narrowed }))
               end
             end
@@ -554,10 +539,10 @@ module Roupe
           scope
         when AST::Spec::Is
           if truthy
-            let bound = value(node.subject, scope, labels)
-            let path = class_path(node.type, scope)
+            bound = value(node.subject, scope, labels)
+            path = class_path(node.type, scope)
             if bound && path
-              return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s => new Types::ClassInstance(name: path, arguments: []) }))
+              return scope.with(narrowed: scope.narrowed.merge({ bound.term.to_s => Types::ClassInstance.new(name: path, arguments: []) }))
             end
           end
           scope
@@ -574,17 +559,16 @@ module Roupe
       end
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
-      private def value(node :: AST::Spec::t, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
-        modifies labels
-        let found =
+      private def value(node, scope, labels)
+        found =
           case node
           when AST::Spec::Variable
-            let variable = scope.variables[node.name]
-            let receiver = scope.receiver
+            variable = scope.variables[node.name]
+            receiver = scope.receiver
             # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
-            let reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
+            reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
             if receiver && reader
-              new Bound(term: reader.read(scope.state, receiver.term), type: reader.type)
+              Bound.new(term: reader.read(scope.state, receiver.term), type: reader.type)
             else
               unless variable
                 error("`#{node.name}` is not a parameter or a variable", node.location)
@@ -598,7 +582,7 @@ module Roupe
             # The instance variable of a refinement is its value
             scope.variables[node.name] || field_value(node.name, node.location, scope)
           when AST::Spec::Self
-            let receiver = scope.receiver
+            receiver = scope.receiver
             unless receiver
               error("`self` is not an object of a class here", node.location)
             end
@@ -606,31 +590,31 @@ module Roupe
           when AST::Spec::Call
             path_value(node, scope, labels)
           when AST::Spec::Result
-            let bound = scope.result
+            bound = scope.result
             unless bound
               error("`result` is only in `ensures`", node.location)
             end
             bound
           when AST::Spec::Post
-            let post = scope.post
+            post = scope.post
             unless post
               error("`′` is only in `ensures`", node.location)
               return nil
             end
             value(node.subject, scope.with(state: post, post: nil), labels)
           when AST::Spec::Nil
-            new Bound(term: nil_value, type: new Types::Nil())
+            Bound.new(term: nil_value, type: Types::Nil.new)
           when AST::Spec::Literal
-            let literal = node.value
+            literal = node.value
             case literal
             when true
-              new Bound(term: true_value, type: new Types::Literal(value: true))
+              Bound.new(term: true_value, type: Types::Literal.new(value: true))
             when false
-              new Bound(term: false_value, type: new Types::Literal(value: false))
-            when ::Symbol
-              new Bound(term: symbol_value(literal), type: new Types::Literal(value: literal))
-            when ::Integer
-              new Bound(term: integer_value(literal), type: new Types::Literal(value: literal))
+              Bound.new(term: false_value, type: Types::Literal.new(value: false))
+            when Symbol
+              Bound.new(term: symbol_value(literal), type: Types::Literal.new(value: literal))
+            when Integer
+              Bound.new(term: integer_value(literal), type: Types::Literal.new(value: literal))
             else
               return unsupported_value(node)
             end
@@ -638,8 +622,8 @@ module Roupe
             unless arithmetic?(node)
               return unsupported_value(node)
             end
-            let computed = number(node, scope, labels)
-            return computed ? new Bound(term: SMT.integer(computed), type: new Types::ClassInstance(name: [:Integer], arguments: [])) : nil
+            computed = number(node, scope, labels)
+            return computed ? Bound.new(term: SMT.integer(computed), type: Types::ClassInstance.new(name: [:Integer], arguments: [])) : nil
           else
             return unsupported_value(node)
           end
@@ -649,50 +633,49 @@ module Roupe
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
           labels[node.location.text] = found.term
         end
-        let narrowed = scope.narrowed[found.term.to_s]
+        narrowed = scope.narrowed[found.term.to_s]
         narrowed ? found.with(type: narrowed) : found
       end
 
       # `@x`, the instance variable of `self` in the state
-      private def field_value(name :: Symbol, location :: Location, scope :: SpecScope) → Bound?
-        let receiver = scope.receiver
-        let receiver_type = receiver ? receiver.type : nil
-        let family = receiver_type.is_a?(Types::ClassInstance) ? instance_family(receiver_type.name, name) : nil
-        let found = family ? @values.family(family) : nil
+      private def field_value(name, location, scope)
+        receiver = scope.receiver
+        receiver_type = receiver ? receiver.type : nil
+        family = receiver_type.is_a?(Types::ClassInstance) ? instance_family(receiver_type.name, name) : nil
+        found = family ? @values.family(family) : nil
         unless receiver && family && found
           error("`#{name}` is not declared in the class", location)
           return nil
         end
-        new Bound(term: scope.state.read(family, receiver.term), type: found.type)
+        Bound.new(term: scope.state.read(family, receiver.term), type: found.type)
       end
 
       # `cart.state`, `order.customer`: a reader or a field of `data` of a value
-      private def path_value(node :: AST::Spec::Call, scope :: SpecScope, labels :: Hash⟨String, SMT::term⟩) → Bound?
-        modifies labels
-        let receiver = node.receiver
+      private def path_value(node, scope, labels)
+        receiver = node.receiver
         unless receiver && node.arguments.empty?
           return unsupported_value(node)
         end
-        let object = value(receiver, scope, labels)
+        object = value(receiver, scope, labels)
         unless object
           return nil
         end
-        let found = accessor(object.type, node.name)
+        found = accessor(object.type, node.name)
         unless found
           error("`#{node.name}` of `#{object.type}` is not a reader or a field of `data`", node.name_location)
           return nil
         end
-        new Bound(term: found.read(scope.state, object.term), type: found.type)
+        Bound.new(term: found.read(scope.state, object.term), type: found.type)
       end
 
       # The class or the module of `is C`
-      private def class_path(node :: AST::Types::Name, scope :: SpecScope) → Array⟨Symbol⟩?
+      private def class_path(node, scope)
         unless node.arguments.empty?
           error("`is` takes a class without type arguments", node.location)
           return nil
         end
-        let path = @definitions.environment.resolve(node.path, node.absolute, scope.type_context.scopes)
-        let declaration = path ? @definitions.environment.declaration(path) : nil
+        path = @definitions.environment.resolve(node.path, node.absolute, scope.type_context.scopes)
+        declaration = path ? @definitions.environment.declaration(path) : nil
         unless path && declaration && (declaration.kind == :class || declaration.kind == :module || declaration.kind == :data)
           error("`is` takes a class or a module", node.location)
           return nil
@@ -700,12 +683,12 @@ module Roupe
         path
       end
 
-      private def unsupported(node :: AST::Spec::t) → SMT::term?
+      private def unsupported(node)
         error("`#{node.location.text}` is not supported in contracts yet", node.location)
         nil
       end
 
-      private def unsupported_value(node :: AST::Spec::t) → Bound?
+      private def unsupported_value(node)
         error("`#{node.location.text}` is not supported in contracts yet", node.location)
         nil
       end
@@ -714,23 +697,22 @@ module Roupe
 
       # Whether the facts imply the goal, which they do when the answer is `:unsat`. The model has the values of the
       # terms in `labels`.
-      def prove(facts :: Array⟨SMT::term⟩, goal :: SMT::term, labels :: Hash⟨String, SMT::term⟩) → SMT::Answer
+      def prove(facts, goal, labels)
         query(facts + [SMT.negation(goal)], labels.values.uniq)
       end
 
       # Whether the fact can hold with the facts: it can unless Z3 shows that it cannot
-      def possible?(facts :: Array⟨SMT::term⟩, fact :: SMT::term) → bool
+      def possible?(facts, fact)
         query(facts + [fact], []).status != :unsat
       end
 
       # Reports `message` unless the answer shows that the goal holds, with the values that break it
-      def report(answer :: SMT::Answer, message :: String, location :: Location, labels :: Hash⟨String, SMT::term⟩) → void
-        modifies @unavailable
+      def report(answer, message, location, labels)
         case answer.status
         when :unsat
           nil
         when :sat
-          let shown = counterexample(answer, labels)
+          shown = counterexample(answer, labels)
           error(shown.empty? ? message : "#{message}, when #{shown}", location)
         when :unknown
           error("#{message}: Z3 cannot decide it", location)
@@ -741,20 +723,20 @@ module Roupe
           # Z3 does not run for any proof. The error is kept until `close`, as the errors of a check that is tried are
           # taken back.
           unless @unavailable
-            @unavailable = new Diagnostic(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
+            @unavailable = Diagnostic.new(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
           end
         end
       end
 
       # `@x = nil, y = :paid, n = -1`: the values that are constants or integers
-      private def counterexample(answer :: SMT::Answer, labels :: Hash⟨String, SMT::term⟩) → String
+      private def counterexample(answer, labels)
         # The values of the constants are by their names
-        let constants = answer.values.keys.select { |name| constant?(name) }
-        let shown = [] :: Array⟨String⟩
+        constants = answer.values.keys.select { |name| constant?(name) }
+        shown = []
         labels.each do |label, term|
-          let model = answer.values[term.to_s]
-          let constant = constants.find { |candidate| answer.values[candidate] == model }
-          let number = answer.values[SMT.apply("int.of", [term]).to_s]
+          model = answer.values[term.to_s]
+          constant = constants.find { |candidate| answer.values[candidate] == model }
+          number = answer.values[SMT.apply("int.of", [term]).to_s]
           if model && constant
             shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
@@ -764,81 +746,81 @@ module Roupe
         shown.uniq.join(", ")
       end
 
-      private def constant?(name :: String) → bool
+      private def constant?(name)
         name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:")
       end
 
       # `nil`, `true`, `false`, or the symbol as Ruby writes it
-      private def constant_text(constant :: String) → String
+      private def constant_text(constant)
         constant.start_with?("v.:") ? constant.delete_prefix("v.:").to_sym.inspect : constant.delete_prefix("v.")
       end
 
-      private def constant_type(constant :: String) → Types::t
+      private def constant_type(constant)
         case constant
-        when "v.nil" then new Types::Nil()
-        when "v.true" then new Types::Literal(value: true)
-        when "v.false" then new Types::Literal(value: false)
-        else new Types::Literal(value: constant.delete_prefix("v.:").to_sym)
+        when "v.nil" then Types::Nil.new
+        when "v.true" then Types::Literal.new(value: true)
+        when "v.false" then Types::Literal.new(value: false)
+        else Types::Literal.new(value: constant.delete_prefix("v.:").to_sym)
         end
       end
 
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
-      private def query(assertions :: Array⟨SMT::term⟩, shown :: Array⟨SMT::term⟩) → SMT::Answer
-        let objects = {} :: Hash⟨String, Array⟨SMT::term⟩⟩
+      private def query(assertions, shown)
+        objects = {}
         assertions.each { |assertion| collect_objects(assertion, objects) }
-        let expanded_assertions = assertions.map { |assertion| expand(assertion, objects) }
-        let state_applications = [] :: Array⟨SMT::term⟩
+        expanded_assertions = assertions.map { |assertion| expand(assertion, objects) }
+        state_applications = []
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
-        let expanded = expanded_assertions + observer_facts(state_applications.uniq)
-        let found = {} :: Hash⟨String, bool⟩
-        let applications = [] :: Array⟨SMT::term⟩
-        let observations = [] :: Array⟨SMT::term⟩
+        expanded = expanded_assertions + observer_facts(state_applications.uniq)
+        found = {}
+        applications = []
+        observations = []
         expanded.each do |assertion|
           SMT.names(assertion, found)
           collect_applications(assertion, applications)
           collect_observations(assertion, observations)
         end
-        let variables = found.keys.select { |name| !@values.type_of(name).nil? }
-        let type_facts = variables.filter_map do |name|
-          let declared = @values.type_of(name)
+        variables = found.keys.select { |name| !@values.type_of(name).nil? }
+        type_facts = variables.filter_map do |name|
+          declared = @values.type_of(name)
           declared ? type_fact(SMT.name(name), declared) : nil
         end
         applications.uniq.each do |application|
-          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
           if version
             type_facts << type_fact(application, version.type)
           end
         end
         observations.uniq.each do |observation|
-          let observed_type = observation.is_a?(SMT::Apply) ? @values.observer(observation.function) : nil
+          observed_type = observation.is_a?(SMT::Apply) ? @values.observer(observation.function) : nil
           if observed_type
             type_facts << type_fact(observation, observed_type)
           end
           applications << observation
         end
-        let integers = [] :: Array⟨SMT::term⟩
-        let used = {} :: Hash⟨String, bool⟩
+        integers = []
+        used = {}
         (expanded + type_facts).each do |assertion|
           collect_integers(assertion, integers)
           SMT.functions(assertion, used)
         end
         # The values shown are asked for their numbers
         shown.each { |term| collect_integers(term, integers) }
-        let numbered = !integers.empty? || used.key?("int.of")
-        let all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : [] :: Array⟨SMT::term⟩)
-        let names = {} :: Hash⟨String, bool⟩
-        let functions = {} :: Hash⟨String, bool⟩
+        numbered = !integers.empty? || used.key?("int.of")
+        all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : [])
+        names = {}
+        functions = {}
         all.each do |assertion|
           SMT.names(assertion, names)
           SMT.functions(assertion, functions)
         end
-        let constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
-        let predicates = functions.keys.select { |name| name.start_with?("is ") }
-        let paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
-        let intervals = class_intervals(paths)
-        let versions = functions.keys.select { |name| !@values.version(name).nil? || !@values.observer(name).nil? }
-        let commands = ["(declare-sort Value 0)"]
+        constants = (["v.nil", "v.true", "v.false"] + names.keys.select { |name| name.start_with?("v.:") }).uniq
+        predicates = functions.keys.select { |name| name.start_with?("is ") }
+        paths = predicates.map { |name| name.delete_prefix("is ").split("::").map { |part| part.to_sym } }
+        intervals = class_intervals(paths)
+        versions = functions.keys.select { |name| !@values.version(name).nil? || !@values.observer(name).nil? }
+        commands = ["(declare-sort Value 0)"]
         constants.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         commands << "(assert (distinct #{constants.map { |name| SMT.quote(name) }.join(" ")}))"
         commands << "(declare-fun class.of (Value) Int)"
@@ -853,27 +835,27 @@ module Roupe
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
-        let terms = [] :: Array⟨SMT::term⟩
+        terms = []
         variables.each { |name| terms << SMT.name(name) }
         applications.uniq.each { |application| terms << application }
         integers.uniq.each { |integer| terms << integer }
         class_facts(paths, constants, terms, intervals).each { |fact| commands << "(assert #{numbered_classes(fact, intervals)})" }
         all.each { |assertion| commands << "(assert #{numbered_classes(assertion, intervals)})" }
         # The numbers of the values shown, which are integers
-        let numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : [] :: Array⟨SMT::term⟩
-        let asked = shown + numbers
-        let answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
+        numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : []
+        asked = shown + numbers
+        answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
         # constants by their names, which are not what is written for a symbol as `:"a|b"`
-        let values = answer.values.dup
+        values = answer.values.dup
         asked.each do |term|
-          let value = answer.values[numbered_classes(term, intervals).to_s]
+          value = answer.values[numbered_classes(term, intervals).to_s]
           if value
             values[term.to_s] = value
           end
         end
         constants.each do |name|
-          let value = answer.values[SMT.quote(name)]
+          value = answer.values[SMT.quote(name)]
           if value
             values[name] = value
           end
@@ -883,35 +865,34 @@ module Roupe
 
       # The intervals of the numbers of the classes among the paths, and of the classes of the constants, by their
       # names: a class has the intervals of the classes that inherit it in its own
-      private def class_intervals(paths :: Array⟨Array⟨Symbol⟩⟩) → Hash⟨String, [Integer, Integer]⟩
-        let classes = (paths.select { |path| class?(path) } + [[:NilClass], [:TrueClass], [:FalseClass], [:Symbol]]).uniq
+      private def class_intervals(paths)
+        classes = (paths.select { |path| class?(path) } + [[:NilClass], [:TrueClass], [:FalseClass], [:Symbol]]).uniq
         # The parent of a class is its nearest ancestor among the classes, which has the most ancestors among them
-        let depths = {} :: Hash⟨Array⟨Symbol⟩, Integer⟩
+        depths = {}
         classes.each { |path| depths[path] = classes.count { |other| other != path && ancestor?(path, other) } }
-        let children = {} :: Hash⟨String, Array⟨String⟩⟩
-        let roots = [] :: Array⟨String⟩
+        children = {}
+        roots = []
         classes.each do |path|
-          let depth = depths.fetch(path, 0)
-          let parent = classes.find { |other| other != path && ancestor?(path, other) && depths.fetch(other, 0) == depth - 1 }
+          depth = depths.fetch(path, 0)
+          parent = classes.find { |other| other != path && ancestor?(path, other) && depths.fetch(other, 0) == depth - 1 }
           if parent
-            let name = parent.join("::")
-            let known = children[name]
+            name = parent.join("::")
+            known = children[name]
             children[name] = known ? known + [path.join("::")] : [path.join("::")]
           else
             roots << path.join("::")
           end
         end
-        let intervals = {} :: Hash⟨String, [Integer, Integer]⟩
-        var counter = 0
+        intervals = {}
+        counter = 0
         roots.each { |root| counter = number_classes(root, children, intervals, counter) }
         intervals
       end
 
       # Numbers the class from `start`, and the classes that inherit it after it. It returns the next number.
-      private def number_classes(name :: String, children :: Hash⟨String, Array⟨String⟩⟩, intervals :: Hash⟨String, [Integer, Integer]⟩, start :: Integer) → Integer
-        modifies intervals
-        var counter = start + 1
-        let inheriting = children[name]
+      private def number_classes(name, children, intervals, start)
+        counter = start + 1
+        inheriting = children[name]
         if inheriting
           inheriting.each { |child| counter = number_classes(child, children, intervals, counter) }
         end
@@ -920,16 +901,16 @@ module Roupe
       end
 
       # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
-      private def numbered_classes(subject :: SMT::term, intervals :: Hash⟨String, [Integer, Integer]⟩) → SMT::term
+      private def numbered_classes(subject, intervals)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals) }
-        let interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
-        let value = arguments[0]
+        arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals) }
+        interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
+        value = arguments[0]
         if interval && value
-          let first, last = interval
-          let number = SMT.apply("class.of", [value])
+          first, last = interval
+          number = SMT.apply("class.of", [value])
           return SMT.apply("and", [SMT.apply("<=", [SMT.number(first), number]), SMT.apply("<=", [number, SMT.number(last)])])
         end
         SMT.apply(subject.function, arguments)
@@ -937,29 +918,29 @@ module Roupe
 
       # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
       # `empty? ⇔ size = 0` of an `Array`
-      private def observer_facts(applications :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
-        let facts = [] :: Array⟨SMT::term⟩
+      private def observer_facts(applications)
+        facts = []
         applications.each do |application|
-          let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
-          let object = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
-          let path = version ? state_class(version.family) : nil
-          let definition = path ? @definitions.class_definition(path) : nil
+          version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          object = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
+          path = version ? state_class(version.family) : nil
+          definition = path ? @definitions.class_definition(path) : nil
           if application.is_a?(SMT::Apply) && version && object && definition
-            let state = Locals.empty(@values).with(heap: { version.family => application.function })
-            let receiver = new Bound(term: object, type: definition.self_type)
+            state = Locals.empty(@values).with(heap: { version.family => application.function })
+            receiver = Bound.new(term: object, type: definition.self_type)
             definition.methods.each do |name, method|
-              let node = method.node
-              let type_context = method.type_context
-              let observed = observer?(method) ? accessor(definition.self_type, name) : nil
+              node = method.node
+              type_context = method.type_context
+              observed = observer?(method) ? accessor(definition.self_type, name) : nil
               if node && type_context && observed
-                let observation = new Bound(term: observed.read(state, object), type: observed.type)
-                let scope = new SpecScope(variables: {}, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {})
+                observation = Bound.new(term: observed.read(state, object), type: observed.type)
+                scope = SpecScope.new(variables: {}, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {})
                 node.contract.each do |clause|
                   if clause.is_a?(AST::EnsuresNode)
-                    let count = @diagnostics.size
-                    let term = formula(clause.formula, scope, {})
+                    count = @diagnostics.size
+                    term = formula(clause.formula, scope, {})
                     if @diagnostics.size > count
-                      @diagnostics.truncate(count)
+                      @diagnostics.slice!(count..)
                     elsif term
                       facts << term
                     end
@@ -973,8 +954,7 @@ module Roupe
       end
 
       # The observations `(Array#size s)` in the term
-      private def collect_observations(subject :: SMT::term, observations :: Array⟨SMT::term⟩) → void
-        modifies observations
+      private def collect_observations(subject, observations)
         if subject.is_a?(SMT::Apply)
           if @values.observer(subject.function)
             observations << subject
@@ -984,8 +964,7 @@ module Roupe
       end
 
       # The integers `(v.int n)` in the term
-      private def collect_integers(subject :: SMT::term, integers :: Array⟨SMT::term⟩) → void
-        modifies integers
+      private def collect_integers(subject, integers)
         if subject.is_a?(SMT::Apply)
           if subject.function == "v.int"
             integers << subject
@@ -995,16 +974,16 @@ module Roupe
       end
 
       # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number
-      private def integer_facts(integers :: Array⟨SMT::term⟩, variables :: Array⟨String⟩, applications :: Array⟨SMT::term⟩) → Array⟨SMT::term⟩
-        let facts = [] :: Array⟨SMT::term⟩
+      private def integer_facts(integers, variables, applications)
+        facts = []
         integers.each do |integer|
-          let number = integer.is_a?(SMT::Apply) ? integer.arguments[0] : nil
+          number = integer.is_a?(SMT::Apply) ? integer.arguments[0] : nil
           if number
             facts << SMT.equality(SMT.apply("int.of", [integer]), number)
             facts << instance_of([:Integer], integer)
           end
         end
-        let values = applications.dup
+        values = applications.dup
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:Integer], value), SMT.equality(value, SMT.integer(SMT.apply("int.of", [value]))))
@@ -1013,22 +992,21 @@ module Roupe
       end
 
       # The objects that the versions of each field are applied to
-      private def collect_objects(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → void
-        modifies objects
+      private def collect_objects(subject, objects)
         unless subject.is_a?(SMT::Apply)
           return
         end
-        let version = @values.version(subject.function)
-        let object = subject.arguments[0]
+        version = @values.version(subject.function)
+        object = subject.arguments[0]
         if version && object
-          let found = objects[version.family] || ([] :: Array⟨SMT::term⟩)
+          found = objects[version.family] || ([])
           unless found.include?(object)
             objects[version.family] = found + [object]
           end
         end
         if subject.function == "=frame" || subject.function == "=kept"
           # The object that changes, and the receiver of the call
-          let changed = subject.arguments[2]
+          changed = subject.arguments[2]
           if changed
             collect_objects(changed, objects)
           end
@@ -1038,37 +1016,37 @@ module Roupe
       end
 
       # `=frame`, `=same`, and `=kept` for the objects
-      private def expand(subject :: SMT::term, objects :: Hash⟨String, Array⟨SMT::term⟩⟩) → SMT::term
+      private def expand(subject, objects)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let arguments = subject.arguments
-        let first = arguments[0]
-        let second = arguments[1]
+        arguments = subject.arguments
+        first = arguments[0]
+        second = arguments[1]
         if (subject.function == "=frame" || subject.function == "=same") && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
-          let version = @values.version(first.name)
-          let applied = version ? objects[version.family] || [] : [] :: Array⟨SMT::term⟩
-          let changed = arguments[2]
+          version = @values.version(first.name)
+          applied = version ? objects[version.family] || [] : []
+          changed = arguments[2]
           return SMT.conjunction(applied.map do |object|
-            let equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
+            equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
             changed && !separate?(object, changed) ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
           end)
         end
         if subject.function == "=kept" && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
-          let receiver = arguments[2]
-          let scope = arguments[3]
-          let unowned = arguments[4]
-          let owned = arguments[5]
-          let facts = [] :: Array⟨SMT::term⟩
+          receiver = arguments[2]
+          scope = arguments[3]
+          unowned = arguments[4]
+          owned = arguments[5]
+          facts = []
           if receiver && scope.is_a?(SMT::Apply) && unowned.is_a?(SMT::Apply) && owned.is_a?(SMT::Apply)
-            let kept = new Kept(
+            kept = Kept.new(
               receiver: receiver, self_term: scope.arguments[0], inside: scope.function == "=inside", unowned: unowned.arguments,
               owned: owned.arguments
             )
-            let version = @values.version(first.name)
-            let applied = version ? objects[version.family] || [] : [] :: Array⟨SMT::term⟩
+            version = @values.version(first.name)
+            applied = version ? objects[version.family] || [] : []
             applied.each do |object|
-              let outside = not_owned_by(object, kept)
+              outside = not_owned_by(object, kept)
               if outside
                 facts << SMT.implication(outside, SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object])))
               end
@@ -1080,20 +1058,20 @@ module Roupe
       end
 
       # Whether the objects are different by their ownership: an object of the representation of `self` is not shared
-      private def separate?(first :: SMT::term, second :: SMT::term) → bool
-        let first_ownership = ownership_of(first)
-        let second_ownership = ownership_of(second)
+      private def separate?(first, second)
+        first_ownership = ownership_of(first)
+        second_ownership = ownership_of(second)
         (first_ownership == :own && second_ownership == :shared) || (first_ownership == :shared && second_ownership == :own)
       end
 
       # The ownership of the objects of the type of the term, when its members agree
-      private def ownership_of(subject :: SMT::term) → (:own | :view | :fresh | :frozen | :shared)?
-        let subject_type =
+      private def ownership_of(subject)
+        subject_type =
           case subject
           when SMT::Name
             @values.type_of(subject.name)
           when SMT::Apply
-            let version = @values.version(subject.function)
+            version = @values.version(subject.function)
             version ? version.type : nil
           else
             nil
@@ -1103,8 +1081,8 @@ module Roupe
 
       # The ownership of the objects of the type, when its members agree. An object of a class that gives `self` to
       # other objects can be shared while it has an owner, so its type does not tell that it is shared.
-      private def type_ownership(subject :: Types::t) → (:own | :view | :fresh | :frozen | :shared)?
-        let found = [] :: Array⟨:own | :view | :fresh | :frozen | :shared⟩
+      private def type_ownership(subject)
+        found = []
         members(subject).each do |member|
           if member.is_a?(Types::ClassInstance)
             case member.ownership
@@ -1131,33 +1109,33 @@ module Roupe
 
       # Whether an object of the class can be shared while it has an owner: a method of the class, of its ancestors, or
       # of the classes that inherit it gives `self` to another object
-      def gives_self?(path :: Array⟨Symbol⟩) → bool
-        let known = @gives[path]
+      def gives_self?(path)
+        known = @gives[path]
         unless known.nil?
           return known
         end
-        let related = self_givers.any? { |giver| giver == path || ancestor?(path, giver) || ancestor?(giver, path) }
+        related = self_givers.any? { |giver| giver == path || ancestor?(path, giver) || ancestor?(giver, path) }
         @gives[path] = related
         related
       end
 
       # The classes and the modules whose methods give `self`. The objects of `data` do not change.
-      private def self_givers → Array⟨Array⟨Symbol⟩⟩
-        let known = @givers[:classes]
+      private def self_givers
+        known = @givers[:classes]
         if known
           return known
         end
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
-        let handing = {} :: Hash⟨Symbol, bool⟩
+        handing = {}
         @definitions.class_definitions.each do |definition|
           definition.methods.each do |name, method|
-            let nodes = method.overload_nodes || [method.node]
+            nodes = method.overload_nodes || [method.node]
             if nodes.any? { |node| node ? self_type_in?(node.return_type) || self_type_in?(node.parameters) : false }
               handing[name] = true
             end
           end
         end
-        let found = [] :: Array⟨Array⟨Symbol⟩⟩
+        found = []
         @definitions.class_definitions.each do |definition|
           if definition.kind != :data && definition.methods.values.any? { |method| method_gives_self?(method, handing) }
             found << definition.name
@@ -1168,24 +1146,24 @@ module Roupe
       end
 
       # Whether the type `self` is in the types of the syntax
-      private def self_type_in?(value :: unknown) → bool
+      private def self_type_in?(value)
         case value
         when AST::Types::Self
           true
-        when ::Array
+        when Array
           value.any? { |element| self_type_in?(element) }
         when Location
           false
-        when ::Data
+        when Data
           value.to_h.values.any? { |field| self_type_in?(field) }
         else
           false
         end
       end
 
-      private def method_gives_self?(method :: MethodDefinition, handing :: Hash⟨Symbol, bool⟩) → bool
-        let node = method.node
-        let body = node ? node.body : nil
+      private def method_gives_self?(method, handing)
+        node = method.node
+        body = node ? node.body : nil
         unless node && body
           return false
         end
@@ -1197,21 +1175,21 @@ module Roupe
       end
 
       # Whether `self` is a value in the code, and not only the receiver of calls
-      private def self_given?(value :: unknown, handing :: Hash⟨Symbol, bool⟩) → bool
+      private def self_given?(value, handing)
         case value
         when AST::SelfNode
           true
         when AST::CallNode
-          let receiver = value.receiver
+          receiver = value.receiver
           if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && handing.key?(value.name)
             return true
           end
           value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(AST::SelfNode)) && self_given?(field, handing) }
-        when ::Array
+        when Array
           value.any? { |element| self_given?(element, handing) }
         when Location
           false
-        when ::Data
+        when Data
           value.to_h.values.any? { |field| self_given?(field, handing) }
         else
           false
@@ -1220,11 +1198,11 @@ module Roupe
 
       # The objects that a call on the receiver keeps when it changes the representation of the receiver, as the
       # arguments of `=kept` after the versions: see `Kept`
-      def kept(receiver :: SMT::term, inside :: bool, locals :: Locals) → Array⟨SMT::term⟩
-        let unowned = [] :: Array⟨SMT::term⟩
-        let owned = [] :: Array⟨SMT::term⟩
+      def kept(receiver, inside, locals)
+        unowned = []
+        owned = []
         locals.variables.each do |name, local|
-          let value = local.value
+          value = local.value
           if value.is_a?(SMT::Name)
             case type_ownership(local.current)
             when :own then owned << value
@@ -1232,15 +1210,15 @@ module Roupe
             end
           end
         end
-        let self_name = locals.receiver
-        let scope = SMT.apply(inside ? "=inside" : "=outside", self_name ? [SMT.name(self_name)] : [])
+        self_name = locals.receiver
+        scope = SMT.apply(inside ? "=inside" : "=outside", self_name ? [SMT.name(self_name)] : [])
         [receiver, scope, SMT.apply("=unowned", unowned), SMT.apply("=owned", owned)]
       end
 
       # The condition that the receiver of the call is not an owner of the object, directly or through its owners, so
       # that the call does not change the object when it changes its representation. It is nil when the owners of the
       # object are not known.
-      private def not_owned_by(object :: SMT::term, kept :: Kept) → SMT::term?
+      private def not_owned_by(object, kept)
         if object == kept.self_term
           # An owner of `self` is not known, but it is not `self`, of its representation, or new
           return kept.inside ? SMT.truth : nil
@@ -1248,17 +1226,17 @@ module Roupe
         if unowned?(object, kept)
           return SMT.truth
         end
-        let owner = owner_of(object, kept)
+        owner = owner_of(object, kept)
         unless owner
           return nil
         end
-        let above = not_owned_by(owner, kept)
+        above = not_owned_by(owner, kept)
         above ? SMT.conjunction([SMT.negation(SMT.equality(kept.receiver, owner)), above]) : nil
       end
 
       # Whether the object has no owner: it is shared, or new, by the type of its variable at the call, of its value, or
       # of the field that has it
-      private def unowned?(object :: SMT::term, kept :: Kept) → bool
+      private def unowned?(object, kept)
         if kept.owned.include?(object)
           return false
         end
@@ -1267,13 +1245,13 @@ module Roupe
         end
         case object
         when SMT::Name
-          let declared = @values.type_of(object.name)
-          let ownership = declared ? type_ownership(declared) : nil
+          declared = @values.type_of(object.name)
+          ownership = declared ? type_ownership(declared) : nil
           ownership == :shared || ownership == :frozen
         when SMT::Apply
-          let version = @values.version(object.function)
-          let family = version ? @values.family(version.family) : nil
-          let ownership = family && state_class(family.name).nil? ? type_ownership(family.type) : nil
+          version = @values.version(object.function)
+          family = version ? @values.family(version.family) : nil
+          ownership = family && state_class(family.name).nil? ? type_ownership(family.type) : nil
           ownership == :shared || ownership == :frozen
         else
           false
@@ -1282,14 +1260,14 @@ module Roupe
 
       # The owner of the object: `self` for the object of a variable of the representation, and the object that has
       # the instance variable of type `own T` that the object is read from
-      private def owner_of(object :: SMT::term, kept :: Kept) → SMT::term?
+      private def owner_of(object, kept)
         if kept.owned.include?(object)
           return kept.self_term
         end
         if object.is_a?(SMT::Apply)
-          let version = @values.version(object.function)
-          let family = version ? @values.family(version.family) : nil
-          let holder = object.arguments[0]
+          version = @values.version(object.function)
+          family = version ? @values.family(version.family) : nil
+          holder = object.arguments[0]
           if family && holder && family.name.include?("@") && type_ownership(family.type) == :own
             return holder
           end
@@ -1298,8 +1276,7 @@ module Roupe
       end
 
       # The terms that apply the versions of fields
-      private def collect_applications(subject :: SMT::term, applications :: Array⟨SMT::term⟩) → void
-        modifies applications
+      private def collect_applications(subject, applications)
         if subject.is_a?(SMT::Apply)
           if @values.version(subject.function)
             applications << subject
@@ -1311,27 +1288,27 @@ module Roupe
       # Which classes the constants are, and how the classes of the values are related
       # The classes of the constants, and what the modules say: which constants are of them, and that an object of a
       # class or a module that has a module is of the module. The intervals say the rest about the classes.
-      private def class_facts(paths :: Array⟨Array⟨Symbol⟩⟩, constants :: Array⟨String⟩, terms :: Array⟨SMT::term⟩, intervals :: Hash⟨String, [Integer, Integer]⟩) → Array⟨SMT::term⟩
-        let facts = [] :: Array⟨SMT::term⟩
+      private def class_facts(paths, constants, terms, intervals)
+        facts = []
         constants.each do |constant|
-          let exact =
+          exact =
             case constant
             when "v.nil" then "NilClass"
             when "v.true" then "TrueClass"
             when "v.false" then "FalseClass"
             else "Symbol"
             end
-          let interval = intervals[exact]
+          interval = intervals[exact]
           if interval
-            let first, last = interval
+            first, _last = interval
             facts << SMT.equality(SMT.apply("class.of", [SMT.name(constant)]), SMT.number(first))
           end
         end
-        let modules = paths.reject { |path| intervals.key?(path.join("::")) }
+        modules = paths.reject { |path| intervals.key?(path.join("::")) }
         modules.each do |path|
-          let module_type = new Types::ClassInstance(name: path, arguments: [])
+          module_type = Types::ClassInstance.new(name: path, arguments: [])
           constants.each do |constant|
-            let fact = instance_of(path, SMT.name(constant))
+            fact = instance_of(path, SMT.name(constant))
             facts << (@subtyping.subtype?(constant_type(constant), module_type) ? fact : SMT.negation(fact))
           end
           paths.each do |sub|
@@ -1343,18 +1320,18 @@ module Roupe
         facts
       end
 
-      private def ancestor?(sub :: Array⟨Symbol⟩, sup :: Array⟨Symbol⟩) → bool
-        let known = @ancestors[sub]
+      private def ancestor?(sub, sup)
+        known = @ancestors[sub]
         if known
           return known.include?(sup)
         end
-        let names = @subtyping.ancestors(new Types::ClassInstance(name: sub, arguments: [])).map { |ancestor| ancestor.name }
+        names = @subtyping.ancestors(Types::ClassInstance.new(name: sub, arguments: [])).map { |ancestor| ancestor.name }
         @ancestors[sub] = names
         names.include?(sup)
       end
 
-      private def class?(path :: Array⟨Symbol⟩) → bool
-        let definition = @definitions.class_definition(path)
+      private def class?(path)
+        definition = @definitions.class_definition(path)
         definition ? definition.kind == :class || definition.kind == :data : false
       end
     end

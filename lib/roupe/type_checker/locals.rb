@@ -2,8 +2,7 @@ module Roupe
   module TypeChecker
     # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT term of
     # its value. A block parameter that does not escape is `noescape`.
-    data Local(kind :: :let | :var, declared :: Types::t, current :: Types::t, noescape :: bool, value :: SMT::term)
-    end
+    Local = Data.define(:kind, :declared, :current, :noescape, :value)
 
     # The state at a point of a method: the local variables, the versions of the fields, and the facts that hold there.
     #
@@ -11,57 +10,53 @@ module Roupe
     # - `receiver` is the SMT name of `self`, whose instance variables are those of `owner`.
     # - `fresh` are the objects created in the method, which it can change without `modifies`.
     # - `values` names the new values.
-    data Locals(
-      variables :: Hash⟨Symbol, Local⟩,
-      heap :: Hash⟨String, String⟩,
-      facts :: Array⟨SMT::term⟩,
-      values :: Values,
-      receiver :: String?,
-      owner :: Array⟨Symbol⟩?,
-      fresh :: Array⟨String⟩
-    )
-      def self.empty(values :: Values) → Locals
-        new Locals(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh) do
+      def initialize(receiver: nil, owner: nil, **fields)
+        super
       end
 
-      def get(name :: Symbol) → Local?
+      def self.empty(values)
+        Locals.new(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
+      end
+
+      def get(name)
         variables[name]
       end
 
-      def declare(name :: Symbol, kind :: :let | :var, declared :: Types::t) → Locals
+      def declare(name, kind, declared)
         declare_value(name, kind, declared, SMT.name(values.fresh(name.to_s, declared)))
       end
 
       # A variable whose value is the term
-      def declare_value(name :: Symbol, kind :: :let | :var, declared :: Types::t, value :: SMT::term) → Locals
-        let local = new Local(kind: kind, declared: declared, current: declared, noescape: false, value: value)
+      def declare_value(name, kind, declared, value)
+        local = Local.new(kind: kind, declared: declared, current: declared, noescape: false, value: value)
         with(variables: variables.merge({ name => local }))
       end
 
       # A block parameter that does not escape
-      def declare_block(name :: Symbol, declared :: Types::t) → Locals
-        let local = new Local(kind: :let, declared: declared, current: declared, noescape: true, value: SMT.name(values.fresh(name.to_s, declared)))
+      def declare_block(name, declared)
+        local = Local.new(kind: :let, declared: declared, current: declared, noescape: true, value: SMT.name(values.fresh(name.to_s, declared)))
         with(variables: variables.merge({ name => local }))
       end
 
       # The variable has `current` until it is assigned again
-      def narrow(name :: Symbol, current :: Types::t) → Locals
-        let local = variables[name]
+      def narrow(name, current)
+        local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
       end
 
       # The variable is assigned the value
-      def assign(name :: Symbol, current :: Types::t, value :: SMT::term) → Locals
-        let local = variables[name]
+      def assign(name, current, value)
+        local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current, value: value) })) : self
       end
 
       # The variables have their declared types and unknown values again, as after a loop or a block that can assign
       # them
-      def reset(names :: Array⟨Symbol⟩) → Locals
-        let reset_variables = variables.dup
+      def reset(names)
+        reset_variables = variables.dup
         names.each do |name|
-          let local = variables[name]
+          local = variables[name]
           if local
             reset_variables[name] = local.with(current: local.declared, value: SMT.name(values.fresh(name.to_s, local.declared)))
           end
@@ -70,10 +65,10 @@ module Roupe
       end
 
       # The variables have unknown values, and keep their types
-      def havoc(names :: Array⟨Symbol⟩) → Locals
-        let havoced = variables.dup
+      def havoc(names)
+        havoced = variables.dup
         names.each do |name|
-          let local = variables[name]
+          local = variables[name]
           if local
             havoced[name] = local.with(value: SMT.name(values.fresh(name.to_s, local.current)))
           end
@@ -82,58 +77,58 @@ module Roupe
       end
 
       # The current version of the field
-      def version(family :: String) → String
+      def version(family)
         heap[family] || values.base(family)
       end
 
       # The value of the field of the object
-      def read(family :: String, object :: SMT::term) → SMT::term
+      def read(family, object)
         SMT.apply(version(family), [object])
       end
 
       # The family of an instance variable of `self`
-      def own_family(name :: Symbol) → String?
-        let path = owner
+      def own_family(name)
+        path = owner
         path ? "#{path.join("::")}#{name}" : nil
       end
 
       # The value of an instance variable of `self`
-      def field(name :: Symbol) → SMT::term?
-        let family = own_family(name)
-        let object = receiver
+      def field(name)
+        family = own_family(name)
+        object = receiver
         family && object ? read(family, SMT.name(object)) : nil
       end
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
       # Its values are of the type, with the values of the version before it.
-      def update(family :: String, object :: SMT::term?, subject :: Types::t) → Locals
-        let previous = version(family)
-        let found = values.version(previous)
-        let version_type = found ? Types.union([found.type, subject]) : subject
-        let updated = values.fresh_version(family, version_type)
-        let changed = with(heap: heap.merge({ family => updated }))
+      def update(family, object, subject)
+        previous = version(family)
+        found = values.version(previous)
+        version_type = found ? Types.union([found.type, subject]) : subject
+        updated = values.fresh_version(family, version_type)
+        changed = with(heap: heap.merge({ family => updated }))
         object ? changed.assume(SMT.apply("=frame", [SMT.name(updated), SMT.name(previous), object])) : changed
       end
 
       # The instance variable of `self` is assigned the value
-      def assign_field(name :: Symbol, value :: SMT::term, subject :: Types::t) → Locals
-        let family = own_family(name)
-        let object = receiver
+      def assign_field(name, value, subject)
+        family = own_family(name)
+        object = receiver
         unless family && object
           return self
         end
-        let found = values.family(family)
-        let updated = found && found.mutable ? update(family, SMT.name(object), subject) : self
+        found = values.family(family)
+        updated = found && found.mutable ? update(family, SMT.name(object), subject) : self
         updated.assume(SMT.equality(updated.read(family, SMT.name(object)), value))
       end
 
       # The instance variables of `self` have unknown values of their types
-      def havoc_fields(names :: Array⟨Symbol⟩) → Locals
-        var current = self
-        let object = receiver
+      def havoc_fields(names)
+        current = self
+        object = receiver
         names.each do |name|
-          let family = own_family(name)
-          let found = family ? values.family(family) : nil
+          family = own_family(name)
+          found = family ? values.family(family) : nil
           if family && object && found && found.mutable
             current = current.update(family, SMT.name(object), found.type)
           end
@@ -142,10 +137,10 @@ module Roupe
       end
 
       # The fields have unknown values for any object
-      def havoc_families(names :: Array⟨String⟩) → Locals
-        var current = self
+      def havoc_families(names)
+        current = self
         names.each do |name|
-          let found = values.family(name)
+          found = values.family(name)
           if found && found.mutable
             current = current.update(name, nil, found.type)
           end
@@ -155,44 +150,44 @@ module Roupe
 
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
       # others, which `kept` tells: the receiver and what the types at the call say about the owners of the objects
-      def forget_families(names :: Array⟨String⟩, kept :: Array⟨SMT::term⟩) → Locals
-        var current = self
+      def forget_families(names, kept)
+        current = self
         names.each do |name|
-          let found = values.family(name)
+          found = values.family(name)
           if found && found.mutable
-            let previous = current.version(name)
-            let forgotten = current.update(name, nil, found.type)
-            let versions = [SMT.name(forgotten.version(name)), SMT.name(previous)] :: Array⟨SMT::term⟩
+            previous = current.version(name)
+            forgotten = current.update(name, nil, found.type)
+            versions = [SMT.name(forgotten.version(name)), SMT.name(previous)]
             current = forgotten.assume(SMT.apply("=kept", versions + kept))
           end
         end
         current
       end
 
-      def assume(fact :: SMT::term) → Locals
+      def assume(fact)
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
 
-      def created(object :: String) → Locals
-        with(fresh: self.fresh + [object])
+      def created(object)
+        with(fresh: fresh + [object])
       end
 
       # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable or a field
       # with a different value in each branch has a new value, which is the value of the branch: the facts after the
       # branches are the facts before them, and the facts of one branch or the other.
-      def join(other :: Locals) → Locals
-        let common = common_facts(other)
-        let mine = facts.drop(common)
-        let theirs = other.facts.drop(common)
-        let joined = {} :: Hash⟨Symbol, Local⟩
+      def join(other)
+        common = common_facts(other)
+        mine = facts.drop(common)
+        theirs = other.facts.drop(common)
+        joined = {}
         variables.each do |name, local|
-          let other_local = other.variables[name]
+          other_local = other.variables[name]
           if other_local
             # Most variables have the same type in both branches
-            let joined_type = local.current.equal?(other_local.current) ? local.current : Types.union([local.current, other_local.current])
-            var value = local.value
+            joined_type = local.current.equal?(other_local.current) ? local.current : Types.union([local.current, other_local.current])
+            value = local.value
             if local.value != other_local.value
-              let merged = SMT.name(values.fresh(name.to_s, joined_type))
+              merged = SMT.name(values.fresh(name.to_s, joined_type))
               mine << SMT.equality(merged, local.value)
               theirs << SMT.equality(merged, other_local.value)
               value = merged
@@ -200,30 +195,30 @@ module Roupe
             joined[name] = local.with(current: joined_type, value: value)
           end
         end
-        let joined_heap = {} :: Hash⟨String, String⟩
+        joined_heap = {}
         (heap.keys + other.heap.keys).uniq.each do |family|
-          let version = version(family)
-          let other_version = other.version(family)
+          version = version(family)
+          other_version = other.version(family)
           if version == other_version
             joined_heap[family] = version
           else
-            let found = values.version(version)
-            let other_found = other.values.version(other_version)
-            let merged_type = Types.union([found ? found.type : new Types::Unknown(), other_found ? other_found.type : new Types::Unknown()])
-            let merged = values.fresh_version(family, merged_type)
+            found = values.version(version)
+            other_found = other.values.version(other_version)
+            merged_type = Types.union([found ? found.type : Types::Unknown.new, other_found ? other_found.type : Types::Unknown.new])
+            merged = values.fresh_version(family, merged_type)
             mine << SMT.apply("=same", [SMT.name(merged), SMT.name(version)])
             theirs << SMT.apply("=same", [SMT.name(merged), SMT.name(other_version)])
             joined_heap[family] = merged
           end
         end
-        let fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
-        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (self.fresh + other.fresh).uniq)
+        fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
+        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq)
       end
 
       # The number of the facts that both have from before the branches
-      private def common_facts(other :: Locals) → Integer
-        var count = 0
-        let limit = [facts.size, other.facts.size].min || 0
+      private def common_facts(other)
+        count = 0
+        limit = [facts.size, other.facts.size].min || 0
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))
           count += 1
         end
@@ -232,11 +227,13 @@ module Roupe
     end
 
     # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it
-    data Typed(type :: Types::t, locals :: Locals, value :: SMT::term?)
+    Typed = Data.define(:type, :locals, :value) do
+      def initialize(value: nil, **fields)
+        super
+      end
     end
 
     # The type of a condition, and the variables after it is true and after it is false
-    data Condition(type :: Types::t, truthy :: Locals, falsy :: Locals)
-    end
+    Condition = Data.define(:type, :truthy, :falsy)
   end
 end

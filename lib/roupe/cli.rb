@@ -61,8 +61,6 @@ module Roupe
         @stderr.puts "Usage: roupe check [CONFIG]"
         return 1
       end
-      # The type checker is written in Roupe
-      require_relative "compiled"
       project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
       loaded = ::Roupe::Builder.new(project).load
       diagnostics = loaded.diagnostics

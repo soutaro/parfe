@@ -1,5 +1,0 @@
-# The parts of Roupe written in Roupe. `rake compile` writes their Ruby into `build/`.
-source: src
-output: build
-extern:
-  - extern

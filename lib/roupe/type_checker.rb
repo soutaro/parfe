@@ -3,12 +3,12 @@ module Roupe
   module TypeChecker
     # Checks the files in `sources`, with the declarations of `programs`, which are the `extern` declarations and all
     # the files. Returns the errors.
-    def self.check(environment :: Environment, programs :: Array⟨AST::ProgramNode⟩, sources :: Array⟨AST::ProgramNode⟩) → Array⟨Diagnostic⟩
-      let definitions = Definitions.build(environment, programs)
-      let checker = new Checker(definitions)
+    def self.check(environment, programs, sources)
+      definitions = Definitions.build(environment, programs)
+      checker = Checker.new(definitions)
       sources.each { |source| checker.check_program(source) }
       checker.close
-      definitions.diagnostics.to_a + checker.diagnostics.to_a
+      definitions.diagnostics + checker.diagnostics
     end
   end
 end

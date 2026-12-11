@@ -2,94 +2,94 @@ module Roupe
   module TypeChecker
     # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
     # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`.
+    #
+    # A term is a `Name`, an `Apply`, or a `Number`.
     module SMT
-      type term = Name | Apply | Number
-
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
-      data Name(name :: String)
-        override def to_s → String
+      Name = Data.define(:name) do
+        def to_s
           SMT.quote(name)
         end
       end
 
       # `(f a b)`
-      data Apply(function :: String, arguments :: Array⟨term⟩)
-        override def to_s → String
+      Apply = Data.define(:function, :arguments) do
+        def to_s
           "(#{SMT.quote(function)} #{arguments.map { |argument| argument.to_s }.join(" ")})"
         end
       end
 
       # A number of the sort `Int`
-      data Number(value :: Integer)
-        override def to_s → String
+      Number = Data.define(:value) do
+        def to_s
           value < 0 ? "(- #{-value})" : value.to_s
         end
       end
 
       # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are
       # different symbols, and a symbol is on one line, as the answers of Z3 are read by the line.
-      def self.quote(name :: String) → String
-        let escaped = escape(name)
+      def self.quote(name)
+        escaped = escape(name)
         escaped.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? escaped : "|#{escaped}|"
       end
 
       # The name with `%` and two hexadecimal digits for each byte that a symbol in `| |` cannot have: `|`, `\`, and
       # what is not a printable character of ASCII, as a line break. `%` is written so too, to tell it from them.
-      def self.escape(name :: String) → String
+      def self.escape(name)
         if name.match?(/\A[ -$&-\[\]-{}~]*\z/)
           return name
         end
-        let parts = name.bytes.map do |byte|
-          let plain = 32 <= byte && byte <= 126 && byte != 37 && byte != 92 && byte != 124
+        parts = name.bytes.map do |byte|
+          plain = 32 <= byte && byte <= 126 && byte != 37 && byte != 92 && byte != 124
           plain ? byte.chr : "%#{byte.to_s(16).upcase.rjust(2, "0")}"
         end
         parts.join
       end
 
-      def self.name(name :: String) → Name
-        new Name(name: name)
+      def self.name(name)
+        Name.new(name: name)
       end
 
-      def self.apply(function :: String, arguments :: Array⟨term⟩) → Apply
-        new Apply(function: function, arguments: arguments)
+      def self.apply(function, arguments)
+        Apply.new(function: function, arguments: arguments)
       end
 
-      def self.number(value :: Integer) → Number
-        new Number(value: value)
+      def self.number(value)
+        Number.new(value: value)
       end
 
       # The `Value` of the number
-      def self.integer(number :: term) → term
+      def self.integer(number)
         apply("v.int", [number])
       end
 
       # The number of the `Value`, which is an integer
-      def self.number_of(value :: term) → term
+      def self.number_of(value)
         if value.is_a?(Apply) && value.function == "v.int"
           return value.arguments.fetch(0)
         end
         apply("int.of", [value])
       end
 
-      def self.truth → term
+      def self.truth
         name("true")
       end
 
-      def self.falsity → term
+      def self.falsity
         name("false")
       end
 
-      def self.true?(subject :: term) → bool
+      def self.true?(subject)
         subject.is_a?(Name) && subject.name == "true"
       end
 
-      def self.false?(subject :: term) → bool
+      def self.false?(subject)
         subject.is_a?(Name) && subject.name == "false"
       end
 
       # `(and a b)`, without `true`
-      def self.conjunction(terms :: Array⟨term⟩) → term
-        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
+      def self.conjunction(terms)
+        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
         if operands.any? { |operand| false?(operand) }
           return falsity
         end
@@ -104,8 +104,8 @@ module Roupe
       end
 
       # `(or a b)`, without `false`
-      def self.disjunction(terms :: Array⟨term⟩) → term
-        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
+      def self.disjunction(terms)
+        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
         if operands.any? { |operand| true?(operand) }
           return truth
         end
@@ -119,7 +119,7 @@ module Roupe
         end
       end
 
-      def self.negation(subject :: term) → term
+      def self.negation(subject)
         if true?(subject)
           return falsity
         end
@@ -132,21 +132,20 @@ module Roupe
         apply("not", [subject])
       end
 
-      def self.implication(premise :: term, conclusion :: term) → term
+      def self.implication(premise, conclusion)
         disjunction([negation(premise), conclusion])
       end
 
-      def self.equality(left :: term, right :: term) → term
+      def self.equality(left, right)
         left == right ? truth : apply("=", [left, right])
       end
 
-      def self.condition(test :: term, then_term :: term, else_term :: term) → term
+      def self.condition(test, then_term, else_term)
         apply("ite", [test, then_term, else_term])
       end
 
       # The names in the term
-      def self.names(subject :: term, found :: Hash⟨String, bool⟩) → void
-        modifies found
+      def self.names(subject, found)
         case subject
         when Name
           found[subject.name] = true
@@ -156,8 +155,7 @@ module Roupe
       end
 
       # The functions in the term
-      def self.functions(subject :: term, found :: Hash⟨String, bool⟩) → void
-        modifies found
+      def self.functions(subject, found)
         if subject.is_a?(Apply)
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
@@ -167,42 +165,41 @@ module Roupe
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
       # has what it answers, or why it does not run.
-      data Answer(status :: :sat | :unsat | :unknown | :rejected | :failed, values :: Hash⟨String, String⟩, message :: String?)
+      Answer = Data.define(:status, :values, :message) do
+        def initialize(message: nil, **fields)
+          super
+        end
       end
 
       # `z3 -in`, which starts at the first query and runs until `close`. A query is between `(push 1)` and `(pop 1)`,
       # so that it does not see the others. When Z3 cannot start, or stops, the queries after it fail without it.
       class Solver
-        var @io :: IO?
-        var @failure :: String?
-
-        def initialize → void
+        def initialize
           @io = nil
           @failure = nil
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
         # written in SMT-LIB, when they are
-        def check(commands :: Array⟨String⟩, terms :: Array⟨String⟩) → Answer
-          modifies @io, @failure
-          let io = start
+        def check(commands, terms)
+          io = start
           unless io
-            return new Answer(status: :failed, values: {}, message: @failure)
+            return Answer.new(status: :failed, values: {}, message: @failure)
           end
           begin
             io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
             io.flush
-            let lines = [] :: Array⟨String⟩
+            lines = []
             unless read_lines(io, lines)
               return stopped(io, lines.join("\n"))
             end
-            let status = status_of(lines) :: :sat | :unsat | :unknown | :rejected
-            let values = {} :: Hash⟨String, String⟩
+            status = status_of(lines)
+            values = {}
             if status == :sat
               terms.each do |term|
                 io.write("(get-value (#{term}))\n(echo \"end\")\n")
                 io.flush
-                let answered = [] :: Array⟨String⟩
+                answered = []
                 unless read_lines(io, answered)
                   return stopped(io, answered.join("\n"))
                 end
@@ -211,15 +208,14 @@ module Roupe
             end
             io.write("(pop 1)\n")
             io.flush
-            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
+            Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
           rescue SystemCallError => error
             stopped(io, error.message)
           end
         end
 
-        def close → void
-          modifies @io
-          let io = @io
+        def close
+          io = @io
           @io = nil
           if io
             begin
@@ -233,14 +229,13 @@ module Roupe
           end
         end
 
-        private def start → IO?
-          modifies @io, @failure
-          let current = @io
+        private def start
+          current = @io
           if current || @failure
             return current
           end
           begin
-            let io = IO.popen(["z3", "-in"], "r+")
+            io = IO.popen(["z3", "-in"], "r+")
             io.write("(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n")
             @io = io
             io
@@ -251,21 +246,20 @@ module Roupe
         end
 
         # Z3 does not answer any more, after `output`
-        private def stopped(io :: IO, output :: String) → Answer
-          modifies @io, @failure
+        private def stopped(io, output)
           @io = nil
-          let failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
+          failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
           @failure = failure
           begin
             io.close
           rescue SystemCallError
             nil
           end
-          new Answer(status: :failed, values: {}, message: failure)
+          Answer.new(status: :failed, values: {}, message: failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
-        private def status_of(lines :: Array⟨String⟩) → :sat | :unsat | :unknown | :rejected
+        private def status_of(lines)
           unless lines.size == 1
             return :rejected
           end
@@ -278,9 +272,8 @@ module Roupe
         end
 
         # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.
-        private def read_lines(io :: IO, lines :: Array⟨String⟩) → bool
-          modifies lines
-          var line = io.gets
+        private def read_lines(io, lines)
+          line = io.gets
           while line && line.chomp != "end"
             lines << line.chomp
             line = io.gets

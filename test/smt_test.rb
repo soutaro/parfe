@@ -1,5 +1,4 @@
 require_relative "test_helper"
-require "roupe/compiled"
 
 class SMTTest < Minitest::Test
   def quote(name)
