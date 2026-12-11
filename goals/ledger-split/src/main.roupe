@@ -1,0 +1,16 @@
+import Ledger::{Account, Overdraft}
+
+let account = new Account
+account.deposit(100, "salary")
+account.withdraw(30, "rent")
+account.deposit(5, "refund")
+begin
+  account.withdraw(500, "car")
+rescue Overdraft => error
+  puts error.message
+end
+puts account.balance
+puts account.statement.join(", ")
+puts(account.recent(2).map { |entry| entry.memo }.join(", "))
+let largest = account.largest_deposit
+puts(largest ? largest.memo : "none")
