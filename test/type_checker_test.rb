@@ -4218,4 +4218,94 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A92:4: cannot prove `counter.count = before`/, errors[1])
     assert_match(/\A98:4: cannot prove `counter.count = before`/, errors[2])
   end
+
+  def test_default_values_of_parameters
+    assert_errors(
+      [
+        "5:20: expected `Integer`, but `String`",
+        "5:45: expected `String`, but `nil`",
+        "8:71: `fourth` is not a method of `Counter`",
+        "12:4: expected `fresh Array⟨Integer⟩`, but `fresh Array⟨Integer⟩ | view Array⟨Integer⟩`",
+        "15:40: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Counter
+          def initialize(start = 0 :: Integer, step: 1 :: Integer) → void
+          end
+
+          def wrong(count = "one" :: Integer, label: nil :: String) → void
+          end
+
+          def earlier(first :: Integer, second = first + 1 :: Integer, third = fourth :: Integer, fourth = 0 :: Integer) → void
+          end
+
+          def taken(xs :: fresh Array⟨Integer⟩, ys = xs :: fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            xs
+          end
+
+          def shared(xs :: Array⟨Integer⟩, ys = xs :: fresh Array⟨Integer⟩) → void
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_splat_arguments
+    assert_errors(
+      [
+        "20:8: expected `Integer`, but `String`",
+        "22:18: expected `Integer`, but `String`",
+        "25:8: expected `String`, but `Integer`",
+        "26:8: expected `Integer`, but `String`",
+        "27:14: expected `String`, but `Integer`",
+        "30:9: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩`",
+        "34:4: `add` takes 2 arguments, but 3 given",
+        "35:4: `add` takes 2 arguments, but 1 given",
+        "39:4: `add` takes 2 arguments, but 3 or more given"
+      ],
+      <<~ROUPE
+        class Calls
+          def initialize → void
+          end
+
+          def add(a :: Integer, b :: Integer) → Integer
+            a + b
+          end
+
+          def all(first :: String, *rest :: Array⟨Integer⟩) → void
+          end
+
+          def options(name: :: String, count: 0 :: Integer) → void
+          end
+
+          def take(xs :: fresh Array⟨Integer⟩, ys :: fresh Array⟨Integer⟩) → void
+          end
+
+          def run(numbers :: Array⟨Integer⟩, words :: Array⟨String⟩, pair :: [String, Integer], counts :: Hash⟨Symbol, Integer⟩) → void
+            add(*numbers)
+            add(*words)
+            add(1, *numbers)
+            add(*numbers, "x")
+            all(*pair)
+            all(*pair, 2)
+            all(*numbers)
+            add(*pair)
+            options(**counts)
+            let made = [1]
+            let both = [made, made]
+            take(*both)
+          end
+
+          def count(numbers :: Array⟨Integer⟩, triple :: [Integer, Integer, Integer], one :: [Integer]) → void
+            add(*triple)
+            add(*one)
+            add(*one, *one)
+            add(*one, 1)
+            add(1, 2, *numbers)
+            add(1, 2, 3, *numbers)
+          end
+        end
+      ROUPE
+    )
+  end
 end
