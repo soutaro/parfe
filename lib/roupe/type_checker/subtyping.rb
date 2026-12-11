@@ -3,41 +3,36 @@ module Roupe
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
     # implements
     class Subtyping
-      let @definitions :: Definitions
-      # The upper bounds of the type parameters where the checked code is, which `scope` sets
-      let @bounds :: own Hash⟨Symbol, Types::t⟩
-      # The ancestors of the classes, which do not change after the definitions are read
-      let @ancestors :: Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
-      let @supertypes :: Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
-
-      def initialize(definitions :: Definitions) → void
+      def initialize(definitions)
         @definitions = definitions
+        # The upper bounds of the type parameters where the checked code is, which `scope` sets
         @bounds = {}
-        @ancestors = new Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩()
-        @supertypes = new Memo⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩()
+        # The ancestors of the classes, which do not change after the definitions are read
+        @ancestors = {}
+        @supertypes = {}
       end
 
       # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
       # A type parameter is a subtype of what its upper bound is.
-      def scope(class_parameters :: Array⟨TypeParameter⟩, method_parameters :: Array⟨TypeParameter⟩) → void
+      def scope(class_parameters, method_parameters)
         @bounds.clear
         bounds(class_parameters, method_parameters).each { |name, bound| @bounds[name] = bound }
       end
 
       # The upper bounds of the type parameters of a class and of a method of it, by their names. A parameter of the
       # method hides the one of the class with the same name.
-      pure def bounds(class_parameters :: Array⟨TypeParameter⟩, method_parameters :: Array⟨TypeParameter⟩) → Hash⟨Symbol, Types::t⟩
-        let bounds = {} :: Hash⟨Symbol, Types::t⟩
-        let hidden = method_parameters.map { |parameter| parameter.name }
+      def bounds(class_parameters, method_parameters)
+        bounds = {}
+        hidden = method_parameters.map { |parameter| parameter.name }
         class_parameters.each do |parameter|
-          let bound = parameter.upper_bound
+          bound = parameter.upper_bound
           # The bound of a parameter of the class does not refer to a parameter of the method
-          if bound && !hidden.include?(parameter.name) && Types.variables(bound).none? { |name| hidden.include?(name) }
+          if bound && !hidden.include?(parameter.name) && ::Roupe::TypeChecker::Types.variables(bound).none? { |name| hidden.include?(name) }
             bounds[parameter.name] = bound
           end
         end
         method_parameters.each do |parameter|
-          let bound = parameter.upper_bound
+          bound = parameter.upper_bound
           if bound
             bounds[parameter.name] = bound
           end
@@ -46,30 +41,30 @@ module Roupe
       end
 
       # The upper bound of a type parameter in the scope, and nil of one without a bound
-      pure def upper_bound(variable :: Types::Variable) → Types::t?
+      def upper_bound(variable)
         @bounds[variable.name]
       end
 
       # The type of the values of `subject` where a type parameter of the scope is its upper bound: a value of `N < Node`
       # is a `Node`
-      pure def bounded(subject :: Types::t) → Types::t
+      def bounded(subject)
         bounded_by(subject, @bounds)
       end
 
       # The same with the upper bounds of `bounds`
-      pure def bounded_by(subject :: Types::t, bounds :: view Hash⟨Symbol, Types::t⟩) → Types::t
+      def bounded_by(subject, bounds)
         if bounds.empty?
           return subject
         end
         case subject
-        when Types::Variable
-          let bound = bounds[subject.name]
+        when ::Roupe::TypeChecker::Types::Variable
+          bound = bounds[subject.name]
           bound ? bounded_by(bound, bounds) : subject
-        when Types::Union
-          Types.union(subject.types.map { |member| bounded_by(member, bounds) })
-        when Types::Alias
-          let expanded = @definitions.expand(subject)
-          let replaced = bounded_by(expanded, bounds)
+        when ::Roupe::TypeChecker::Types::Union
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| bounded_by(member, bounds) })
+        when ::Roupe::TypeChecker::Types::Alias
+          expanded = @definitions.expand(subject)
+          replaced = bounded_by(expanded, bounds)
           replaced == expanded ? subject : replaced
         else
           subject
@@ -78,29 +73,29 @@ module Roupe
 
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
       # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
-      pure def ancestors(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+      def ancestors(subject)
         collect_ancestors(subject, false)
       end
 
       # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
       # but it is an `Object`
-      pure def supertypes(subject :: Types::ClassInstance) → Array⟨Types::ClassInstance⟩
+      def supertypes(subject)
         collect_ancestors(subject, true)
       end
 
-      private pure def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
-        let memo = subtyping ? @supertypes : @ancestors
-        let known = memo[subject]
+      private def collect_ancestors(subject, subtyping)
+        memo = subtyping ? @supertypes : @ancestors
+        known = memo[subject]
         if known
           return known
         end
-        let definition = @definitions.class_definition(subject.name)
+        definition = @definitions.class_definition(subject.name)
         unless definition
           return [subject]
         end
-        let mapping = mapping(definition.type_parameters, subject.arguments)
-        let found = [] :: Array⟨Types::ClassInstance⟩
-        let mixins = definition.mixins.reverse
+        mapping = mapping(definition.type_parameters, subject.arguments)
+        found = []
+        mixins = definition.mixins.reverse
         mixins.each do |mixin|
           if mixin.kind == :prepend
             more_ancestors(found, substitute_class(mixin.type, mapping), subtyping).each { |ancestor| found << ancestor }
@@ -112,40 +107,40 @@ module Roupe
             more_ancestors(found, substitute_class(mixin.type, mapping), subtyping).each { |ancestor| found << ancestor }
           end
         end
-        let superclass = definition.superclass
+        superclass = definition.superclass
         if superclass && !(subtyping && definition.redefines)
           more_ancestors(found, substitute_class(superclass, mapping), subtyping).each { |ancestor| found << ancestor }
         elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
-          more_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping).each { |ancestor| found << ancestor }
+          more_ancestors(found, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Object], arguments: []), subtyping).each { |ancestor| found << ancestor }
         elsif subject.name == [:Object]
-          more_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping).each { |ancestor| found << ancestor }
+          more_ancestors(found, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:BasicObject], arguments: []), subtyping).each { |ancestor| found << ancestor }
         end
         memo.store(subject, found)
         found
       end
 
       # The ancestors of `subject` that are not found yet
-      private pure def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → Array⟨Types::ClassInstance⟩
+      private def more_ancestors(found, subject, subtyping)
         collect_ancestors(subject, subtyping).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
       end
 
-      private pure def substitute_class(subject :: Types::ClassInstance, mapping :: Hash⟨Symbol, Types::t⟩) → Types::ClassInstance
-        let substituted = Types.substitute(subject, mapping)
-        substituted.is_a?(Types::ClassInstance) ? substituted : subject
+      private def substitute_class(subject, mapping)
+        substituted = ::Roupe::TypeChecker::Types.substitute(subject, mapping)
+        substituted.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? substituted : subject
       end
 
-      pure def mapping(parameters :: Array⟨TypeParameter⟩, arguments :: Array⟨Types::t⟩) → Hash⟨Symbol, Types::t⟩
-        let mapping = {} :: Hash⟨Symbol, Types::t⟩
+      def mapping(parameters, arguments)
+        mapping = {}
         parameters.each_with_index do |parameter, index|
-          mapping[parameter.name] = arguments[index] || new Types::Unknown()
+          mapping[parameter.name] = arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new
         end
         mapping
       end
 
       # The class of the values of a literal
-      pure def literal_class(literal :: Types::Literal) → Types::ClassInstance
-        let value = literal.value
-        let name =
+      def literal_class(literal)
+        value = literal.value
+        name =
           case value
           when ::Integer then :Integer
           when ::String then :String
@@ -153,37 +148,37 @@ module Roupe
           when true then :TrueClass
           else :FalseClass
           end
-        new Types::ClassInstance(name: [name], arguments: [])
+        ::Roupe::TypeChecker::Types::ClassInstance.new(name: [name], arguments: [])
       end
 
       # `bool` is `true | false`
-      pure def bool_classes → Types::t
-        Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
+      def bool_classes
+        ::Roupe::TypeChecker::Types.union([::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass], arguments: []), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass], arguments: [])])
       end
 
-      pure def subtype?(sub :: Types::t, sup :: Types::t) → bool
-        if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
+      def subtype?(sub, sup)
+        if sub == sup || sub.is_a?(::Roupe::TypeChecker::Types::Invalid) || sup.is_a?(::Roupe::TypeChecker::Types::Invalid)
           return true
         end
         case sup
-        when Types::Unknown, Types::Void
+        when ::Roupe::TypeChecker::Types::Unknown, ::Roupe::TypeChecker::Types::Void
           return true
-        when Types::Alias
+        when ::Roupe::TypeChecker::Types::Alias
           return subtype?(sub, @definitions.expand(sup))
         end
         case sub
-        when Types::Bottom
+        when ::Roupe::TypeChecker::Types::Bottom
           true
-        when Types::Alias
+        when ::Roupe::TypeChecker::Types::Alias
           subtype?(@definitions.expand(sub), sup)
-        when Types::Union
+        when ::Roupe::TypeChecker::Types::Union
           sub.types.all? { |member| subtype?(member, sup) }
-        when Types::Refinement
+        when ::Roupe::TypeChecker::Types::Refinement
           # A refinement is a subtype of its base, and the checker proves that a value is of another refinement
           subtype?(sub.base, sup)
-        when Types::Variable
+        when ::Roupe::TypeChecker::Types::Variable
           # A type parameter is a subtype of what its upper bound is, and of a union with the parameter
-          let bound = @bounds[sub.name]
+          bound = @bounds[sub.name]
           (bound ? subtype?(bound, sup) : false) || subtype_of_members?(sub, sup)
         else
           subtype_of_members?(sub, sup)
@@ -191,8 +186,8 @@ module Roupe
       end
 
       # `sub` is not a union or an alias, and is a subtype of a member of `sup`
-      private pure def subtype_of_members?(sub :: Types::t, sup :: Types::t) → bool
-        if sup.is_a?(Types::Union)
+      private def subtype_of_members?(sub, sup)
+        if sup.is_a?(::Roupe::TypeChecker::Types::Union)
           sup.types.any? { |member| subtype?(sub, member) }
         else
           subtype_of_member?(sub, sup)
@@ -200,59 +195,59 @@ module Roupe
       end
 
       # Neither type is a union or an alias
-      private pure def subtype_of_member?(sub :: Types::t, sup :: Types::t) → bool
-        if sup.is_a?(Types::Bool)
+      private def subtype_of_member?(sub, sup)
+        if sup.is_a?(::Roupe::TypeChecker::Types::Bool)
           return subtype?(sub, bool_classes)
         end
-        if sup.is_a?(Types::Refinement)
+        if sup.is_a?(::Roupe::TypeChecker::Types::Refinement)
           return false
         end
         case sub
-        when Types::Unknown, Types::Void
+        when ::Roupe::TypeChecker::Types::Unknown, ::Roupe::TypeChecker::Types::Void
           false
-        when Types::Nil
-          subtype?(new Types::ClassInstance(name: [:NilClass], arguments: []), sup)
-        when Types::Bool
+        when ::Roupe::TypeChecker::Types::Nil
+          subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass], arguments: []), sup)
+        when ::Roupe::TypeChecker::Types::Bool
           subtype?(bool_classes, sup)
-        when Types::Literal
+        when ::Roupe::TypeChecker::Types::Literal
           subtype?(literal_class(sub), sup)
-        when Types::ClassInstance
+        when ::Roupe::TypeChecker::Types::ClassInstance
           class_subtype?(sub, sup)
-        when Types::Interface
-          if sup.is_a?(Types::Interface)
+        when ::Roupe::TypeChecker::Types::Interface
+          if sup.is_a?(::Roupe::TypeChecker::Types::Interface)
             sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments)
           else
             object?(sup)
           end
-        when Types::ClassSingleton
-          if sup.is_a?(Types::ClassSingleton)
+        when ::Roupe::TypeChecker::Types::ClassSingleton
+          if sup.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
             singleton_ancestors(sub.name).include?(sup.name)
           else
-            subtype?(new Types::ClassInstance(name: [:Class], arguments: []), sup)
+            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Class], arguments: []), sup)
           end
-        when Types::Tuple
+        when ::Roupe::TypeChecker::Types::Tuple
           case sup
-          when Types::Tuple
+          when ::Roupe::TypeChecker::Types::Tuple
             sub.types.size == sup.types.size && sub.types.each_with_index.all? { |member, index| subtype?(member, sup.types.fetch(index)) }
           else
-            subtype?(new Types::ClassInstance(name: [:Array], arguments: [Types.union(sub.types)]), sup)
+            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array], arguments: [::Roupe::TypeChecker::Types.union(sub.types)]), sup)
           end
-        when Types::Record
+        when ::Roupe::TypeChecker::Types::Record
           case sup
-          when Types::Record
+          when ::Roupe::TypeChecker::Types::Record
             sub.fields.keys.sort == sup.fields.keys.sort && sub.fields.all? { |name, field| subtype?(field, sup.fields.fetch(name)) }
           else
-            let symbol = new Types::ClassInstance(name: [:Symbol], arguments: [])
-            subtype?(new Types::ClassInstance(name: [:Hash], arguments: [symbol, Types.union(sub.fields.values)]), sup)
+            symbol = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Symbol], arguments: [])
+            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash], arguments: [symbol, ::Roupe::TypeChecker::Types.union(sub.fields.values)]), sup)
           end
-        when Types::Function
+        when ::Roupe::TypeChecker::Types::Function
           case sup
-          when Types::Function
+          when ::Roupe::TypeChecker::Types::Function
             sub.parameters.size == sup.parameters.size &&
               sub.parameters.each_with_index.all? { |parameter, index| subtype?(sup.parameters.fetch(index), parameter) } &&
               subtype?(sub.return_type, sup.return_type)
           else
-            subtype?(new Types::ClassInstance(name: [:Proc], arguments: []), sup)
+            subtype?(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Proc], arguments: []), sup)
           end
         else
           # A type variable, `self`, and `instance` are subtypes only of themselves, and of the top types
@@ -261,38 +256,38 @@ module Roupe
       end
 
       # The objects of `data` do not change, and have no owners
-      pure def immutable?(name :: Array⟨Symbol⟩) → bool
-        let definition = @definitions.class_definition(name)
+      def immutable?(name)
+        definition = @definitions.class_definition(name)
         definition ? definition.kind == :data : false
       end
 
       # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are
       # not each other.
-      private pure def ownership_subtype?(sub :: (:own | :view | :fresh | :frozen)?, sup :: (:own | :view | :fresh | :frozen)?) → bool
+      private def ownership_subtype?(sub, sup)
         sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen)
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
-      private pure def object?(subject :: Types::t) → bool
-        subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
+      private def object?(subject)
+        subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
       end
 
-      private pure def class_subtype?(sub :: Types::ClassInstance, sup :: Types::t) → bool
+      private def class_subtype?(sub, sup)
         case sup
-        when Types::ClassInstance
+        when ::Roupe::TypeChecker::Types::ClassInstance
           unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
             return false
           end
-          let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
+          ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
           ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
-        when Types::Interface
+        when ::Roupe::TypeChecker::Types::Interface
           supertypes(sub).any? do |ancestor|
-            let definition = @definitions.class_definition(ancestor.name)
+            definition = @definitions.class_definition(ancestor.name)
             if definition
-              let mapping = mapping(definition.type_parameters, ancestor.arguments)
+              mapping = mapping(definition.type_parameters, ancestor.arguments)
               definition.implements.any? do |implemented|
-                let substituted = Types.substitute(implemented, mapping)
-                substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
+                substituted = ::Roupe::TypeChecker::Types.substitute(implemented, mapping)
+                substituted.is_a?(::Roupe::TypeChecker::Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
               end
             else
               false
@@ -304,15 +299,15 @@ module Roupe
       end
 
       # The type arguments, compared by the variance of the parameters
-      private pure def arguments_subtype?(name :: Array⟨Symbol⟩, subs :: Array⟨Types::t⟩, sups :: Array⟨Types::t⟩) → bool
-        let definition = @definitions.class_definition(name)
-        let parameters = definition ? definition.type_parameters : [] :: Array⟨TypeParameter⟩
+      private def arguments_subtype?(name, subs, sups)
+        definition = @definitions.class_definition(name)
+        parameters = definition ? definition.type_parameters : []
         subs.each_with_index.all? do |sub, index|
-          let sup = sups[index]
+          sup = sups[index]
           if sup.nil?
             true
           else
-            let parameter = parameters[index]
+            parameter = parameters[index]
             case parameter ? parameter.variance : nil
             when :out
               subtype?(sub, sup)
@@ -326,13 +321,13 @@ module Roupe
       end
 
       # The class and its superclasses
-      private pure def singleton_ancestors(name :: Array⟨Symbol⟩) → Array⟨Array⟨Symbol⟩⟩
-        let names = [] :: Array⟨Array⟨Symbol⟩⟩
-        var current = name :: Array⟨Symbol⟩?
+      private def singleton_ancestors(name)
+        names = []
+        current = name
         while current
           names << current
-          let definition = @definitions.class_definition(current)
-          let superclass = definition ? definition.superclass : nil
+          definition = @definitions.class_definition(current)
+          superclass = definition ? definition.superclass : nil
           current = superclass ? superclass.name : (current == [:Object] || current == [:BasicObject] ? nil : [:Object])
           if current && names.include?(current)
             current = nil

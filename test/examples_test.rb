@@ -1,5 +1,4 @@
 require_relative "test_helper"
-require "roupe/compiled"
 require "open3"
 require "rbconfig"
 

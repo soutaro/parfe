@@ -1,7 +1,0 @@
-extern "roupe"
-  module Roupe
-    # An error in a program, at a location in its source
-    data Diagnostic(message :: String, location :: Location)
-    end
-  end
-end

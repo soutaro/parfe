@@ -1,5 +1,4 @@
 require_relative "test_helper"
-require "roupe/compiled"
 
 class TypeCheckerTest < Minitest::Test
   def parse(text, name)
@@ -752,15 +751,6 @@ class TypeCheckerTest < Minitest::Test
       end
       ROUPE
     )
-  end
-
-  # The type checker is written in Roupe, and checks itself
-  def test_type_checker
-    root = ::File.expand_path("..", __dir__)
-    loaded = ::Roupe::Builder.new(::Roupe::Project.load(::File.join(root, "roupe.yml"))).load
-    assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.units.map { |unit| unit.program })
-    assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
   end
 
   def test_blocks_and_collections
@@ -3106,7 +3096,7 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # The methods of the core that the parts of Roupe written in Roupe use
+  # Methods of the core
   def test_core
     assert_errors([], <<~ROUPE)
       class Reader
