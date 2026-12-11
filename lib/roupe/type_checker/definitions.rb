@@ -610,7 +610,8 @@ module Roupe
             definition.define_method(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
-            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([variable.type], variable.type))
+            # The writer stores its argument, which is a new object for an instance variable of `own T`
+            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)], variable.type))
             check_declared_attribute(definition, writer, argument)
             definition.define_method(writer.with(attribute: variable.name))
           end
@@ -931,6 +932,24 @@ module Roupe
           end
         end
         nil
+      end
+
+      # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter
+      # of `own T` does from another object: an object that is of the representation already, in another instance
+      # variable or in a parameter, stays where it is, so that no two instance variables of `own` have the same object.
+      def taking(subject)
+        case subject
+        when Types::Alias
+          taking(expand(subject))
+        when Types::Union
+          Types.union(subject.types.map { |member| taking(member) })
+        when Types::Refinement
+          subject.with(base: taking(subject.base))
+        when Types::ClassInstance
+          subject.ownership == :own ? subject.with(ownership: :fresh) : subject
+        else
+          subject
+        end
       end
 
       # The type of the alias, with its type arguments
