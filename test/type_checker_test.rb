@@ -4319,4 +4319,105 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_operator_writes_of_members
+    assert_errors(
+      [
+        "24:17: expected `String`, but `Integer`",
+        "25:4: `+` is called on `String | nil`, which can be nil",
+        "26:19: expected `Integer`, but `String`",
+        "27:4: `+` is called on `Integer | nil`, which can be nil",
+        "28:10: expected `Integer`, but `String`",
+        "29:4: `[]=` takes 2 arguments, but 3 given",
+        "29:13: expected `String`, but `Integer`",
+        "30:21: expected `Integer`, but `String`",
+        "31:22: expected `Integer`, but `String`",
+        "32:4: `missing` is not a method of `Counter`",
+        "36:4: `count` is called on `Counter | nil`, which can be nil",
+        "37:4: `[]` is called on `Array⟨String⟩ | nil`, which can be nil",
+        "41:4: `[]=` changes `names`, which is not in the `modifies` of `changes`",
+        "42:4: `[]=` changes `counts`, which is not in the `modifies` of `changes`",
+        "43:4: `count=` modifies `@count` of an object that is not in the `modifies` of `changes`",
+        "44:4: `count=` is not pure, and cannot be called on `view Counter`, which is only read",
+        "45:4: `[]=` changes `@names`, which is not in the `modifies` of `changes`",
+        "47:4: `[]=` is not pure, and cannot be called on `frozen Array⟨String⟩`, which does not change",
+        "51:4: `reads` is `pure`, and cannot call `[]=`, which is not pure",
+        "52:4: `reads` is `pure`, and cannot call `[]=`, which is not pure"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_accessor :count
+
+          def initialize → void
+            @count = 0
+          end
+        end
+
+        class Calls
+          let @names :: Array⟨String⟩
+          var @items :: own Array⟨Integer⟩
+          var @total :: Integer
+          attr_accessor :total
+
+          def initialize(names :: Array⟨String⟩) → void
+            @names = names
+            @items = []
+            @total = 0
+          end
+
+          def types(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter) → void
+            modifies names, counts, counter
+            names[0] ||= 1
+            names[0] += "x"
+            counts[:a] ||= "x"
+            counts[:a] += 1
+            names["x"] ||= "y"
+            names[1, 2] ||= "y"
+            counter.count += "x"
+            counter.count ||= "x"
+            counter.missing += 1
+          end
+
+          def receivers(maybe :: Counter?, names :: Array⟨String⟩?) → void
+            maybe.count += 1
+            names[0] ||= "x"
+          end
+
+          def changes(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter, read :: view Counter) → void
+            names[0] ||= "y"
+            counts[:a] ||= 0
+            counter.count += 1
+            read.count += 1
+            @names[0] ||= "y"
+            let fixed = ["a"].freeze
+            fixed[0] ||= "b"
+          end
+
+          pure def reads(names :: Array⟨String⟩) → void
+            names[0] ||= "y"
+            @items[0] ||= 1
+          end
+
+          def accepted(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter) → Integer
+            requires names.size > 0
+            modifies names, counts, counter, @names, @total
+            names[0] += "y"
+            names[1] ||= "y"
+            @names[0] ||= "y"
+            @items[0] ||= 1
+            self.total += 1
+            let made = ["a"]
+            made[0] += "b"
+            made[1] ||= "c"
+            let size = (names[2] ||= "z").size
+            let kept = (counts[:a] ||= 0)
+            let changed = (counts[:a] &&= 1) :: Integer?
+            let count = (counter.count += 2)
+            size + kept + count
+          end
+        end
+      ROUPE
+    )
+  end
 end

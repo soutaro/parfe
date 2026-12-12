@@ -1426,10 +1426,80 @@ module Roupe
           assigned_value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
           Typed.new(type: checked.type, locals: checked.locals.assign_field(target.name, assigned_value, checked.type), value: assigned_value)
         else
-          # `a.b += 1` and `h[k] ||= v` call the methods
-          receiver = synthesize(target.receiver, locals, context)
-          Typed.new(type: synthesize(node.value, receiver.locals, context).type, locals: receiver.locals)
+          member_write(node, target, locals, context)
         end
+      end
+
+      # `a.b += 1` and `h[k] ||= v` call the methods that read and write: `b` and `b=` of `a`, `[]` and `[]=` of `h`.
+      # The receiver and the indexes are evaluated once.
+      private def member_write(node, target, locals, context)
+        receiver_node = target.receiver
+        receiver =
+          if receiver_node.is_a?(AST::LocalVariableReadNode)
+            # A receiver does not take the object of a variable
+            local_read(receiver_node, locals)
+          elsif receiver_node.is_a?(AST::CallNode)
+            call(receiver_node, locals, context, nil)
+          else
+            synthesize(receiver_node, locals, context)
+          end
+        current = receiver.locals
+        receiver_type = @subtyping.bounded(receiver.type)
+        optional = false
+        if target.is_a?(AST::CallTargetNode) && target.safe_navigation
+          optional = members(receiver_type).any? { |member| member.is_a?(Types::Nil) }
+          receiver_type = subtract(receiver_type, nil_type)
+        end
+        reader = target.is_a?(AST::CallTargetNode) ? target.name : :[]
+        writer = target.is_a?(AST::CallTargetNode) ? :"#{target.name}=" : :[]=
+        receiver_value = receiver.value
+        # The facts can show that the receiver is not the members without the method
+        if receiver_value && members(receiver_type).any? { |member| lookup(member, reader).nil? }
+          receiver_type = refine(receiver_type, receiver_value, current)
+        end
+        arguments = target.is_a?(AST::IndexTargetNode) ? target.arguments : []
+        types = []
+        # The nodes are the keys by their identity: the hash of a node is of all its tree
+        values = {}
+        values.compare_by_identity
+        arguments.each do |argument|
+          typed = synthesize(argument, current, context)
+          current = typed.locals
+          types << typed.type
+          value = typed.value
+          if value
+            values[argument] = value
+          end
+        end
+        reported = @diagnostics.size
+        read = call_method(receiver_type, reader, arguments, types, nil, receiver_node, target.location, target.location, current, context, nil, receiver_value, values)
+        if read.type.is_a?(Types::Invalid) || @diagnostics.size > reported
+          # The method that writes has the errors of the one that reads, of the receiver and of the indexes
+          return Typed.new(type: invalid, locals: synthesize(node.value, read.locals, context).locals)
+        end
+        result =
+          if node.operator == :"||" || node.operator == :"&&"
+            # The value at the right is stored only where the member is not there, or is
+            written = call_method(
+              receiver_type, writer, arguments + [node.value], types + [nil], nil, receiver_node, target.location, node.location, read.locals,
+              context, nil, receiver_value, values
+            )
+            kept = node.operator == :"||" ? truthy_part(read.type) : falsy_part(read.type)
+            Typed.new(type: Types.union([kept, written.type]), locals: read.locals.join(written.locals))
+          else
+            applied = operator_value(read.type, node, read.locals, context, read.value)
+            known = values.dup
+            applied_value = applied.value
+            if applied_value
+              known[node.value] = applied_value
+            end
+            written = call_method(
+              receiver_type, writer, arguments + [node.value], types + [applied.type], nil, receiver_node, target.location, node.location,
+              applied.locals, context, nil, receiver_value, known
+            )
+            Typed.new(type: applied.type, locals: written.locals, value: optional ? nil : applied_value)
+          end
+        optional ? result.with(type: Types.optional(result.type)) : result
       end
 
       # The value at the right of `x ||= v` and `x &&= v`, which is of `taken` when the variable takes only such values
@@ -1464,11 +1534,23 @@ module Roupe
               AST::LocalVariableReadNode.new(name: target.name, location: target.location)
             when AST::InstanceVariableTargetNode
               AST::InstanceVariableReadNode.new(name: target.name, location: target.location)
+            when AST::CallTargetNode
+              member_read(target.receiver, target.name, [], target.safe_navigation, target.location)
+            when AST::IndexTargetNode
+              member_read(target.receiver, :[], target.arguments, false, target.location)
             else
               nil
             end
           call_method(current, node.operator, [node.value], [value.type], nil, receiver, node.location, node.location, value.locals, context, nil, receiver_value, known)
         end
+      end
+
+      # `a.b` of `a.b += 1` and `h[k]` of `h[k] += 1`, which the operator is called on
+      private def member_read(receiver, name, arguments, safe_navigation, location)
+        AST::CallNode.new(
+          receiver: receiver, name: name, name_location: location, type_arguments: [], type_arguments_location: nil, arguments: arguments,
+          block: nil, safe_navigation: safe_navigation, location: location
+        )
       end
 
       # The instance variables of a class are seen only in its own body
@@ -2663,7 +2745,7 @@ module Roupe
         positional = keywords ? arguments.take(arguments.size - 1) : arguments
         positional_parameters = parameters.requireds + parameters.optionals
         splat = positional.any? { |argument| argument.is_a?(AST::SplatNode) }
-        if !splat && argument_types.nil?
+        if !splat
           maximum = parameters.rest ? nil : positional_parameters.size
           if positional.size < parameters.requireds.size || (maximum && positional.size > maximum)
             expected_count = maximum == parameters.requireds.size ? "#{maximum}" : (maximum ? "#{parameters.requireds.size}..#{maximum}" : "#{parameters.requireds.size} or more")
