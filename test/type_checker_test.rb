@@ -684,6 +684,79 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An exception that is not checked stops the program: `rescue` takes the checked ones only
+  def test_exceptions_that_stop_the_program
+    assert_errors(
+      [
+        "14:11: `IndexError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "16:20: `KeyError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "18:11: `SystemExit` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "44:4: `rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`",
+        # A conversion that does not raise gives nil
+        "49:10: expected `Integer`, but `Integer | nil`"
+      ],
+      <<~ROUPE
+      class Failure < StandardError
+      end
+
+      class Reader
+        pure def parse(text :: String) → Integer
+          raises Failure
+          raise new Failure("bad") if text.empty?
+          text.size
+        end
+
+        def named(xs :: Array⟨Integer⟩, text :: String) → Integer
+          begin
+            parse(text) + xs.fetch(0)
+          rescue IndexError
+            0
+          rescue Failure, KeyError
+            1
+          rescue SystemExit
+            2
+          end
+        end
+
+        def all(text :: String) → Integer
+          begin
+            parse(text)
+          rescue StandardError
+            0
+          rescue Exception
+            1
+          end
+        end
+
+        def bare(text :: String) → Integer
+          begin
+            parse(text)
+          rescue
+            0
+          ensure
+            puts("done")
+          end
+        end
+
+        def modifier(text :: String) → Integer
+          Integer(text) rescue 0
+        end
+
+        def converted(text :: String) → Integer
+          let n = Integer(text, exception: false)
+          count(n)
+          let ratio = Float(text, exception: false) || 0.0
+          n || 0
+        end
+
+        pure def count(n :: Integer) → Integer
+          n
+        end
+      end
+      ROUPE
+    )
+  end
+
   # A private type is seen only in its namespace, and not in public signatures
   def test_visibility
     assert_errors(

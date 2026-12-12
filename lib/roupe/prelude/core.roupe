@@ -11,7 +11,9 @@ extern
     private def loop(&blk :: λ() → void) → nil
     private pure def block_given? → bool
     private pure def Integer(value :: String | Integer | Float) → Integer
+    private pure def Integer(value :: String, exception: :: false) → Integer?
     private pure def Float(value :: String | Integer | Float) → Float
+    private pure def Float(value :: String, exception: :: false) → Float?
     private pure def String(value :: unknown) → String
   end
   module Comparable

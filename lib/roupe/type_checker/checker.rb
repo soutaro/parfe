@@ -52,7 +52,8 @@ module Roupe
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant]
 
-      # The exceptions that a caller causes, which are not checked: they become preconditions with refinements
+      # The exceptions that a caller causes, which are not checked. One of them, and an exception that is not a
+      # `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses do not run.
       UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError]
 
       def initialize(definitions)
@@ -1158,6 +1159,7 @@ module Roupe
         when AST::BeginNode
           begin_node(node, locals, context, nil)
         when AST::RescueModifierNode
+          error("`rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`", node.location)
           typed = synthesize(node.expression, locals, context)
           rescued = synthesize(node.rescue_expression, locals, context)
           Typed.new(type: Types.union([typed.type, rescued.type]), locals: typed.locals.join(rescued.locals))
@@ -2217,11 +2219,15 @@ module Roupe
             exception_typed = synthesize(exception, rescue_locals, context)
             members(exception_typed.type).each do |member|
               if member.is_a?(Types::ClassSingleton)
-                exceptions << Types::ClassInstance.new(name: member.name, arguments: [])
+                rescued = Types::ClassInstance.new(name: member.name, arguments: [])
+                check_rescued(rescued, exception.location)
+                exceptions << rescued
               else
                 element = collection_argument(member, :Array, 0)
                 if element.is_a?(Types::ClassSingleton)
-                  exceptions << Types::ClassInstance.new(name: element.name, arguments: [])
+                  rescued = Types::ClassInstance.new(name: element.name, arguments: [])
+                  check_rescued(rescued, exception.location)
+                  exceptions << rescued
                 else
                   error("`rescue` takes exception classes", exception.location)
                 end
@@ -2247,6 +2253,15 @@ module Roupe
           return typed.with(locals: ensured.locals)
         end
         typed
+      end
+
+      # A `rescue` clause takes the checked exceptions only: one that is not checked stops the program, so the code
+      # after it does not see the objects that a method left midway. `rescue StandardError` and `rescue Exception` take
+      # the checked ones.
+      private def check_rescued(exception, location)
+        unless checked?(exception) || subtype?(class_type(:StandardError), exception)
+          error("`#{exception}` is not checked, and stops the program: `rescue` takes the checked exceptions", location)
+        end
       end
 
       # The classes of the exceptions that a `rescue` clause takes, read without errors: a clause without them takes
