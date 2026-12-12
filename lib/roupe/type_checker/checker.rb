@@ -2800,7 +2800,7 @@ module Roupe
           else
             overload = member_found.method.overloads.fetch(0)
             declared = foreign ? Types.read(overload.return_type) : overload.return_type
-            bind_result(read_arguments(read_arguments(declared, member_found.mapping, []), called.inferred, []), member_receiver)
+            bind_result(read_arguments(read_arguments(declared, seen_arguments(member_found.mapping, member_receiver, foreign), []), called.inferred, []), member_receiver)
           end
         end
         typed = Typed.new(type: Types.union(types), locals: called.locals)
@@ -2870,7 +2870,7 @@ module Roupe
           return nil
         end
         element = Types.union(members(method_type.return_type).reject { |member| member.is_a?(Types::Nil) })
-        bind_receiver(read_arguments(foreign ? Types.read(element) : element, found.mapping, []), receiver_type)
+        bind_receiver(read_arguments(foreign ? Types.read(element) : element, seen_arguments(found.mapping, receiver_type, foreign), []), receiver_type)
       end
 
       # One error for the members of the receiver without the method
@@ -2994,9 +2994,12 @@ module Roupe
           declared = foreign ? Types.adapt(subject, :own, :unique) : subject
           bind_receiver(Types.substitute(declared, kept), keeper)
         end
+        # The objects of the representation of the receiver in its type arguments are only read through a shared
+        # receiver or a view, as the elements of `xs :: Array⟨own Counter⟩`
+        seen = seen_arguments(renaming, receiver_type, foreign)
         prepare_result = ->(subject) do
           declared = foreign ? Types.read(subject) : subject
-          bind_result(read_arguments(declared, renaming, []), receiver_type)
+          bind_result(read_arguments(declared, seen, []), receiver_type)
         end
         # The block of another object reads what the method gives it of its representation, and gives it new objects
         prepare_block = ->(function) do
@@ -3012,7 +3015,7 @@ module Roupe
           bound =
             if declared.is_a?(Types::Function)
               declared.with(
-                parameters: declared.parameters.map { |parameter| read_arguments(parameter, renaming, []) },
+                parameters: declared.parameters.map { |parameter| read_arguments(parameter, seen, []) },
                 return_type: Types.substitute(declared.return_type, kept)
               )
             else
@@ -3269,6 +3272,21 @@ module Roupe
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
         Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+      end
+
+      # The type arguments of the receiver where a call reads them, in its result and in the parameters of its block. An
+      # object of the representation in them, as `own Counter` of `Array⟨own Counter⟩`, is of the receiver: it is of
+      # the representation of `self` only where the receiver is, and a shared receiver or a view has it as its own,
+      # which the others only read.
+      private def seen_arguments(mapping, receiver_type, foreign)
+        found = members(receiver_type)
+        shared = foreign && !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership != :own && !sole?(member.ownership) }
+        unless shared
+          return mapping
+        end
+        seen = {}
+        mapping.each { |name, argument| seen[name] = Types.read(argument) }
+        seen
       end
 
       # The type arguments as a method that changes its receiver takes them: a new object for `own T`

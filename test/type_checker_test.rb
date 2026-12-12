@@ -4723,6 +4723,89 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_own_type_arguments_of_shared_receivers
+    # An object of `own T` in the type arguments of a receiver is of the receiver. It is of the representation of
+    # `self` only where the receiver is, and another object, which a shared receiver or a view is, only reads it.
+    assert_errors(
+      [
+        "34:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "49:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "50:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "51:32: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "52:20: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "53:19: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "63:4: expected `own Counter`, but `view Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Base⟨T⟩
+          let @value :: T
+
+          def initialize(value :: T) → void
+            @value = value
+          end
+
+          pure def value → T
+            @value
+          end
+        end
+
+        class Board < Base⟨own Counter⟩
+          def bump → void
+            value.increment
+          end
+
+          def bump_other(other :: Board) → void
+            other.value.increment
+          end
+        end
+
+        class User
+          let @list :: Array⟨own Counter⟩
+          let @all :: own Array⟨own Counter⟩
+
+          def initialize → void
+            @list = []
+            @all = []
+          end
+
+          def poke(board :: Board, xs :: Array⟨own Counter⟩, named :: Hash⟨Symbol, own Counter⟩) → void
+            modifies board, xs, named, @list
+            board.value.increment
+            xs.fetch(0).increment
+            xs.each { |counter| counter.increment }
+            named.fetch(:a).increment
+            @list.fetch(0).increment
+            @all.fetch(0).increment
+            @all.each { |counter| counter.increment }
+          end
+
+          def read(board :: Board, xs :: Array⟨own Counter⟩) → Integer
+            board.value.count + xs.fetch(0).count
+          end
+
+          def leak(board :: Board) → own Counter
+            board.value
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_representation_of_union_receivers
     assert_errors(
       [
