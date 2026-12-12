@@ -4919,4 +4919,100 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_calls_on_union_receivers
+    assert_errors(
+      [
+        "36:6: `increment` modifies `@count` of an object that is not in the `modifies` of `bump`",
+        "42:6: `increment` modifies `@count` of an object that is not in the `modifies` of `same`",
+        "43:4: the postcondition `result = 0` of `same` does not hold, when result = 1",
+        "47:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "47:6: `increment` is not pure, and cannot be called on `view Gauge`, which is only read",
+        "56:7: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count += 1
+          end
+        end
+
+        class Gauge
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count += 1
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def bump(x :: Counter | Gauge) → void
+            x.increment
+          end
+
+          def same(x :: Counter, y :: Counter | Gauge) → Integer
+            ensures result = 0
+            let before = x.count
+            y.increment
+            x.count == before ? 0 : 1
+          end
+
+          def viewed(x :: view Counter | view Gauge) → void
+            x.increment
+          end
+
+          def given(sink :: Sink, flag :: bool) → void
+            modifies sink
+            let xs = [1]
+            if flag
+              sink.take(xs)
+            end
+            xs << 2
+          end
+
+          def kept(flag :: bool) → Integer
+            ensures result = 2
+            let xs = [1]
+            if flag
+              let ys = xs
+            end
+            xs << 2
+            xs.size
+          end
+        end
+
+        class Sink
+          var @all :: own Array⟨Integer⟩
+
+          def initialize → void
+            @all = []
+          end
+
+          def take(xs :: unique Array⟨Integer⟩) → void
+            modifies @all
+            @all = xs
+          end
+        end
+      ROUPE
+    )
+  end
 end

@@ -87,8 +87,12 @@ module Roupe
         )
       end
 
+      # An error is reported once, also where the code is checked for each member of a union
       private def error(message, location)
-        @diagnostics << Diagnostic.new(message: message, location: location)
+        diagnostic = Diagnostic.new(message: message, location: location)
+        unless @diagnostics.include?(diagnostic)
+          @diagnostics << diagnostic
+        end
       end
 
       private def class_type(name)
@@ -2604,19 +2608,26 @@ module Roupe
         end
         typed = Typed.new(type: Types.union(types), locals: called.locals)
         values = called.values.merge(argument_values)
-        if found.size == 1
+        # The members of a union that differ in their ownership only, as a new object that one branch gave, call one
+        # method
+        if found.all? { |_, member_found| member_found.method.owner == method.owner && member_found.method.singleton == method.singleton }
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
           contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context)
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
-        # A receiver of a union calls one of the methods, whose postconditions are not known
+        # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
+        # of them changes is not known after it, as their postconditions are not
         found.each do |member_receiver, member_found|
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), typed.locals, name_location)
         end
-        typed
+        changed = typed
+        found.each do |member_receiver, member_found|
+          changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, name_location, locals, context, false)
+        end
+        typed.with(locals: changed.locals)
       end
 
       # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` is of
@@ -3986,8 +3997,10 @@ module Roupe
       end
 
       # The invariant before a call that is not pure, the precondition, the fields in the `modifies` of the method, and
-      # the postconditions, whose `result` is the value of the call. The value of a reader is its field.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context)
+      # the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
+      # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
+      # preconditions are proved before, and what each can change is not known after the call.
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true)
         frame = context.frame
         current = typed.locals
         reads = pure_call?(method, receiver_type)
@@ -4007,11 +4020,13 @@ module Roupe
           end
         # The class of the receiver, also of a refinement, with its ownership
         receiver_classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-        only_class = receiver_classes.size == 1 ? receiver_classes[0] : nil
+        only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
         object_type = only_class.is_a?(Types::ClassInstance) ? only_class : Types::ClassInstance.new(name: method.owner, arguments: [])
         bound = Bound.new(term: object, type: object_type)
         parameters = parameter_bounds(method, arguments, before, values)
-        check_requires(method, bound, parameters, current, location)
+        if known
+          check_requires(method, bound, parameters, current, location)
+        end
         pre = current
         changes = footprint(method, bound, parameters, current)
         # The methods of other classes on `self` do not change its instance variables
@@ -4062,6 +4077,9 @@ module Roupe
           if exception.is_a?(Types::ClassInstance) && checked?(exception)
             exceptional_exit(exception, current, location, context)
           end
+        end
+        unless known
+          return typed.with(locals: current)
         end
         read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
         if read
