@@ -6054,4 +6054,57 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_swap_of_unique_instance_variables
+    assert_errors(
+      [
+        "41:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Pair
+          var @left :: unique Array⟨Integer⟩
+          var @right :: unique Array⟨Integer⟩
+
+          def initialize → void
+            @left = []
+            @right = []
+          end
+
+          def swap → void
+            modifies @left, @right
+            ensures @left.size′ = @right.size
+            ensures @right.size′ = @left.size
+            let left = @left
+            let right = @right
+            @left = right
+            @right = left
+          end
+
+          def swap_then_push(x :: Integer) → Integer
+            modifies @left, @right
+            ensures result = 0
+            let n = @left.size
+            let left = @left
+            let right = @right
+            @left = right
+            @right = left
+            @left << x
+            @right.size == n ? 0 : 1
+          end
+
+          def wrong(x :: Integer) → Integer
+            modifies @left, @right
+            ensures result = 0
+            let n = @left.size
+            let left = @left
+            let right = @right
+            @left = right
+            @right = left
+            @right << x
+            @right.size == n ? 0 : 1
+          end
+        end
+      ROUPE
+    )
+  end
 end
