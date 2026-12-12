@@ -44,6 +44,7 @@ class TypeCheckerTest < Minitest::Test
 
     assert_errors(
       [
+        "2:2: `@name` has no value: `Item` has no `initialize` that assigns it",
         "8:4: `x` is `let`, and cannot be assigned",
         "9:4: `@name` is `let`, and can be assigned only in `initialize`",
         "10:4: declare `z` with `let` or `var`",
@@ -1216,6 +1217,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formulas_in_contracts
     assert_errors(
       [
+        "2:2: `@count` has no value: `Counter` has no `initialize` that assigns it",
         "12:13: `@count` is `let`, which `modifies` does not need",
         "5:13: `amount * amount` is not linear: one side of `*` must be an integer literal",
         "6:13: `result` is only in `ensures`",
@@ -3916,13 +3918,13 @@ class TypeCheckerTest < Minitest::Test
         def initialize(other :: Box?, same :: bool) → void
           @second = []
           @kept = []
+          @first = [1]
           var seen = other
           if same
             seen = self
           end
-          @first = [1]
-          if seen
-            assert @first ≠ seen.kept
+          if seen && other
+            assert @first ≠ other.kept
             assert @first ≠ seen.first
           end
         end
@@ -3995,6 +3997,161 @@ class TypeCheckerTest < Minitest::Test
     assert_equal "66:6: cannot prove `next_one ≠ last`", errors[6]
     assert_equal "76:4: cannot prove `box.kept ≠ xs`", errors[7]
     assert_equal "82:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
+  end
+
+  # `initialize` gives the instance variables whose types do not take nil their values, and `super` those of the
+  # superclasses, before it reads them and before it uses `self`: a method of the class, and an object that is
+  # given `self`, read them
+  def test_values_of_instance_variables_in_initialize
+    assert_errors(
+      [
+        "21:17: `self` is used before `initialize` assigns `@count`, `@total`",
+        "22:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
+        "23:16: `@count` is read before `initialize` assigns it",
+        "24:13: `@total` is read before `initialize` assigns it",
+        "47:6: `initialize` returns before it assigns `@b`",
+        "59:4: `initialize` returns before it assigns `@c`",
+        "83:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "109:4: `initialize` returns before it calls `super`",
+        "114:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "123:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+      ],
+      <<~ROUPE
+        class Registry
+          let @holders :: own Array⟨Holder⟩
+
+          def initialize → void
+            @holders = []
+          end
+
+          def add(holder :: Holder) → void
+            @holders << holder
+          end
+        end
+
+        class Holder
+          let @count :: Integer
+          var @total :: Integer
+          var @note :: String?
+
+          def initialize(registry :: Registry, flag :: bool) → void
+            modifies registry
+            puts "making"
+            registry.add(self)
+            let early = size
+            let first = @count
+            @total = @total + 1
+            @count = 1
+            [1].each { |n| @total = n }
+            if flag
+              return
+            end
+            @total = 0
+            registry.add(self)
+            puts size + @note.to_s.size
+          end
+
+          pure def size → Integer
+            @count
+          end
+        end
+
+        class Early
+          let @a :: Integer
+          let @b :: Integer
+
+          def initialize(flag :: bool) → void
+            @a = 1
+            if flag
+              return
+            end
+            @b = 2
+          end
+        end
+
+        class Looped
+          var @c :: Integer
+
+          def initialize(count :: Integer) → void
+            [1].each { |n| @c = n }
+            var index = 0
+            while index < count
+              @c = index
+              index += 1
+            end
+          end
+        end
+
+        class Base
+          let @x :: Integer
+
+          def initialize(x :: Integer) → void
+            @x = x
+            describe
+          end
+
+          overridable def describe → void
+          end
+        end
+
+        class Child < Base
+          let @y :: Integer
+
+          def initialize(late :: bool) → void
+            if late
+              super(1)
+              @y = 1
+            else
+              @y = 2
+              super(@y)
+            end
+          end
+
+          override def describe → void
+            puts @y
+          end
+        end
+
+        class Plain < Base
+          let @v :: Integer
+
+          def initialize → void
+            super(1)
+            @v = 1
+          end
+        end
+
+        class Orphan < Base
+          let @z :: Integer
+
+          def initialize → void
+            @z = 1
+          end
+        end
+
+        class Bare
+          let @a :: Integer
+          var @b :: String?
+        end
+
+        class Nilable
+          var @b :: String?
+        end
+
+        class Inherited < Base
+          let @w :: Integer
+        end
+
+        class Failure < StandardError
+          let @code :: Integer
+
+          def initialize(code :: Integer) → void
+            super("failure")
+            @code = code
+          end
+        end
+      ROUPE
+    )
   end
 
   def test_new_objects_of_own_instance_variables

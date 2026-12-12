@@ -139,6 +139,7 @@ module Roupe
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
           when AST::ClassNode
             check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            check_initializer(statement, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::ModuleNode, AST::InterfaceNode
             check_header(statement.name, statement.type_parameters, nil, current_context)
@@ -369,6 +370,27 @@ module Roupe
         end
       end
 
+      # An instance variable that needs a value has it from an `initialize` of its class: an object of a class without
+      # one is made by the `initialize` of a superclass, which does not assign it
+      private def check_initializer(node, context)
+        path = context.scopes.fetch(0).namespace + [node.name]
+        definition = @definitions.class_definition(path)
+        declaration = @definitions.environment.declaration(path)
+        if definition.nil? || (declaration && declaration.extern)
+          return
+        end
+        initializer = definition.methods[:initialize]
+        if initializer && initializer.owner == path
+          return
+        end
+        node.body.body.each do |statement|
+          variable = statement.is_a?(AST::InstanceVariableDeclarationNode) ? definition.instance_variables[statement.name] : nil
+          if variable && valued?(variable)
+            error("`#{variable.name}` has no value: `#{path.join("::")}` has no `initialize` that assigns it", statement.location)
+          end
+        end
+      end
+
       # The body of a class runs with the class as `self`
       private def class_body(name, statements, context)
         path = context.scopes.fetch(0).namespace + [name]
@@ -413,7 +435,7 @@ module Roupe
         if made && node.name == :initialize
           # The facts of `initialize` have its `self`, by which the proofs know that the object is being made
           @values.declare_initializing(made)
-          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value)))
+          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
         end
         frame = Frame.new(
           method: found,
@@ -1021,6 +1043,7 @@ module Roupe
         when AST::FalseNode
           Typed.new(type: Types::Literal.new(value: false), locals: locals, value: @verifier.false_value)
         when AST::SelfNode
+          check_initialized(locals, "`self` is used", node.location)
           self_value = locals.receiver
           Typed.new(type: context.self_type, locals: locals, value: self_value ? SMT.name(self_value) : nil)
         when AST::IntegerNode
@@ -1680,11 +1703,76 @@ module Roupe
         unless variable
           return Typed.new(type: invalid, locals: locals)
         end
+        check_assigned(node.name, locals, node.location)
         unless handing?(variable.type)
           return Typed.new(type: variable.type, locals: locals, value: simple_value(node, locals))
         end
         check_not_taken(node.name, locals, node.location)
         Typed.new(type: given(variable.type, :view), locals: locals, value: simple_value(node, locals))
+      end
+
+      # The instance variables that `initialize` assigns: those whose types do not take nil, which Ruby gives an
+      # instance variable that is not assigned, and `:super`, the call that assigns those of the superclasses
+      private def unassigned_at_entry(definition)
+        names = definition.instance_variables.values.filter_map { |variable| valued?(variable) ? variable.name : nil }
+        inherited_values?(definition) ? names + [:super] : names
+      end
+
+      # Whether the instance variable needs a value from `initialize`: its type does not take nil
+      private def valued?(variable)
+        members(variable.type).none? { |member| member.is_a?(Types::Nil) || member.is_a?(Types::Unknown) }
+      end
+
+      # Whether a superclass has an instance variable that needs a value from its `initialize`
+      private def inherited_values?(definition)
+        superclass = definition.superclass
+        seen = []
+        while superclass.is_a?(Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          unless parent
+            return false
+          end
+          if parent.instance_variables.values.any? { |variable| valued?(variable) }
+            return true
+          end
+          superclass = parent.superclass
+        end
+        false
+      end
+
+      # What `initialize` has not done yet: `assigns `@a`, `@b` and calls `super``
+      private def unassigned_text(names)
+        fields = names.reject { |name| name == :super }.sort
+        parts = []
+        unless fields.empty?
+          parts << "assigns #{fields.map { |name| "`#{name}`" }.join(", ")}"
+        end
+        if names.include?(:super)
+          parts << "calls `super`"
+        end
+        parts.join(" and ")
+      end
+
+      # An instance variable has no value until `initialize` assigns it
+      private def check_assigned(name, locals, location)
+        if locals.unassigned.include?(name)
+          error("`#{name}` is read before `initialize` assigns it", location)
+        end
+      end
+
+      # `self` is not used until `initialize` gives the instance variables their values: the methods of the class, and
+      # the objects that are given `self`, read them
+      private def check_initialized(locals, used, location)
+        unless locals.unassigned.empty?
+          error("#{used} before `initialize` #{unassigned_text(locals.unassigned)}", location)
+        end
+      end
+
+      # Whether the method is of a class of `extern`, whose code reads no instance variable of the program
+      private def extern_method?(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        !declaration.nil? && declaration.extern
       end
 
       # An instance variable of `unique T` whose object a local variable took has no object until it is assigned, and
@@ -1705,6 +1793,7 @@ module Roupe
         unless variable && node.is_a?(AST::InstanceVariableReadNode)
           return nil
         end
+        check_assigned(node.name, locals, node.location)
         value = locals.field(node.name)
         if locals.taken.include?(node.name) || locals.lent.include?(node.name)
           check_not_taken(node.name, locals, node.location)
@@ -1788,7 +1877,7 @@ module Roupe
           current = current.narrow(taken, transfer(before.current, variable.type))
         end
         value = value_term(typed, node.name.to_s)
-        Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assign_field(node.name, value, typed.type), value: value)
+        Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assigned(node.name).assign_field(node.name, value, typed.type), value: value)
       end
 
       # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
@@ -2399,6 +2488,12 @@ module Roupe
         receiver_type = context.self_type
         receiver_value = nil
         block_called = false
+        if receiver.nil? && !current.unassigned.empty?
+          found = lookup(receiver_type, node.name)
+          if found && !extern_method?(found.method)
+            check_initialized(current, "`#{node.name}` is called on `self`", node.name_location)
+          end
+        end
         # The local variable of a new object that the receiver is
         origin = nil
         # The instance variable of `unique T` that the receiver is: the method is called on its object in place
@@ -3807,7 +3902,17 @@ module Roupe
           check_invariants(frame, called.locals, "before calling `super`", node.location)
         end
         check_taken(called.locals, "before calling `super`", node.location)
-        Typed.new(type: called.type, locals: called.locals)
+        unless method_name == :initialize
+          return Typed.new(type: called.type, locals: called.locals)
+        end
+        # The `initialize` of the superclass can call the methods of `self` that the class overrides, which read its
+        # instance variables
+        fields = called.locals.unassigned.reject { |name| name == :super }
+        overriding = definition.methods.values.find { |method| method.owner == class_name && !method.singleton && method.node && [:override, :redefine].include?(method.node.modifier) }
+        if !fields.empty? && overriding && !extern_method?(found.method)
+          error("`super` is called before `initialize` #{unassigned_text(fields)}, which `#{overriding.name}` can read when the superclass calls it", node.location)
+        end
+        Typed.new(type: called.type, locals: called.locals.assigned(:super))
       end
 
       # --- Overriding
@@ -4174,6 +4279,9 @@ module Roupe
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
+        unless current.unassigned.empty?
+          error("`initialize` returns before it #{unassigned_text(current.unassigned)}", location)
+        end
       end
 
       # A checked exception that leaves the method keeps the postconditions of its `raises` and the invariants
