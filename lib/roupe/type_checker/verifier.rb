@@ -245,13 +245,21 @@ module Roupe
       # --- Fields
 
       # The field of an instance variable of the class
+      # The field of an instance variable of the objects of the class, which the class or a superclass declares
       def instance_family(path, name)
-        definition = @definitions.class_definition(path)
+        owner = path
+        definition = @definitions.class_definition(owner)
         variable = definition ? definition.instance_variables[name] : nil
-        unless variable
+        while definition && variable.nil?
+          superclass = definition.superclass
+          owner = superclass ? superclass.name : nil
+          definition = owner ? @definitions.class_definition(owner) : nil
+          variable = definition ? definition.instance_variables[name] : nil
+        end
+        unless variable && owner
           return nil
         end
-        family = "#{path.join("::")}#{name}"
+        family = "#{owner.join("::")}#{name}"
         @values.declare_family(Family.new(name: family, type: variable.type, mutable: variable.kind == :var))
         family
       end

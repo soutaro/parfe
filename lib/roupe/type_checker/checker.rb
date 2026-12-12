@@ -1769,6 +1769,22 @@ module Roupe
         end
       end
 
+      # The instance variable that the class or a superclass declares
+      private def inherited_instance_variable(definition, name)
+        current = definition
+        seen = []
+        while current && !seen.include?(current.name)
+          seen << current.name
+          variable = current.instance_variables[name]
+          if variable
+            return variable
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        nil
+      end
+
       # Whether the method is of a class of `extern`, whose code reads no instance variable of the program
       private def extern_method?(method)
         declaration = @definitions.environment.declaration(method.owner)
@@ -2483,6 +2499,7 @@ module Roupe
         if node.name == :initialize
           # The `let` instance variables have the values that `new` gave them
           error("`initialize` cannot be called: `new` calls it, and `super` in `initialize`", node.name_location)
+          return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         current = locals
         receiver_type = context.self_type
@@ -3897,13 +3914,11 @@ module Roupe
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         called = call_overloads(context.self_type, found, node.arguments, nil, node.block, node.location, node.location, locals, context, nil)
-        frame = context.frame
-        if frame
-          check_invariants(frame, called.locals, "before calling `super`", node.location)
-        end
-        check_taken(called.locals, "before calling `super`", node.location)
+        # The method of the superclass is called on `self`, with its contract
+        chosen = found.method.overload(called.overload)
+        contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context)
         unless method_name == :initialize
-          return Typed.new(type: called.type, locals: called.locals)
+          return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
         end
         # The `initialize` of the superclass can call the methods of `self` that the class overrides, which read its
         # instance variables
@@ -3912,7 +3927,7 @@ module Roupe
         if !fields.empty? && overriding && !extern_method?(found.method)
           error("`super` is called before `initialize` #{unassigned_text(fields)}, which `#{overriding.name}` can read when the superclass calls it", node.location)
         end
-        Typed.new(type: called.type, locals: called.locals.assigned(:super))
+        Typed.new(type: contracted.type, locals: contracted.locals.assigned(:super), value: contracted.value)
       end
 
       # --- Overriding
@@ -4111,7 +4126,7 @@ module Roupe
       # The facts in the state are proved by Z3. A method assumes its precondition and the invariants of its class at
       # its entry, and proves its postconditions and the invariants where it returns or raises. A call proves the
       # precondition of the method and assumes its postconditions, and the fields in its `modifies` change. The calls
-      # of the methods of other classes on `self` are assumed not to change the instance variables of `self`.
+      # of the methods of `extern` on `self` are assumed not to change the instance variables of `self`.
 
       # The state at the entry of a method: `self`, whose `var` instance variables are nil in `initialize`
       private def entry_fields(definition, node, self_type)
@@ -4150,8 +4165,9 @@ module Roupe
                 receiver = target.receiver
                 case receiver
                 when nil
-                  # A `var` instance variable is assigned, and the object in a `let` instance variable is changed
-                  variable = definition.instance_variables[target.name]
+                  # A `var` instance variable is assigned, and the object in a `let` instance variable is changed. One
+                  # of a superclass is changed by its methods.
+                  variable = inherited_instance_variable(definition, target.name)
                   if variable.nil?
                     error("`#{target.name}` is not declared in the class", target.location)
                   elsif variable.kind == :var
@@ -4395,8 +4411,10 @@ module Roupe
         end
         pre = current
         changes = footprint(method, bound, parameters, current)
-        # The methods of other classes on `self` do not change its instance variables
-        other_class = on_self && method.owner != context.class_name
+        # The methods of `extern` on `self` do not change its instance variables. Those of a superclass change the
+        # instance variables of the superclass, and keep the invariants of that class only.
+        other_class = on_self && method.owner != context.class_name && extern_method?(method)
+        inherited = on_self && method.owner != context.class_name
         owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
         # The object of an instance variable of `unique T` is of the representation while it is there
         owned ||= !handing_variable(receiver, context).nil?
@@ -4437,7 +4455,7 @@ module Roupe
           end
           current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
         end
-        if frame && on_self && !changes.empty? && !other_class
+        if frame && on_self && !changes.empty? && !inherited
           # The method keeps the invariants
           current = assume_invariants(frame, current)
         end
@@ -4630,6 +4648,16 @@ module Roupe
         unless node
           return changes
         end
+        # `initialize`, which `super` calls, assigns the `var` instance variables of its class
+        definition = method.name == :initialize && !method.singleton ? @definitions.class_definition(method.owner) : nil
+        if definition
+          definition.instance_variables.each do |name, variable|
+            family = variable.kind == :var ? @verifier.instance_family(method.owner, name) : nil
+            if family
+              changes << [family, receiver.term]
+            end
+          end
+        end
         # A method of an observed class that is not `pure` changes the state of its receiver
         if @verifier.observed?(method.owner) && !node.pure
           changes << [@verifier.state_family(method.owner), receiver.term]
@@ -4777,7 +4805,7 @@ module Roupe
         entry = frame.entry
         self_value = entry.receiver
         if state.nil? && self_value && object == SMT.name(self_value)
-          if frame.initializer || (entry.own_family(name) == family && frame.footprint.fields.include?(name))
+          if frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family }
             return
           end
           error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)

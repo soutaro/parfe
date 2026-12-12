@@ -4154,6 +4154,117 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A method of a superclass that is called on `self`, and `super`, is a call with the contract of the method: the
+  # precondition, what it modifies, which the caller says by the instance variables or the models of the superclass,
+  # and the postconditions
+  def test_methods_of_superclasses_on_self
+    assert_errors(
+      [
+        "50:4: the precondition `start ≥ 0` of `initialize` does not hold, when start = -1",
+        "50:4: `initialize` modifies `@count` of an object that is not in the `modifies` of `initialize`",
+        "56:4: `raise_level` modifies `@level`: add `modifies @level` to `raised`",
+        "57:4: the postcondition `result = 0` of `raised` does not hold, when result = 1",
+        "69:4: `give` modifies `@count` of an object that is not in the `modifies` of `given`",
+        "73:4: the precondition `n > 0` of `step` does not hold, when n = 0",
+        "88:10: `declared` modifies `@level` of an object that is not in the `modifies` of `use`",
+        "89:4: the postcondition `result = 0` of `use` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count = @count + 1
+          end
+        end
+
+        class Base
+          model height :: Integer
+          var @level :: Integer
+          model height = @level
+
+          def initialize(start :: Integer, counter :: Counter) → void
+            requires start ≥ 0
+            modifies counter
+            @level = start
+            counter.increment
+          end
+
+          attr_reader :level
+
+          def raise_level → void
+            modifies height
+            ensures height′ = height + 1
+            @level = @level + 1
+          end
+
+          def give(counter :: Counter) → void
+            modifies counter
+            counter.increment
+          end
+
+          overridable def step(n :: Integer) → Integer
+            requires n > 0
+            n
+          end
+        end
+
+        class Child < Base
+          def initialize(counter :: Counter) → void
+            super(-1, counter)
+          end
+
+          def raised → Integer
+            ensures result = 0
+            let before = level
+            raise_level
+            level == before ? 0 : 1
+          end
+
+          def declared → Integer
+            modifies height
+            ensures result = 1
+            let before = level
+            raise_level
+            level == before + 1 ? 1 : 0
+          end
+
+          def given(counter :: Counter) → void
+            give(counter)
+          end
+
+          override def step(n :: Integer) → Integer
+            super(0)
+          end
+        end
+
+        class Grandchild < Child
+          def initialize(counter :: Counter) → void
+            modifies counter
+            super(counter)
+          end
+        end
+
+        class User
+          def use(child :: Child) → Integer
+            ensures result = 0
+            let before = child.level
+            child.declared
+            child.level == before ? 0 : 1
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_new_objects_of_own_instance_variables
     assert_errors(
       [
