@@ -4,8 +4,9 @@ module Roupe
     # absolute paths.
     module Types
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
-      # `self`, `:view` for one that is only read, and `:fresh` for a new one, which can become any of them, as a method
-      # that returns `fresh T` gives.
+      # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
+      # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
+      # the representation or shared, and `:frozen` for one that does not change.
       ClassInstance = Data.define(:name, :arguments, :ownership) do
         def initialize(ownership: nil, **fields)
           super

@@ -213,7 +213,7 @@ module Roupe
       private def check_new_types(subject, location, given)
         case subject
         when Types::ClassInstance
-          if subject.ownership == :fresh && !given
+          if sole?(subject.ownership) && !given
             error("`#{subject}` is the type of a parameter, of a result, or of the value of an annotation only", location)
           end
           subject.arguments.each { |argument| check_new_types(argument, location, false) }
@@ -453,11 +453,11 @@ module Roupe
         parameters = method_type.parameters
         node.requireds.each_with_index do |parameter, index|
           if parameter.is_a?(AST::RequiredParameterNode)
-            current = current.declare(parameter.name, :let, parameters.requireds[index] || unknown_type)
+            current = current.declare(parameter.name, :let, handed(parameters.requireds[index] || unknown_type))
           end
         end
         node.optionals.each_with_index do |parameter, index|
-          current = current.declare(parameter.name, :let, parameters.optionals[index] || unknown_type)
+          current = current.declare(parameter.name, :let, handed(parameters.optionals[index] || unknown_type))
         end
         rest = node.rest
         rest_type = parameters.rest
@@ -466,7 +466,7 @@ module Roupe
         end
         node.keywords.each do |parameter|
           keyword_type = parameters.required_keywords[parameter.name] || parameters.optional_keywords[parameter.name] || unknown_type
-          current = current.declare(parameter.name, :let, keyword_type)
+          current = current.declare(parameter.name, :let, handed(keyword_type))
         end
         keyword_rest = node.keyword_rest
         keyword_rest_type = parameters.keyword_rest
@@ -481,6 +481,18 @@ module Roupe
           current = block_type.escaping ? current.declare(block.name, :let, declared) : current.declare_block(block.name, declared)
         end
         current
+      end
+
+      # The object of a parameter of `fresh T` is one that the caller created, and that nothing else changes: in the
+      # method, the lambda, or the block, it is handed over, `unique T`, and not a new object of its own, which the
+      # result of `fresh T` is.
+      private def handed(subject)
+        unless members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+          return subject
+        end
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: :unique) : member
+        end)
       end
 
       # The default values of the parameters are of their types. A default value reads the parameters before its own,
@@ -531,7 +543,7 @@ module Roupe
             end
           end
           before = current.with(variables: visible)
-          typed = declared ? check(parameter.value, declared, before, context) : synthesize(parameter.value, before, context)
+          typed = declared ? check(parameter.value, handed(declared), before, context) : synthesize(parameter.value, before, context)
           visible.each do |name, local|
             after = typed.locals.get(name)
             if after && after.current != local.current
@@ -665,15 +677,21 @@ module Roupe
         Typed.new(type: local.current, locals: locals, value: local.value)
       end
 
-      # Whether the type is of a new object
+      # Whether the type is of an object that nothing else changes: a new one, `fresh T`, or one that is handed over,
+      # `unique T`. Its variable is the only reference that changes it, until it is given.
       private def new?(subject)
-        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && sole?(member.ownership) }
+      end
+
+      # Whether the ownership is of an object that nothing else changes
+      private def sole?(ownership)
+        ownership == :fresh || ownership == :unique
       end
 
       # The type of a new object after it is given: of the representation, shared, which is nil, or only read
       private def given(subject, ownership)
         Types.union(members(subject).map do |member|
-          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: ownership) : member
+          member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? member.with(ownership: ownership) : member
         end)
       end
 
@@ -688,7 +706,7 @@ module Roupe
         case target.ownership
         when :view
           subject
-        when :fresh
+        when :fresh, :unique
           given(subject, :view)
         else
           given(subject, target.ownership)
@@ -791,9 +809,11 @@ module Roupe
 
       # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates.
       # `declared` is the type that the method declares: the proofs know the object from the values before it when the
-      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver.
+      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver. The
+      # result of a method that returns `unique T` is handed over: the caller changes it too, and it can be an object
+      # that was there before.
       private def fresh_result(typed, declared)
-        unless members(typed.type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+        unless new?(typed.type)
           return typed
         end
         made = declared.is_a?(Types::ClassInstance) && declared.ownership == :fresh
@@ -1140,7 +1160,7 @@ module Roupe
         when Types::Union
           Types.union(subject.types.map { |member| widen(member) })
         when Types::ClassInstance
-          subject.ownership == :fresh ? subject.with(ownership: nil) : subject
+          sole?(subject.ownership) ? subject.with(ownership: nil) : subject
         else
           subject
         end
@@ -1302,7 +1322,7 @@ module Roupe
                   unknown_type
                 end
               parameters << parameter_type
-              inner = inner.declare(parameter.name, :let, parameter_type)
+              inner = inner.declare(parameter.name, :let, handed(parameter_type))
             end
           end
         end
@@ -2305,7 +2325,7 @@ module Roupe
         end
         frozen_type = Types.union(classes.map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: :frozen) : member })
         # A string literal without interpolation is an object that nothing else has
-        unless new?(receiver_type) && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh } || receiver.is_a?(AST::StringNode)
+        unless new?(receiver_type) && classes.all? { |member| member.is_a?(Types::ClassInstance) && sole?(member.ownership) } || receiver.is_a?(AST::StringNode)
           error("only a new object can be frozen, and `#{receiver.location.text.gsub(/\s+/, " ")}` is `#{receiver_type}`", location)
           return called.with(type: frozen_type, value: receiver_value)
         end
@@ -2759,7 +2779,7 @@ module Roupe
         # gives its parameters of the representation new objects. The `own` in the type arguments of the receiver is
         # of the object whose field it is.
         prepare = ->(subject) do
-          declared = foreign ? Types.adapt(subject, :own, :fresh) : subject
+          declared = foreign ? Types.adapt(subject, :own, :unique) : subject
           bind_receiver(Types.substitute(declared, kept), keeper)
         end
         prepare_result = ->(subject) do
@@ -2772,7 +2792,7 @@ module Roupe
             if foreign && function.is_a?(Types::Function)
               function.with(
                 parameters: function.parameters.map { |parameter| Types.read(parameter) },
-                return_type: Types.adapt(function.return_type, :own, :fresh)
+                return_type: Types.adapt(function.return_type, :own, :unique)
               )
             else
               function
@@ -2799,7 +2819,7 @@ module Roupe
           unless changing && variable && local && new?(local.current)
             return checked.locals
           end
-          declared = foreign ? Types.adapt(parameter, :own, :fresh) : parameter
+          declared = foreign ? Types.adapt(parameter, :own, :unique) : parameter
           plain = bind_receiver(Types.substitute(declared, renaming), receiver_type)
           plain == prepare.call(parameter) ? checked.locals : checked.locals.narrow(variable, transfer(local.current, Types.substitute(plain, inferred)))
         end
@@ -3261,7 +3281,7 @@ module Roupe
             when AST::RequiredParameterNode
               annotation = parameter.type
               declared = annotation ? resolve(annotation, context) : parameter_type
-              inner = declare_local(parameter.name, :let, declared, inner, parameter.name_location)
+              inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
             end
@@ -4025,7 +4045,7 @@ module Roupe
           # The method can change the representation of its receiver, and not the objects that the receiver does not
           # own. A receiver that is `self`, of its representation, or new does not own `self`.
           classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :fresh) })
+          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) })
           # A method of a class itself changes no object of the class
           receiver_families = method.singleton ? [] : represented(object_type.name)
           # A shared receiver changes with what it owns, which the `modifies` of the caller says

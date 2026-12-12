@@ -952,7 +952,7 @@ module Roupe
           subject.fields.each { |name, field| fields[name] = taking(field) }
           subject.with(fields: fields)
         when Types::ClassInstance
-          subject.ownership == :own ? subject.with(ownership: :fresh) : subject
+          subject.ownership == :own ? subject.with(ownership: :unique) : subject
         else
           subject
         end

@@ -1343,7 +1343,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "30:4: expected `Counter`, but `own Counter`",
-        "34:17: expected `fresh Counter`, but `Counter`",
+        "34:17: expected `unique Counter`, but `Counter`",
         "40:9: expected `Counter`, but `own Counter`",
         "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
         "52:4: `peek` is `pure`, and cannot assign `@total`",
@@ -1957,11 +1957,11 @@ class TypeCheckerTest < Minitest::Test
   def test_new_objects_given
     assert_errors(
       [
-        "33:38: expected `fresh Counter`, but `Counter`",
-        "41:18: expected `fresh Counter`, but `Counter`",
+        "33:38: expected `unique Counter`, but `Counter`",
+        "41:18: expected `unique Counter`, but `Counter`",
         "49:10: expected `own Counter`, but `Counter`",
         "56:10: expected `own Counter`, but `Counter`",
-        "70:16: expected `fresh Counter`, but `Counter`",
+        "70:16: expected `unique Counter`, but `Counter`",
         "77:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "95:12: expected `own Counter`, but `view Counter`"
       ],
@@ -4002,19 +4002,19 @@ class TypeCheckerTest < Minitest::Test
       [
         "20:14: `fresh Array⟨Integer⟩` is the type of a parameter, of a result, or of the value of an annotation only",
         "21:15: `fresh Array⟨Integer⟩` is the type of a parameter, of a result, or of the value of an annotation only",
-        "24:13: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
-        "26:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
-        "39:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
-        "46:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
-        "48:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
-        "49:15: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
-        "50:18: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
-        "57:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
-        "58:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
-        "66:13: expected `fresh Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩`",
-        "68:34: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
-        "71:13: expected `fresh Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
-        "77:36: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "24:13: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "26:13: expected `unique Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "39:13: expected `unique Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "46:14: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "48:13: expected `unique Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "49:15: expected `unique Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "50:18: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "57:14: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "58:14: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "66:13: expected `unique Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩`",
+        "68:34: expected `unique Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "71:13: expected `unique Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
+        "77:36: expected `unique Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
         "80:28: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
         "84:23: `dup` gives the copy the object of `@kept` of `Keeper`, which is `own`"
       ],
@@ -4217,8 +4217,8 @@ class TypeCheckerTest < Minitest::Test
         "5:20: expected `Integer`, but `String`",
         "5:45: expected `String`, but `nil`",
         "8:71: `fourth` is not a method of `Counter`",
-        "12:4: expected `fresh Array⟨Integer⟩`, but `fresh Array⟨Integer⟩ | view Array⟨Integer⟩`",
-        "15:40: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩`"
+        "12:4: expected `unique Array⟨Integer⟩`, but `unique Array⟨Integer⟩ | view Array⟨Integer⟩`",
+        "15:40: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`"
       ],
       <<~ROUPE
         class Counter
@@ -4231,7 +4231,7 @@ class TypeCheckerTest < Minitest::Test
           def earlier(first :: Integer, second = first + 1 :: Integer, third = fourth :: Integer, fourth = 0 :: Integer) → void
           end
 
-          def taken(xs :: fresh Array⟨Integer⟩, ys = xs :: fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          def taken(xs :: fresh Array⟨Integer⟩, ys = xs :: fresh Array⟨Integer⟩) → unique Array⟨Integer⟩
             xs
           end
 
@@ -4484,42 +4484,42 @@ class TypeCheckerTest < Minitest::Test
   def test_new_objects_of_own_elements
     assert_errors(
       [
-        "81:12: expected `fresh Counter`, but `own Counter`",
-        "82:14: expected `fresh Counter`, but `own Counter`",
-        "82:21: expected `fresh Counter`, but `own Counter`",
-        "83:17: expected `fresh Counter`, but `own Counter`",
-        "84:19: expected `fresh Counter`, but `own Counter`",
-        "85:14: expected `fresh Counter`, but `own Counter`",
-        "86:16: expected `fresh Counter`, but `own Counter`",
-        "87:20: expected `fresh Counter`, but `own Counter`",
-        "88:12: expected `fresh Counter`, but `own Counter`",
-        "93:12: expected `fresh Counter`, but `own Counter`",
-        "94:16: expected `Array⟨fresh Counter⟩`, but `own Array⟨own Counter⟩`",
-        "95:14: expected `fresh Counter`, but `own Counter`",
-        "96:35: expected `fresh Counter`, but `own Counter`",
-        "97:59: expected `fresh Counter`, but `own Counter`",
-        "98:13: expected `fresh Counter`, but `own Counter`",
-        "103:12: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
-        "104:12: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
-        "105:33: expected `fresh Counter`, but `own Counter`",
-        "107:22: expected `(λ(own Counter) → fresh Counter) | nil`, but `λ(view Counter) → own Counter`",
-        "108:11: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
-        "109:13: expected `fresh Counter`, but `own Counter`",
-        "114:12: expected `fresh Counter`, but `own Counter`",
-        "115:21: expected `fresh Counter`, but `own Counter`",
-        "116:13: expected `fresh Counter`, but `own Counter`",
-        "116:20: expected `fresh Counter`, but `own Counter`",
-        "118:12: expected `[fresh Counter, fresh Counter]`, but `[own Counter, own Counter]`",
-        "120:13: expected `{ left: fresh Counter }`, but `{ left: own Counter }`",
-        "125:32: expected `fresh Counter`, but `own Counter`",
-        "126:13: expected `fresh Counter`, but `own Counter`",
-        "127:17: expected `fresh Counter`, but `own Counter`",
-        "128:14: expected `Box⟨fresh Counter⟩`, but `own Box⟨own Counter⟩`",
-        "129:13: expected `fresh Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
+        "81:12: expected `unique Counter`, but `own Counter`",
+        "82:14: expected `unique Counter`, but `own Counter`",
+        "82:21: expected `unique Counter`, but `own Counter`",
+        "83:17: expected `unique Counter`, but `own Counter`",
+        "84:19: expected `unique Counter`, but `own Counter`",
+        "85:14: expected `unique Counter`, but `own Counter`",
+        "86:16: expected `unique Counter`, but `own Counter`",
+        "87:20: expected `unique Counter`, but `own Counter`",
+        "88:12: expected `unique Counter`, but `own Counter`",
+        "93:12: expected `unique Counter`, but `own Counter`",
+        "94:16: expected `Array⟨unique Counter⟩`, but `own Array⟨own Counter⟩`",
+        "95:14: expected `unique Counter`, but `own Counter`",
+        "96:35: expected `unique Counter`, but `own Counter`",
+        "97:59: expected `unique Counter`, but `own Counter`",
+        "98:13: expected `unique Counter`, but `own Counter`",
+        "103:12: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "104:12: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "105:33: expected `unique Counter`, but `own Counter`",
+        "107:22: expected `(λ(own Counter) → unique Counter) | nil`, but `λ(view Counter) → own Counter`",
+        "108:11: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "109:13: expected `unique Counter`, but `own Counter`",
+        "114:12: expected `unique Counter`, but `own Counter`",
+        "115:21: expected `unique Counter`, but `own Counter`",
+        "116:13: expected `unique Counter`, but `own Counter`",
+        "116:20: expected `unique Counter`, but `own Counter`",
+        "118:12: expected `[unique Counter, unique Counter]`, but `[own Counter, own Counter]`",
+        "120:13: expected `{ left: unique Counter }`, but `{ left: own Counter }`",
+        "125:32: expected `unique Counter`, but `own Counter`",
+        "126:13: expected `unique Counter`, but `own Counter`",
+        "127:17: expected `unique Counter`, but `own Counter`",
+        "128:14: expected `Box⟨unique Counter⟩`, but `own Box⟨own Counter⟩`",
+        "129:13: expected `unique Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
         "134:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
         "135:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
         "136:12: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
-        "152:22: expected `fresh Counter`, but `own Counter`",
+        "152:22: expected `unique Counter`, but `own Counter`",
         "187:15: `<<` is not pure, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
         "188:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "191:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
@@ -4774,6 +4774,146 @@ class TypeCheckerTest < Minitest::Test
           def run(side :: Left | Right, right :: Right | Left) → void
             side.item.increment
             right.item.increment
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_objects_handed_over
+    assert_errors(
+      [
+        "23:4: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "27:4: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
+        "31:4: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
+        "45:13: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "50:13: expected `unique Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "61:19: expected `unique Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "62:19: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`",
+        "67:9: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read",
+        "72:19: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`",
+        "80:4: the postcondition `result = 1` of `older` does not hold, when result = 2",
+        "97:4: the postcondition `result = 1` of `handed` does not hold, when result = 0",
+        "100:18: `unique Buffer` is the type of a parameter, of a result, or of the value of an annotation only",
+        "105:48: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
+        "114:31: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Buffer
+          var @items :: own Array⟨Integer⟩
+          var @other :: own Array⟨Integer⟩
+          let @fixed :: frozen Array⟨Integer⟩
+
+          def initialize(items :: unique Array⟨Integer⟩, fixed :: fresh Array⟨Integer⟩) → void
+            @items = items
+            @other = []
+            @fixed = fixed.freeze
+          end
+
+          def replace(items :: unique Array⟨Integer⟩) → void
+            modifies @items
+            @items = items
+            items << 1
+          end
+
+          pure def copy → unique Array⟨Integer⟩
+            @items.dup
+          end
+
+          def leak → unique Array⟨Integer⟩
+            @items
+          end
+
+          pure def made → fresh Array⟨Integer⟩
+            copy
+          end
+
+          def same(items :: fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            items
+          end
+
+          def passed(items :: fresh Array⟨Integer⟩) → unique Array⟨Integer⟩
+            items
+          end
+
+          def shared(items :: unique Array⟨Integer⟩) → Array⟨Integer⟩
+            items
+          end
+
+          def twice(items :: unique Array⟨Integer⟩) → void
+            modifies @items, @other
+            @items = items
+            @other = items
+          end
+
+          def kept(items :: own Array⟨Integer⟩) → void
+            modifies @items
+            @items = items
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def run(buffer :: Buffer, given :: unique Array⟨Integer⟩, shared :: Array⟨Integer⟩) → void
+            modifies buffer
+            buffer.replace(given)
+            buffer.replace(given)
+            buffer.replace(shared)
+            buffer.replace([1, 2])
+            let copy = buffer.copy
+            copy << 3
+            buffer.replace(copy)
+            copy << 4
+            buffer.kept([3])
+            buffer.kept(buffer.copy)
+            let both = buffer.copy
+            let alias_one = both
+            buffer.replace(both)
+          end
+
+          def older(buffer :: Buffer) → Integer
+            ensures result = 1
+            let before = [1]
+            let copy = buffer.copy
+            copy << 3
+            before.size
+          end
+
+          def newer(buffer :: Buffer) → Integer
+            ensures result = 1
+            let before = [1]
+            let made = buffer.made
+            made << 3
+            before.size
+          end
+
+          def handed(buffer :: Buffer) → Integer
+            modifies buffer
+            ensures result = 1
+            let before = [1]
+            let after = buffer.passed(before)
+            after << 3
+            before.size
+          end
+
+          def types(xs :: Array⟨unique Buffer⟩) → void
+            let ys = [1] :: unique Array⟨Integer⟩
+          end
+
+          def lambdas → void
+            let same = ->(xs :: fresh Array⟨Integer⟩) { xs } :: λ(fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            let passed = ->(xs :: fresh Array⟨Integer⟩) { xs } :: λ(fresh Array⟨Integer⟩) → unique Array⟨Integer⟩
+          end
+
+          def each_new(&blk :: λ(fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            yield [1]
+          end
+
+          def blocks → void
+            let same = each_new { |xs| xs }
+            let made = each_new { |xs| xs.dup }
           end
         end
       ROUPE

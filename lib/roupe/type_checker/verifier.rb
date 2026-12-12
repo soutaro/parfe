@@ -1577,6 +1577,8 @@ module Roupe
               found << :view
             when :fresh
               found << :fresh
+            when :unique
+              found << :unique
             when :frozen
               found << :frozen
             else
@@ -1691,7 +1693,7 @@ module Roupe
           if value.is_a?(SMT::Name)
             case type_ownership(local.current)
             when :own then owned << value
-            when :shared, :fresh, :frozen then unowned << value
+            when :shared, :fresh, :unique, :frozen then unowned << value
             end
           end
         end

@@ -554,6 +554,10 @@ class FormatterTest < Minitest::Test
         trusted pure def count → Integer
           1
         end
+
+        def replace(items :: unique Array⟨Integer⟩) → unique Array⟨Integer⟩
+          items
+        end
       end
     ROUPE
   end
