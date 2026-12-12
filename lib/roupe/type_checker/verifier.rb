@@ -89,6 +89,8 @@ module Roupe
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
         # as `==` and `!=`
         @compared = []
+        # The number of the quantifiers around the formula that is read, which names the variable of the next one
+        @binding = 0
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -438,6 +440,8 @@ module Roupe
           end
           error("`#{node.location.text}` is not a condition", node.location)
           nil
+        when AST::Spec::Quantifier
+          quantifier(node, node.binders, scope, labels)
         when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call
           bound = value(node, scope, labels)
           unless bound
@@ -447,7 +451,12 @@ module Roupe
             error("`#{node.location.text}` is `#{bound.type}`, which is not a condition: compare it, as `#{node.location.text} ≠ nil`", node.location)
             return nil
           end
-          SMT.equality(bound.term, true_value)
+          term = bound.term
+          # A formula that is a value, as a measure of `bool`, is the formula
+          if term.is_a?(SMT::Apply) && term.function == "ite" && term.arguments[1] == true_value && term.arguments[2] == false_value
+            return term.arguments.fetch(0)
+          end
+          SMT.equality(term, true_value)
         else
           unsupported(node)
         end
@@ -865,7 +874,7 @@ module Roupe
         Bound.new(term: SMT.integer(SMT.apply("+", [left_number, right_number])), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
       end
 
-      # `x ∈ s` and `x ∉ s` of a sequence
+      # `x ∈ s` and `x ∉ s` of a sequence: `x` is an element of `s`, `∃ i ∈ 0...s.size. s[i] = x`
       private def membership(node, scope, labels)
         element = value(node.left, scope, labels)
         sequence = element ? value(node.right, scope, labels) : nil
@@ -877,8 +886,61 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        term = SMT.apply("seq.contains", [SMT.sequence_of(sequence.term), SMT.apply("seq.unit", [element.term])])
+        elements = SMT.sequence_of(sequence.term)
+        variable = SMT.name("?#{@binding}")
+        term = SMT::Quantifier.new(
+          kind: :exists, variable: variable, low: SMT.number(0), high: SMT.apply("seq.len", [elements]),
+          body: SMT.equality(SMT.apply("seq.nth", [elements, variable]), element.term)
+        )
         node.operator == :"∈" ? term : SMT.negation(term)
+      end
+
+      # --- Quantifiers
+      #
+      # `∀ i ∈ 0...n. φ` and `∃ x ∈ s. φ`, of the integers of a range and of the elements of a sequence, which are
+      # `s[i]` of the indexes `0...s.size`. A query writes them for the indexes it has, in `Quantifiers`.
+
+      # The quantifier of the binders, the first one outside. The terms of the formula have the variables, so they
+      # are not shown with the values that break a proof.
+      private def quantifier(node, binders, scope, labels)
+        binder = binders[0]
+        unless binder
+          return formula(node.body, scope, {})
+        end
+        variable = SMT.name("?#{@binding}")
+        domain = binder.domain
+        if domain.is_a?(AST::Spec::Range)
+          low = number(domain.left, scope, labels)
+          last = low ? number(domain.right, scope, labels) : nil
+          unless low && last
+            return nil
+          end
+          high = domain.exclude_end ? last : SMT.apply("+", [last, SMT.number(1)])
+          bound = Bound.new(term: SMT.integer(variable), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
+        else
+          sequence = value(domain, scope, labels)
+          unless sequence
+            return nil
+          end
+          elements = element_type(sequence.type)
+          unless elements
+            text = domain.location.text
+            hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+            error("`#{text}` is `#{sequence.type}`, which is not a sequence or a range of integers#{hint}", domain.location)
+            return nil
+          end
+          @ghost_reads += 1
+          terms = SMT.sequence_of(sequence.term)
+          low = SMT.number(0)
+          high = SMT.apply("seq.len", [terms])
+          element = SMT.apply("seq.nth", [terms, variable])
+          @elements[element.to_s] = elements
+          bound = Bound.new(term: element, type: elements)
+        end
+        @binding += 1
+        body = quantifier(node, binders.drop(1), scope.with(variables: scope.variables.merge({ binder.name => bound })), {})
+        @binding -= 1
+        body ? SMT::Quantifier.new(kind: node.kind, variable: variable, low: low, high: high, body: body) : nil
       end
 
       # --- Measures
@@ -1066,7 +1128,17 @@ module Roupe
 
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
-      private def query(assertions, shown)
+      private def query(given, shown)
+        # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
+        # they are written for
+        quantifiers = Quantifiers.new(@values)
+        assertions = quantifiers.expand(given)
+        quantifiers.origins.each do |written, original|
+          element_type = @elements[original]
+          if element_type
+            @elements[written] = element_type
+          end
+        end
         objects = {}
         named = {}
         assertions.each do |assertion|

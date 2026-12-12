@@ -6107,4 +6107,375 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_quantifiers_in_loops
+    assert_errors(
+      [
+        "28:4: the postcondition `result = true ⇔ positive(xs.elements)` of `without_invariant` does not hold, when result = true",
+        "80:4: the postcondition `∀ x ∈ xs.elements. x < result` of `above_all` does not hold",
+        "95:4: cannot prove `∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]`, when xs.size = 4"
+      ],
+      <<~ROUPE
+        measure positive(numbers :: Seq⟨Integer⟩) → bool ≜ ∀ number ∈ numbers. number > 0
+
+        class Search
+          def all_positive?(xs :: Array⟨Integer⟩) → bool
+            ensures result = true ⇔ positive(xs.elements)
+            var i = 0
+            while i < xs.size
+              invariant 0 ≤ i ≤ xs.size
+              invariant ∀ j ∈ 0...i. xs.elements[j] > 0
+              if xs.fetch(i) <= 0
+                return false
+              end
+              i += 1
+            end
+            true
+          end
+
+          def without_invariant(xs :: Array⟨Integer⟩) → bool
+            ensures result = true ⇔ positive(xs.elements)
+            var i = 0
+            while i < xs.size
+              invariant 0 ≤ i ≤ xs.size
+              if xs.fetch(i) <= 0
+                return false
+              end
+              i += 1
+            end
+            true
+          end
+
+          def largest(xs :: Array⟨Integer⟩) → Integer
+            requires xs.size > 0
+            ensures result ∈ xs.elements
+            ensures ∀ x ∈ xs.elements. x ≤ result
+            var best = xs.fetch(0)
+            var i = 1
+            while i < xs.size
+              invariant 1 ≤ i ≤ xs.size
+              invariant best ∈ xs.elements
+              invariant ∀ j ∈ 0...i. xs.elements[j] ≤ best
+              let x = xs.fetch(i)
+              if x > best
+                best = x
+              end
+              i += 1
+            end
+            best
+          end
+
+          def index_of(xs :: Array⟨Integer⟩, target :: Integer) → Integer?
+            ensures result = nil ⇒ target ∉ xs.elements
+            ensures result ≠ nil ⇒ 0 ≤ result < xs.size ∧ xs.elements[result] = target
+            var i = 0
+            while i < xs.size
+              invariant 0 ≤ i ≤ xs.size
+              invariant ∀ j ∈ 0...i. xs.elements[j] ≠ target
+              if xs.fetch(i) == target
+                return i
+              end
+              i += 1
+            end
+            nil
+          end
+
+          def has?(xs :: Array⟨Integer⟩, target :: Integer) → bool
+            ensures result = true ⇔ ∃ x ∈ xs.elements. x = target
+            let found = index_of(xs, target)
+            found != nil
+          end
+
+          def above_first(xs :: Array⟨Integer⟩) → Integer
+            requires xs.size > 0
+            ensures ∀ i ∈ 0...1. result ≥ xs.elements[i]
+            largest(xs)
+          end
+
+          def above_all(xs :: Array⟨Integer⟩) → Integer
+            requires xs.size > 0
+            ensures ∀ x ∈ xs.elements. x < result
+            largest(xs)
+          end
+
+          def second(xs :: Array⟨Integer⟩) → bool
+            requires positive(xs.elements)
+            requires xs.size > 2
+            ensures result = true
+            xs.fetch(1) > 0
+          end
+
+          def increasing(xs :: Array⟨Integer⟩) → void
+            requires ∀ i ∈ 0...xs.size, j ∈ 0...xs.size. i < j ⇒ xs.elements[i] < xs.elements[j]
+            requires xs.size = 4
+            assert xs.elements[0] < xs.elements[2]
+            assert ∀ i ∈ 1...xs.size. xs.elements[0] < xs.elements[i]
+            assert ∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_quantifiers_on_each_side
+    assert_errors(
+      [
+        "4:4: cannot prove `∃ x ∈ s.elements. x > 0`",
+        "15:4: cannot prove `∀ x ∈ s.elements. x > 0`",
+        "21:4: cannot prove `∀ i ∈ 0...1. s.elements[i] > 0`",
+        "34:4: cannot prove `∀ i ∈ 0...1. s.elements[i] ≤ 0`",
+        "38:4: cannot prove `∃ x ∈ s.elements. x > 0`",
+        "39:4: cannot prove `∀ x ∈ s.elements. x > 0`",
+        "47:4: cannot prove `flag = false ⇒ ∀ i ∈ 1...2. s.elements[i] ≤ 0`, when flag = false",
+        "55:4: cannot prove `n = 1`, when n = 2",
+        "62:4: cannot prove `n = 2 ⇒ ∀ i ∈ 0...1. s.elements[i] ≤ 0`, when n = 2",
+        "69:4: cannot prove `∀ i ∈ 4..4. s.elements[i] = i`",
+        "79:4: cannot prove `∀ y ∈ t.elements. y ∈ s.elements`",
+        "87:4: cannot prove `∀ x ∈ s.elements. x < 0`",
+        "94:4: cannot prove `∀ x ∈ [a, b]. x = false`, when a = true, b = true",
+        "106:4: the postcondition `∀ y ∈ s.elements′. y ∈ s.elements` of `append` does not hold"
+      ],
+      <<~ROUPE
+        class Sides
+          def all_then_some(s :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ s.elements. x > 0
+            assert ∃ x ∈ s.elements. x > 0
+          end
+
+          def all_then_some_of_one(s :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ s.elements. x > 0
+            requires s.size > 0
+            assert ∃ x ∈ s.elements. x > 0
+          end
+
+          def some_then_all(s :: Array⟨Integer⟩) → void
+            requires ∃ x ∈ s.elements. x > 0
+            assert ∀ x ∈ s.elements. x > 0
+          end
+
+          def some_then_first(s :: Array⟨Integer⟩) → void
+            requires ∃ x ∈ s.elements. x > 0
+            requires s.size > 0
+            assert ∀ i ∈ 0...1. s.elements[i] > 0
+          end
+
+          def some_of_one(s :: Array⟨Integer⟩) → void
+            requires ∃ x ∈ s.elements. x > 0
+            requires s.size = 1
+            assert s.elements[0] > 0
+          end
+
+          def not_all(s :: Array⟨Integer⟩) → void
+            requires ¬(∀ x ∈ s.elements. x > 0)
+            assert ∃ x ∈ s.elements. x ≤ 0
+            assert s.size > 0
+            assert ∀ i ∈ 0...1. s.elements[i] ≤ 0
+          end
+
+          def nothing(s :: Array⟨Integer⟩) → void
+            assert ∃ x ∈ s.elements. x > 0
+            assert ∀ x ∈ s.elements. x > 0
+          end
+
+          def both_sides(s :: Array⟨Integer⟩, flag :: bool) → void
+            requires flag = true ⇔ ∀ x ∈ s.elements. x > 0
+            requires s.size > 1
+            assert flag = true ⇒ s.elements[1] > 0
+            assert flag = false ⇒ ∃ x ∈ s.elements. x ≤ 0
+            assert flag = false ⇒ ∀ i ∈ 1...2. s.elements[i] ≤ 0
+          end
+
+          def condition(s :: Array⟨Integer⟩, n :: Integer) → void
+            requires if (∀ x ∈ s.elements. x > 0) then n = 1 else n = 2
+            requires s.size > 0
+            assert n = 2 ⇒ ∃ x ∈ s.elements. x ≤ 0
+            assert n = 1 ⇒ s.elements[0] > 0
+            assert n = 1
+          end
+
+          def value_condition(s :: Array⟨Integer⟩, n :: Integer) → void
+            requires n = (if (∀ x ∈ s.elements. x > 0) then 1 else 2)
+            requires s.size > 0
+            assert n = 1 ⇒ s.elements[0] > 0
+            assert n = 2 ⇒ ∀ i ∈ 0...1. s.elements[i] ≤ 0
+          end
+
+          def inclusive(s :: Array⟨Integer⟩) → void
+            requires s.size > 5
+            requires ∀ i ∈ 0..3. s.elements[i] = i
+            assert s.elements[3] = 3
+            assert ∀ i ∈ 4..4. s.elements[i] = i
+          end
+
+          def subset(s :: Array⟨Integer⟩, t :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ s.elements. x ∈ t.elements
+            requires ∀ y ∈ t.elements. y > 0
+            requires s.size > 0
+            assert s.elements[0] ∈ t.elements
+            assert s.elements[0] > 0
+            assert ∀ x ∈ s.elements. x > 0
+            assert ∀ y ∈ t.elements. y ∈ s.elements
+          end
+
+          def shadow(x :: Integer, s :: Array⟨Integer⟩) → void
+            requires x < 0
+            requires ∀ x ∈ s.elements. x > 0
+            requires s.size > 0
+            assert s.elements[0] > x
+            assert ∀ x ∈ s.elements. x < 0
+          end
+
+          def literal(a :: bool, b :: bool) → void
+            requires a = true ∧ b = true
+            assert ∀ x ∈ [a, b]. x = true
+            assert ∃ x ∈ [a, b]. x = b
+            assert ∀ x ∈ [a, b]. x = false
+          end
+
+          def append(s :: Array⟨Integer⟩, x :: Integer) → void
+            modifies s
+            requires ∀ y ∈ s.elements. y > 0
+            requires x > 0
+            ensures ∀ y ∈ s.elements′. y > 0
+            ensures ∀ y ∈ s.elements′. y ∈ s.elements ∨ y = x
+            ensures ∀ y ∈ s.elements. y ∈ s.elements′
+            ensures x ∈ s.elements′
+            ensures ∀ y ∈ s.elements′. y ∈ s.elements
+            s << x
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_quantifiers_in_invariants
+    assert_errors(
+      [
+        "43:4: the invariant `∀ counter ∈ @counters.elements. counter.count ≥ 0` does not hold when `drop` returns",
+        "73:4: the invariant `∀ item ∈ items. item > 0` does not hold when `add_any` returns",
+        "83:4: the postcondition `result ≠ nil ⇒ result > 1` of `last` does not hold, when result = 1",
+        "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence or a range of integers: write `xs.elements`",
+        "98:32: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
+        "102:23: `xs` is `Array⟨Integer⟩`, which is not an integer",
+        "106:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`",
+        "112:11: `x` is not a parameter or a variable"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            ensures @count′ = 0
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count += 1
+          end
+
+          def decrement → void
+            modifies @count
+            ensures @count′ = @count - 1
+            @count -= 1
+          end
+        end
+
+        class Board
+          let @counters :: own Array⟨own Counter⟩
+
+          invariant ∀ counter ∈ @counters.elements. counter.count ≥ 0
+
+          def initialize → void
+            @counters = []
+          end
+
+          def add → void
+            @counters << new Counter()
+          end
+
+          def bump(index :: Integer) → void
+            requires 0 ≤ index < @counters.size
+            @counters.fetch(index).increment
+          end
+
+          def drop(index :: Integer) → void
+            requires 0 ≤ index < @counters.size
+            @counters.fetch(index).decrement
+          end
+
+          def first → bool
+            requires @counters.size > 0
+            ensures result = true
+            @counters.fetch(0).count >= 0
+          end
+        end
+
+        class Positives
+          model items :: Seq⟨Integer⟩
+          let @items :: own Array⟨Integer⟩
+          model items = @items
+
+          invariant ∀ item ∈ items. item > 0
+
+          def initialize → void
+            ensures items′ = []
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            requires item > 0
+            ensures items′ = items + [item]
+            @items << item
+          end
+
+          def add_any(item :: Integer) → void
+            ensures items′ = items + [item]
+            @items << item
+          end
+
+          pure def first → Integer?
+            ensures result ≠ nil ⇒ result > 0
+            @items.first
+          end
+
+          pure def last → Integer?
+            ensures result ≠ nil ⇒ result > 1
+            @items.last
+          end
+
+          def take → Integer?
+            ensures result ≠ nil ⇒ result > 0
+            @items.pop
+          end
+        end
+
+        class Errors
+          def array(xs :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ xs. x > 0
+          end
+
+          def body(xs :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ xs.elements. x
+          end
+
+          def range(xs :: Array⟨Integer⟩) → void
+            requires ∀ i ∈ 0...xs. i > 0
+          end
+
+          def checked(xs :: Array⟨Integer⟩, n :: Integer) → void
+            check! ∀ x ∈ xs.elements. x > 0
+            check! ∀ i ∈ 0...n. i ≥ 0
+          end
+
+          def outside(xs :: Array⟨Integer⟩) → void
+            requires ∀ x ∈ xs.elements. x > 0
+            assert x > 0
+          end
+        end
+      ROUPE
+    )
+  end
 end
