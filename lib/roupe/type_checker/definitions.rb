@@ -945,6 +945,12 @@ module Roupe
           Types.union(subject.types.map { |member| taking(member) })
         when Types::Refinement
           subject.with(base: taking(subject.base))
+        when Types::Tuple
+          subject.with(types: subject.types.map { |member| taking(member) })
+        when Types::Record
+          fields = {}
+          subject.fields.each { |name, field| fields[name] = taking(field) }
+          subject.with(fields: fields)
         when Types::ClassInstance
           subject.ownership == :own ? subject.with(ownership: :fresh) : subject
         else

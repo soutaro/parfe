@@ -858,11 +858,16 @@ module Roupe
       private def tuple_node(node, tuple, locals, context)
         current = locals
         types = node.elements.each_with_index.map do |element, index|
-          typed = check(element, tuple.types.fetch(index), current, context)
+          typed = check(element, @definitions.taking(tuple.types.fetch(index)), current, context)
           current = typed.locals
           typed.type
         end
         Typed.new(type: Types::Tuple.new(types: types), locals: current)
+      end
+
+      # The type of an element of a literal without an expected type: an object of the representation is only read
+      private def read_element(subject)
+        Types.read(subject)
       end
 
       private def check_type(actual, expected, locals, location)
@@ -1155,22 +1160,29 @@ module Roupe
 
       # --- Collections
 
+      # An element of `own T` is a new object, which is then an element of the array only. Without an expected type,
+      # the array only reads an object of the representation that it is given.
       private def array(node, element, locals, context, expected)
         current = locals
         types = []
+        taken = element ? @definitions.taking(element) : nil
         node.elements.each do |element_node|
           if element_node.is_a?(AST::SplatNode)
             splatted = synthesize(element_node.expression, current, context)
             current = splatted.locals
-            types << (collection_argument(splatted.type, :Array, 0) || unknown_type)
-          elsif element
-            typed = check(element_node, element, current, context)
+            splatted_element = collection_argument(splatted.type, :Array, 0) || unknown_type
+            if taken && !subtype?(splatted_element, taken)
+              error("expected `#{taken}`, but `#{splatted_element}`", element_node.location)
+            end
+            types << read_element(splatted_element)
+          elsif taken
+            typed = check(element_node, taken, current, context)
             current = typed.locals
             types << typed.type
           else
             typed = synthesize(element_node, current, context)
             current = typed.locals
-            types << widen(typed.type)
+            types << read_element(widen(typed.type))
           end
         end
         if expected && element
@@ -1187,19 +1199,28 @@ module Roupe
         current = locals
         keys = []
         values = []
+        taken_key = key ? @definitions.taking(key) : nil
+        taken_value = value ? @definitions.taking(value) : nil
         node.elements.each do |element|
           case element
           when AST::AssocNode
-            key_typed = key ? check(element.key, key, current, context) : synthesize(element.key, current, context)
-            value_typed = value ? check(element.value, value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
+            key_typed = taken_key ? check(element.key, taken_key, current, context) : synthesize(element.key, current, context)
+            value_typed = taken_value ? check(element.value, taken_value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
             current = value_typed.locals
-            keys << widen(key_typed.type)
-            values << widen(value_typed.type)
+            keys << read_element(widen(key_typed.type))
+            values << read_element(widen(value_typed.type))
           when AST::AssocSplatNode
             splatted = synthesize(element.value, current, context)
             current = splatted.locals
-            keys << (collection_argument(splatted.type, :Hash, 0) || unknown_type)
-            values << (collection_argument(splatted.type, :Hash, 1) || unknown_type)
+            splatted_key = collection_argument(splatted.type, :Hash, 0) || unknown_type
+            splatted_value = collection_argument(splatted.type, :Hash, 1) || unknown_type
+            if taken_key && !subtype?(splatted_key, taken_key)
+              error("expected `#{taken_key}`, but `#{splatted_key}`", element.location)
+            elsif taken_value && !subtype?(splatted_value, taken_value)
+              error("expected `#{taken_value}`, but `#{splatted_value}`", element.location)
+            end
+            keys << read_element(splatted_key)
+            values << read_element(splatted_value)
           end
         end
         if expected && key && value
@@ -1222,7 +1243,7 @@ module Roupe
             name = key.value
             field = fields[name]
             if field
-              current = check(element.value, field, current, context).locals
+              current = check(element.value, @definitions.taking(field), current, context).locals
               given << name
             else
               error("`#{name}` is not a field of `#{expected}`", key.location)
@@ -2557,7 +2578,8 @@ module Roupe
             called.type
           else
             overload = member_found.method.overloads.fetch(0)
-            bind_result(Types.substitute(Types.substitute(overload.return_type, member_found.mapping), called.inferred), member_receiver)
+            declared = foreign ? Types.read(overload.return_type) : overload.return_type
+            bind_result(read_arguments(read_arguments(declared, member_found.mapping, []), called.inferred, []), member_receiver)
           end
         end
         typed = Typed.new(type: Types.union(types), locals: called.locals)
@@ -2620,7 +2642,7 @@ module Roupe
           return nil
         end
         element = Types.union(members(method_type.return_type).reject { |member| member.is_a?(Types::Nil) })
-        bind_receiver(Types.substitute(foreign ? Types.adapt(element, :own, :view) : element, found.mapping), receiver_type)
+        bind_receiver(read_arguments(foreign ? Types.read(element) : element, found.mapping, []), receiver_type)
       end
 
       # One error for the members of the receiver without the method
@@ -2652,11 +2674,12 @@ module Roupe
       # The first overload whose arguments have no error, or the errors of the first one
       private def call_overloads(receiver_type, found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false)
         overloads = found.method.overloads
+        changing = !pure_call?(found.method, receiver_type)
         if overloads.size > 1
           overloads.each_with_index do |overload, index|
             count = @diagnostics.size
             raised_count = context.raised.size
-            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
+            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing)
             if @diagnostics.size == count
               return called.with(overload: index)
             end
@@ -2664,7 +2687,7 @@ module Roupe
             context.raised.slice!(raised_count..)
           end
         end
-        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
+        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing)
       end
 
       private def bind_receiver(subject, receiver_type)
@@ -2723,38 +2746,63 @@ module Roupe
       end
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
-      # and the block.
-      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false)
+      # and the block. `changing` says that the method can change its receiver: it is not `pure`.
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false, changing = false)
         renaming = mapping.dup
         method_type.type_parameters.each { |parameter| renaming[parameter.name] = fresh_variable(parameter.name) }
         free = method_type.type_parameters.map { |parameter| renaming.fetch(parameter.name) }.filter_map { |variable| variable.is_a?(Types::Variable) ? variable.name : nil }
+        # A method that changes its receiver can keep what it is given, as an element. Where a type argument of the
+        # receiver is `own T`, it takes a new object, which is then an element of that receiver only.
+        kept = changing ? taking_arguments(renaming) : renaming
+        keeper = changing && receiver_type.is_a?(Types::ClassInstance) ? receiver_type.with(arguments: receiver_type.arguments.map { |argument| @definitions.taking(argument) }) : receiver_type
         # Another object sees the representation of the receiver, which the method declares with `own`, as views, and
         # gives its parameters of the representation new objects. The `own` in the type arguments of the receiver is
         # of the object whose field it is.
         prepare = ->(subject) do
           declared = foreign ? Types.adapt(subject, :own, :fresh) : subject
-          bind_receiver(Types.substitute(declared, renaming), receiver_type)
+          bind_receiver(Types.substitute(declared, kept), keeper)
         end
         prepare_result = ->(subject) do
-          declared = foreign ? Types.adapt(subject, :own, :view) : subject
-          bind_result(Types.substitute(declared, renaming), receiver_type)
+          declared = foreign ? Types.read(subject) : subject
+          bind_result(read_arguments(declared, renaming, []), receiver_type)
         end
         # The block of another object reads what the method gives it of its representation, and gives it new objects
         prepare_block = ->(function) do
           declared =
             if foreign && function.is_a?(Types::Function)
               function.with(
-                parameters: function.parameters.map { |parameter| Types.adapt(parameter, :own, :view) },
+                parameters: function.parameters.map { |parameter| Types.read(parameter) },
                 return_type: Types.adapt(function.return_type, :own, :fresh)
               )
             else
               function
             end
-          bind_block(Types.substitute(declared, renaming), receiver_type)
+          bound =
+            if declared.is_a?(Types::Function)
+              declared.with(
+                parameters: declared.parameters.map { |parameter| read_arguments(parameter, renaming, []) },
+                return_type: Types.substitute(declared.return_type, kept)
+              )
+            else
+              Types.substitute(declared, renaming)
+            end
+          bind_block(bound, receiver_type)
         end
         parameters = method_type.parameters
         inferred = {}
         current = locals
+        # The variables after an argument. A new object that a type argument of `own T` takes is of the representation
+        # from then on, as the element that it is, and not only read, as one that another object takes is.
+        settle = ->(checked, before, parameter) do
+          variable = checked.variable
+          local = variable ? before.get(variable) : nil
+          unless changing && variable && local && new?(local.current)
+            return checked.locals
+          end
+          declared = foreign ? Types.adapt(parameter, :own, :fresh) : parameter
+          plain = bind_receiver(Types.substitute(declared, renaming), receiver_type)
+          plain == prepare.call(parameter) ? checked.locals : checked.locals.narrow(variable, transfer(local.current, Types.substitute(plain, inferred)))
+        end
 
         # The keyword arguments are the last argument without braces
         last = arguments[-1]
@@ -2816,7 +2864,7 @@ module Roupe
               current = given ? current : synthesize(argument, current, context).locals
             else
               checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
-              current = checked.locals
+              current = settle.call(checked, current, parameter)
               value = checked.value
               if value
                 values[argument] = value
@@ -2845,7 +2893,7 @@ module Roupe
               parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
               if parameter
                 checked = check_argument(element.value, nil, prepare.call(parameter), free, inferred, current, context)
-                current = checked.locals
+                current = settle.call(checked, current, parameter)
                 value = checked.value
                 if value
                   values[element.value] = value
@@ -2889,8 +2937,17 @@ module Roupe
 
         # The expected type decides the type parameters that the arguments did not, before the block, as `Array⟨U⟩` of
         # `map`
+        # A type parameter that the expected type decides as `own T` takes new objects from the block, so that the
+        # result has them as it says: `Array⟨own T⟩` of `map` with a block that creates its value.
+        taken = []
         if expected && !free.empty? && !expected.is_a?(Types::Void) && !expected.is_a?(Types::Unknown)
+          decided_before = inferred.keys
           infer_expected(prepare_result.call(method_type.return_type), expected, free, inferred)
+          (inferred.keys - decided_before).each do |variable|
+            if represented?(inferred.fetch(variable))
+              taken << variable
+            end
+          end
         end
 
         method_block = method_type.block
@@ -2898,7 +2955,7 @@ module Roupe
         case block
         when AST::BlockNode
           if method_block
-            function = Types.substitute(prepare_block.call(method_block.function), inferred)
+            function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
               current = block_node(block, function, method_block.escaping, free, inferred, breaks, current, context)
             end
@@ -2912,7 +2969,7 @@ module Roupe
             error("`#{name}` takes no block", block.location)
           elsif expression.is_a?(AST::SymbolNode)
             # `&:name` is the block that calls the method of what it is given: `{ |element| element.name }`
-            function = Types.substitute(prepare_block.call(method_block.function), inferred)
+            function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
               if function.parameters.empty?
                 error("`&:#{expression.value}` calls `#{expression.value}` of what the block is given, and the block of `#{name}` is given nothing", block.location)
@@ -2928,7 +2985,7 @@ module Roupe
             end
             check_captured(expression, current, context)
           else
-            current = check_argument(expression, nil, Types.optional(prepare_block.call(method_block.function)), free, inferred, current, context).locals
+            current = check_argument(expression, nil, Types.optional(block_type(prepare_block.call(method_block.function), inferred, taken)), free, inferred, current, context).locals
           end
         else
           if method_block && method_block.required
@@ -2958,10 +3015,67 @@ module Roupe
             end
           end
         end
+        if changing
+          # A method that is not `pure` can give what it takes as `T` to another place of `T`, as an array that it is
+          # given too, so its `T` is not an object of the representation, which is in one place. The objects of a
+          # type parameter that the expected type decided are new.
+          method_type.type_parameters.each_with_index do |parameter, index|
+            variable = free.fetch(index)
+            argument = inferred[variable]
+            if argument && !taken.include?(variable) && represented?(argument)
+              owner = name == :new && receiver_type.is_a?(Types::ClassInstance) ? receiver_type.name.join("::") : name.to_s
+              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which only a `pure` method takes: another can keep its objects in two places", name_location)
+            end
+          end
+        end
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
-        return_type = Types.union([Types.substitute(prepare_result.call(method_type.return_type), inferred)] + breaks)
+        return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
         Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+      end
+
+      # The type arguments as a method that changes its receiver takes them: a new object for `own T`
+      private def taking_arguments(mapping)
+        taken = {}
+        mapping.each { |name, argument| taken[name] = @definitions.taking(argument) }
+        taken
+      end
+
+      # The type with the type arguments where its values are read: a result, or a parameter of a block. An object that
+      # a type argument says is of the representation is that as the value itself, as `xs.fetch(0)` and the parameter
+      # of the block of `each`. In another object that has it too, as the array of `xs.dup`, it is only read, so that
+      # it is an element of one object. `kept` are the type parameters whose objects are new.
+      private def read_arguments(subject, mapping, kept)
+        case subject
+        when Types::Variable
+          mapping.fetch(subject.name, subject)
+        when Types::Union
+          Types.union(subject.types.map { |member| read_arguments(member, mapping, kept) })
+        when Types::Tuple
+          # A pair of a key and a value, as the parameter of the block of `Hash#each`, is its members
+          subject.with(types: subject.types.map { |member| read_arguments(member, mapping, kept) })
+        else
+          Types.substitute_read(subject, mapping, kept)
+        end
+      end
+
+      # The type of the block with the types inferred for the type parameters. The block gives new objects for the
+      # type parameters in `taken`.
+      private def block_type(function, inferred, taken)
+        unless function.is_a?(Types::Function)
+          return Types.substitute(function, inferred)
+        end
+        given = {}
+        inferred.each { |name, argument| given[name] = taken.include?(name) ? @definitions.taking(argument) : argument }
+        function.with(
+          parameters: function.parameters.map { |parameter| read_arguments(parameter, inferred, taken) },
+          return_type: Types.substitute(function.return_type, given)
+        )
+      end
+
+      # Whether the type says an object of the representation, itself or in a type argument
+      private def represented?(subject)
+        Types.read(subject) != subject
       end
 
       # The types of the elements of `*pair` of a tuple, which are the arguments in their order. It is nil for the
@@ -3306,6 +3420,9 @@ module Roupe
           definition.type_parameters.each { |parameter| inferring << parameter }
           receiver = Types::ClassInstance.new(name: resolved_instance.name, arguments: definition.type_parameters.map { |parameter| Types::Variable.new(name: parameter.name) })
         end
+        # The object is of the type as it is written, with its `own`, which is not the representation of another object
+        # that the caller reads: it is of the type with the type parameters only where they are inferred
+        created = inferring.empty? ? Types::SelfType.new : receiver
         found = lookup(receiver, :initialize)
         unless found
           # What `new` of a class of `extern` takes is not known until its `initialize` is declared
@@ -3316,8 +3433,8 @@ module Roupe
           end
           # A class without `initialize` has the one of `BasicObject`, which takes no arguments
           parameters = Parameters.new(requireds: [], optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
-          implicit = MethodType.new(type_parameters: inferring, parameters: parameters, block: nil, return_type: receiver, raises: [])
-          called = check_arguments(:new, implicit, {}, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true)
+          implicit = MethodType.new(type_parameters: inferring, parameters: parameters, block: nil, return_type: created, raises: [])
+          called = check_arguments(:new, implicit, {}, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
           called_type = called.type
           created_type = called_type.is_a?(Types::ClassInstance) ? called_type.with(ownership: :fresh) : called_type
           name = @values.fresh("new", created_type)
@@ -3327,8 +3444,8 @@ module Roupe
           return Typed.new(type: created_type, locals: called.locals.created(name), value: SMT.name(name))
         end
         overload = found.method.overloads.fetch(0)
-        constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: receiver)
-        called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true)
+        constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
+        called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
         new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals)
       end
 
