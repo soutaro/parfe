@@ -2701,6 +2701,23 @@ module Roupe
         )
       end
 
+      # The block of `&:name`, which calls the method of the first value that it is given, with the others as the
+      # arguments: `{ |element| element.name }`, and `{ |sum, element| sum + element }` of `reduce(0, &:+)`. The names
+      # of its parameters are not names of the program.
+      private def symbol_block(symbol, count, location)
+        names = count.times.map { |index| :"&#{index}" }
+        parameters = AST::ParametersNode.new(
+          requireds: names.map { |name| AST::RequiredParameterNode.new(name: name, name_location: location, type: nil, location: location) },
+          optionals: [], rest: nil, keywords: [], keyword_rest: nil, block: nil, location: location
+        )
+        values = names.map { |name| AST::LocalVariableReadNode.new(name: name, location: symbol.location) }
+        call = AST::CallNode.new(
+          receiver: values.fetch(0), name: symbol.value, name_location: symbol.location, type_arguments: [], type_arguments_location: nil,
+          arguments: values.drop(1), block: nil, safe_navigation: false, location: symbol.location
+        )
+        AST::BlockNode.new(parameters: parameters, body: AST::StatementsNode.new(body: [call], location: location), location: location)
+      end
+
       private def fresh_variable(name)
         Types::Variable.new(name: :"#{name}'#{@counter += 1}")
       end
@@ -2894,8 +2911,16 @@ module Roupe
           if method_block.nil?
             error("`#{name}` takes no block", block.location)
           elsif expression.is_a?(AST::SymbolNode)
-            # `&:name` calls the method of the element
-            nil
+            # `&:name` is the block that calls the method of what it is given: `{ |element| element.name }`
+            function = Types.substitute(prepare_block.call(method_block.function), inferred)
+            if function.is_a?(Types::Function)
+              if function.parameters.empty?
+                error("`&:#{expression.value}` calls `#{expression.value}` of what the block is given, and the block of `#{name}` is given nothing", block.location)
+              else
+                called = symbol_block(expression, function.parameters.size, block.location)
+                current = block_node(called, function, method_block.escaping, free, inferred, breaks, current, context)
+              end
+            end
           elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
             # A block that does not escape is passed only to a parameter that does not escape
             if method_block.escaping

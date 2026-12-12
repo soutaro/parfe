@@ -4420,4 +4420,72 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_symbol_blocks
+    assert_errors(
+      [
+        "28:29: expected `Integer`, but `String`",
+        "29:29: `missing` is not a method of `Symbol`",
+        "30:31: `hidden` is private",
+        "31:19: `increment` modifies `@count` of an object that is not in the `modifies` of `wrong`",
+        "33:31: expected `Integer`, but `Symbol`",
+        "34:30: `zero?` takes 0 arguments, but 1 given",
+        "36:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "37:13: `missing` is not a method of `Integer`",
+        "38:9: `&:increment` calls `increment` of what the block is given, and the block of `loop` is given nothing"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+
+          pure def zero? → bool
+            @count == 0
+          end
+
+          private pure def hidden → Integer
+            @count
+          end
+        end
+
+        class Calls
+          def initialize → void
+          end
+
+          def wrong(names :: Array⟨Symbol⟩, counters :: Array⟨Counter⟩, counts :: Hash⟨Symbol, Integer⟩) → Integer
+            let lengths = names.map(&:to_s) :: Array⟨Integer⟩
+            let missing = names.map(&:missing)
+            let hidden = counters.map(&:hidden)
+            counters.each(&:increment)
+            let chosen = counters.select(&:count)
+            let sum = names.reduce(0, &:+)
+            counters.each_with_index(&:zero?)
+            let made = new Counter()
+            made.tap(&:increment)
+            3.times(&:missing)
+            loop(&:increment)
+            lengths.size + missing.size + hidden.size + chosen.size + sum
+          end
+
+          def accepted(names :: Array⟨Symbol⟩, counters :: Array⟨Counter⟩, counts :: Hash⟨Symbol, Integer⟩, numbers :: Array⟨Integer⟩) → Integer
+            let strings = names.map(&:to_s)
+            let zeros = counters.select(&:zero?)
+            let totals = counters.map(&:count)
+            let sum = numbers.reduce(0, &:+)
+            let keys = counts.map(&:first)
+            strings.fetch(0).size + zeros.size + totals.fetch(0) + sum + keys.size
+          end
+        end
+      ROUPE
+    )
+  end
 end
