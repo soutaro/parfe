@@ -6478,4 +6478,61 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_quantifiers_of_the_largest_deposit
+    assert_errors(
+      [
+        "43:4: the postcondition `result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)` of `first_entry` does not hold",
+        "43:4: the postcondition `result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit` of `first_entry` does not hold, when result.kind = :withdrawal",
+        "43:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `first_entry` does not hold"
+      ],
+      <<~ROUPE
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+        end
+
+        class Account
+          model entries :: Seq⟨Entry⟩
+          let @entries :: own Array⟨Entry⟩
+          model entries = @entries
+
+          def initialize → void
+            ensures entries′ = []
+            @entries = []
+          end
+
+          pure def largest_deposit → Entry?
+            ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+            ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+            ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+            var best = nil :: Entry?
+            var i = 0
+            while i < @entries.size
+              invariant 0 ≤ i ≤ @entries.size
+              invariant best = nil ⇔ ¬(∃ j ∈ 0...i. entries[j].kind = :deposit)
+              invariant best ≠ nil ⇒ best ∈ entries ∧ best.kind = :deposit
+              invariant best ≠ nil ⇒ ∀ j ∈ 0...i. entries[j].kind = :deposit ⇒ entries[j].amount ≤ best.amount
+              let entry = @entries.fetch(i)
+              if entry.kind == :deposit
+                let current = best
+                if current == nil
+                  best = entry
+                elsif entry.amount > current.amount
+                  best = entry
+                end
+              end
+              i += 1
+            end
+            best
+          end
+
+          pure def first_entry → Entry?
+            ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+            ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+            ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+            @entries.first
+          end
+        end
+      ROUPE
+    )
+  end
 end
