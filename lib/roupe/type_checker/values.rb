@@ -24,6 +24,18 @@ module Roupe
         @created = {}
         # The names of `self` in `initialize`
         @initializing = {}
+        # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
+        # fields that the values of the names are taken from
+        @history = {}
+        @entered = 0
+        @taken = {}
+        # The versions that are made while a local variable has the object of their instance variable of `self`
+        @stale = {}
+      end
+
+      # A method is checked from here: the names and the versions before are of other methods
+      def enter
+        @entered = @counter
       end
 
       # The registry is shared, and what it adds is not seen by the contracts
@@ -78,7 +90,31 @@ module Roupe
         version = "#{name}.#{@counter += 1}"
         @versions[version] = Version.new(family: name, type: subject)
         @stamps[version] = @counter
+        @history[name] = (@history[name] || []) + [@counter]
         version
+      end
+
+      # Whether the version is the one of its field just before the version or the name of the number is made: it is
+      # made before, and the code that is checked between them makes no other version of the field. The code is
+      # checked in the order it runs, but for the branches, so it can be the one when this is false.
+      def current?(name, time)
+        found = @versions[name]
+        made = @stamps[name]
+        unless found && made
+          return false
+        end
+        from = made > @entered ? made : @entered
+        made < time && (@history[found.family] || []).none? { |stamp| from < stamp && stamp < time }
+      end
+
+      # The version is made while a local variable has the object of its instance variable of `self`, which the
+      # instance variable does not have then: the local variable can have given it to another place
+      def declare_stale(name)
+        @stale[name] = true
+      end
+
+      def stale?(name)
+        @stale.key?(name)
       end
 
       def version(name)
@@ -99,6 +135,21 @@ module Roupe
       # It is nil for another name.
       def stamp(name)
         @stamps[name]
+      end
+
+      # The name is of a value that is there at the entry of the method, as the versions of the fields there: `self`
+      # and the parameters
+      def declare_entry(name)
+        @stamps[name] = 0
+      end
+
+      # The name is of the object that a variable takes from the instance variable of `unique T` of the field
+      def declare_taken(name, family)
+        @taken[name] = family
+      end
+
+      def taken_from(name)
+        @taken[name]
       end
 
       # The name is of a new object: one that the code creates where the name is made, which is not any value that was

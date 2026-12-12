@@ -4794,7 +4794,7 @@ class TypeCheckerTest < Minitest::Test
         "72:19: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`",
         "80:4: the postcondition `result = 1` of `older` does not hold, when result = 2",
         "97:4: the postcondition `result = 1` of `handed` does not hold, when result = 0",
-        "100:18: `unique Buffer` is the type of a parameter, of a result, or of the value of an annotation only",
+        "100:18: `unique Buffer` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
         "105:48: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
         "114:31: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`"
       ],
@@ -5010,6 +5010,1045 @@ class TypeCheckerTest < Minitest::Test
           def take(xs :: unique Array⟨Integer⟩) → void
             modifies @all
             @all = xs
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_unique_instance_variables
+    assert_errors(
+      [
+        "7:16: `unique Array⟨Token⟩` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
+        "8:19: an instance variable of `unique T` has no `own` in its type arguments: `unique Array⟨own Lexer⟩`",
+        "37:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "42:4: `@tokens` has no object when `leak2` returns: a variable took it, so assign `@tokens` before",
+        "48:16: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "56:4: `@tokens` has no object before calling `bump`: a variable took it, so assign `@tokens` before",
+        "56:4: `bump` modifies `@count`: add `modifies @count` to `leak4`",
+        "63:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "64:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "64:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
+        "85:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read"
+      ],
+      <<~ROUPE
+        data Token(kind :: Symbol, text :: String)
+        end
+
+        class Lexer
+          var @tokens :: unique Array⟨Token⟩
+          var @count :: Integer
+          let @fixed :: unique Array⟨Token⟩
+          var @counters :: unique Array⟨own Lexer⟩
+
+          def initialize → void
+            @tokens = []
+            @count = 0
+            @fixed = []
+            @counters = []
+          end
+
+          def push(token :: Token) → void
+            ensures @tokens.size′ = @tokens.size + 1
+            @tokens << token
+          end
+
+          pure def size → Integer
+            ensures result = @tokens.size
+            @tokens.size
+          end
+
+          def finish → unique Array⟨Token⟩
+            modifies @tokens
+            ensures result.size = @tokens.size
+            ensures @tokens.size′ = 0
+            let tokens = @tokens
+            @tokens = []
+            tokens
+          end
+
+          def leak → unique Array⟨Token⟩
+            @tokens
+          end
+
+          def leak2 → unique Array⟨Token⟩
+            let tokens = @tokens
+            tokens
+          end
+
+          def leak3 → Array⟨Token⟩
+            modifies @tokens
+            let tokens = @tokens
+            let again = @tokens
+            @tokens = []
+            tokens
+          end
+
+          def leak4 → unique Array⟨Token⟩
+            modifies @tokens
+            let tokens = @tokens
+            bump
+            @tokens = []
+            tokens
+          end
+
+          def leak5 → view Array⟨Token⟩
+            let tokens = @tokens
+            @tokens.size
+            @tokens
+          end
+
+          def bump → void
+            modifies @count
+            @count += 1
+          end
+
+          pure def read → view Array⟨Token⟩
+            @tokens
+          end
+
+          pure def read2 → Integer
+            let tokens = @tokens
+            tokens.size
+          end
+
+          def back(token :: Token) → void
+            modifies @tokens
+            let tokens = @tokens
+            @tokens = tokens
+            tokens << token
+          end
+
+          def replace(tokens :: unique Array⟨Token⟩) → unique Array⟨Token⟩
+            modifies @tokens
+            let old = @tokens
+            @tokens = tokens
+            old
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_unique_instance_variables_in_loops_and_branches
+    assert_errors(
+      [
+        "52:4: `@tokens` can be assigned while `<<` changes its object",
+        "74:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
+        "80:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
+        "94:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
+        "104:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "104:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
+        "114:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
+        "120:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
+        "129:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "144:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
+        "148:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "149:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "153:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
+        "158:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "164:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "169:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "180:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "181:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "184:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
+      ],
+      <<~ROUPE
+        data Token(kind :: Symbol, text :: String)
+        end
+
+        class Sink
+          var @all :: own Array⟨Token⟩
+
+          def initialize → void
+            @all = []
+          end
+
+          def take(tokens :: unique Array⟨Token⟩) → void
+            modifies @all
+            @all = tokens
+          end
+        end
+
+        class Lexer
+          var @tokens :: unique Array⟨Token⟩
+          var @pending :: unique Array⟨Token⟩?
+          var @count :: Integer
+          attr_reader :tokens
+          attr_writer :pending
+
+          def initialize → void
+            @tokens = []
+            @pending = nil
+            @count = 0
+          end
+
+          def bump → Token
+            modifies @count
+            @count += 1
+            new Token(kind: :word, text: "a")
+          end
+
+          def swap_out(sink :: Sink) → Token
+            modifies @tokens, sink
+            let old = @tokens
+            @tokens = []
+            sink.take(old)
+            new Token(kind: :word, text: "a")
+          end
+
+          def args_ok → void
+            modifies @count
+            @tokens << bump
+            @tokens << new Token(kind: :word, text: @tokens.size.to_s)
+          end
+
+          def args_bad(sink :: Sink) → void
+            modifies @tokens, sink
+            @tokens << swap_out(sink)
+          end
+
+          def block_ok → void
+            modifies @count
+            @tokens.each { |token| bump }
+          end
+
+          def block_given(&blk :: λ(Token) → Token) → void
+            @tokens.each { |token| yield token }
+          end
+
+          def loops(sink :: Sink) → void
+            modifies @tokens, sink
+            var i = 0
+            while i < 3
+              let old = @tokens
+              @tokens = []
+              sink.take(old)
+              i += 1
+            end
+            while i < 6
+              let old = @tokens
+              i += 1
+            end
+            while i < 9
+              let old = @tokens
+              if i == 7
+                break
+              end
+              @tokens = old
+              i += 1
+            end
+          end
+
+          def blocks(sink :: Sink, xs :: Array⟨Integer⟩) → void
+            modifies @tokens, sink
+            xs.each do |x|
+              let old = @tokens
+              @tokens = []
+              sink.take(old)
+            end
+            xs.each do |x|
+              let old = @tokens
+            end
+          end
+
+          def branch(flag :: bool) → void
+            modifies @tokens
+            if flag
+              let old = @tokens
+            end
+            @tokens.size
+          end
+
+          def given_in_branch(flag :: bool, sink :: Sink) → void
+            modifies @tokens, sink
+            let old = @tokens
+            @tokens = []
+            if flag
+              sink.take(old)
+            end
+            old << new Token(kind: :word, text: "a")
+          end
+
+          def rescued → void
+            modifies @tokens
+            begin
+              let old = @tokens
+              @tokens = old
+            rescue StandardError
+              @tokens.size
+            end
+          end
+
+          def lambdas → void
+            let f = -> { @tokens.size }
+            let g = -> { @tokens << new Token(kind: :word, text: "a") }
+            let h = -> { let t = @tokens; t.size }
+          end
+
+          def pending(token :: Token) → void
+            modifies @pending
+            @pending ||= []
+            @pending&.push(token)
+            let again = (@pending ||= [])
+            if @pending
+              @pending.size
+            end
+          end
+
+          def frozen_one → frozen Array⟨Token⟩
+            @tokens.freeze
+          end
+
+          def chain(token :: Token) → unique Array⟨Token⟩
+            @tokens.push(token).push(token)
+            @tokens.push(token)
+          end
+
+          def copy → Lexer
+            dup
+          end
+
+          def assigned → unique Array⟨Token⟩
+            modifies @tokens
+            @tokens = []
+          end
+
+          def given(tokens :: unique Array⟨Token⟩) → void
+            modifies @tokens, @pending
+            @tokens = tokens
+            @pending = tokens
+          end
+
+          def crossed → void
+            modifies @tokens, @pending
+            @pending = @tokens
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def run(lexer :: Lexer, sink :: Sink) → void
+            modifies lexer, sink
+            let tokens = lexer.tokens
+            tokens << new Token(kind: :word, text: "a")
+            sink.take(lexer.tokens)
+            lexer.pending = []
+            let written = (lexer.pending = [])
+            written << new Token(kind: :word, text: "a")
+          end
+        end
+
+      ROUPE
+    )
+  end
+
+  def test_unique_instance_variables_in_use
+    assert_errors(
+      [
+        "82:4: `@buffer` can be assigned while `add` changes its object",
+        "83:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
+        "83:4: `@buffer` can be assigned while `update` changes its object",
+        "84:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
+        "85:25: `@buffer` is not read in the block of a method that is changing its object",
+        "86:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
+        "87:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "95:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
+        "97:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
+        "98:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
+        "100:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before"
+      ],
+      <<~ROUPE
+        class Buffer
+          var @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+          end
+
+          def update(&blk :: λ(Integer) → Integer) → void
+            var i = 0
+            while i < @items.size
+              @items[i] = yield @items.fetch(i)
+              i += 1
+            end
+          end
+
+          pure def each(&blk :: λ(Integer) → void) → void
+            @items.each { |item| yield item }
+          end
+
+          pure def size → Integer
+            @items.size
+          end
+
+          pure def items → view Array⟨Integer⟩
+            @items
+          end
+        end
+
+        class Sink
+          var @buffer :: own Buffer
+
+          def initialize → void
+            @buffer = new Buffer()
+          end
+
+          def take(buffer :: unique Buffer) → void
+            modifies @buffer
+            @buffer = buffer
+          end
+        end
+
+        class Holder
+          var @buffer :: unique Buffer
+          var @count :: Integer
+
+          def initialize → void
+            @buffer = new Buffer()
+            @count = 0
+          end
+
+          def bump → Integer
+            modifies @count
+            @count += 1
+            @count
+          end
+
+          def swap_out(sink :: Sink) → Integer
+            modifies @buffer, sink
+            let old = @buffer
+            @buffer = new Buffer()
+            sink.take(old)
+            1
+          end
+
+          def ok(xs :: Array⟨Integer⟩) → void
+            modifies @count
+            @buffer.add(1)
+            @buffer.add(bump)
+            @buffer.update { |x| x + 1 }
+            @buffer.each { |x| bump }
+            @buffer.update { |x| x + xs.size }
+            let n = @buffer.size
+            let view_items = @buffer.items
+          end
+
+          def bad(sink :: Sink, &blk :: λ(Integer) → Integer) → void
+            modifies @buffer, @count, sink
+            @buffer.add(swap_out(sink))
+            @buffer.update { |x| swap_out(sink) }
+            @buffer.update { |x| bump }
+            @buffer.update { |x| @buffer.size }
+            @buffer.update(&blk)
+            @buffer.update { |x| yield x }
+            @buffer.each { |x| swap_out(sink) }
+            @buffer.each { |x| yield x }
+          end
+
+          def taken_calls(sink :: Sink, &blk :: λ(Integer) → Integer) → void
+            modifies @buffer, @count, sink
+            let old = @buffer
+            old.add(1)
+            let n = old.size
+            blk.call(1)
+            yield 1
+            let made = new Buffer()
+            let watcher = new Watcher(self)
+            @buffer = made
+            sink.take(old)
+          end
+        end
+
+        class Watcher
+          let @holder :: Holder
+
+          def initialize(holder :: Holder) → void
+            modifies holder
+            @holder = holder
+            holder.bump
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_proofs_with_unique_instance_variables
+    assert_errors(
+      [
+        "56:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1",
+        "68:4: the postcondition `result = 0` of `moved` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Lexer
+          var @tokens :: unique Array⟨Integer⟩
+          var @other :: unique Array⟨Integer⟩
+          var @owned :: own Array⟨Integer⟩
+          let @log :: Array⟨Integer⟩
+
+          def initialize(log :: Array⟨Integer⟩) → void
+            @tokens = []
+            @other = []
+            @owned = []
+            @log = log
+          end
+
+          def push_all(xs :: Array⟨Integer⟩) → void
+            ensures xs.size′ = xs.size
+            ensures @tokens.size′ = @tokens.size + 1
+            @tokens << xs.size
+          end
+
+          def drain(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            ensures @tokens.size′ = @tokens.size
+            xs << 1
+          end
+
+          def log(x :: Integer) → void
+            modifies @log
+            ensures @tokens.size′ = @tokens.size
+            @log << x
+          end
+
+          def logged(x :: Integer) → void
+            ensures @log.size′ = @log.size
+            @tokens << x
+          end
+
+          def owned(x :: Integer) → void
+            ensures @owned.size′ = @owned.size
+            @tokens << x
+          end
+
+          def owned2(x :: Integer) → void
+            ensures @tokens.size′ = @tokens.size
+            @owned << x
+          end
+
+          def both(x :: Integer) → void
+            ensures @other.size′ = @other.size
+            @tokens << x
+          end
+
+          def wrong(x :: Integer) → Integer
+            ensures result = 0
+            let n = @tokens.size
+            @tokens << x
+            @tokens.size == n ? 0 : 1
+          end
+
+          def moved → Integer
+            modifies @tokens, @owned
+            ensures result = 0
+            ensures @owned.size′ = @tokens.size + 1
+            let n = @tokens.size
+            let tokens = @tokens
+            @tokens = []
+            @owned = tokens
+            @owned << 5
+            tokens.size == n ? 0 : 1
+          end
+
+          def moved_before → Integer
+            modifies @tokens, @owned
+            ensures result = 0
+            let tokens = @tokens
+            @tokens = []
+            @owned = tokens
+            let n = @owned.size
+            @tokens << 5
+            @owned.size == n ? 0 : 1
+          end
+
+          def replaced(xs :: Array⟨Integer⟩) → void
+            modifies @tokens, xs
+            ensures @tokens.size′ = 0
+            @tokens = []
+            xs << 1
+          end
+
+          def copy_all(xs :: Array⟨Integer⟩) → void
+            ensures @tokens.size′ = @tokens.size + xs.size
+            var i = 0
+            let start = @tokens.size
+            let count = xs.size
+            while i < xs.size
+              invariant 0 ≤ i ≤ xs.size
+              invariant xs.size = count
+              invariant @tokens.size = start + i
+              @tokens << xs.fetch(i)
+              i += 1
+            end
+          end
+
+          def finish → unique Array⟨Integer⟩
+            modifies @tokens
+            ensures result.size′ = @tokens.size
+            ensures @tokens.size′ = 0
+            let tokens = @tokens
+            @tokens = []
+            tokens
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def run(lexer :: Lexer, xs :: Array⟨Integer⟩) → Integer
+            modifies lexer
+            requires xs.size = 3
+            ensures result = 3
+            lexer.push_all(xs)
+            let tokens = lexer.finish
+            tokens << 1
+            lexer.push_all(xs)
+            xs.size
+          end
+
+          def taken(lexer :: Lexer) → Integer
+            modifies lexer
+            ensures result = 1
+            let tokens = lexer.finish
+            let before = tokens.size
+            lexer.push_all(tokens)
+            tokens.size - before + 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_unique_instance_variables_are_apart
+    assert_errors(
+      [
+        "25:4: the postcondition `result = 0` of `given_to_a_method` does not hold, when result = 1",
+        "39:4: the postcondition `result = 0` of `other_object` does not hold, when result = 1",
+        "54:4: the postcondition `result = 0` of `in_loop` does not hold, when result = 1",
+        "66:4: the postcondition `result = 0` of `moved` does not hold, when result = 1",
+        "77:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
+        "89:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
+        "98:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
+        "123:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
+        "132:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Lexer
+          var @tokens :: unique Array⟨Integer⟩
+          var @pending :: unique Array⟨Integer⟩
+          attr_reader :tokens
+
+          def initialize → void
+            @tokens = []
+            @pending = []
+          end
+
+          def give(xs :: unique Array⟨Integer⟩) → void
+            modifies @pending
+            ensures @pending′ = xs
+            @pending = xs
+          end
+
+          def given_to_a_method → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            let a = @tokens
+            @tokens = []
+            give(a)
+            let n = a.size
+            @pending << 1
+            a.size == n ? 0 : 1
+          end
+
+          def parameter(xs :: unique Array⟨Integer⟩) → Integer
+            ensures result = 0
+            let n = xs.size
+            @pending << 1
+            xs.size == n ? 0 : 1
+          end
+
+          def other_object(other :: Lexer) → Integer
+            ensures result = 0
+            let n = other.tokens.size
+            @tokens << 1
+            other.tokens.size == n ? 0 : 1
+          end
+
+          def in_loop(n :: Integer) → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            let before = @pending.size
+            var i = 0
+            while i < n
+              let a = @tokens
+              @tokens = []
+              @pending = a
+              @tokens << 1
+              i += 1
+            end
+            @pending.size == before ? 0 : 1
+          end
+
+          def moved → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            let v = @pending :: view Array⟨Integer⟩
+            let n = v.size
+            let b = @pending
+            @pending = []
+            @tokens = b
+            @tokens << 1
+            v.size == n ? 0 : 1
+          end
+
+          def taken → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            let v = @pending :: view Array⟨Integer⟩
+            let n = v.size
+            let b = @pending
+            @pending = []
+            b << 1
+            v.size == n ? 0 : 1
+          end
+
+          def given_in_branch(c :: bool) → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            let a = [1]
+            let n = a.size
+            if c
+              @pending = a
+            end
+            @pending << 1
+            a.size == n ? 0 : 1
+          end
+
+          def given(xs :: unique Array⟨Integer⟩) → Integer
+            modifies @pending
+            ensures result = 0
+            let n = xs.size
+            @pending = xs
+            @pending << 1
+            xs.size == n ? 0 : 1
+          end
+
+          def taken_and_assigned → Integer
+            modifies @tokens
+            ensures result = 0
+            let n = @pending.size
+            let a = @tokens
+            @tokens = []
+            a << 1
+            @pending.size == n ? 0 : 1
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def viewed(lexer :: Lexer) → Integer
+            modifies lexer
+            ensures result = 0
+            let v = lexer.tokens
+            let n = v.size
+            let a = [1, 2]
+            lexer.give(a)
+            lexer.tokens.size == n ? 0 : 1
+          end
+
+          def handed(lexer :: Lexer, xs :: unique Array⟨Integer⟩) → Integer
+            modifies lexer
+            ensures result = 0
+            let n = xs.size
+            lexer.give(xs)
+            lexer.parameter([])
+            xs.size == n ? 0 : 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_objects_handed_over_to_other_places
+    assert_errors(
+      [
+        "46:4: the postcondition `result = 0` of `run` does not hold, when result = 1",
+        "59:7: `<<` changes an object of `Array`, which is not in the `modifies` of `run`",
+        "60:4: the postcondition `result = 0` of `run` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Lexer
+          var @tokens :: unique Array⟨Integer⟩
+
+          def initialize → void
+            @tokens = []
+          end
+
+          def push(x :: Integer) → void
+            ensures @tokens.size′ = @tokens.size + 1
+            @tokens << x
+          end
+
+          def finish → unique Array⟨Integer⟩
+            modifies @tokens
+            ensures result = @tokens
+            let tokens = @tokens
+            @tokens = []
+            tokens
+          end
+
+          def finish_shared → Array⟨Integer⟩
+            modifies @tokens
+            ensures result = @tokens
+            let tokens = @tokens
+            @tokens = []
+            tokens
+          end
+        end
+
+        class Holder
+          var @lexer :: own Lexer
+          var @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @lexer = new Lexer()
+            @items = []
+          end
+
+          def run → Integer
+            modifies @items
+            ensures result = 0
+            @lexer.push(1)
+            let ts = @lexer.finish
+            @items = ts
+            @items << 5
+            1
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def run(lexer :: Lexer) → Integer
+            modifies lexer
+            ensures result = 0
+            lexer.push(1)
+            let ts = lexer.finish_shared
+            ts << 5
+            1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_models_of_unique_instance_variables
+    assert_errors(
+      [
+        "56:4: the postcondition `result = 1` of `wrong` does not hold, when result = 2"
+      ],
+      <<~ROUPE
+        class Lexer
+          var @tokens :: unique Array⟨Integer⟩
+          model tokens :: Seq⟨Integer⟩
+          model tokens = @tokens
+
+          def initialize → void
+            ensures tokens′ = []
+            @tokens = []
+          end
+
+          def push(x :: Integer) → void
+            modifies tokens
+            ensures tokens′ = tokens + [x]
+            @tokens << x
+          end
+
+          def finish → unique Array⟨Integer⟩
+            modifies tokens
+            ensures result.elements′ = tokens
+            ensures tokens′ = []
+            let tokens = @tokens
+            @tokens = []
+            tokens
+          end
+
+          def replace(given :: unique Array⟨Integer⟩) → void
+            modifies tokens
+            ensures tokens′ = given.elements
+            @tokens = given
+          end
+        end
+
+        class User
+          def initialize → void
+          end
+
+          def run(lexer :: Lexer) → Integer
+            modifies lexer
+            requires lexer.tokens = []
+            ensures result = 2
+            lexer.push(1)
+            lexer.push(2)
+            let tokens = lexer.finish
+            lexer.push(3)
+            tokens.size
+          end
+
+          def wrong(lexer :: Lexer) → Integer
+            modifies lexer
+            requires lexer.tokens = []
+            ensures result = 1
+            lexer.push(1)
+            let tokens = lexer.finish
+            lexer.push(3)
+            tokens << 4
+            tokens.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_new_objects_while_an_instance_variable_is_taken
+    assert_errors(
+      [
+        "50:22: `@tokens` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@tokens` before"
+      ],
+      <<~ROUPE
+        class Buffer
+          var @items :: own Array⟨Integer⟩
+          let @size :: Integer
+
+          def initialize(size :: Integer) → void
+            @items = []
+            @size = size
+          end
+        end
+
+        class Watcher
+          let @lexer :: Lexer
+          var @items :: own Array⟨Integer⟩
+
+          def initialize(lexer :: Lexer, xs :: unique Array⟨Integer⟩) → void
+            @lexer = lexer
+            @items = xs
+            @items << 1
+          end
+        end
+
+        class Reader
+          let @lexer :: Lexer
+
+          def initialize(lexer :: Lexer) → void
+            @lexer = lexer
+          end
+        end
+
+        class Lexer
+          var @tokens :: unique Array⟨Integer⟩
+          var @buffer :: unique Buffer
+          attr_reader :tokens
+
+          def initialize → void
+            @tokens = []
+            @buffer = new Buffer(1)
+          end
+
+          def swap → unique Buffer
+            modifies @buffer
+            let old = @buffer
+            @buffer = new Buffer(16)
+            old
+          end
+
+          def watched → void
+            modifies @tokens
+            let tokens = @tokens
+            let watcher = new Watcher(self, tokens)
+            @tokens = []
+          end
+
+          def read → unique Array⟨Integer⟩
+            modifies @tokens
+            let tokens = @tokens
+            let reader = new Reader(self)
+            @tokens = []
+            tokens
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_unique_instance_variables_at_other_times
+    assert_errors(
+      [
+        "21:4: the postcondition `result = 0` of `later` does not hold, when result = 1",
+        "37:4: the postcondition `result = 0` of `later_name` does not hold, when result = 1",
+        "50:4: the postcondition `result = 0` of `stale` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Lexer
+          var @owned :: own Array⟨Integer⟩
+          var @tokens :: unique Array⟨Integer⟩
+          var @pending :: unique Array⟨Integer⟩
+          attr_reader :tokens
+
+          def initialize → void
+            @owned = []
+            @tokens = []
+            @pending = []
+          end
+
+          def later → Integer
+            modifies @tokens, @pending
+            ensures result = 0
+            @tokens << 1
+            let t = @tokens
+            @tokens = []
+            @pending = t
+            let n = @pending.size
+            n == 100 ? 1 : 1
+          end
+
+          def identity(xs :: unique Array⟨Integer⟩) → unique Array⟨Integer⟩
+            ensures result = xs
+            xs
+          end
+
+          def later_name → Integer
+            modifies @pending
+            ensures result = 0
+            @pending << 1
+            let t = @pending
+            @pending = []
+            let a = identity(t)
+            let n = a.size
+            n == 100 ? 1 : 1
+          end
+
+          def stale(other :: Lexer) → Integer
+            modifies @tokens, @owned
+            ensures result = 0
+            let t = @tokens
+            @owned = t
+            let l = new Lexer()
+            let v = other.tokens
+            let n = v.size
+            @tokens = []
+            @owned << 1
+            v.size == n ? 0 : 1
           end
         end
       ROUPE
