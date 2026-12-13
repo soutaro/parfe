@@ -226,9 +226,11 @@ module Roupe
       end
     end
 
-    # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it
-    Typed = Data.define(:type, :locals, :value) do
-      def initialize(value: nil, **fields)
+    # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it.
+    # `variable` is the local variable of a new object that the value is: the variable where it is read, and the
+    # result of a method that returns `self` of it, which is not another new object.
+    Typed = Data.define(:type, :locals, :value, :variable) do
+      def initialize(value: nil, variable: nil, **fields)
         super
       end
     end

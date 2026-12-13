@@ -3929,11 +3929,6 @@ class TypeCheckerTest < Minitest::Test
 
         attr_reader :first, :kept
 
-        def push(n :: Integer) → void
-          ensures @second.size′ = @second.size
-          @first << n
-        end
-
         def keep(xs :: Array⟨Integer⟩) → void
           modifies @kept
           ensures  @kept′ = xs
@@ -3990,16 +3985,237 @@ class TypeCheckerTest < Minitest::Test
         end
       end
     ROUPE
-    assert_equal 10, errors.size
+    assert_equal 9, errors.size
     assert_equal "24:6: cannot prove `@first ≠ seen.first`", errors[0]
-    assert_match(/\A32:4: the postcondition `@second.size′ = @second.size` of `push` does not hold/, errors[1])
-    assert_match(/\A44:4: the postcondition `ys.size′ = ys.size` of `parameters` does not hold/, errors[2])
-    assert_equal "54:4: cannot prove `xs ≠ ys`", errors[3]
-    assert_match(/\A57:4: cannot prove `first ≠ second`/, errors[4])
-    assert_equal "60:4: cannot prove `point ≠ other`", errors[5]
-    assert_equal "63:4: cannot prove `counter ≠ kept`", errors[6]
-    assert_equal "71:6: cannot prove `next_one ≠ last`", errors[7]
-    assert_equal "81:4: cannot prove `box.kept ≠ xs`", errors[8]
-    assert_equal "87:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[9]
+    assert_match(/\A39:4: the postcondition `ys.size′ = ys.size` of `parameters` does not hold/, errors[1])
+    assert_equal "49:4: cannot prove `xs ≠ ys`", errors[2]
+    assert_match(/\A52:4: cannot prove `first ≠ second`/, errors[3])
+    assert_equal "55:4: cannot prove `point ≠ other`", errors[4]
+    assert_equal "58:4: cannot prove `counter ≠ kept`", errors[5]
+    assert_equal "66:6: cannot prove `next_one ≠ last`", errors[6]
+    assert_equal "76:4: cannot prove `box.kept ≠ xs`", errors[7]
+    assert_equal "82:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
+  end
+
+  def test_new_objects_of_own_instance_variables
+    assert_errors(
+      [
+        "20:14: `fresh Array⟨Integer⟩` is the type of a parameter, of a result, or of the value of an annotation only",
+        "21:15: `fresh Array⟨Integer⟩` is the type of a parameter, of a result, or of the value of an annotation only",
+        "24:13: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "26:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "39:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "46:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "48:13: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "49:15: expected `fresh Array⟨Integer⟩ | nil`, but `own Array⟨Integer⟩`",
+        "50:18: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "57:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "58:14: expected `fresh Array⟨Integer⟩`, but `own Array⟨Integer⟩`",
+        "66:13: expected `fresh Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩`",
+        "68:34: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "71:13: expected `fresh Array⟨Integer⟩ | nil`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
+        "77:36: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "80:28: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
+        "84:23: `dup` gives the copy the object of `@kept` of `Keeper`, which is `own`"
+      ],
+      <<~ROUPE
+        class Counter
+          def initialize → void
+          end
+        end
+
+        class Keeper
+          var @kept :: own Array⟨Integer⟩
+          attr_accessor :kept
+
+          def initialize(kept :: fresh Array⟨Integer⟩) → void
+            @kept = kept
+          end
+        end
+
+        class Box
+          let @first :: own Array⟨Integer⟩
+          var @second :: own Array⟨Integer⟩
+          var @third :: own Array⟨Integer⟩?
+          let @all :: own Array⟨own Array⟨Integer⟩⟩
+          var @new :: fresh Array⟨Integer⟩
+          var @rows :: Array⟨fresh Array⟨Integer⟩⟩
+
+          def initialize(given :: own Array⟨Integer⟩, taken :: fresh Array⟨Integer⟩) → void
+            @first = given
+            @second = taken
+            @third = taken
+            @all = []
+            @new = []
+            @rows = []
+          end
+
+          attr_writer :second
+
+          def created → void
+            modifies @second, @third
+            let made = [1]
+            @second = made
+            made << 2
+            @third = made
+            @third ||= [3]
+            @second += [4]
+          end
+
+          def moved → void
+            modifies @second, @third
+            @second = @first
+            let read = @first
+            @third = read
+            @third ||= @first
+            self.second = @first
+          end
+
+          def elements → void
+            modifies @second
+            let made = [1]
+            @all << made
+            @second = made
+            @second = @all.fetch(0)
+          end
+
+          def returned(flag :: bool) → void
+            modifies @second, @third
+            let made = [1]
+            let same = made.push(2)
+            @second = made
+            @third = same
+            let other = [3]
+            other.tap { |inner| @second = inner }
+            let maybe = flag ? [4] : nil
+            @second = maybe || [5]
+            @third = maybe || [6]
+          end
+
+          def stored(keeper :: Keeper) → void
+            modifies keeper
+            let made = [1]
+            [2, 3].each { |n| keeper.kept = made.push(n) }
+            let once = [3]
+            let first = new Keeper(once.push(4))
+            let second = new Keeper(once)
+          end
+
+          def copied(keeper :: Keeper, counter :: Counter) → void
+            let first = keeper.dup
+            let second = counter.dup
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_objects_of_own_instance_variables
+    errors = check(<<~ROUPE)
+      class Counter
+        var @count :: Integer
+
+        def initialize → void
+          @count = 0
+        end
+
+        attr_reader :count
+
+        def increment → void
+          modifies @count
+          ensures  @count′ = @count + 1
+          @count += 1
+        end
+      end
+
+      class Box
+        let @first :: own Array⟨Integer⟩
+        let @second :: own Array⟨Integer⟩
+        var @third :: own Array⟨Integer⟩?
+        let @left :: own Counter
+        let @right :: own Counter
+        let @all :: own Array⟨own Counter⟩
+
+        def initialize → void
+          @first = []
+          @second = []
+          @third = nil
+          @left = new Counter()
+          @right = new Counter()
+          @all = []
+        end
+
+        attr_reader :first, :left
+
+        def push(n :: Integer) → void
+          ensures @second.size′ = @second.size
+          @first << n
+        end
+
+        def replace → void
+          modifies @third
+          ensures  @second.size′ = @second.size
+          let made = [1]
+          @third = made
+          made << 2
+        end
+
+        def third(n :: Integer) → void
+          ensures @first.size′ = @first.size
+          let third = @third
+          if third
+            third << n
+          end
+        end
+
+        def counters → void
+          ensures @right.count′ = @right.count
+          @left.increment
+        end
+
+        def other(box :: Box, n :: Integer) → void
+          requires box ≠ self
+          ensures  box.first.size′ = box.first.size
+          @first << n
+        end
+
+        def other_counter(box :: Box) → void
+          requires box ≠ self
+          ensures  box.left.count′ = box.left.count
+          @left.increment
+        end
+
+        def same(box :: Box, n :: Integer) → void
+          ensures box.first.size′ = box.first.size
+          @first << n
+        end
+
+        def adopt(counter :: own Counter) → void
+          @all << counter
+        end
+
+        def adopted → void
+          adopt(@left)
+        end
+
+        def element → void
+          requires @all.size > 0
+          let counter = @all.fetch(0)
+          let before = counter.count
+          @left.increment
+          assert counter.count = before
+        end
+
+        def parameter(counter :: own Counter) → void
+          let before = counter.count
+          @left.increment
+          assert counter.count = before
+        end
+      end
+    ROUPE
+    assert_equal 3, errors.size
+    assert_match(/\A76:4: the postcondition `box.first.size′ = box.first.size` of `same` does not hold/, errors[0])
+    assert_match(/\A92:4: cannot prove `counter.count = before`/, errors[1])
+    assert_match(/\A98:4: cannot prove `counter.count = before`/, errors[2])
   end
 end

@@ -60,7 +60,9 @@ module Roupe
     # the version `f` is `g` except at the object `o`, and `(=same f g)` that they are the same: a query writes them
     # for the objects in it. `(=kept f g r ...)` says that `f` is `g` at the objects that the receiver `r` of a call
     # does not own, directly or through their owners, which the types tell: a shared object has no owner, and the
-    # object in a field of type `own T` is owned by the object that has the field.
+    # object in a field of type `own T` is owned by the object that has the field. `(own.of x)` is that object and
+    # `(own.at x)` the number of the field, which a query says for the fields of `own T` in it: such a field takes a
+    # new object only, so the object of one is not the object of another.
     class Verifier
       def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
@@ -1123,7 +1125,8 @@ module Roupe
         numbered = !integers.empty? || used.key?("int.of")
         sequenced = !sequences.empty? || used.key?("seq.of")
         all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
-          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq)
+          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
+          owned_facts(applications.uniq)
         names = {}
         functions = {}
         all.each do |assertion|
@@ -1149,6 +1152,10 @@ module Roupe
           commands << "(declare-fun int.of (Value) Int)"
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
+        if functions.key?("own.of")
+          commands << "(declare-fun own.of (Value) Value)"
+          commands << "(declare-fun own.at (Value) Int)"
+        end
         if sequenced || names.key?(SMT.empty_sequence.name)
           commands << "(declare-fun v.seq ((Seq Value)) Value)"
           commands << "(declare-fun seq.of (Value) (Seq Value))"
@@ -1322,6 +1329,43 @@ module Roupe
           end
         end
         facts
+      end
+
+      # The object of an instance variable of `own T` is of that instance variable of that object, and of no other: the
+      # instance variable takes a new object only, which no other has had, and nothing gives its object to another
+      # one. So two of them have different objects, at any time: two of an object, and one of two objects.
+      private def owned_facts(applications)
+        # The fields of the objects, by the terms that read them
+        families = {}
+        applications.each do |application|
+          version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          family = version ? @values.family(version.family) : nil
+          if family && application.arguments.size == 1 && owning?(family)
+            families[application] = family.name
+          end
+        end
+        if families.size < 2
+          return []
+        end
+        numbers = families.values.uniq
+        families.map do |application, family|
+          SMT.implication(
+            SMT.negation(SMT.equality(application, nil_value)),
+            SMT.conjunction([
+              SMT.equality(SMT.apply("own.of", [application]), application.arguments.fetch(0)),
+              SMT.equality(SMT.apply("own.at", [application]), SMT.number(numbers.index(family) || 0))
+            ])
+          )
+        end
+      end
+
+      # Whether the field is an instance variable of `own T`, whose object has the object of the field as its owner.
+      # The objects of `data` have no owners.
+      private def owning?(family)
+        unless family.name.include?("@") && type_ownership(family.type) == :own
+          return false
+        end
+        members(family.type).none? { |member| member.is_a?(Types::ClassInstance) && @subtyping.immutable?(member.name) }
       end
 
       # Whether a value of the type can be an object that the code creates. The others, `nil`, `true`, `false`, the
