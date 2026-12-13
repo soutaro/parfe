@@ -14067,4 +14067,1037 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_ensure_clauses_where_the_body_is_left
+    errors = check(<<~'ROUPE')
+      class Failed < StandardError
+      end
+
+      class Lost < StandardError
+      end
+
+      class Account
+        var @balance :: Integer
+        attr_reader :balance
+
+        def initialize(balance :: Integer) → void
+          ensures balance′ = balance
+          @balance = balance
+        end
+
+        def withdraw(amount :: Integer) → void
+          modifies @balance
+          raises Failed when amount > balance
+          ensures balance′ = balance - amount
+          raise new Failed() if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+
+      class Worker
+        var @busy :: bool
+        var @done :: Integer
+        attr_reader :busy
+        attr_reader :done
+
+        invariant done ≥ 0
+
+        def initialize → void
+          ensures busy′ = false
+          ensures done′ = 0
+          @busy = false
+          @done = 0
+        end
+
+        def step → void
+          raises Failed
+          raise new Failed()
+        end
+
+        # An `ensure` clause runs where an exception leaves its body too: the method raises with what the clause does after
+        # what the body did
+        def work → void
+          modifies @busy, @done
+          raises Failed ensures busy′ = false ∧ done′ = done
+          ensures busy′ = false
+          ensures done′ = done + 1
+          begin
+            @busy = true
+            step
+            @done = @done + 1
+          ensure
+            @busy = false
+          end
+        end
+
+        # The clause does not undo what the body did before the exception
+        def work_wrong → void
+          modifies @busy, @done
+          raises Failed ensures done′ = done
+          begin
+            @done = @done + 1
+            step
+          ensure
+            @busy = false
+          end
+        end
+
+        # What the clause knows is of the state where the body is left, not of the state where the body ends
+        def checked → void
+          modifies @done
+          raises Failed
+          begin
+            @done = 2
+            step
+            @done = 1
+          ensure
+            assert @done = 1
+          end
+        end
+
+        # An error that the clause has after the end of the body too is reported once, and so is one of two exceptions
+        def checked_twice → void
+          modifies @done
+          raises Failed
+          begin
+            @done = 2
+            step
+            @done = 3
+          ensure
+            assert @done = 1
+          end
+        end
+
+        def checked_once → void
+          modifies @done
+          raises Failed
+          begin
+            @done = 2
+            step
+            @done = 3
+            step
+            @done = 1
+          ensure
+            assert @done = 1
+          end
+        end
+
+        def checked_right → void
+          modifies @done
+          raises Failed
+          begin
+            @done = 2
+            step
+            @done = 1
+          ensure
+            assert @done = 1 ∨ @done = 2
+          end
+        end
+
+        # An invariant that the body breaks holds again after the clause
+        def dip → void
+          modifies @done
+          raises Failed
+          let before = @done
+          begin
+            @done = -1
+            raise new Failed()
+          ensure
+            @done = before
+          end
+        end
+
+        def dip_wrong → void
+          modifies @done
+          raises Failed
+          begin
+            @done = -1
+            raise new Failed()
+          ensure
+            @busy
+          end
+        end
+
+        # `return` leaves through the clause, with the value that it had before the clause
+        def count(log :: Array⟨Integer⟩) → Integer
+          modifies log
+          ensures log.size′ = log.size + 1
+          ensures result = log.size
+          begin
+            return log.size
+          ensure
+            log << 1
+          end
+        end
+
+        def count_wrong(log :: Array⟨Integer⟩) → Integer
+          modifies log
+          ensures log.size′ = log.size
+          begin
+            return log.size
+          ensure
+            log << 1
+          end
+        end
+
+        # What the clause changes of another object is changed where an exception leaves
+        def note(log :: Array⟨Integer⟩) → void
+          modifies log
+          raises Failed ensures log.size′ = log.size + 1
+          begin
+            step
+          ensure
+            log << 1
+          end
+        end
+
+        def note_wrong(log :: Array⟨Integer⟩) → void
+          modifies log
+          raises Failed ensures log.size′ = log.size
+          begin
+            step
+          ensure
+            log << 1
+          end
+        end
+
+        # A caller knows what the method says of the state where it raises
+        def noted(log :: Array⟨Integer⟩) → void
+          requires log.size = 0
+          modifies log
+          begin
+            note(log)
+          rescue Failed
+            assert log.size = 1
+          end
+        end
+
+        # Two clauses run, the inner first
+        def nested → void
+          modifies @done
+          raises Failed ensures done′ = 5
+          begin
+            begin
+              @done = 1
+              step
+            ensure
+              @done = @done + 1
+            end
+          ensure
+            @done = @done + 3
+          end
+        end
+
+        def nested_wrong → void
+          modifies @done
+          raises Failed ensures done′ = 5
+          begin
+            begin
+              @done = 1
+              step
+            ensure
+              @done = @done + 3
+            end
+          ensure
+            @done = @done * 2
+          end
+        end
+
+        # A `rescue` clause that raises leaves through the `ensure` clause of its `begin`
+        def again → void
+          modifies @done
+          raises Failed ensures done′ = 2
+          begin
+            step
+          rescue Failed
+            @done = 1
+            raise new Failed()
+          ensure
+            @done = @done + 1
+          end
+        end
+
+        def again_wrong → void
+          modifies @done
+          raises Failed ensures done′ = 1
+          begin
+            step
+          rescue Failed
+            @done = 1
+            raise new Failed()
+          ensure
+            @done = @done + 1
+          end
+        end
+
+        # A clause that raises: the exception of the body does not leave the method
+        def replaced → void
+          modifies @done
+          raises Failed ensures false
+          raises Lost ensures done′ = 1
+          begin
+            @done = 1
+            step
+          ensure
+            raise new Lost()
+          end
+        end
+
+        def replaced_wrong → void
+          modifies @done
+          raises Failed ensures false
+          raises Lost ensures done′ = 2
+          begin
+            @done = 1
+            step
+          ensure
+            raise new Lost()
+          end
+        end
+
+        # A clause that returns: the method returns what the clause does, not what the body does
+        def swallowed → Integer
+          modifies @done
+          raises Failed
+          ensures result = 7
+          ensures done′ = 1
+          begin
+            @done = 1
+            step
+            3
+          ensure
+            return 7
+          end
+        end
+
+        def swallowed_wrong → Integer
+          modifies @done
+          raises Failed
+          ensures result = 3
+          begin
+            @done = 1
+            step
+            3
+          ensure
+            return 7
+          end
+        end
+
+        # A clause that raises only from the state where the body is left before its end
+        def settle(account :: Account, early :: bool) → void
+          requires account.balance = 70
+          modifies account
+          begin
+            return if early
+            account.withdraw(10)
+            account.withdraw(-20)
+          ensure
+            account.withdraw(75)
+          end
+        end
+
+        def settled(account :: Account, early :: bool) → void
+          requires account.balance = 70
+          modifies account
+          ensures account.balance′ = 10 ∨ account.balance′ = 0
+          begin
+            return if early
+            account.withdraw(10)
+            account.withdraw(-20)
+          ensure
+            account.withdraw(70)
+          end
+        end
+
+        # The clause sees the variables from before the `begin`: one that the body declares is not declared where the body
+        # is left
+        def early → Integer
+          raises Failed
+          begin
+            let total = 1
+            step
+            total
+          ensure
+            puts(total.to_s)
+          end
+        end
+
+        def early_right → Integer
+          raises Failed
+          var total = 0
+          begin
+            total = 1
+            step
+            total
+          ensure
+            assert total = 1
+          end
+        end
+
+        # A method that raises by `raises … when` has changed nothing, after the clause too
+        def unchanged(n :: Integer) → void
+          modifies @done
+          raises Failed when n > 3
+          begin
+            raise new Failed() if n > 3
+          ensure
+            @done = @done + 1
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "67:6: the postcondition `done′ = done` of `work_wrong` does not hold when it raises `Failed`",
+        "82:6: cannot prove `@done = 1`, where the `ensure` clause runs after `Failed` is raised in line 79",
+        "95:6: cannot prove `@done = 1`",
+        "109:6: cannot prove `@done = 1`, where the `ensure` clause runs after `Failed` is raised in line 104",
+        "143:6: the invariant `done ≥ 0` does not hold when `dip_wrong` raises `Failed`",
+        "165:6: the postcondition `log.size′ = log.size` of `count_wrong` does not hold",
+        "186:6: the postcondition `log.size′ = log.size` of `note_wrong` does not hold when it raises `Failed`",
+        "225:8: the postcondition `done′ = 5` of `nested_wrong` does not hold when it raises `Failed`",
+        "255:6: the postcondition `done′ = 1` of `again_wrong` does not hold when it raises `Failed`",
+        "282:6: the postcondition `done′ = 2` of `replaced_wrong` does not hold when it raises `Lost`",
+        "310:6: the postcondition `result = 3` of `swallowed_wrong` does not hold",
+        "323:14: `Failed` can be raised: add `raises Failed` to `settle`",
+        "349:11: `total` is not declared, where the `ensure` clause runs after `Failed` is raised in line 346",
+        "370:6: `unchanged` changes `@done` before it raises `Failed`, and `raises … when` is of a method that changes nothing where it raises"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_ensure_clauses_in_rounds_of_loops_and_blocks
+    errors = check(<<~'ROUPE')
+      class Failed < StandardError
+      end
+
+      class Worker
+        var @count :: Integer
+        attr_reader :count
+
+        invariant count ≥ 0
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        # `next` leaves a round of a loop through the `ensure` clause in it: the invariants of the loop hold after the clause
+        def rounds(n :: Integer) → Integer
+          requires n ≥ 0
+          ensures result = n
+          var i = 0
+          var done = 0
+          while i < n
+            invariant 0 ≤ i ≤ n
+            invariant done = i
+            begin
+              i += 1
+              next if i > 3
+            ensure
+              done += 1
+            end
+          end
+          done
+        end
+
+        def rounds_wrong(n :: Integer) → Integer
+          requires n ≥ 0
+          var i = 0
+          var done = 0
+          while i < n
+            invariant 0 ≤ i ≤ n
+            invariant done = i
+            begin
+              i += 1
+              done += 1
+              next if i > 3
+            ensure
+              assert done = i
+              done += 1
+            end
+          end
+          done
+        end
+
+        # What the clause knows where `break` leaves the round
+        def stopped(n :: Integer) → void
+          var i = 0
+          var seen = 0
+          while i < n
+            begin
+              seen = 1
+              break if i > 3
+              seen = 2
+            ensure
+              assert seen = 2
+            end
+            i += 1
+          end
+        end
+
+        # A clause outside the loop does not run where `next` and `break` leave a round
+        def outside(n :: Integer) → void
+          var i = 0
+          var seen = 0
+          begin
+            while i < n
+              i += 1
+              seen = 1
+              next if i > 3
+              seen = 0
+            end
+            seen = 2
+          ensure
+            assert seen = 2
+          end
+        end
+
+        def outside_break(n :: Integer) → void
+          var i = 0
+          var seen = 0
+          begin
+            while i < n
+              i += 1
+              seen = 1
+              break if i > 3
+              seen = 0
+            end
+            seen = 2
+          ensure
+            assert seen = 2
+          end
+        end
+
+        def outside_block(xs :: Array⟨Integer⟩) → void
+          var seen = 0
+          begin
+            xs.each { |x|
+              seen = 1
+              next if x > 3
+              seen = 0
+            }
+            seen = 2
+          ensure
+            assert seen = 2
+          end
+        end
+
+        # A round of a block ends with the invariants of the class after the clause
+        def each_round(steps :: Steps) → void
+          modifies @count, steps
+          steps.run {
+            begin
+              @count = -1
+              next
+            ensure
+              @count = 0
+            end
+          }
+        end
+
+        def each_round_wrong(steps :: Steps) → void
+          modifies @count, steps
+          steps.run {
+            begin
+              next
+            ensure
+              @count = -1
+            end
+          }
+        end
+
+        # A lambda returns through its own clauses, by `return`, `next`, and `break`
+        def later → λ() → Integer
+          ->() {
+            var seen = 1
+            begin
+              return 1 if seen > 0
+              seen = 2
+            ensure
+              assert seen = 2
+            end
+            2
+          }
+        end
+
+        def next_later → λ() → Integer
+          ->() {
+            var seen = 1
+            begin
+              next 1 if seen > 0
+              seen = 2
+            ensure
+              assert seen = 2
+            end
+            2
+          }
+        end
+
+        def break_later → λ() → Integer
+          ->() {
+            var seen = 1
+            begin
+              break 1 if seen > 0
+              seen = 2
+            ensure
+              assert seen = 2
+            end
+            2
+          }
+        end
+
+        # The clauses around a lambda do not run where it returns
+        def around → λ() → Integer
+          var seen = 1
+          begin
+            let run = ->() {
+              return 1 if seen > 0
+              2
+            }
+            seen = 2
+            run
+          ensure
+            assert seen = 2
+          end
+        end
+      end
+
+      class Steps
+        var @runs :: Integer
+
+        def initialize → void
+          @runs = 0
+        end
+
+        def run(&blk :: λ() → void) → void
+          modifies @runs
+          @runs = @runs + 1
+          yield
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "40:6: the loop invariant `done = i` does not hold at `next`",
+        "40:6: the loop invariant `done = i` does not hold at the end of the loop",
+        "63:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 60",
+        "133:8: the invariant `count ≥ 0` does not hold at `next`",
+        "148:8: cannot prove `seen = 2`, where the `ensure` clause runs after `return` in line 145",
+        "161:8: cannot prove `seen = 2`, where the `ensure` clause runs after `next` in line 158",
+        "174:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 171"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_ensure_clauses_where_the_block_of_the_method_leaves
+    errors = check(<<~'ROUPE')
+      class Failed < StandardError
+      end
+
+      class Worker
+        var @count :: Integer
+        var @busy :: bool
+        attr_reader :count
+        attr_reader :busy
+
+        invariant count ≥ 0
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+          @busy = false
+        end
+
+        # The block of the method can leave it, by an exception, `break`, or `return` of the caller: the `ensure` clause
+        # runs then, after what the block did
+        def each_step(&blk :: λ() → void) → void
+          modifies @count, @busy
+          ensures busy′ = false
+          begin
+            @busy = true
+            yield
+            @count = 5
+          ensure
+            @busy = false
+          end
+        end
+
+        def each_step_wrong(&blk :: λ() → void) → void
+          modifies @count
+          begin
+            yield
+            @count = 5
+          ensure
+            assert @count = 5
+          end
+        end
+
+        # The invariants of the class hold where the block leaves the method, and the method is left with them
+        def kept(&blk :: λ() → void) → void
+          modifies @count
+          begin
+            yield
+          ensure
+            assert @count ≥ 0
+            @count = @count + 1
+          end
+        end
+
+        def kept_wrong(&blk :: λ() → void) → void
+          modifies @count
+          begin
+            yield
+            @count = 1
+          ensure
+            @count = @count - 1
+          end
+        end
+
+        # The block that the method gives to a call leaves the method too
+        def forwarded(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          modifies @count
+          begin
+            xs.each { |x| yield x }
+            @count = 5
+          ensure
+            assert @count = 5
+          end
+        end
+
+        def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          modifies @count
+          begin
+            xs.each(&blk)
+            @count = 5
+          ensure
+            assert @count = 5
+          end
+        end
+
+        # What the type of the block says that it raises leaves through the clause, as an exception of a call does
+        def raising(&blk :: λ() → void raises Failed) → void
+          modifies @count
+          raises Failed ensures count′ = 0
+          begin
+            yield
+          ensure
+            @count = 0
+          end
+        end
+
+        def raising_wrong(&blk :: λ() → void raises Failed) → void
+          modifies @count
+          raises Failed ensures count′ = 1
+          begin
+            yield
+          ensure
+            @count = 0
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "38:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 35",
+        "56:6: the invariant `count ≥ 0` does not hold when the block of `kept_wrong` leaves it",
+        "70:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 67",
+        "80:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 77",
+        "99:6: the postcondition `count′ = 1` of `raising_wrong` does not hold when it raises `Failed`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_that_leave_the_methods_that_call_them
+    errors = check(<<~'ROUPE')
+      class Failed < StandardError
+      end
+
+      class Counter
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def reset → void
+          modifies @count
+          ensures count′ = 0
+          @count = 0
+        end
+
+        # The clause runs where the block leaves the method
+        def bump(&blk :: λ() → void) → void
+          modifies @count
+          begin
+            yield
+          ensure
+            @count = @count + 1
+          end
+        end
+
+        pure def read(&blk :: λ() → void) → void
+          yield
+        end
+      end
+
+      class User
+        # An exception that leaves the block of a call leaves the method of the call, which can change what it changes
+        # after what the block did: it runs its `ensure` clauses
+        def raised(counter :: Counter) → void
+          modifies counter
+          raises Failed ensures counter.count′ = 0
+          counter.bump {
+            counter.reset
+            raise new Failed()
+          }
+        end
+
+        # `return` in the block leaves the method of the call so too
+        def returned(counter :: Counter) → Integer
+          modifies counter
+          ensures counter.count′ = 0
+          counter.bump {
+            counter.reset
+            return 1
+          }
+          counter.reset
+          2
+        end
+
+        # A method that changes nothing is left with what the block did
+        def read(counter :: Counter) → Integer
+          modifies counter
+          ensures counter.count′ = 0
+          counter.read {
+            counter.reset
+            return 1
+          }
+          counter.reset
+          2
+        end
+
+        def found(counter :: Counter, xs :: Array⟨Integer⟩) → Integer
+          modifies counter
+          raises Failed ensures counter.count′ = 0
+          ensures counter.count′ = 0
+          counter.reset
+          xs.each { |x|
+            return x if x > 3
+            raise new Failed() if x < 0
+          }
+          0
+        end
+
+        # An `ensure` clause around the call runs after the method of the call is left
+        def around(counter :: Counter) → Integer
+          modifies counter
+          ensures counter.count′ = 0
+          begin
+            counter.bump { return 1 }
+            2
+          ensure
+            counter.reset
+          end
+        end
+
+        def around_wrong(counter :: Counter) → Integer
+          modifies counter
+          begin
+            counter.bump {
+              counter.reset
+              return 1
+            }
+            counter.reset
+            2
+          ensure
+            assert counter.count = 0
+          end
+        end
+      end
+
+      class Skipped
+        # A clause in the block that does not reach its end: the exception does not leave the block
+        def skipped(counter :: Counter) → void
+          modifies counter
+          raises Failed ensures false
+          counter.bump {
+            begin
+              raise new Failed()
+            ensure
+              next
+            end
+          }
+        end
+      end
+
+      class Between
+        # An `ensure` clause between the call and the `rescue` clause that takes the exception runs after the method of
+        # the call is left
+        def between(counter :: Counter) → void
+          modifies counter
+          begin
+            begin
+              counter.read {
+                counter.reset
+                raise new Failed()
+              }
+              counter.reset
+            ensure
+              assert counter.count = 0
+            end
+          rescue Failed
+            counter.reset
+          end
+        end
+
+        def between_wrong(counter :: Counter) → void
+          modifies counter
+          begin
+            begin
+              counter.bump {
+                counter.reset
+                raise new Failed()
+              }
+              counter.reset
+            ensure
+              assert counter.count = 0
+            end
+          rescue Failed
+            counter.reset
+          end
+        end
+      end
+
+      class Gauge
+        var @level :: Integer
+        var @seen :: Integer
+        attr_reader :level
+        attr_reader :seen
+
+        invariant level ≥ 0
+
+        def initialize → void
+          @level = 0
+          @seen = 0
+        end
+
+        pure def peek(&blk :: λ() → void) → void
+          yield
+        end
+
+        def watch(&blk :: λ() → void) → void
+          modifies @seen
+          begin
+            yield
+          ensure
+            assert @level ≥ 0
+            @seen = @level
+          end
+        end
+
+        # A block of a call that needs the invariants of the class is left with them, as a round of it ends: the method of
+        # the call runs its `ensure` clauses with them
+        def spoiled → void
+          modifies @level, @seen
+          raises Failed
+          begin
+            watch {
+              @level = -1
+              raise new Failed()
+            }
+          rescue Failed
+            @level = 0
+            raise new Failed()
+          end
+        end
+
+        # A method that changes nothing needs the invariants too
+        def peeked → void
+          modifies @level
+          raises Failed
+          begin
+            peek {
+              @level = -1
+              raise new Failed()
+            }
+          rescue Failed
+            @level = 0
+            raise new Failed()
+          end
+        end
+
+        # An exception that a `rescue` clause in the block takes does not leave the block
+        def handled → void
+          modifies @level, @seen
+          watch {
+            begin
+              @level = -1
+              raise new Failed()
+            rescue Failed
+              @level = 0
+            end
+          }
+        end
+
+        def drained → Integer
+          modifies @level, @seen
+          watch {
+            @level = -1
+            begin
+              return 1
+            ensure
+              @level = 0
+            end
+          }
+          2
+        end
+
+        def drained_wrong → Integer
+          modifies @level, @seen
+          watch {
+            @level = -1
+            return 1
+          }
+          @level = 0
+          2
+        end
+      end
+
+      # The code at the top of a file leaves the block of a call so too
+      let counter = new Counter()
+      begin
+        begin
+          counter.bump {
+            counter.reset
+            raise new Failed()
+          }
+          counter.reset
+        ensure
+          assert counter.count = 0
+        end
+      rescue Failed
+        puts("failed")
+      end
+    ROUPE
+    assert_equal(
+      [
+        "42:6: the postcondition `counter.count′ = 0` of `raised` does not hold when it raises `Failed`",
+        "52:6: the postcondition `counter.count′ = 0` of `returned` does not hold",
+        "104:6: cannot prove `counter.count = 0`, where the `ensure` clause runs after `return` in line 99",
+        "154:8: cannot prove `counter.count = 0`, where the `ensure` clause runs after `Failed` is raised in line 150",
+        "197:8: the invariant `level ≥ 0` does not hold where the block is left",
+        "212:8: the invariant `level ≥ 0` does not hold where the block is left",
+        "250:6: the invariant `level ≥ 0` does not hold where the block is left",
+        "250:6: the invariant `level ≥ 0` does not hold when `drained_wrong` returns",
+        "267:4: cannot prove `counter.count = 0`, where the `ensure` clause runs after `Failed` is raised in line 263"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

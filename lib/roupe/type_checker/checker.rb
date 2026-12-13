@@ -8,8 +8,10 @@ module Roupe
     #   which `next_type` checks when the type of the block is known.
     # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
-    #   clauses take, `cleanup` the instance variables that the enclosing `ensure` clauses assign, and
-    #   `loop_invariants` the invariants of the enclosing loop.
+    #   clauses take, and `loop_invariants` the invariants of the enclosing loop.
+    # - `cleanup` is what the code leaves the method through, the innermost last: the enclosing `ensure` clauses, which
+    #   run then, and the calls whose blocks it is in. `round_cleanup` are the `ensure` clauses inside the enclosing loop
+    #   or block, which run where `break` and `next` leave it.
     # - `held` are the variables from before the enclosing loops, blocks, and bodies with `rescue`, where the code runs
     #   again or stops midway: the result of a method that returns `self` of a new object of them is only read there.
     # - `takes` are the instance variables of `unique T` whose objects the enclosing loop or block takes: they are
@@ -20,11 +22,11 @@ module Roupe
     #   call that is checked does while its block runs, for its block.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use, :keeps, :during
+      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :held, :takes, :in_use, :keeps, :during
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil, **fields
+        frame: nil, round_cleanup: [], loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil, **fields
       )
         super
       end
@@ -56,6 +58,19 @@ module Roupe
       end
     end
 
+    # An `ensure` clause that the code leaves through, with the context of its `begin` and the names of the variables
+    # from before it, which the clause sees wherever its body is left. `found` collects the errors of the clause where
+    # it runs after the code has left.
+    Cleanup = Data.define(:clause, :context, :variables, :found)
+
+    # An error of an `ensure` clause where it runs after the code has left, with the words of how it has
+    Left = Data.define(:diagnostic, :by)
+
+    # A call whose block the code is in, with the context of the call. The code that leaves the block leaves the method
+    # of the call, which runs its own `ensure` clauses then: `families` are the fields that it can change, and `keeps`
+    # is whether it needs the invariants of the class, as `During` says.
+    Running = Data.define(:context, :families, :keeps)
+
     # A method found for a call, with the type arguments of its class
     Found = Data.define(:method, :mapping)
 
@@ -83,6 +98,9 @@ module Roupe
       # The exceptions that a caller causes, which are not checked. One of them, and an exception that is not a
       # `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses do not run.
       UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError]
+
+      # What an error of an `ensure` clause says after its message, before how the code has left
+      CLEANUP_MARK = ", where the `ensure` clause runs after "
 
       def initialize(definitions)
         @definitions = definitions
@@ -586,7 +604,7 @@ module Roupe
             body_statements(method_body, entered, inner, return_type)
           end
         unless typed.type.is_a?(Types::Bottom)
-          check_exit(frame, typed.locals, typed.value, exit_location(node, method_body), inner)
+          check_exit(frame, typed.locals, typed.value, exit_location(node, method_body))
         end
         # A method declares the checked exceptions it raises
         raised.each do |exception|
@@ -1578,7 +1596,8 @@ module Roupe
         raised = []
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
-          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil, takes: [], keeps: false
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil, takes: [],
+          keeps: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2327,8 +2346,8 @@ module Roupe
         breaks = []
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
-          breaks: breaks, nexts: nil, next_type: nil, loop_invariants: invariants, held: context.held + locals.variables.keys, takes: takes,
-          keeps: keeps
+          breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants, held: context.held + locals.variables.keys,
+          takes: takes, keeps: keeps
         )
         body_typed = statements(body, until_loop ? condition.falsy : condition.truthy, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
@@ -2345,10 +2364,16 @@ module Roupe
         value = node.value
         breaks = context.breaks
         if breaks.nil? && context.escaping == :lambda
-          return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
+          returned = jump_value(value, context.return_type, node.location, locals, context)
+          after_cleanup(returned.locals, context.cleanup, "`break`", node.location)
+          return to_bottom(returned)
         end
         typed = value ? synthesize(value, locals, context) : Typed.new(type: nil_type, locals: locals)
-        check_round(typed.locals, context, "at `break`", node.location)
+        # The round ends after the `ensure` clauses that `break` leaves through
+        left = after_cleanup(typed.locals, context.round_cleanup, "`break`", node.location)
+        if left
+          check_round(left, context, "at `break`", node.location)
+        end
         if breaks
           breaks << typed.type
         elsif context.escaping == :block
@@ -2364,7 +2389,9 @@ module Roupe
         value = node.value
         nexts = context.nexts
         if nexts.nil? && context.breaks.nil? && context.escaping == :lambda
-          return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
+          returned = jump_value(value, context.return_type, node.location, locals, context)
+          after_cleanup(returned.locals, context.cleanup, "`next`", node.location)
+          return to_bottom(returned)
         end
         if nexts.nil? && context.breaks.nil?
           error("`next` is outside a loop or a block", node.location)
@@ -2373,11 +2400,15 @@ module Roupe
         if nexts && value
           nexts << typed.type
         end
+        # The round ends after the `ensure` clauses that `next` leaves through
+        left = after_cleanup(typed.locals, context.round_cleanup, "`next`", node.location)
         invariants = context.loop_invariants
-        if invariants && nexts.nil?
-          check_loop_invariants(invariants, typed.locals, "at `next`", context)
+        if left && invariants && nexts.nil?
+          check_loop_invariants(invariants, left, "at `next`", context)
         end
-        check_round(typed.locals, context, "at `next`", node.location)
+        if left
+          check_round(left, context, "at `next`", node.location)
+        end
         to_bottom(typed)
       end
 
@@ -2412,9 +2443,11 @@ module Roupe
         elsif return_type && !return_type.is_a?(Types::Void) && !subtype?(nil_type, return_type)
           error("expected `#{return_type}`, but `return` returns nil", node.location)
         end
+        # The method returns after the `ensure` clauses that `return` leaves through, unless one of them leaves
+        left = after_cleanup(current, context.cleanup, "`return`", node.location)
         frame = context.frame
-        if frame && context.escaping.nil?
-          check_exit(frame, current, returned, node.location, context)
+        if left && frame && context.escaping.nil?
+          check_exit(frame, left, returned, node.location)
         end
         Typed.new(type: Types::Bottom.new, locals: current)
       end
@@ -2423,9 +2456,9 @@ module Roupe
         else_clause = node.else_clause
         ensure_clause = node.ensure_clause
         raised_count = context.raised.size
-        # The clauses run in the context of the `ensure` clause, which assigns the instance variables after them
-        cleanup = ensure_clause ? assigned_fields(ensure_clause.statements, context) : []
-        clause_context = context.with(cleanup: context.cleanup + cleanup)
+        # The body and the clauses run in the context of the `ensure` clause, which runs where they are left
+        cleanup = ensure_clause ? [Cleanup.new(clause: ensure_clause, context: context, variables: locals.variables.keys, found: [])] : []
+        clause_context = context.with(cleanup: context.cleanup + cleanup, round_cleanup: context.round_cleanup + cleanup)
         # The exceptions of the body that no clause rescues go out of the `begin`
         raised = []
         rescues = node.rescue_clauses.flat_map { |clause| rescued_classes(clause, context) }
@@ -2486,12 +2519,78 @@ module Roupe
         end
         if ensure_clause
           ensured = statements(ensure_clause.statements, typed.locals, context, nil)
+          cleanup.each { |left| report_cleanup(left) }
           # An exception leaves the body and the clauses through the `ensure` clause, which changes the state, and the
           # clause raises one from any of the states that it runs with
           forget_states(context.raised, raised_count)
-          return typed.with(locals: ensured.locals)
+          # A clause that does not reach its end, as one that returns, leaves the `begin`
+          return ensured.type.is_a?(Types::Bottom) ? to_bottom(ensured) : typed.with(locals: ensured.locals)
         end
         typed
+      end
+
+      # The state after what the code leaves through, the innermost first. An `ensure` clause runs from the state where
+      # the code leaves, with the variables from before its `begin`. The block of a call is left with the invariants of
+      # the class where the call needs them, as a round of it ends, and the method of the call, which is left too, can
+      # change what it changes: it runs its own `ensure` clauses. The state is nil when a clause does not reach its end,
+      # as one that raises or returns, so the code does not leave as it would. `how` says how the code leaves at the
+      # location, for the errors of the clauses, which are reported where their `begin` ends. The exceptions that a
+      # clause raises are those of its `begin`, as the ones that it raises after the end of the body.
+      private def after_cleanup(locals, cleanups, how, location)
+        current = locals
+        cleanups.reverse_each do |cleanup|
+          if current
+            case cleanup
+            when Cleanup
+              visible = current.with(variables: current.variables.select { |name, _local| cleanup.variables.include?(name) })
+              count = @diagnostics.size
+              typed = statements(cleanup.clause.statements, visible, cleanup.context, nil)
+              by = "#{how} in line #{location.start_line}"
+              (@diagnostics.slice!(count..) || []).each { |diagnostic| cleanup.found << Left.new(diagnostic: diagnostic, by: by) }
+              current = typed.type.is_a?(Types::Bottom) ? nil : typed.locals
+            when Running
+              frame = cleanup.context.frame
+              if frame && cleanup.keeps
+                check_invariants(frame, current, "where the block is left", location)
+              end
+              current = current.havoc_families(cleanup.families)
+            end
+          end
+        end
+        current
+      end
+
+      # What the exception leaves through: the `ensure` clauses and the blocks inside the `rescue` clause that takes it
+      private def left_through(exception, context)
+        inner = context.cleanup.reverse.take_while do |cleanup|
+          context.rescues.drop(cleanup.context.rescues.size).none? { |rescued| subtype?(exception, rescued) }
+        end
+        inner.reverse
+      end
+
+      # The errors of the `ensure` clause where it runs after the code has left. An error that the clause has after the
+      # end of its body too is reported once, and so is one of two ways to leave.
+      private def report_cleanup(cleanup)
+        cleanup.found.each do |left|
+          diagnostic = left.diagnostic
+          proof = failed_proof(diagnostic.message)
+          known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == proof }
+          unless known
+            # How the code has left is said once, before the values
+            failed, values = diagnostic.message.split(Verifier::VALUES_MARK, 2)
+            if failed.nil? || failed.include?(CLEANUP_MARK)
+              error(diagnostic.message, diagnostic.location)
+            else
+              shown = values ? "#{Verifier::VALUES_MARK}#{values}" : ""
+              error("#{failed}#{CLEANUP_MARK}#{left.by}#{shown}", diagnostic.location)
+            end
+          end
+        end
+      end
+
+      # The message without the values of a counterexample and how the code has left
+      private def failed_proof(message)
+        (message.split(Verifier::VALUES_MARK, 2)[0] || "").split(CLEANUP_MARK, 2)[0] || ""
       end
 
       # The state where a `rescue` clause of the exceptions starts: one of the states where the body raises them, with
@@ -2861,7 +2960,7 @@ module Roupe
         if changing && in_place && family && returned.locals.version(family) != current.version(family)
           error("`#{in_place.name}` can be assigned while `#{node.name}` changes its object", node.location)
         end
-        called = block_called ? returned.with(locals: after_block(returned.locals, context)) : returned
+        called = block_called ? returned.with(locals: after_block(returned.locals, node.location, context)) : returned
         if receiver && node.name == :freeze && node.arguments.empty? && block.nil? && !optional
           # The object of an instance variable stays where it is, and is not frozen there
           frozen_object = freeze_call(receiver, in_place ? given(receiver_type, :view) : receiver_type, known_receiver, called, node.location, origin)
@@ -3666,7 +3765,7 @@ module Roupe
             end
             check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
-            current = after_block(current, context)
+            current = after_block(current, expression.location, context)
             changes = true
           else
             current = check_argument(expression, nil, Types.optional(block_type(prepare_block.call(method_block.function), inferred, taken)), free, inferred, current, context).locals
@@ -4009,13 +4108,15 @@ module Roupe
           if escapes
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
-              outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil,
+              outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
               held: context.held + locals.variables.keys, takes: [], keeps: false
             )
           else
+            # The code that leaves the block leaves the method that runs it
+            running = during && (needed || !during.families.empty?) ? [Running.new(context: context, families: during.families, keeps: needed)] : []
             context.with(
-              breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, loop_invariants: nil,
-              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+              breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [],
+              loop_invariants: nil, held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         raised_count = context.raised.size
@@ -4579,7 +4680,7 @@ module Roupe
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
         check_taken(called.locals, "before `yield`", node.location)
-        after = after_block(called.locals, context)
+        after = after_block(called.locals, node.location, context)
         function.raises.each do |exception|
           if exception.is_a?(Types::ClassInstance) && checked?(exception)
             exceptional_exit(exception, after, node.location, context)
@@ -4592,11 +4693,20 @@ module Roupe
       # changes what the caller can: the fields of any object, of `self` and of what it owns too, as the block can call
       # the methods of `self`. The invariants of the class, which hold before the block is called, hold after it: the
       # methods that the block calls keep them, and a block that assigns the fields of `self` is given to a call of a
-      # method of the program or of `new`, where each round of the block ends with them.
-      private def after_block(locals, context)
+      # method of the program or of `new`, where each round of the block ends with them, however it ends. The block can
+      # leave the method too, by an exception, `break`, or `return` of the caller: the `ensure` clauses run then, from
+      # the state after the block, and the method is left with the invariants after them.
+      private def after_block(locals, location, context)
         forgotten = locals.call_block(@verifier.changing_families)
         frame = context.frame
-        frame ? assume_invariants(frame, forgotten) : forgotten
+        after = frame ? assume_invariants(frame, forgotten) : forgotten
+        if context.cleanup.any? { |cleanup| cleanup.is_a?(Cleanup) }
+          left = after_cleanup(after, context.cleanup, "the block of the method leaves it", location)
+          if left && frame
+            check_invariants(frame, left, "when the block of `#{frame.method.name}` leaves it", location)
+          end
+        end
+        after
       end
 
       # Whether the code calls the block of the method: by `yield`, or with the block parameter, which it calls or
@@ -4791,8 +4901,7 @@ module Roupe
       end
 
       # The postconditions and the invariants hold where the method returns
-      private def check_exit(frame, locals, value, location, context)
-        current = locals.havoc_fields(context.cleanup)
+      private def check_exit(frame, current, value, location)
         returned = Bound.new(term: value || @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         scope = exit_scope(frame, current, returned)
         left = leaving(frame, current)
@@ -4826,13 +4935,15 @@ module Roupe
         end
       end
 
-      # A checked exception that leaves the method keeps the postconditions of its `raises` and the invariants
+      # A checked exception leaves through the `ensure` clauses inside the `rescue` clause that takes it. One that leaves
+      # the method keeps the postconditions of its `raises` and the invariants, after the clauses, unless one of them
+      # leaves.
       private def exceptional_exit(exception, locals, location, context)
+        current = after_cleanup(locals, left_through(exception, context), "`#{exception}` is raised", location)
         frame = context.frame
-        if frame.nil? || context.escaping || context.rescues.any? { |rescued| subtype?(exception, rescued) }
+        if current.nil? || frame.nil? || context.escaping || context.rescues.any? { |rescued| subtype?(exception, rescued) }
           return
         end
-        current = locals.havoc_fields(context.cleanup)
         scope = exit_scope(frame, current, nil)
         left = leaving(frame, current)
         frame.node.contract.each do |clause|

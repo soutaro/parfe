@@ -92,6 +92,9 @@ module Roupe
       # The most texts of a query that are compared, each with each
       COMPARED_TEXTS = 20
 
+      # What an error says after its message, before the values of a counterexample
+      VALUES_MARK = ", when "
+
       def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
         @subtyping = subtyping
@@ -1986,7 +1989,7 @@ module Roupe
           nil
         when :sat
           shown = counterexample(answer, labels)
-          error(shown.empty? ? message : "#{message}, when #{shown}", location)
+          error(shown.empty? ? message : "#{message}#{VALUES_MARK}#{shown}", location)
         when :unknown
           error("#{message}: Z3 cannot decide it", location)
         when :rejected
