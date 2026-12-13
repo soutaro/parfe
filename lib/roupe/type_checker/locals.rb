@@ -163,6 +163,12 @@ module Roupe
         current
       end
 
+      # The fields have unknown values for any object after the block of the method has run, which `written` says once
+      def call_block(names)
+        marker = ["yield", nil]
+        havoc_families(names).with(written: written.include?(marker) ? written : written + [marker])
+      end
+
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
       # others, which `kept` tells: the receiver and what the types at the call say about the owners of the objects
       def forget_families(names, kept)

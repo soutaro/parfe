@@ -15,13 +15,15 @@ module Roupe
     # - `takes` are the instance variables of `unique T` whose objects the enclosing loop or block takes: they are
     #   assigned again where a round ends. `in_use` is the instance variable of `unique T` whose object the call that
     #   is checked changes in place, for its block.
+    # - `keeps` is whether the enclosing loop or block calls the block of the method: the invariants of the class hold
+    #   where a round of it ends.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use
+      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use, :keeps
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, **fields
+        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, **fields
       )
         super
       end
@@ -1567,7 +1569,7 @@ module Roupe
         raised = []
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
-          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil, takes: []
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil, takes: [], keeps: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2051,12 +2053,34 @@ module Roupe
 
       # A round of a loop or of a block ends with the objects of the instance variables that it took: the next round
       # reads them, and so does the code after it
-      private def check_round(locals, takes, place, location)
+      private def check_round(locals, context, place, location)
         locals.taken.each do |name|
-          if takes.include?(name)
+          if context.takes.include?(name)
             error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
           end
         end
+        frame = context.frame
+        if frame && context.keeps
+          check_invariants(frame, locals, place, location)
+        end
+      end
+
+      # Whether the loop or the block calls the block of the method. The block changes any field, so what the code
+      # knows of the fields where a round begins is the invariants of the class: they hold before the first round, which
+      # is checked here, and where each round ends.
+      private def keeps_invariants(node, locals, place, location, context)
+        frame = context.frame
+        unless frame && calls_block?(node, locals)
+          return false
+        end
+        check_invariants(frame, locals, "#{place}, which calls the block of the method", location)
+        true
+      end
+
+      # The state where a round of a loop or of a block that keeps the invariants begins, and after it
+      private def kept_invariants(locals, keeps, context)
+        frame = context.frame
+        frame && keeps ? assume_invariants(frame, locals) : locals
       end
 
       # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
@@ -2281,7 +2305,9 @@ module Roupe
         # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
         read = []
         collect_read([condition_node, body], false, read)
-        entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], context))
+        entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], locals, context))
+        keeps = keeps_invariants([condition_node, body], locals, "before the loop", condition_node.location, context)
+        entry = kept_invariants(entry, keeps, context)
         invariants.each do |clause|
           term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -2292,12 +2318,13 @@ module Roupe
         breaks = []
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
-          breaks: breaks, nexts: nil, next_type: nil, loop_invariants: invariants, held: context.held + locals.variables.keys, takes: takes
+          breaks: breaks, nexts: nil, next_type: nil, loop_invariants: invariants, held: context.held + locals.variables.keys, takes: takes,
+          keeps: keeps
         )
         body_typed = statements(body, until_loop ? condition.falsy : condition.truthy, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
-          check_round(body_typed.locals, takes, "at the end of the loop", body ? body.location : condition_node.location)
+          check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round
         finished = until_loop ? condition.truthy : condition.falsy
@@ -2312,7 +2339,7 @@ module Roupe
           return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
         end
         typed = value ? synthesize(value, locals, context) : Typed.new(type: nil_type, locals: locals)
-        check_round(typed.locals, context.takes, "at `break`", node.location)
+        check_round(typed.locals, context, "at `break`", node.location)
         if breaks
           breaks << typed.type
         elsif context.escaping == :block
@@ -2341,7 +2368,7 @@ module Roupe
         if invariants && nexts.nil?
           check_loop_invariants(invariants, typed.locals, "at `next`", context)
         end
-        check_round(typed.locals, context.takes, "at `next`", node.location)
+        check_round(typed.locals, context, "at `next`", node.location)
         to_bottom(typed)
       end
 
@@ -2410,7 +2437,7 @@ module Roupe
         # the body gives is only read in the clause
         read = []
         collect_read(node.statements, false, read)
-        rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, context))
+        rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, locals, context))
         rescued_types = []
         node.rescue_clauses.each do |clause|
           exceptions = []
@@ -2825,8 +2852,7 @@ module Roupe
         if changing && in_place && family && returned.locals.version(family) != current.version(family)
           error("`#{in_place.name}` can be assigned while `#{node.name}` changes its object", node.location)
         end
-        # A block that does not escape is the code of the caller, which changes what the caller can: any field
-        called = block_called ? returned.with(locals: returned.locals.havoc_families(@values.mutable_families)) : returned
+        called = block_called ? returned.with(locals: after_block(returned.locals, context)) : returned
         if receiver && node.name == :freeze && node.arguments.empty? && block.nil? && !optional
           # The object of an instance variable stays where it is, and is not frozen there
           frozen_object = freeze_call(receiver, in_place ? given(receiver_type, :view) : receiver_type, known_receiver, called, node.location, origin)
@@ -3610,8 +3636,13 @@ module Roupe
               error("`#{name}` changes the object of `#{in_use}`, and `#{expression.name}` can assign `#{in_use}` meanwhile: write the block here", expression.location)
             end
             # The block is the code of the caller, which the method calls
+            block_frame = context.frame
+            if block_frame
+              check_invariants(block_frame, current, "where `#{expression.name}` is called", expression.location)
+            end
             check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
+            current = after_block(current, context)
           else
             current = check_argument(expression, nil, Types.optional(block_type(prepare_block.call(method_block.function), inferred, taken)), free, inferred, current, context).locals
           end
@@ -3894,12 +3925,13 @@ module Roupe
         # in it and after it. An escaping block runs after the method, which may have changed anything.
         assigned = assigned_names(node.body)
         fields = escapes ? [] : assigned_fields(node.body, context)
-        families = escapes ? [] : changed_families(node.body, context)
+        families = escapes ? [] : changed_families(node.body, locals, context)
         # A new object that a round gives is shared, and an escaping block has the new objects that it reads
         read = []
         collect_read(node.body, escapes, read)
         released = release(locals, read, nil)
-        inner = escapes ? escaped(released) : released.havoc(assigned).havoc_fields(fields).havoc_families(families)
+        keeps = !escapes && keeps_invariants(node.body, locals, "before the block", node.location, context)
+        inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
         takes = escapes ? [] : taken_names(node.body, context)
         parameters = node.parameters
         if parameters
@@ -3930,12 +3962,12 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil,
-              held: context.held + locals.variables.keys, takes: []
+              held: context.held + locals.variables.keys, takes: [], keeps: false
             )
           else
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, loop_invariants: nil,
-              held: context.held + locals.variables.keys, takes: takes
+              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         raised_count = context.raised.size
@@ -3945,7 +3977,7 @@ module Roupe
           forget_states(context.raised, raised_count)
         end
         unless body.type.is_a?(Types::Bottom)
-          check_round(body.locals, takes, "at the end of the block", node.location)
+          check_round(body.locals, block_context, "at the end of the block", node.location)
         end
         if open
           infer(return_type, widen(Types.union([body.type] + nexts)), free, inferred)
@@ -3955,7 +3987,7 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        released.reset(assigned).havoc_fields(fields).havoc_families(families)
+        kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -4238,7 +4270,8 @@ module Roupe
           error("`super` has no method to call", node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
-        called = call_overloads(context.self_type, found, node.arguments, nil, node.block, node.location, node.location, locals, context, nil)
+        block = node.block || given_block(found.method, node, context)
+        called = call_overloads(context.self_type, found, node.arguments, nil, block, node.location, node.location, locals, context, nil)
         # The method of the superclass is called on `self`, with its contract
         chosen = found.method.overload(called.overload)
         contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context, true, called.block, called.broken)
@@ -4253,6 +4286,28 @@ module Roupe
           error("`super` is called before `initialize` #{unassigned_text(fields)}, which `#{overriding.name}` can read when the superclass calls it", node.location)
         end
         Typed.new(type: contracted.type, locals: contracted.locals.assigned(:super), value: contracted.value)
+      end
+
+      # `super` without a block gives the method of the superclass the block of the method, as Ruby does: it is
+      # `super(&blk)` where both methods have a block parameter
+      private def given_block(method, node, context)
+        own = context.block
+        unless own && method.overloads.fetch(0).block
+          return nil
+        end
+        # A block that does not escape is not given after the method
+        if context.escaping && !own.escaping
+          error("`super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda", node.location)
+        end
+        frame = context.frame
+        parameters = frame ? frame.node.parameters : nil
+        parameter = parameters ? parameters.block : nil
+        unless parameter
+          return nil
+        end
+        AST::BlockArgumentNode.new(
+          expression: AST::LocalVariableReadNode.new(name: parameter.name, location: node.location), location: node.location
+        )
       end
 
       # --- Overriding
@@ -4432,6 +4487,10 @@ module Roupe
           error("`yield` needs a block parameter in the method", node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, nil, locals, context))
         end
+        # A block that does not escape is not called after the method, as the block parameter is not
+        if context.escaping && !block.escaping
+          error("`yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda", node.location)
+        end
         function = block.function
         found = function_method(function, :call)
         unless found
@@ -4443,14 +4502,47 @@ module Roupe
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
         check_taken(called.locals, "before `yield`", node.location)
-        # What the block changed is not known
-        after = called.locals.with(written: called.locals.written + [["yield", nil]])
+        after = after_block(called.locals, context)
         function.raises.each do |exception|
           if exception.is_a?(Types::ClassInstance) && checked?(exception)
             exceptional_exit(exception, after, node.location, context)
           end
         end
         Typed.new(type: called.type, locals: after)
+      end
+
+      # The state after the block of the method has run. A block that does not escape is the code of the caller, which
+      # changes what the caller can: the fields of any object, of `self` and of what it owns too, as the block can call
+      # the methods of `self`. The invariants of the class, which hold before the block is called, hold after it: the
+      # methods that the block calls keep them, and a block that assigns the fields of `self` is given to a call of a
+      # method of the program, before which the invariants are proved of any values of those fields.
+      private def after_block(locals, context)
+        forgotten = locals.call_block(@values.mutable_families)
+        frame = context.frame
+        frame ? assume_invariants(frame, forgotten) : forgotten
+      end
+
+      # Whether the code calls the block of the method: by `yield`, or with the block parameter, which it calls or
+      # gives to a call, as `super` without a block does
+      private def calls_block?(value, locals)
+        case value
+        when AST::YieldNode
+          true
+        when AST::LocalVariableReadNode
+          noescape_local?(value, locals)
+        when AST::SuperNode
+          # `super` without a block gives the method of the superclass the block of the method
+          given = value.block.nil? && locals.variables.each_value.any? { |local| local.noescape }
+          given || value.to_h.each_value.any? { |field| calls_block?(field, locals) }
+        when Array
+          value.any? { |element| calls_block?(element, locals) }
+        when Location, AST::DefNode, AST::LambdaNode
+          false
+        when Data
+          value.to_h.each_value.any? { |field| calls_block?(field, locals) }
+        else
+          false
+        end
       end
 
       # --- Contracts
@@ -5753,11 +5845,12 @@ module Roupe
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
       # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
       # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
-      # object that has it. No other object has `self` in an `initialize` that does not give it, where it is a method of
+      # object that has it, and one without a body too, as an `abstract def` and a method of an interface, whose bodies
+      # are in other classes. No other object has `self` in an `initialize` that does not give it, where it is a method of
       # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
       private def reads_self?(method, on_self, frame, context)
         called = method.node
-        unless called && called.pure && called.body
+        unless called && called.pure && !extern_method?(method)
           return false
         end
         if frame.initializer
@@ -5999,8 +6092,13 @@ module Roupe
         names
       end
 
-      # The fields of the other objects that the calls in the code can change: those of the methods with the names
-      private def changed_families(node, context)
+      # The fields of the other objects that the calls in the code can change: those of the methods with the names,
+      # and every field where the code calls the block of the method
+      private def changed_families(node, locals, context)
+        # The block of the method changes any field
+        if calls_block?(node, locals)
+          return @values.mutable_families
+        end
         names = []
         self_names = []
         collect_called(node, names, self_names, context.method_name)
