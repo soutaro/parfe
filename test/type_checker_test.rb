@@ -1611,7 +1611,7 @@ class TypeCheckerTest < Minitest::Test
         "28:4: `@balance - 1` may not be `cents`, when @balance - 1 = -1",
         "34:13: `value` may not be `{ @limit :: Integer | nil where @limit = nil ∨ @limit > 0 }`, when value = 0",
         "77:31: `o.status = :paid` reads a field that changes, which a refinement cannot: write it in an `invariant`",
-        "78:41: `m` is not a parameter or a variable",
+        "78:41: `m` is not `n`, the value of the refinement, which is all that its formula reads",
         "83:20: `price` may not be `{ price :: Integer where price ≥ 0 }`, when price = -1"
       ],
       <<~ROUPE
@@ -9266,6 +9266,138 @@ class TypeCheckerTest < Minitest::Test
         "110:2: the constraint `marks ⊑ marks′` does not hold of `poke`, which `Meter` inherits from `Device`",
         "131:4: cannot prove `ratchet.read ≥ before`",
         "138:4: cannot prove `ratchet.read ≥ before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_refinements_of_parameters
+    errors = check(<<~ROUPE)
+      measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n
+
+      class Window
+        let @entries :: own Array⟨Integer⟩
+        model entries :: Seq⟨Integer⟩
+        model entries = @entries
+
+        def initialize → void
+          @entries = []
+        end
+
+        pure def take(count :: Integer where count ≥ 0) → Integer
+          ensures result = count
+          assert count ≥ 0
+          count
+        end
+
+        pure def half(count :: Integer where count ≥ 0) → Integer ≜ count + 1
+          count + 1
+        end
+
+        pure def at(index :: Integer where index ≥ 0) → Integer
+          requires index < entries.size
+          ensures  result = entries[index]
+          @entries.fetch(index)
+        end
+
+        pure def known(n :: Integer, m :: Integer) → Integer
+          requires n ≥ 0
+          ensures  result = half(n)
+          let a = take(n)
+          let b = take(m)
+          if m > 0
+            let c = take(m)
+          end
+          half(n)
+        end
+
+        overridable def grow(by :: Integer where by > 0) → void
+        end
+
+        def push(value :: Integer where value ≠ 0) → void
+          modifies entries
+          ensures  entries′ = entries + [value]
+          @entries << value
+        end
+      end
+
+      class Wide < Window
+        def initialize → void
+          super()
+        end
+
+        override def grow(by :: Integer) → void
+        end
+      end
+
+      class Narrow < Window
+        def initialize → void
+          super()
+        end
+
+        override def grow(by :: Integer where by > 5) → void
+        end
+      end
+
+      interface Sized
+        abstract def resize(to :: Integer where to ≥ 0) → void
+      end
+
+      extern class Device
+        def initialize → void
+        def poke(times :: Integer where times > 0) → void
+      end
+
+      class Probe
+        def probe(device :: Device, window :: Window) → void
+          modifies device, window
+          device.poke(1)
+          device.poke(0)
+          window.push(0)
+          window.push(2)
+          let x = window.at(0)
+          let y = window.at(-1)
+          assert window.half(3) = 4
+        end
+      end
+
+      class Defaults
+        pure def scaled(by = 0 :: Integer where by > 0, offset: -1 :: Integer where offset ≥ 0, limit: :: Integer where limit ≥ offset) → Integer
+          by + offset
+        end
+
+        def lambdas → Integer
+          let pick = ->(index :: Integer where index ≥ 0) { index + 1 }
+          let a = pick.call(1)
+          let b = pick.call(-1)
+          a + b
+        end
+
+        pure def assigned(count :: Integer where count ≥ 0) → Integer
+          let more = count + 1
+          assert more > 0
+          more
+        end
+      end
+
+      type bounded = { n :: Integer where n ≤ limit }
+      data Span(low :: Integer, high :: Integer where high ≥ low)
+      end
+    ROUPE
+    assert_equal(
+      [
+        "30:27: `n` is `Integer`, and `count` of `half` is `{ count :: Integer where count ≥ 0 }`",
+        "32:17: `m` may not be `{ count :: Integer where count ≥ 0 }`",
+        "63:15: `grow` is not compatible with `Window#grow`: the parameter 1 takes `{ by :: Integer where by > 5 }`, not `{ by :: Integer where by > 0 }`",
+        "80:16: `0` may not be `{ times :: Integer where times > 0 }`",
+        "81:16: `0` may not be `{ value :: Integer where value ≠ 0 }`",
+        "84:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
+        "90:122: `offset` is not `limit`, the value of the refinement, which is all that its formula reads",
+        "90:23: `0` may not be `{ by :: Integer where by > 0 }`",
+        "90:58: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
+        "97:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
+        "108:40: `limit` is not `n`, the value of the refinement, which is all that its formula reads",
+        "109:55: `low` is not `high`, the value of the refinement, which is all that its formula reads"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

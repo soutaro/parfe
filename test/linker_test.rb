@@ -817,4 +817,112 @@ class LinkerTest < Minitest::Test
       })
     )
   end
+
+  def test_refinements_of_parameters
+    specification = <<~ROUPE
+      # The entries that a window shows
+      class Window
+        model entries :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures entries′ = []
+
+        def push(value :: Integer where value ≠ 0) → void
+          modifies entries
+          ensures  entries′ = entries + [value]
+
+        # The entry at the index, counted from the first
+        pure def at(index :: Integer where index ≥ 0) → Integer
+          requires index < entries.size
+          ensures  result = entries[index]
+
+        # The sum of the two, each scaled
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result = left + by + offset
+          ensures result ≥ 0
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Window
+        let @entries :: own Array⟨Integer⟩
+
+        model entries = @entries
+
+        def initialize
+          @entries = []
+        end
+
+        def push(value)
+          @entries << value
+        end
+
+        def at(index)
+          @entries.fetch(index)
+        end
+
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+          left + by + offset
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let window = new Window()
+      window.push(3)
+      window.push(-4)
+      let first = window.at(0)
+      assert first = 3
+      let total = window.scaled(first, 2, offset: 0, limit: 9)
+      assert total = 5
+      let more = window.scaled(first, 3, offset: 1, limit: 9)
+      assert more = 7
+      puts first
+      puts total
+      puts more
+    ROUPE
+    assert_equal [], check({ "window.roupe" => specification, "window.roupeb" => implementation, "main.roupeb" => main })
+    # A call proves the refinement of each parameter
+    assert_equal(
+      [
+        "src/main.roupeb:3:12: `0` may not be `{ value :: Integer where value ≠ 0 }`",
+        "src/main.roupeb:4:23: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
+        "src/main.roupeb:9:25: `-4` may not be `{ left :: Integer where left ≥ 0 }`",
+        "src/main.roupeb:9:29: `0` may not be `{ by :: Integer where by > 0 }`",
+        "src/main.roupeb:9:40: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
+        "src/main.roupeb:9:51: `0` may not be `{ limit :: Integer where limit > 0 }`"
+      ],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation,
+        "main.roupeb" => main.sub("window.push(-4)\n", "window.push(0)\nlet second = window.at(-1)\n").sub("(first, 3, offset: 1, limit: 9)", "(-4, 0, offset: -1, limit: 0)")
+      })
+    )
+    # The body has the refinements of the specification
+    assert_equal(
+      ["src/window.roupeb:24:4: the postcondition `result ≥ 0` of `scaled` does not hold"],
+      check({ "window.roupe" => specification.sub("left :: Integer where left ≥ 0,", "left :: Integer,"), "window.roupeb" => implementation, "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/window.roupe:22:36: `offset` is not `limit`, the value of the refinement, which is all that its formula reads"],
+      check({ "window.roupe" => specification.sub("where limit > 0", "where limit > offset"), "window.roupeb" => implementation, "main.roupeb" => "" })
+    )
+    # The implementation writes the names of the parameters only
+    assert_equal(
+      ["src/window.roupeb:14:8: the types of the parameters of `Window#at` are written in the specification"],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation.sub("def at(index)", "def at(index :: Integer where index ≥ 0)"),
+        "main.roupeb" => main
+      })
+    )
+  end
 end

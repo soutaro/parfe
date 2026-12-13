@@ -490,4 +490,36 @@ class EmitterTest < Minitest::Test
       end
     ROUPE
   end
+
+  def test_refinements_of_parameters
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Window
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+
+          left + by + offset
+        end
+
+        def take(count) = count
+      end
+    RUBY
+      class Window
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result ≥ 0
+          left + by + offset
+        end
+
+        pure def take(count :: Integer where count ≥ 0) → Integer = count
+      end
+    ROUPE
+  end
 end

@@ -37,9 +37,10 @@ module Roupe
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
     # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
-    # `x ≠ nil` in `x ≠ nil ⇒ x > 0`.
-    SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed) do
-      def initialize(receiver: nil, post: nil, result: nil, **fields)
+    # `x ≠ nil` in `x ≠ nil ⇒ x > 0`. `refined` is the name of the value in the formula of a refinement, which reads
+    # no other variable.
+    SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined) do
+      def initialize(receiver: nil, post: nil, result: nil, refined: nil, **fields)
         super
       end
     end
@@ -239,7 +240,7 @@ module Roupe
       private def refinement_formula(refinement, value)
         scope = SpecScope.new(
           variables: { refinement.name => Bound.new(term: value, type: refinement.base) }, receiver: nil, state: Locals.empty(@values),
-          post: nil, result: nil, type_context: refinement.context, narrowed: {}
+          post: nil, result: nil, type_context: refinement.context, narrowed: {}, refined: refinement.name
         )
         formula(refinement.formula, scope, {})
       end
@@ -680,7 +681,10 @@ module Roupe
               if measure
                 measure_value(measure, [], node, scope, labels)
               else
-                unless variable
+                refined = scope.refined
+                if variable.nil? && refined
+                  error("`#{node.name}` is not `#{refined}`, the value of the refinement, which is all that its formula reads", node.location)
+                elsif variable.nil?
                   error("`#{node.name}` is not a parameter or a variable", node.location)
                 end
                 variable

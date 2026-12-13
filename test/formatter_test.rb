@@ -780,4 +780,38 @@ class FormatterTest < Minitest::Test
       end
     INPUT
   end
+
+  def test_refinements_of_parameters
+    assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
+    assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"
+    assert_formatted "measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n\n"
+    assert_formatted "f = ->(index :: Integer where index ≥ 0) { index }\n"
+    # A formula has `|`, which ends the parameters of a block
+    assert_formatted "xs.each { |x :: { x :: Integer where x > 0 }| x }\n"
+    # A refinement of the parameter is written without the braces, and one of another name with them
+    assert_format(
+      "def take(count :: Integer where count ≥ 0, other :: { n :: Integer where n ≥ 0 }) → void\nend\n",
+      "def take(count :: { count :: Integer where count >= 0 }, other :: { n :: Integer where n >= 0 }) -> void\nend"
+    )
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Window
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result ≥ 0
+          left
+        end
+      end
+    ROUPE
+      class Window
+        pure def scaled(left :: Integer where left >= 0, by = 2 :: Integer where by > 0, offset: 0 :: Integer where offset >= 0, limit: :: Integer where limit > 0) -> Integer
+          ensures result >= 0
+          left
+        end
+      end
+    INPUT
+  end
 end
