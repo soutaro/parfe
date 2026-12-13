@@ -18,6 +18,12 @@ module Roupe
         @families = {}
         @versions = {}
         @observers = {}
+        # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
+        # new objects
+        @stamps = {}
+        @created = {}
+        # The names of `self` in `initialize`
+        @initializing = {}
       end
 
       # The registry is shared, and what it adds is not seen by the contracts
@@ -25,6 +31,7 @@ module Roupe
         unless @families.key?(family.name)
           @families[family.name] = family
           @versions[base(family.name)] = Version.new(family: family.name, type: family.type)
+          @stamps[base(family.name)] = 0
         end
       end
 
@@ -70,6 +77,7 @@ module Roupe
       def fresh_version(name, subject)
         version = "#{name}.#{@counter += 1}"
         @versions[version] = Version.new(family: name, type: subject)
+        @stamps[version] = @counter
         version
       end
 
@@ -82,7 +90,41 @@ module Roupe
         name = "#{label}.#{@counter += 1}"
         @types[name] = subject
         @labels[name] = label
+        @stamps[name] = @counter
         name
+      end
+
+      # The number of the name of a value or of a version, which is larger than the numbers of the names made before
+      # it. The version of a field at the entry of a method, and the only one of a field that does not change, are 0.
+      # It is nil for another name.
+      def stamp(name)
+        @stamps[name]
+      end
+
+      # The name is of a new object: one that the code creates where the name is made, which is not any value that was
+      # there before it
+      def declare_created(name)
+        @created[name] = true
+      end
+
+      def created?(name)
+        @created.key?(name)
+      end
+
+      # The object of the name can be one that was there before, as a literal that is frozen where it is written, which
+      # Ruby makes once
+      def forget_created(name)
+        @created.delete(name)
+      end
+
+      # The name is of `self` in `initialize`, which is making the object: its fields that do not change get their
+      # values in the method
+      def declare_initializing(name)
+        @initializing[name] = true
+      end
+
+      def initializing?(name)
+        @initializing.key?(name)
       end
 
       def type_of(name)

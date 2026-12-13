@@ -1123,7 +1123,7 @@ module Roupe
         numbered = !integers.empty? || used.key?("int.of")
         sequenced = !sequences.empty? || used.key?("seq.of")
         all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
-          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : [])
+          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq)
         names = {}
         functions = {}
         all.each do |assertion|
@@ -1290,6 +1290,88 @@ module Roupe
             integers << subject
           end
           subject.arguments.each { |argument| collect_integers(argument, integers) }
+        end
+      end
+
+      # A new object is not any value that was there before it: the value of a name made before the name of the object,
+      # and what a field had for such a value before it. The names and the versions are numbered in the order the code
+      # is checked, which is the order it runs in.
+      private def created_facts(variables, applications)
+        created = variables.select { |name| @values.created?(name) }
+        if created.empty?
+          return []
+        end
+        making = variables.any? { |name| @values.initializing?(name) }
+        candidates = variables.select { |name| allocated?(@values.type_of(name)) }.map { |name| SMT.name(name) }
+        applications.each do |application|
+          version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          # The states of the objects of `extern` are not objects
+          if version && state_class(version.family).nil? && allocated?(version.type)
+            candidates << application
+          end
+        end
+        facts = []
+        ages = candidates.map { |candidate| age(candidate, making) }
+        created.each do |name|
+          stamp = @values.stamp(name)
+          candidates.each_with_index do |candidate, index|
+            before = ages.fetch(index)
+            if stamp && before && before < stamp
+              facts << SMT.negation(SMT.equality(SMT.name(name), candidate))
+            end
+          end
+        end
+        facts
+      end
+
+      # Whether a value of the type can be an object that the code creates. The others, `nil`, `true`, `false`, the
+      # symbols, and the numbers, are known from the objects by their classes.
+      private def allocated?(subject)
+        if subject.nil?
+          return true
+        end
+        members(subject).any? do |member|
+          case member
+          when Types::Nil, Types::Bool
+            false
+          when Types::Literal
+            member.value.is_a?(String)
+          when Types::ClassInstance
+            ![[:Integer], [:Float], [:Symbol], [:NilClass], [:TrueClass], [:FalseClass]].include?(member.name)
+          else
+            true
+          end
+        end
+      end
+
+      # The number of the name or of the version that the value of the term is of, or of its object when it is larger:
+      # the value was there before the names and the versions with larger numbers. It is nil when it is not known.
+      # `making` is whether the facts are of `initialize`, which has the name of its `self`.
+      private def age(term, making)
+        case term
+        when SMT::Name
+          @values.stamp(term.name)
+        when SMT::Apply
+          object = term.arguments[0]
+          version = @values.version(term.function)
+          unless version && object && term.arguments.size == 1
+            return nil
+          end
+          at = @values.stamp(term.function)
+          of = age(object, making)
+          unless at && of
+            return nil
+          end
+          family = @values.family(version.family)
+          # A field that does not change has its value from where its object was made, by `new`. `initialize` is
+          # making `self`, whose field gets an object that the method creates after the names of the facts: the field
+          # of a new object, which another `initialize` has made, is the only one that is known not to be it.
+          if making && !(family && family.mutable) && !(object.is_a?(SMT::Name) && @values.created?(object.name))
+            return nil
+          end
+          at > of ? at : of
+        else
+          nil
         end
       end
 

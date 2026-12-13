@@ -352,6 +352,12 @@ module Roupe
         raised = []
         variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
         locals = parameter_locals(node.parameters, method_type, entry_fields(definition, node, self_type))
+        made = locals.receiver
+        if made && node.name == :initialize
+          # The facts of `initialize` have its `self`, by which the proofs know that the object is being made
+          @values.declare_initializing(made)
+          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value)))
+        end
         frame = Frame.new(
           method: found,
           node: node,
@@ -646,6 +652,7 @@ module Roupe
         created_type = typed.type
         fresh_type = created_type.is_a?(Types::ClassInstance) && created_type.ownership.nil? ? created_type.with(ownership: :fresh) : created_type
         name = @values.fresh(label, fresh_type)
+        @values.declare_created(name)
         current = typed.locals.created(name)
         observed = fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :size) : nil
         if size && observed
@@ -676,16 +683,26 @@ module Roupe
         elements.any? { |element| element.is_a?(AST::SplatNode) } ? nil : elements.size
       end
 
-      # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates
-      private def fresh_result(typed)
+      # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates.
+      # `declared` is the type that the method declares: the proofs know the object from the values before it when the
+      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver.
+      private def fresh_result(typed, declared)
         unless members(typed.type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
           return typed
         end
+        made = declared.is_a?(Types::ClassInstance) && declared.ownership == :fresh
         value = typed.value
         if value.is_a?(SMT::Name)
+          # The name is of the result of the call, which its contract made
+          if made
+            @values.declare_created(value.name)
+          end
           return typed.with(locals: typed.locals.created(value.name))
         end
         name = @values.fresh("result", typed.type)
+        if value.nil? && made
+          @values.declare_created(name)
+        end
         named = value ? typed.locals.assume(SMT.equality(SMT.name(name), value)) : typed.locals
         typed.with(locals: named.created(name), value: SMT.name(name))
       end
@@ -1928,6 +1945,10 @@ module Roupe
         if receiver.nil? && node.name == :raise
           return raise_call(node, locals, context)
         end
+        if node.name == :initialize
+          # The `let` instance variables have the values that `new` gave them
+          error("`initialize` cannot be called: `new` calls it, and `super` in `initialize`", node.name_location)
+        end
         current = locals
         receiver_type = context.self_type
         receiver_value = nil
@@ -2021,6 +2042,10 @@ module Roupe
           return called.with(type: frozen_type, value: receiver_value)
         end
         value = receiver_value || SMT.name(@values.fresh("frozen", frozen_type))
+        # Ruby makes a literal that is frozen where it is written once, so it is not a new object each time
+        if value.is_a?(SMT::Name) && !receiver.is_a?(AST::LocalVariableReadNode)
+          @values.forget_created(value.name)
+        end
         current = called.locals
         classes.each do |member|
           if member.is_a?(Types::ClassInstance)
@@ -2293,7 +2318,8 @@ module Roupe
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
-          return fresh_result(call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context))
+          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context)
+          return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
         # A receiver of a union calls one of the methods, whose postconditions are not known
         found.each do |member_receiver, member_found|
@@ -2846,6 +2872,9 @@ module Roupe
           called_type = called.type
           created_type = called_type.is_a?(Types::ClassInstance) ? called_type.with(ownership: :fresh) : called_type
           name = @values.fresh("new", created_type)
+          unless definition.kind == :data
+            @values.declare_created(name)
+          end
           return Typed.new(type: created_type, locals: called.locals.created(name), value: SMT.name(name))
         end
         overload = found.method.overloads.fetch(0)
@@ -2873,6 +2902,10 @@ module Roupe
         created_type = created.type
         typed = created_type.is_a?(Types::ClassInstance) ? created.with(type: created_type.with(ownership: :fresh)) : created
         name = @values.fresh("new", typed.type)
+        # Two values of a `data` with the same fields are equal, and the proofs do not tell them apart
+        unless definition.kind == :data
+          @values.declare_created(name)
+        end
         object = SMT.name(name)
         pre = typed.locals.created(name)
         bound = Bound.new(term: object, type: typed.type.is_a?(Types::ClassInstance) ? typed.type : definition.self_type)
