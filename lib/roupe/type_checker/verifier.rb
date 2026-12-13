@@ -50,9 +50,11 @@ module Roupe
     # declares it, and nil where the contract does not call the block: in a precondition, and in a method that is not
     # of `extern`. `parameters` are the names of the parameters of the block and `body` is the formula that its
     # expression is, of `scope`, which has the variables, `self`, and the state of the call. They are nil where the
-    # method is declared, and for a call without a block that is a formula, whose `blk(x)` is not known.
-    BlockFunction = Data.define(:type, :parameters, :body, :scope) do
-      def initialize(type: nil, parameters: nil, body: nil, scope: nil)
+    # method is declared, and for a call without a block that is a formula, whose `blk(x)` is not known. `text` is the
+    # text of the string that the expression gives, as `BlockFormula` reads it, of a block that gives a string with a
+    # text that a formula says: it gives a new string each time, so `blk(x)` is not a value that a formula says.
+    BlockFunction = Data.define(:type, :parameters, :body, :text, :scope) do
+      def initialize(type: nil, parameters: nil, body: nil, text: nil, scope: nil)
         super
       end
     end
@@ -125,6 +127,9 @@ module Roupe
         @binding = 0
         # The functions of the comprehensions that the formulas read
         @maps = Maps.new
+        # Whether the formula that is read next is given: a fact, which holds, at a place where a formula that it
+        # implies can be written for it
+        @given = false
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -452,9 +457,22 @@ module Roupe
         @declaring = false
       end
 
+      # The term of a formula that is a fact, as a postcondition of a method after a call of it. Where `x = blk(y)` is
+      # of a block that gives a new string each time, the term says what is known of `x`, which is less: that it is a
+      # string with the text that the block writes. So the term is not for a proof of the formula.
+      def given_formula(node, scope, labels)
+        @given = true
+        formula(node, scope, labels)
+      end
+
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
       def formula(node, scope, labels)
+        # A formula that is given gives the formulas that it holds with, or by one of: both sides of `∧` and `∨`, the
+        # right of `⇒`, the branches of `if`, and what `∀` and `∃` say. It gives no other, as the operand of `¬`, so
+        # each formula is read as one that is not given unless the formula around it says so.
+        given = @given
+        @given = false
         case node
         when AST::Spec::Binary
           operator = node.operator
@@ -467,6 +485,7 @@ module Roupe
           unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
             return unsupported(node)
           end
+          @given = given && (operator == :"∧" || operator == :"∨")
           left = formula(node.left, scope, labels)
           unless left
             return nil
@@ -478,6 +497,7 @@ module Roupe
             when :"∨" then narrow(node.left, false, scope, labels)
             else scope
             end
+          @given = given && operator != :"⇔"
           right = formula(node.right, right_scope, labels)
           unless right
             return nil
@@ -495,7 +515,8 @@ module Roupe
           operand = formula(node.operand, scope, labels)
           operand ? SMT.negation(operand) : nil
         when AST::Spec::Comparison
-          comparison(node, scope, labels)
+          string = given ? given_string(node, scope, labels) : nil
+          string || comparison(node, scope, labels)
         when AST::Spec::Is
           subject = value(node.subject, scope, labels)
           path = class_path(node.type, scope)
@@ -505,8 +526,12 @@ module Roupe
           unless test
             return nil
           end
-          then_branch = formula(node.then_branch, narrow(node.condition, true, scope, labels), labels)
-          else_branch = formula(node.else_branch, narrow(node.condition, false, scope, labels), labels)
+          then_scope = narrow(node.condition, true, scope, labels)
+          else_scope = narrow(node.condition, false, scope, labels)
+          @given = given
+          then_branch = formula(node.then_branch, then_scope, labels)
+          @given = given
+          else_branch = formula(node.else_branch, else_scope, labels)
           then_branch && else_branch ? SMT.condition(test, then_branch, else_branch) : nil
         when AST::Spec::Literal
           literal = node.value
@@ -519,9 +544,14 @@ module Roupe
           error("`#{node.location.text}` is not a condition", node.location)
           nil
         when AST::Spec::Quantifier
-          quantifier(node, node.binders, scope, labels)
+          quantifier(node, node.binders, scope, labels, given)
         when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call, AST::Spec::Sum,
              AST::Spec::Data
+          function = node.is_a?(AST::Spec::Call) ? block_function(node, scope) : nil
+          # A block that gives a string holds of every value
+          if function && function.text && node.is_a?(AST::Spec::Call) && block_string(function, node, scope, labels)
+            return SMT.truth
+          end
           bound = value(node, scope, labels)
           unless bound
             return nil
@@ -936,6 +966,40 @@ module Roupe
       end
 
       private def block_value(function, node, scope, labels)
+        arguments = block_arguments(function, node, scope, labels)
+        declared = function.type
+        unless arguments && declared
+          return nil
+        end
+        body = function.body
+        inner = block_scope(function, arguments)
+        unless body && inner
+          # Where the method is declared, the block gives a value of its type, and no call knows what a block that is
+          # not a formula gives
+          return @declaring ? Bound.new(term: fresh(node.name.to_s, declared.return_type), type: @subtyping.bounded(declared.return_type)) : nil
+        end
+        reads = @ghost_reads
+        compared = @compared.size
+        # An expression that compares or joins conditions is a formula, whose value is whether it holds
+        compares = body.is_a?(AST::Spec::Comparison) || ((body.is_a?(AST::Spec::Unary) || body.is_a?(AST::Spec::Binary)) && !arithmetic?(body))
+        found =
+          if compares
+            condition = formula(body, inner, {})
+            condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: Types::Bool.new) : nil
+          else
+            value(body, inner, {})
+          end
+        # The program does not have the names of the specifications, which the expression of a block does not read
+        if @ghost_reads > reads
+          @ghost_reads = reads
+          return nil
+        end
+        @block_compared.concat(@compared.drop(compared))
+        found
+      end
+
+      # The values of the arguments of `blk(x)`, or nil after reporting an error
+      private def block_arguments(function, node, scope, labels)
         declared = function.type
         unless declared
           error("the block `#{node.name}` is called in the postconditions of a method of `extern` only, where `#{node.location.text}` is what the block of a call gives", node.location)
@@ -960,38 +1024,126 @@ module Roupe
           end
           arguments << bound
         end
+        arguments
+      end
+
+      # The names of the expression of the block, with the arguments for its parameters, or nil for a block that is not
+      # read
+      private def block_scope(function, arguments)
         names = function.parameters
-        body = function.body
         outer = function.scope
-        unless names && body && outer
-          # Where the method is declared, the block gives a value of its type, and no call knows what a block that is
-          # not a formula gives
-          return @declaring ? Bound.new(term: fresh(node.name.to_s, declared.return_type), type: @subtyping.bounded(declared.return_type)) : nil
-        end
-        unless names.size == arguments.size
+        unless names && outer && names.size == arguments.size
           return nil
         end
         variables = outer.variables.dup
         names.each_with_index { |name, index| variables[name] = arguments.fetch(index) }
-        inner = outer.with(variables: variables)
+        outer.with(variables: variables)
+      end
+
+      # --- Blocks that give strings
+      #
+      # A block whose expression writes a string, as `{ |entry| "#{entry.amount} #{entry.memo}" }`, gives a new string
+      # each time it is called, so `blk(x)` is not a value that a formula says: two calls with one `x` give two objects.
+      # What a formula says is the text of the string, `T(x)`, which the expression writes of `x` in the state of the
+      # call. So `v = blk(x)` gives that `v` is a string with it, `v is String ∧ v.text = T(x)`, where the formula is
+      # given, and nothing where it is to be proved or is not given, as under `¬`. `blk(x)` as a condition holds, as a
+      # string is neither `nil` nor `false`, and another formula with it, as `blk(x) ≤ blk(y)`, is not known.
+
+      # `v = blk(x)` of a block that gives a string, where it is given: `v` is a string with the text that the block
+      # writes of `x`, in the state that `v.text` is of there. It is nil for another comparison, and for one whose text
+      # is not known.
+      private def given_string(node, scope, labels)
+        unless node.operators == [:"="] && node.operands.size == 2
+          return nil
+        end
+        left = node.operands.fetch(0)
+        right = node.operands.fetch(1)
+        left_function = left.is_a?(AST::Spec::Call) ? block_function(left, scope) : nil
+        right_function = right.is_a?(AST::Spec::Call) ? block_function(right, scope) : nil
+        call = left_function ? left : right
+        other = left_function ? right : left
+        function = left_function || right_function
+        unless function && function.text && call.is_a?(AST::Spec::Call)
+          return nil
+        end
+        text = block_string(function, call, scope, labels)
+        unless text
+          return nil
+        end
+        # Of two strings that the block gives, the other is not a value either
+        found = value(other, scope, labels)
+        read = accessor(Types::ClassInstance.new(name: [:String], arguments: []), :text)
+        unless found && read
+          return nil
+        end
+        SMT.conjunction([instance_of([:String], found.term), SMT.equality(read.read(scope.state, found.term), text)])
+      end
+
+      # The text of the string that the block gives for the arguments of `blk(x)`. It is nil where the block is a
+      # formula of them, which says the value that it gives, where it is not known to give a string, and where a
+      # formula does not say the text.
+      private def block_string(function, node, scope, labels)
+        written = function.text
+        count = @diagnostics.size
+        # What a formula says of the value is said first: an expression can be read as both, as `a + b`, which adds
+        # integers and joins strings
+        known = function.body ? block_value(function, node, scope, {}) : nil
+        @diagnostics.slice!(count..)
+        arguments = written && known.nil? ? block_arguments(function, node, scope, labels) : nil
+        inner = arguments ? block_scope(function, arguments) : nil
+        unless written && inner
+          return nil
+        end
         reads = @ghost_reads
         compared = @compared.size
-        # An expression that compares or joins conditions is a formula, whose value is whether it holds
-        compares = body.is_a?(AST::Spec::Comparison) || ((body.is_a?(AST::Spec::Unary) || body.is_a?(AST::Spec::Binary)) && !arithmetic?(body))
-        found =
-          if compares
-            condition = formula(body, inner, {})
-            condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: Types::Bool.new) : nil
-          else
-            value(body, inner, {})
-          end
+        text = block_text(written, inner)
         # The program does not have the names of the specifications, which the expression of a block does not read
         if @ghost_reads > reads
           @ghost_reads = reads
           return nil
         end
         @block_compared.concat(@compared.drop(compared))
-        found
+        text
+      end
+
+      # The text that `BlockFormula` read of an expression, with the names of `scope`, or nil for one that is not known
+      private def block_text(written, scope)
+        case written
+        when BlockFormula::Characters
+          text_value(written.value)
+        when BlockFormula::Printed
+          bound = value(written.term, scope, {})
+          unless bound
+            return nil
+          end
+          if @subtyping.subtype?(bound.type, Types::ClassInstance.new(name: [:Integer], arguments: []))
+            return digits(bound.term)
+          end
+          string_text(bound.type, scope.state, bound.term)
+        when BlockFormula::Read
+          bound = value(written.term, scope, {})
+          bound ? string_text(bound.type, scope.state, bound.term) : nil
+        when BlockFormula::Joined
+          texts = []
+          written.texts.each do |part|
+            text = block_text(part, scope)
+            unless text
+              return nil
+            end
+            texts << text
+          end
+          joined_text(texts)
+        when BlockFormula::Chosen
+          test = formula(written.condition, scope, {})
+          unless test
+            return nil
+          end
+          then_text = block_text(written.then_text, narrow(written.condition, true, scope, {}))
+          else_text = block_text(written.else_text, narrow(written.condition, false, scope, {}))
+          then_text && else_text ? SMT.condition(test, then_text, else_text) : nil
+        else
+          nil
+        end
       end
 
       # --- Sequences
@@ -1327,9 +1479,10 @@ module Roupe
 
       # The quantifier of the binders, the first one outside. The terms of the formula have the variables, so they
       # are not shown with the values that break a proof.
-      private def quantifier(node, binders, scope, labels)
+      private def quantifier(node, binders, scope, labels, given)
         binder = binders[0]
         unless binder
+          @given = given
           return formula(node.body, scope, {})
         end
         variable = SMT.name("?#{@binding}")
@@ -1363,7 +1516,7 @@ module Roupe
           bound = Bound.new(term: element, type: elements)
         end
         @binding += 1
-        body = quantifier(node, binders.drop(1), scope.with(variables: scope.variables.merge({ binder.name => bound })), {})
+        body = quantifier(node, binders.drop(1), scope.with(variables: scope.variables.merge({ binder.name => bound })), {}, given)
         @binding -= 1
         body ? SMT::Quantifier.new(kind: node.kind, variable: variable, low: low, high: high, body: body) : nil
       end

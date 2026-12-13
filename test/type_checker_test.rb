@@ -10611,7 +10611,7 @@ class TypeCheckerTest < Minitest::Test
           ensures ∀ entry ∈ result.elements. entry ∈ entries.elements
           ensures ∀ entry ∈ result.elements. entry.kind = :deposit
           entries.select do |entry|
-            let kind = entry.kind
+            var kind = entry.kind
             kind == :deposit
           end
         end
@@ -11688,6 +11688,548 @@ class TypeCheckerTest < Minitest::Test
       [
         "27:4: the postcondition `result.text = label.text.text` of `label` does not hold",
         "32:4: the postcondition `result.text.size = 7` of `tag` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_that_give_strings
+    errors = check(<<~'ROUPE')
+      type amount = { n :: Integer where n > 0 }
+
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+      end
+
+      measure line(entry :: Entry) → Text ≜
+        (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
+
+      class Account
+        let @entries :: own Array⟨Entry⟩
+        let @title :: String
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize(title :: String) → void
+          @entries = []
+          @title = title
+        end
+
+        # A block that writes a string gives a new one each time, whose text is what the block writes: the characters, the
+        # digits of an integer, and the text of a string. The `let` variables before the string are read for their names.
+        pure def statement → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map do |entry|
+            let sign = entry.kind == :deposit ? "+" : "-"
+            "#{sign}#{entry.amount} #{entry.memo}"
+          end
+        end
+
+        pure def joined → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map { |entry| (entry.kind == :deposit ? "+" : "-") + entry.amount.to_s + " " + entry.memo }
+        end
+
+        pure def branches → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map do |entry|
+            if entry.kind == :deposit
+              "+#{entry.amount} #{entry.memo}"
+            else
+              "-#{"#{entry.amount}"} #{entry.memo.to_s}"
+            end
+          end
+        end
+
+        # The block reads the variables and the instance variables of the method, in the state of the call
+        pure def titled(mark :: String) → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
+          @entries.map do |entry|
+            let amount = entry.amount
+            let doubled = (amount * 2).to_s
+            "#{@title}#{mark}#{doubled}"
+          end
+        end
+
+        pure def amounts → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [entry.amount.to_s | entry ∈ entries]
+          @entries.map { |entry| entry.amount }.map(&:to_s)
+        end
+
+        pure def twice → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [entry.memo.text + entry.memo.text | entry ∈ entries]
+          @entries.map { |entry| entry.memo + entry.memo }
+        end
+
+        # A string that was there and a literal have their texts too
+        pure def notes → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [(if entry.kind = :deposit then entry.memo.text else "none") | entry ∈ entries]
+          @entries.map { |entry| entry.kind == :deposit ? entry.memo : "none" }
+        end
+
+        # A block that gives the strings that are there is a formula, and the strings that a block writes are not they
+        pure def memos → fresh Array⟨String⟩
+          ensures result.elements = [entry.memo | entry ∈ entries]
+          @entries.map { |entry| entry.memo }
+        end
+
+        pure def copies → fresh Array⟨String⟩
+          ensures result.elements = [entry.memo | entry ∈ entries]
+          @entries.map { |entry| "#{entry.memo}" }
+        end
+
+        # A string is neither `nil` nor `false`
+        pure def every → bool
+          ensures result
+          @entries.all? { |entry| "#{entry.amount}" }
+        end
+
+        pure def none → bool
+          ensures result ⇔ entries.size = 0
+          @entries.none? { |entry| entry.amount.to_s }
+        end
+
+        pure def kept → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ entries. entry ∈ result.elements
+          @entries.select { |entry| entry.memo + "!" }
+        end
+
+        # The bodies that write other lines
+        pure def swapped → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map do |entry|
+            let sign = entry.kind == :deposit ? "-" : "+"
+            "#{sign}#{entry.amount} #{entry.memo}"
+          end
+        end
+
+        pure def reordered → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map do |entry|
+            let sign = entry.kind == :deposit ? "+" : "-"
+            "#{sign}#{entry.memo} #{entry.amount}"
+          end
+        end
+
+        pure def packed → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map { |entry| (entry.kind == :deposit ? "+" : "-") + entry.amount.to_s + entry.memo }
+        end
+
+        pure def tripled(mark :: String) → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
+          @entries.map do |entry|
+            let amount = entry.amount
+            let doubled = (amount * 3).to_s
+            "#{@title}#{mark}#{doubled}"
+          end
+        end
+
+        pure def untitled(mark :: String) → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
+          @entries.map do |entry|
+            let amount = entry.amount
+            let doubled = (amount * 2).to_s
+            "#{mark}#{@title}#{doubled}"
+          end
+        end
+
+        pure def noted → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [(if entry.kind = :deposit then entry.memo.text else "none") | entry ∈ entries]
+          @entries.map { |entry| entry.kind == :deposit ? "none" : entry.memo }
+        end
+      end
+
+      # The text is of the string where the method returns, and the string changes after it as another does
+      class Lines
+        let @lines :: own Array⟨own String⟩
+
+        def initialize(xs :: Array⟨Integer⟩) → void
+          requires xs.size = 2
+          @lines = xs.map { |x| "<#{x}>" }
+          assert @lines.elements[1].text = "<" + xs.elements[1].to_s + ">"
+          @lines.fetch(0) << "!"
+          assert @lines.elements[0].text = "<" + xs.elements[0].to_s + ">!"
+          assert @lines.elements[0].text = "<" + xs.elements[0].to_s + ">"
+        end
+      end
+
+      data Word(word :: frozen String, tag :: frozen String where tag.size > 0)
+      end
+
+      # A string that is frozen, or of a refinement, is written with its text
+      class Words
+        pure def all(words :: Array⟨Word⟩) → fresh Array⟨String⟩
+          ensures [text.text | text ∈ result.elements] = [word.word.text + word.tag.text | word ∈ words.elements]
+          words.map { |word| "#{word.word}#{word.tag}" }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "80:4: the postcondition `result.elements = [entry.memo | entry ∈ entries]` of `copies` does not hold",
+        "102:4: the postcondition `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]` of `swapped` does not hold",
+        "110:4: the postcondition `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]` of `reordered` does not hold",
+        "118:4: the postcondition `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]` of `packed` does not hold",
+        "123:4: the postcondition `[text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]` of `tripled` does not hold",
+        "132:4: the postcondition `[text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]` of `untitled` does not hold",
+        "141:4: the postcondition `[text.text | text ∈ result.elements] = [(if entry.kind = :deposit then entry.memo.text else \"none\") | entry ∈ entries]` of `noted` does not hold",
+        "155:4: cannot prove `@lines.elements[0].text = \"<\" + xs.elements[0].to_s + \">\"`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_that_give_strings_in_contracts
+    errors = check(<<~'ROUPE')
+      # `v = blk(x)` says that `v` is what the block gave for `x`. Of a block that writes a string, a call knows of it that
+      # `v` is a string with the text that the block writes, where the postcondition gives the equality.
+      extern class Bag
+        let @items :: Array⟨Integer⟩
+        attr_reader :items
+
+        pure def apply⟨U⟩(x :: Integer, &blk :: λ(Integer) → U) → U
+          ensures items.size ≥ 0 ∧ result = blk(x)
+        pure def pick(x :: Integer, &blk :: λ(Integer) → unknown) → unknown
+          ensures result = blk(x)
+        pure def either⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → U
+          ensures result = blk(x) ∨ blk(y) = result
+        pure def sample⟨U⟩(&blk :: λ(Integer) → U) → U?
+          ensures result ≠ nil ⇒ ∃ x ∈ items.elements. result = blk(x)
+        pure def chosen⟨U⟩(x :: Integer, y :: Integer, first :: bool, &blk :: λ(Integer) → U) → U
+          ensures if first then result = blk(x) else result = blk(y) ∧ items.size ≥ 0
+        pure def other⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
+          ensures ¬(result = blk(x))
+        pure def differs⟨U⟩(x :: Integer, fallback :: U, &blk :: λ(Integer) → U) → U
+          ensures result ≠ blk(x)
+        pure def test⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+          ensures result ⇔ candidate = blk(x)
+        pure def premise⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+          ensures candidate = blk(x) ⇒ result
+        pure def conditional⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → Integer
+          ensures result = (if candidate = blk(x) then 1 else 0)
+        pure def decided⟨U⟩(x :: Integer, candidate :: U, &blk :: λ(Integer) → U) → bool
+          ensures if candidate = blk(x) then result else ¬result
+        pure def same⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → bool
+          ensures blk(x) = blk(y) ⇒ result
+        pure def holds(x :: Integer, &blk :: λ(Integer) → unknown) → bool
+          ensures result ⇔ blk(x)
+        pure def fails(x :: Integer, &blk :: λ(Integer) → unknown) → bool
+          ensures result ⇔ ¬blk(x)
+        pure def equal⟨U⟩(x :: Integer, y :: Integer, &blk :: λ(Integer) → U) → void
+          ensures blk(x) = blk(y)
+      end
+
+      class Probe
+        pure def apply(bag :: Bag, n :: Integer) → String
+          ensures result.text = "<" + n.to_s + ">"
+          bag.apply(n) { |x| "<#{x}>" }
+        end
+
+        pure def either(bag :: Bag, n :: Integer) → String
+          ensures result.text = "<" + n.to_s + ">" ∨ result.text = "<" + (n + 1).to_s + ">"
+          bag.either(n, n + 1) { |x| "<#{x}>" }
+        end
+
+        pure def sample(bag :: Bag) → String?
+          ensures result ≠ nil ⇒ result.text.size ≥ 3
+          bag.sample { |x| "<#{x}>" }
+        end
+
+        pure def chosen(bag :: Bag, first :: bool) → String
+          ensures result.text = (if first then "<1>" else "<2>")
+          bag.chosen(1, 2, first) { |x| "<#{x}>" }
+        end
+
+        pure def pick(bag :: Bag) → void
+          let picked = bag.pick(1) { |x| "<#{x}>" }
+          assert picked ≠ nil
+        end
+
+        # A string is neither `nil` nor `false`, whatever is around the condition
+        pure def holds(bag :: Bag) → bool
+          ensures result
+          bag.holds(1) { |x| "<#{x}>" }
+        end
+
+        pure def fails(bag :: Bag) → bool
+          ensures ¬result
+          bag.fails(1) { |x| "<#{x}>" }
+        end
+
+        # Another string can have the text, and the block gives a new string each time, so a call knows nothing from an
+        # equality that is not given: under `¬`, on the left of `⇒`, in `⇔`, as a condition, and of two strings of the block
+        pure def other(bag :: Bag, fallback :: String) → String
+          ensures result.text ≠ "<1>"
+          bag.other(1, fallback) { |x| "<#{x}>" }
+        end
+
+        pure def differs(bag :: Bag, fallback :: String) → String
+          ensures result.text ≠ "<1>"
+          bag.differs(1, fallback) { |x| "<#{x}>" }
+        end
+
+        pure def differs_not(bag :: Bag, fallback :: String) → String
+          ensures result.text = "<1>"
+          bag.differs(1, fallback) { |x| "<#{x}>" }
+        end
+
+        pure def test(bag :: Bag, candidate :: String) → bool
+          requires candidate.text = "<1>"
+          ensures  result
+          bag.test(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def test_not(bag :: Bag, candidate :: String) → bool
+          requires candidate.text = "<2>"
+          ensures  ¬result
+          bag.test(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def premise(bag :: Bag, candidate :: String) → bool
+          requires candidate.text = "<1>"
+          ensures  result
+          bag.premise(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def conditional(bag :: Bag, candidate :: String) → Integer
+          requires candidate.text = "<1>"
+          ensures  result = 1
+          bag.conditional(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def conditional_not(bag :: Bag, candidate :: String) → Integer
+          requires candidate.text = "<2>"
+          ensures  result = 0
+          bag.conditional(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def decided(bag :: Bag, candidate :: String) → bool
+          requires candidate.text = "<1>"
+          ensures  result
+          bag.decided(1, candidate) { |x| "<#{x}>" }
+        end
+
+        pure def same(bag :: Bag) → bool
+          ensures result
+          bag.same(1, 1) { |x| "<#{x}>" }
+        end
+
+        pure def equal(bag :: Bag) → void
+          ensures false
+          bag.equal(1, 2) { |x| "<#{x}>" }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "80:4: the postcondition `result.text ≠ \"<1>\"` of `other` does not hold",
+        "85:4: the postcondition `result.text ≠ \"<1>\"` of `differs` does not hold",
+        "90:4: the postcondition `result.text = \"<1>\"` of `differs_not` does not hold",
+        "96:4: the postcondition `result` of `test` does not hold",
+        "102:4: the postcondition `¬result` of `test_not` does not hold",
+        "108:4: the postcondition `result` of `premise` does not hold",
+        "114:4: the postcondition `result = 1` of `conditional` does not hold",
+        "120:4: the postcondition `result = 0` of `conditional_not` does not hold",
+        "126:4: the postcondition `result` of `decided` does not hold",
+        "131:4: the postcondition `result` of `same` does not hold",
+        "136:4: the postcondition `false` of `equal` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_that_give_strings_that_are_not_known
+    errors = check(<<~'ROUPE')
+      data Item(name :: String, note :: String?, count :: Integer, kind :: :big | :small)
+      end
+
+      class Journal
+        let @entries :: own Array⟨Integer⟩
+        model entries :: Seq⟨Integer⟩
+        model entries = @entries
+
+        def initialize → void
+          @entries = []
+        end
+
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ entries.last(count)
+          @entries.last(count)
+        end
+      end
+
+      # `all?` of a block that is known to give a string is true
+      class Probe
+        pure def known(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let count = item.count + 1
+            let name = item.name
+            let label = "#{count}#{}"
+            item.kind == :big ? "#{label} #{name}" : name + "?"
+          end
+        end
+
+        # A string that can be nil is one where the condition says so
+        pure def noted(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let note = item.note
+            note.nil? ? "none" : note
+          end
+        end
+
+        pure def noted_first(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let note = item.note
+            note != nil ? note : "none"
+          end
+        end
+
+        # A string that can be nil, and `to_s` of a symbol and of an object, are not known
+        pure def note(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| "#{item.note}" }
+        end
+
+        pure def kind(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| "#{item.kind}" }
+        end
+
+        pure def item(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| "#{item}" }
+        end
+
+        pure def based(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| item.count.to_s(2) }
+        end
+
+        # A method of `String` that the contracts do not call
+        pure def upcased(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| "#{item.name.upcase}" }
+        end
+
+        # A block that does not give a string in each branch
+        pure def mixed(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| item.kind == :big ? "big" : item.count }
+        end
+
+        pure def joined(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? { |item| item.name + item.count.to_s + (item.note || "") }
+        end
+
+        # The program does not have the sequence that a method with a formula is in the contracts
+        pure def recent(journals :: Array⟨Journal⟩) → bool
+          ensures result
+          journals.all? { |journal| "#{journal.recent(2).size}" }
+        end
+
+        # `==` of two strings compares their characters, and `=` of the contracts the objects
+        pure def compared(items :: Array⟨Item⟩, other :: String) → fresh Array⟨String⟩
+          ensures ∀ i ∈ 0...items.size. items.elements[i].name ≠ other ⇒ result.elements[i].text = "other"
+          items.map { |item| item.name == other ? "same" : "other" }
+        end
+
+        pure def counted(items :: Array⟨Item⟩, count :: Integer) → fresh Array⟨String⟩
+          ensures ∀ i ∈ 0...items.size. items.elements[i].count ≠ count ⇒ result.elements[i].text = "other"
+          items.map { |item| item.count == count ? "same" : "other" }
+        end
+
+        # A block with another statement than `let`
+        pure def assigned(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            var text = "a"
+            text = "b"
+            "#{text}"
+          end
+        end
+
+        pure def stated(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let text = "a"
+            item.name.size
+            "#{text}"
+          end
+        end
+
+        # A `let` whose expression is not read: it can be any call
+        pure def named(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let upper = item.name.upcase
+            "#{item.count}"
+          end
+        end
+
+        pure def labelled(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let label = "<#{item.name.upcase}>"
+            "#{item.count}"
+          end
+        end
+
+        pure def renamed(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let upper = item.name.upcase
+            let again = upper
+            "#{item.count}"
+          end
+        end
+
+        pure def counted_twice(items :: Array⟨Item⟩) → fresh Array⟨Integer⟩
+          ensures ∀ i ∈ 0...items.size. result.elements[i] = items.elements[i].count
+          items.map do |item|
+            let upper = item.name.upcase
+            item.count
+          end
+        end
+
+        pure def listed(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let pair = [item.count, 1]
+            "#{item.count}"
+          end
+        end
+
+        pure def unpacked(items :: Array⟨Item⟩) → bool
+          ensures result
+          items.all? do |item|
+            let (a, b) = [item.count, item.count]
+            "#{a}#{b}"
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "50:4: the postcondition `result` of `note` does not hold",
+        "55:4: the postcondition `result` of `kind` does not hold",
+        "60:4: the postcondition `result` of `item` does not hold",
+        "65:4: the postcondition `result` of `based` does not hold",
+        "71:4: the postcondition `result` of `upcased` does not hold",
+        "77:4: the postcondition `result` of `mixed` does not hold",
+        "82:4: the postcondition `result` of `joined` does not hold",
+        "88:4: the postcondition `result` of `recent` does not hold",
+        "94:4: the postcondition `∀ i ∈ 0...items.size. items.elements[i].name ≠ other ⇒ result.elements[i].text = \"other\"` of `compared` does not hold",
+        "105:4: the postcondition `result` of `assigned` does not hold",
+        "114:4: the postcondition `result` of `stated` does not hold",
+        "124:4: the postcondition `result` of `named` does not hold",
+        "132:4: the postcondition `result` of `labelled` does not hold",
+        "140:4: the postcondition `result` of `renamed` does not hold",
+        "149:4: the postcondition `∀ i ∈ 0...items.size. result.elements[i] = items.elements[i].count` of `counted_twice` does not hold",
+        "157:4: the postcondition `result` of `listed` does not hold",
+        "165:4: the postcondition `result` of `unpacked` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

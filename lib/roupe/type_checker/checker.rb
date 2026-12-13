@@ -5182,7 +5182,7 @@ module Roupe
         )
         postconditions.each do |postcondition|
           compared = @verifier.block_compared.size
-          term = translate(postcondition, scope, {}, false)
+          term = translate_given(postcondition, scope)
           # The formula of a block says what the block gives where `=` is `==` of what it compares
           if term && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
@@ -5217,11 +5217,13 @@ module Roupe
           return nil
         end
         names = block && pure ? BlockFormula.parameters(block) : nil
-        body = block && names ? BlockFormula.new(locals.variables.keys + names).term(block.body) : nil
-        unless names && body
+        read = names ? BlockFormula.new(locals.variables.keys + names) : nil
+        body = block && read ? read.term(block.body) : nil
+        text = block && read ? read.text(block.body) : nil
+        unless names && (body || text)
           return { declared.name => BlockFunction.new(type: function) }
         end
-        { declared.name => BlockFunction.new(type: function, parameters: names, body: body, scope: state_scope(locals, type_context(context))) }
+        { declared.name => BlockFunction.new(type: function, parameters: names, body: body, text: text, scope: state_scope(locals, type_context(context))) }
       end
 
       # The type of the block of a method of `extern`, as it is declared, whose contract calls the block, or nil
@@ -5907,6 +5909,18 @@ module Roupe
         count = @diagnostics.size
         term = @verifier.formula(node, scope, labels)
         if !report && @diagnostics.size > count
+          @diagnostics.slice!(count..)
+          return nil
+        end
+        term
+      end
+
+      # The term of a postcondition of a method after a call of it, where it is a fact: it says what is known of the
+      # strings that the block of the call gives. A formula with errors is nil, as they are reported where it is declared.
+      private def translate_given(node, scope)
+        count = @diagnostics.size
+        term = @verifier.given_formula(node, scope, {})
+        if @diagnostics.size > count
           @diagnostics.slice!(count..)
           return nil
         end
