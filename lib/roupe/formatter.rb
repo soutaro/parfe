@@ -539,7 +539,7 @@ module Roupe
       when ::Roupe::AST::ModelValueNode
         text("model #{node.name} = #{node.variable}")
       when ::Roupe::AST::MeasureNode
-        parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", type_doc(parameter.type, false)) }
+        parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
         header = concat(
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
@@ -1323,15 +1323,15 @@ module Roupe
       when ::Roupe::AST::MultiTargetNode
         target_doc(parameter)
       when ::Roupe::AST::RequiredParameterNode
-        concat(parameter.name.to_s, parameter_type_doc(parameter.type, block))
+        concat(parameter.name.to_s, refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::OptionalParameterNode
-        concat(parameter.name.to_s, " = ", default_value_doc(parameter.value, block), parameter_type_doc(parameter.type, block))
+        concat(parameter.name.to_s, " = ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::RestParameterNode
         concat("*", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       when ::Roupe::AST::RequiredKeywordParameterNode
-        concat("#{parameter.name}:", parameter_type_doc(parameter.type, block))
+        concat("#{parameter.name}:", refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::OptionalKeywordParameterNode
-        concat("#{parameter.name}: ", default_value_doc(parameter.value, block), parameter_type_doc(parameter.type, block))
+        concat("#{parameter.name}: ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::KeywordRestParameterNode
         concat("**", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       when ::Roupe::AST::BlockParameterNode
@@ -1344,6 +1344,11 @@ module Roupe
 
     private def parameter_type_doc(type, block)
       type ? concat(" :: ", type_doc(type, block)) : text("")
+    end
+
+    # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
+    private def refined_parameter_type_doc(name, type, block)
+      type && !block ? concat(" :: ", declared_type_doc(name, type)) : parameter_type_doc(type, block)
     end
 
     # A default value of a block parameter must not have `|`

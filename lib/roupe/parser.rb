@@ -2162,12 +2162,12 @@ module Roupe
           @scope.declare(name)
           if peek.type == :"," || peek.type == closing || peek.type == :annotation || peek.type == :newline
             keywords << ::Roupe::AST::RequiredKeywordParameterNode.new(
-              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+              name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
             )
           else
             value = parse_default_value(closing)
             keywords << ::Roupe::AST::OptionalKeywordParameterNode.new(
-              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              name: name, name_location: token.location, value: value, type: parse_refined_parameter_type(name, closing),
               location: location_from(parameter_start)
             )
           end
@@ -2186,7 +2186,7 @@ module Roupe
           if accept(:"=")
             value = parse_default_value(closing)
             optionals << ::Roupe::AST::OptionalParameterNode.new(
-              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              name: name, name_location: token.location, value: value, type: parse_refined_parameter_type(name, closing),
               location: location_from(parameter_start)
             )
           else
@@ -2194,7 +2194,7 @@ module Roupe
               raise_error("required parameters after optional ones are not supported", token)
             end
             requireds << ::Roupe::AST::RequiredParameterNode.new(
-              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+              name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
             )
           end
         end
@@ -2244,6 +2244,16 @@ module Roupe
       advance(:type)
       type = parse_type(closing != :"|")
       switch_mode(:expr_end)
+      type
+    end
+
+    # `:: T where φ` after the parameter `name` of a method or a lambda, a refinement whose formula is about the
+    # parameter
+    private def parse_refined_parameter_type(name, closing)
+      type = parse_parameter_type(closing)
+      if type && closing != :"|" && peek.type == :where
+        return parse_where(name, type)
+      end
       type
     end
 
@@ -3063,6 +3073,10 @@ module Roupe
           end
           advance(:type)
           type = parse_type
+          switch_mode(:expr_end)
+          if peek.type == :where
+            type = parse_where(parameter.value.to_sym, type)
+          end
           parameters << ::Roupe::AST::MeasureParameterNode.new(
             name: parameter.value.to_sym, type: type, location: location_from(parameter_start)
           )

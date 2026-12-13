@@ -1109,4 +1109,35 @@ end")
   constraint x ≥ 0
 end"
   end
+
+  def test_refinements_of_parameters
+    refinement = ->(name, operator) do
+      [:Refinement, { name: name, type: named(:Integer), formula: compare(spec_var(name), operator, spec_int(0)) }]
+    end
+    assert_equal(
+      [:ParametersNode, {
+        requireds: [[:RequiredParameterNode, { name: :count, type: refinement.(:count, :"≥") }]],
+        optionals: [[:OptionalParameterNode, { name: :by, value: int(1), type: refinement.(:by, :>) }]],
+        keywords: [
+          [:OptionalKeywordParameterNode, { name: :offset, value: int(0), type: refinement.(:offset, :"≥") }],
+          [:RequiredKeywordParameterNode, { name: :limit, type: refinement.(:limit, :>) }]
+        ]
+      }],
+      statement(
+        "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0, offset: 0 :: Integer where offset ≥ 0, " \
+        "limit: :: Integer where limit > 0) → Integer\n  count\nend"
+      )[1][:parameters]
+    )
+    assert_equal(
+      [[:MeasureParameterNode, { name: :n, type: refinement.(:n, :"≥") }]],
+      statement("measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n")[1][:parameters]
+    )
+    assert_equal(
+      [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :index, type: refinement.(:index, :"≥") }]] }],
+      statement("f = ->(index :: Integer where index ≥ 0) { index }")[1][:value][1][:parameters]
+    )
+    # The parameters of a block are between `|`, which a formula has too
+    assert_syntax_error "expected `|`, but found `where`", "xs.each { |x :: Integer where x > 0| x }"
+    assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
+  end
 end
