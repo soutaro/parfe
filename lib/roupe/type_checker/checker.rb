@@ -96,6 +96,53 @@ module Roupe
         body(program.statements, Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, []))
       end
 
+      # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
+      # their errors once: no body reads them, and a call reads a formula with an error as one that says nothing
+      def check_declared_contracts
+        @definitions.class_definitions.each do |definition|
+          (definition.methods.values + definition.singleton_methods.values).each do |method|
+            if method.owner == definition.name
+              method.overloads.each_index { |index| check_declared_contract(definition, method.overload(index)) }
+            end
+          end
+        end
+      end
+
+      private def check_declared_contract(definition, method)
+        node = method.node
+        types = method.type_context
+        unless node && types && node.body.nil? && !node.contract.empty?
+          return
+        end
+        method_type = method.overloads.fetch(0)
+        @subtyping.scope(definition.type_parameters, method_type.type_parameters)
+        self_type = method.singleton ? Types::ClassInstance.new(name: method.owner, arguments: []) : definition.self_type
+        pre = Locals.empty(@values)
+        entry = SpecScope.new(
+          variables: parameter_bounds(method, [], pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
+          state: pre, post: nil, result: nil, type_context: types, narrowed: {}
+        )
+        return_type = method_type.return_type
+        result = Bound.new(term: @verifier.fresh("result", return_type), type: @subtyping.bounded(return_type))
+        node.contract.each do |clause|
+          case clause
+          when AST::RequiresNode
+            @verifier.check_declared_formula(clause.formula, entry)
+          when AST::EnsuresNode
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result))
+          when AST::RaisesNode
+            formula = clause.formula
+            if formula
+              @verifier.check_declared_formula(formula, entry.with(post: pre))
+            end
+            condition = clause.condition
+            if condition
+              @verifier.check_declared_formula(condition, entry)
+            end
+          end
+        end
+      end
+
       # The context of the code in a file or a class body, outside methods
       private def body_context(class_name, self_type, scopes, variables)
         Context.new(

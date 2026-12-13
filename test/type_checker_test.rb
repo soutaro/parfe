@@ -9537,4 +9537,72 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_contracts_of_methods_without_bodies
+    errors = check(<<~ROUPE)
+      # The errors of the contracts of the methods without bodies are reported where they are declared
+      extern class Meter
+        var @level :: Integer
+        attr_reader :level
+
+        pure def read → Integer
+          ensures result = level
+          ensures result ≥ nothing
+        def bump(by :: Integer) → void
+          requires by > nope
+          modifies @level
+          raises   ArgumentError ensures level′ = missing
+          raises   RangeError when by > most
+        # A product of two parameters is read by a call that gives a literal for one
+        pure def scaled(by :: Integer) → Integer
+          ensures result = level * by
+        pure def share(parts :: Integer) → Integer
+          ensures result = level / parts
+        pure def self.zero → Integer
+          ensures result = none
+        # The type parameters of a method are in its contract
+        pure def pick⟨U⟩(value :: U) → U
+          ensures result = value
+          ensures result = other
+      end
+
+      interface Sized
+        abstract def size → Integer
+          ensures result ≥ least
+      end
+
+      class Shape
+        abstract def area → Integer
+          ensures result ≥ floor
+      end
+
+      class Probe
+        def run(meter :: Meter, by :: Integer) → void
+          modifies meter
+          raises ArgumentError, RangeError
+          let double = meter.scaled(2)
+          assert double = meter.level * 2
+          let half = meter.share(2)
+          assert half = meter.level / 2
+          let some = meter.scaled(by)
+          assert some = 0
+          meter.bump(1)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "46:4: cannot prove `some = 0`",
+        "8:21: `nothing` is not a parameter or a variable",
+        "10:18: `nope` is not a parameter or a variable",
+        "12:44: `missing` is not a parameter or a variable",
+        "13:34: `most` is not a parameter or a variable",
+        "24:21: `other` is not a parameter or a variable",
+        "20:21: `none` is not a parameter or a variable",
+        "29:21: `least` is not a parameter or a variable",
+        "34:21: `floor` is not a parameter or a variable"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

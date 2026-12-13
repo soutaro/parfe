@@ -96,6 +96,8 @@ module Roupe
         # The number of the models, the measures, and the sequences that the formulas read, which are of the
         # specifications: `check!` reads none, as the program does not have them when it runs
         @ghost_reads = 0
+        # Whether the formula is of a method without a body, where it is declared
+        @declaring = false
         # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
         @elements = {}
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
@@ -414,6 +416,14 @@ module Roupe
 
       # --- Formulas
 
+      # Reports the errors of a formula of a method without a body, which the calls of the method read. A product and
+      # a quotient of two parameters are not errors there: a call that gives a literal for one reads them.
+      def check_declared_formula(node, scope)
+        @declaring = true
+        formula(node, scope, {})
+        @declaring = false
+      end
+
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
       def formula(node, scope, labels)
@@ -573,13 +583,13 @@ module Roupe
             when :+, :-
               return SMT.apply(operator.to_s, [left, right])
             when :*
-              unless left.is_a?(SMT::Number) || right.is_a?(SMT::Number)
+              unless left.is_a?(SMT::Number) || right.is_a?(SMT::Number) || @declaring
                 error("`#{node.location.text}` is not linear: one side of `*` must be an integer literal", node.location)
                 return nil
               end
               return SMT.apply("*", [left, right])
             else
-              unless right.is_a?(SMT::Number) && right.value > 0
+              unless (right.is_a?(SMT::Number) && right.value > 0) || @declaring
                 error("`#{node.location.text}` divides by what is not a positive integer literal", node.location)
                 return nil
               end
