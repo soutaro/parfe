@@ -402,4 +402,44 @@ class EmitterTest < Minitest::Test
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT]], result.load_references
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
   end
+
+  def test_methods_with_formulas
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def balance
+          @balance
+        end
+
+        def covers?(amount)
+
+
+          amount <= @balance
+        end
+
+        private def first # the oldest
+          @entries.first
+        end
+      end
+
+      raise "check! failed: account.balance = 70 ∧ account.covers?(70)" unless ((account.balance == 70) && account.covers?(70))
+    RUBY
+      class Account
+        pure def balance → Integer ≜ signed_sum(entries)
+          @balance
+        end
+
+        pure def covers?(amount :: Integer) → bool ≜
+            amount ≤ balance
+          requires amount > 0
+          amount <= @balance
+        end
+
+        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+          @entries.first
+        end
+      end
+
+      check! account.balance = 70 ∧ account.covers?(70)
+    ROUPE
+  end
 end

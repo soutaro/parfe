@@ -270,10 +270,16 @@ module Roupe
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, and `DecreasesNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
+    #   returns, which the contracts read where they call it. It is nil for the other methods.
     DefNode = ::Data.define(
       :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters,
-      :type_parameters_location, :parameters, :return_type, :contract, :contract_location, :body, :location
-    )
+      :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location
+    ) do
+      def initialize(formula: nil, **fields)
+        super
+      end
+    end
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
     ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location)

@@ -491,4 +491,95 @@ class LinkerTest < Minitest::Test
     ROUPE
     assert_equal [], check({ "item.roupe" => specification, "item.roupeb" => implementation })
   end
+
+  def test_methods_with_formulas
+    specification = <<~ROUPE
+      measure total(lines :: Seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
+
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        pure def sum → Integer ≜ total(lines)
+
+        pure def empty? → bool ≜ lines.size = 0
+
+        def add(line :: Integer) → void
+          ensures sum′ = sum + line ∧ ¬empty?′
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        var @sum :: Integer
+        model lines = @lines
+        invariant @sum = total(lines)
+
+        def initialize
+          @lines = []
+          @sum = 0
+        end
+
+        def sum
+          @sum
+        end
+
+        def empty?
+          @lines.empty?
+        end
+
+        def add(line)
+          modifies @sum
+          @lines << line
+          @sum = @sum + line
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      assert log.empty?
+      log.add(1)
+      log.add(2)
+      assert log.sum = 3 ∧ ¬log.empty?
+      let sum = log.sum
+      assert sum = 3
+    ROUPE
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main })
+    # The body returns what the formula of the specification is
+    assert_equal(
+      ["src/log.roupeb:13:4: `sum` does not return `total(lines)`"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("  @sum\n", "  @sum + 1\n"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/log.roupeb:17:4: `empty?` does not return `lines.size = 0`, when result = false, lines.size = 0"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("@lines.empty?", "false"), "main.roupeb" => "" })
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `log.sum = 4 ∧ ¬log.empty?`, when log.sum = 3, log.empty? = false"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("log.sum = 3", "log.sum = 4") })
+    )
+    # The formula is of the specification, over the models
+    assert_equal(
+      [
+        "src/log.roupeb:12:12: the return type of `Log#sum` is written in the specification",
+        "src/log.roupeb:12:22: the formula of `Log#sum` is written in the specification"
+      ],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("def sum\n", "def sum → Integer ≜ @sum\n"), "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/log.roupe:9:27: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
+      check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ @sum"), "log.roupeb" => implementation, "main.roupeb" => main })
+    )
+    # A method with a formula of the implementation is internal
+    cached = implementation.sub("  def sum\n", "  private pure def cached → Integer ≜ @sum\n    @sum\n  end\n\n  def sum\n    ensures result = cached\n")
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => cached, "main.roupeb" => main })
+    assert_equal(
+      ["src/log.roupe:9:27: `cached` is internal to the implementation, and a specification cannot name it"],
+      check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ cached"), "log.roupeb" => cached, "main.roupeb" => "" })
+    )
+  end
 end

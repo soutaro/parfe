@@ -620,4 +620,56 @@ class FormatterTest < Minitest::Test
       end
     ROUPE
   end
+
+  def test_methods_with_formulas
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Account
+        pure def balance → Integer ≜ signed_sum(entries)
+          @balance
+        end
+
+        pure def covers?(amount :: Integer) → bool ≜ amount ≤ balance
+          requires amount > 0
+          amount <= @balance
+        end
+
+        pure def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜
+            if first_parameter > second then first_parameter else second
+          [first_parameter, second].max
+        end
+
+        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+          @entries.first
+        end
+
+        pure def total → Integer ≜ Σ entry ∈ entries. signed(entry)
+          @balance
+        end
+      end
+    ROUPE
+      class Account
+        pure def balance  →  Integer  ≜  signed_sum( entries )
+          @balance
+        end
+
+        pure def covers?(amount :: Integer) → bool ≜
+          amount ≤ balance
+          requires amount > 0
+          amount <= @balance
+        end
+
+        pure def larger_of_the_two(first_parameter :: Integer, second :: Integer) → Integer ≜ if first_parameter > second then first_parameter else second
+          [first_parameter, second].max
+        end
+
+        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+          @entries.first
+        end
+
+        pure def total → Integer ≜ (Σ entry ∈ entries. signed(entry))
+          @balance
+        end
+      end
+    INPUT
+  end
 end

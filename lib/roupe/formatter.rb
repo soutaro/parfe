@@ -1255,8 +1255,13 @@ module Roupe
         header << type_doc(node.return_type, false)
       end
       header_doc = group(*header)
+      formula = node.formula
+      if formula
+        # A formula in its own line is further in than the body
+        header_doc = group(header_doc, " ≜", nest(nest(line, spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))))
+      end
       # The parameters can break into lines, and a comment after the header is on its last line
-      header_end = node.return_type || node.parameters
+      header_end = formula || node.return_type || node.parameters
       header_line = header_end ? header_end.location.end_line : node.location.start_line
 
       contract = node.contract

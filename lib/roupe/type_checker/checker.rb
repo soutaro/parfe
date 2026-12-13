@@ -154,6 +154,7 @@ module Roupe
           when AST::DefNode
             check_signature(statement, current_context)
             check_override(statement, current_context)
+            check_formula_method(statement, current_context)
             method_body(statement, current_context)
           when AST::ImplementsNode
             check_implements(statement, current_context)
@@ -348,6 +349,28 @@ module Roupe
           if type_node
             check_declared(type_node, type_context)
           end
+        end
+      end
+
+      # A method with a formula, `pure def balance → Integer ≜ signed_sum(entries)`, is one of the objects that
+      # changes nothing, and whose body returns the formula: the formulas that call it read its formula, which is
+      # what every object of the class returns when no class overrides the method.
+      private def check_formula_method(node, context)
+        formula = node.formula
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        found = definition ? (node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]) : nil
+        # The declaration of a specification is checked with its body, where the implementation is
+        unless formula && found && found.node == node
+          return
+        end
+        modifier = node.modifier
+        if node.singleton
+          error("`self.#{node.name}` is a method of the class, which does not have a formula yet", formula.location)
+        elsif !node.pure
+          error("`#{node.name}` is not a `pure def`, and only a `pure def` has a formula", formula.location)
+        elsif modifier == :overridable || modifier == :abstract || modifier == :override
+          error("`#{node.name}` is `#{modifier}`, and a method with a formula is one that no class overrides", formula.location)
         end
       end
 
@@ -4125,6 +4148,7 @@ module Roupe
         current = locals
         entry_scope = state_scope(locals, frame.type_context)
         returned = Bound.new(term: @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
+        @verifier.check_method_formula(frame.method, entry_scope, returned.type)
         frame.node.contract.each do |clause|
           case clause
           when AST::RequiresNode
@@ -4149,6 +4173,12 @@ module Roupe
         current = locals.havoc_fields(context.cleanup)
         returned = Bound.new(term: value || @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         scope = exit_scope(frame, current, returned)
+        # The result is what the formula of the method is
+        defined = @verifier.result_formula(frame.node, returned.type)
+        formula = frame.node.formula
+        if defined && formula
+          prove_formula(current, defined, scope, "`#{frame.method.name}` does not return `#{text_of(formula)}`", location)
+        end
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::EnsuresNode)
             prove_formula(current, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
@@ -4331,7 +4361,12 @@ module Roupe
           return typed.with(locals: current, value: read.read(current, object))
         end
         node = method.node
-        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause : nil } : []
+        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause.formula : nil } : []
+        # The result of a method with a formula is what its formula is
+        defined = node ? @verifier.result_formula(node, @subtyping.bounded(typed.type)) : nil
+        if defined
+          postconditions = [defined] + postconditions
+        end
         type_context = method.type_context
         if postconditions.empty? || type_context.nil?
           return typed.with(locals: current)
@@ -4342,8 +4377,8 @@ module Roupe
           type_context: type_context,
           narrowed: {}
         )
-        postconditions.each do |clause|
-          term = translate(clause.formula, scope, {}, false)
+        postconditions.each do |postcondition|
+          term = translate(postcondition, scope, {}, false)
           if term
             current = current.assume(term)
           end
@@ -4810,7 +4845,10 @@ module Roupe
       private def receiver_bound(locals)
         receiver = locals.receiver
         owner = locals.owner
-        receiver && owner ? Bound.new(term: SMT.name(receiver), type: Types::ClassInstance.new(name: owner, arguments: [])) : nil
+        definition = owner ? @definitions.class_definition(owner) : nil
+        # `self` of a class with type parameters is of the class with them, so that a model of `T` is read as `T`
+        self_type = definition ? definition.self_type : nil
+        receiver && self_type ? Bound.new(term: SMT.name(receiver), type: self_type) : nil
       end
 
       private def variable_bounds(locals)

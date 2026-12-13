@@ -1998,6 +1998,17 @@ module Roupe
           return_type = parse_type
         end
 
+        # `pure def balance → Integer ≜ signed_sum(entries)`
+        formula = nil
+        if peek.type == :"≜"
+          if @in_extern
+            raise_error("a method of `extern` has no body, and a method with a formula has one, which returns it", peek)
+          end
+          advance(:spec)
+          skip_spec_newlines
+          formula = parse_formula
+        end
+
         contract = []
         contract_location = nil
         body = nil
@@ -2047,6 +2058,7 @@ module Roupe
           type_parameters_location: type_parameters_location,
           parameters: parameters,
           return_type: return_type,
+          formula: formula,
           contract: contract,
           contract_location: contract_location,
           body: body,

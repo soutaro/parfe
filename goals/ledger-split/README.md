@@ -1,6 +1,6 @@
 # Ledger, with the specification in its own files: a draft
 
-`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, `∀` and `∃` over them, and `Σ` are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it: `constraint` and `⊑`, and after them `raises … when`, `pure def … = formula`, `Entry(…)` in a formula, `last(count)` and `map` of a sequence, and the contracts of the methods that take blocks, as `select` and `max_by`.
+`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, `∀` and `∃` over them, `Σ`, and the methods with formulas, as `pure def balance → Integer ≜ signed_sum(entries)`, are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it: `constraint` and `⊑`, and after them `raises … when`, `Entry(…)` in a formula, `last(count)` and `map` of a sequence, a formula of a sequence for a method that returns an `Array`, as `recent` and `statement`, and the contracts of the methods that take blocks, as `select` and `max_by`.
 
 | File | Read by | What it has |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ The rules the draft follows:
 - Every class with methods has its specification in a `.roupe` file and its implementation in a `.roupeb` file, linked by the name of the constant, not by the path. A `.roupe` file has no bodies and no top-level code.
 - A specification never reads an instance variable, and names only what `.roupe` files, `extern`, and the prelude declare.
 - The implementation of a method in the specification writes the names of the parameters, not their types. It may add `ensures` for the proof, not `requires`. A public method that is not in the specification is an error.
-- `pure def m(…) → T = formula` in a specification is the contract `ensures result = formula`, and lets other formulas call `m`.
+- `pure def m(…) → T ≜ formula` in a specification is the contract `ensures result = formula`, and lets other formulas call `m`.
 
 The implementation has no lemma for what an entry adds to `signed_sum`: the checker writes what `Σ` is of `entries + [entry]`, the sequence after `<<`, so `deposit` and `withdraw` keep `@balance = signed_sum(entries)` without one.
 

@@ -202,11 +202,11 @@ module Roupe
       if parameters
         visit_parameters(parameters, inner)
       end
-      return_type = node.return_type
-      if return_type
-        # From the end of the signature before `→`
+      # The return type and the formula, from the end of the signature before `→`
+      erased = node.formula || node.return_type
+      if erased
         signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
-        erase(signature_end, return_type.location.end_pos)
+        erase(signature_end, erased.location.end_pos)
       end
       erase_location_lines(node.contract_location)
       visit(node.body, inner)

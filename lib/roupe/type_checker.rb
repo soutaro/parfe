@@ -9,7 +9,8 @@ module Roupe
       checker = Checker.new(definitions)
       sources.each { |source| checker.check_program(source) }
       checker.close
-      definitions.diagnostics + checker.diagnostics
+      # An error of a measure or of the formula of a method is read where it is declared and where it is called
+      (definitions.diagnostics + checker.diagnostics).uniq
     end
   end
 end

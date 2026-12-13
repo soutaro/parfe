@@ -963,4 +963,49 @@ end"
     assert_syntax_error "expected a name, but found `1`", "let 1 = 2"
     assert_syntax_error "the name of a type alias must start with a lowercase letter: `type shape = ...`", "type Shape = Circle | Rect"
   end
+
+  def test_method_with_formula
+    assert_equal(
+      [:DefNode, {
+        name: :balance,
+        pure: true,
+        return_type: named(:Integer),
+        formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }],
+        body: [:StatementsNode, { body: [[:InstanceVariableReadNode, { name: :@balance }]] }]
+      }],
+      statement("pure def balance → Integer ≜ signed_sum(entries)
+  @balance
+end")
+    )
+    covers = statement("pure def covers?(amount :: Integer) → bool ≜
+    amount ≤ balance
+  requires amount > 0
+  amount <= @balance
+end")
+    assert_equal compare(spec_var(:amount), :"≤", spec_var(:balance)), covers[1][:formula]
+    assert_equal [[:RequiresNode, { formula: compare(spec_var(:amount), :>, spec_int(0)) }]], covers[1][:contract]
+    # A specification has the formula, and the implementation the body
+    declared = ::Roupe::Parser.parse(::Roupe::Source.from_string("class Account
+  pure def balance → Integer ≜ signed_sum(entries)
+
+  pure def size → Integer
+end", name: "account.roupe"), specification: true).program.statements.body.map { |node| dump(node) }
+    assert_equal(
+      [
+        [:DefNode, {
+          name: :balance, pure: true, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }]
+        }],
+        [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
+      ],
+      declared[0][1][:body][1][:body]
+    )
+    assert_syntax_error "expected a formula, but found `end`", "pure def balance → Integer ≜
+end"
+    assert_syntax_error(
+      "a method of `extern` has no body, and a method with a formula has one, which returns it",
+      "extern class Array⟨T⟩
+  pure def empty? → bool ≜ size = 0
+end"
+    )
+  end
 end

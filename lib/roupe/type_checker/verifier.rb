@@ -44,6 +44,10 @@ module Roupe
       end
     end
 
+    # A method with a formula, as the objects of a type have it: `ancestor` is the class that declares it, with the
+    # type arguments of the type, and `definition` is the definition of that class
+    Defined = Data.define(:method, :ancestor, :definition)
+
     # Translates the formulas of contracts into SMT terms, and proves them with Z3.
     #
     # The values of Ruby are of the sort `Value`. `nil`, `true`, `false`, and the symbols are the constants `v.nil`,
@@ -81,6 +85,8 @@ module Roupe
         @ancestors = {}
         # The measures whose terms are being read, which do not call themselves
         @measuring = []
+        # The methods whose formulas are being read, as their classes and names
+        @defining = []
         # The number of the models, the measures, and the sequences that the formulas read, which are of the
         # specifications: `check!` reads none, as the program does not have them when it runs
         @ghost_reads = 0
@@ -627,11 +633,14 @@ module Roupe
             receiver = scope.receiver
             # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
             reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
+            defined = variable.nil? && receiver && reader.nil? ? defined_method(receiver.type, node.name) : nil
             if receiver && reader
               if reader.model
                 @ghost_reads += 1
               end
               Bound.new(term: reader.read(scope.state, receiver.term), type: reader.type)
+            elsif receiver && defined
+              method_value(defined, receiver, [], node, scope, labels)
             else
               measure = variable.nil? ? @definitions.resolve_measure(node.name, scope.type_context.scopes) : nil
               if measure
@@ -669,7 +678,8 @@ module Roupe
               error("`′` is only in `ensures`", node.location)
               return nil
             end
-            value(node.subject, scope.with(state: post, post: nil), labels)
+            # What the subject reads is of the state after, which its text without `′` does not say
+            value(node.subject, scope.with(state: post, post: nil), {})
           when AST::Spec::Nil
             Bound.new(term: nil_value, type: Types::Nil.new)
           when AST::Spec::Literal
@@ -729,7 +739,8 @@ module Roupe
         end
         # A sequence is not shown with the values that break a proof
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !node.is_a?(AST::Spec::Sequence)
-          labels[node.location.text] = found.term
+          # `result` of the formula of a method is not written
+          labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text] = found.term
         end
         narrowed = scope.narrowed[found.term.to_s]
         narrowed ? found.with(type: narrowed) : found
@@ -752,6 +763,12 @@ module Roupe
       private def path_value(node, scope, labels)
         receiver = node.receiver
         unless receiver
+          # A method of `self` with a formula is nearer than a measure
+          current = scope.receiver
+          defined = current ? defined_method(current.type, node.name) : nil
+          if current && defined
+            return method_value(defined, current, node.arguments, node, scope, labels)
+          end
           measure = @definitions.resolve_measure(node.name, scope.type_context.scopes)
           unless measure
             error("`#{node.name}` is not a measure", node.name_location)
@@ -767,12 +784,20 @@ module Roupe
         if elements
           return sequence_call(node, object, elements, scope, labels)
         end
+        defined = defined_method(object.type, node.name)
+        if defined
+          if defined.method.visibility == :private && !receiver.is_a?(AST::Spec::Self)
+            error("`#{node.name}` is private", node.name_location)
+            return nil
+          end
+          return method_value(defined, object, node.arguments, node, scope, labels)
+        end
         unless node.arguments.empty?
           return unsupported_value(node)
         end
         found = accessor(object.type, node.name)
         unless found
-          error("`#{node.name}` of `#{object.type}` is not a reader or a field of `data`", node.name_location)
+          error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
           return nil
         end
         if found.model
@@ -1048,13 +1073,8 @@ module Roupe
           error("the measure `#{name}` calls itself, which is not supported yet", node.location)
           return nil
         end
-        # The errors of the term are of the declaration, which `check_measure` reports
-        count = @diagnostics.size
-        found = measure_term(definition, variables, scope.state)
-        if @diagnostics.size > count
-          @diagnostics.slice!(count..)
-        end
-        found
+        # The errors of the term are of the declaration, which `check_measure` reports too
+        measure_term(definition, variables, scope.state)
       end
 
       # The term of the measure with the values of its parameters. A measure of `bool` is a formula.
@@ -1077,6 +1097,146 @@ module Roupe
             bound ? bound.with(type: declared) : nil
           end
         @measuring.pop
+        found
+      end
+
+      # --- Methods with formulas
+      #
+      # `pure def balance → Integer ≜ signed_sum(entries)` returns what its formula is, and a call of it in a formula,
+      # `account.balance`, is the formula with the object for `self` and the arguments for the parameters, in the
+      # state of the call. Such a method is not overridden, and does not call itself.
+
+      # The method of the objects of the type that has a formula, with the class that declares it as the type has it
+      def defined_method(subject, name)
+        receiver_type =
+          case subject
+          when Types::Refinement
+            return defined_method(subject.base, name)
+          when Types::Alias
+            return defined_method(@definitions.expand(subject), name)
+          else
+            subject
+          end
+        unless receiver_type.is_a?(Types::ClassInstance)
+          return nil
+        end
+        @subtyping.ancestors(receiver_type).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          method = definition ? definition.methods[name] : nil
+          if definition && method
+            node = method.node
+            return node && node.formula && node.body ? Defined.new(method: method, ancestor: ancestor, definition: definition) : nil
+          end
+        end
+        nil
+      end
+
+      # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
+      # its result. It is nil for a method without a formula.
+      def result_formula(node, return_type)
+        term = node.formula
+        unless term && !return_type.is_a?(Types::Void)
+          return nil
+        end
+        result = AST::Spec::Result.new(location: term.location)
+        if @subtyping.subtype?(return_type, Types::Bool.new)
+          AST::Spec::Binary.new(operator: :"⇔", left: result, right: term, location: term.location)
+        else
+          AST::Spec::Comparison.new(operands: [result, term], operators: [:"="], location: term.location)
+        end
+      end
+
+      # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
+      # method returns, and it does not call the method
+      def check_method_formula(method, scope, return_type)
+        node = method.node
+        term = node ? node.formula : nil
+        unless node && term
+          return
+        end
+        @defining << [method.owner, method.name]
+        if return_type.is_a?(Types::Void)
+          error("`#{node.name}` returns nothing, and a method with a formula returns what it is", term.location)
+        elsif @subtyping.subtype?(return_type, Types::Bool.new)
+          formula(term, scope, {})
+        else
+          bound = value(term, scope, {})
+          if bound && !@subtyping.subtype?(bound.type, return_type)
+            error("`#{node.name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+          end
+        end
+        @defining.pop
+      end
+
+      # `account.balance` and `cart.price(item)`: the formula of the method, of the object and the arguments
+      private def method_value(defined, object, arguments, node, scope, labels)
+        method = defined.method
+        declaration = method.node
+        term = declaration ? declaration.formula : nil
+        type_context = method.type_context
+        unless declaration && term && type_context
+          return nil
+        end
+        name = method.name
+        environment = @definitions.environment
+        if environment.implementation_source?(term.location.source) && !environment.implementation_source?(node.location.source)
+          error("`#{name}` is internal to the implementation, and a specification cannot name it", node.location)
+          return nil
+        end
+        written = declaration.parameters
+        names = written ? written.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil } : []
+        declared = method.overloads.fetch(0)
+        simple = written.nil? || (
+          names.size == written.requireds.size && written.optionals.empty? && written.rest.nil? && written.keywords.empty? &&
+          written.keyword_rest.nil? && written.block.nil?
+        )
+        unless simple && declared.type_parameters.empty?
+          error("`#{name}` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter", node.location)
+          return nil
+        end
+        unless names.size == arguments.size
+          error("`#{name}` takes #{names.size} #{names.size == 1 ? "argument" : "arguments"}", node.location)
+          return nil
+        end
+        mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
+        variables = {}
+        names.each_with_index do |parameter, index|
+          argument = arguments.fetch(index)
+          bound = value(argument, scope, labels)
+          unless bound
+            return nil
+          end
+          expected = Types.substitute(declared.parameters.requireds.fetch(index), mapping)
+          unless @subtyping.subtype?(bound.type, expected)
+            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`", argument.location)
+            return nil
+          end
+          variables[parameter] = Bound.new(term: bound.term, type: expected)
+        end
+        key = [method.owner, name]
+        if @defining.include?(key)
+          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", node.location)
+          return nil
+        end
+        return_type = Types.substitute(declared.return_type, mapping)
+        inner = SpecScope.new(variables: variables, receiver: object, state: scope.state, post: nil, result: nil, type_context: type_context, narrowed: {})
+        # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
+        ghost_reads = @ghost_reads
+        @defining << key
+        found =
+          if @subtyping.subtype?(return_type, Types::Bool.new)
+            condition = formula(term, inner, {})
+            condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: return_type) : nil
+          else
+            bound = value(term, inner, {})
+            if bound && !@subtyping.subtype?(bound.type, return_type)
+              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+              bound = nil
+            end
+            bound ? bound.with(type: return_type) : nil
+          end
+        @defining.pop
+        @ghost_reads = ghost_reads
         found
       end
 

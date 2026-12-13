@@ -6940,4 +6940,378 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_methods_with_formulas
+    assert_errors(
+      [
+        "54:4: `zero` does not return `0`, when result = 1",
+        "58:4: `never?` does not return `false`, when result = true",
+        "190:12: the precondition `amount > 0 ∧ covers?(amount)` of `withdraw` does not hold, when amount = 130, covers?(amount) = false",
+        "196:4: the postcondition `result = 71` of `misread` does not hold, when result = 70",
+        "203:4: the postcondition `account.balance′ = 81` of `refill` does not hold, when account.balance′ = 80"
+      ],
+      <<~ROUPE
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+        end
+
+        measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount
+
+        measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
+
+        class Account
+          model entries :: Seq⟨Entry⟩
+          invariant balance ≥ 0
+
+          var @balance :: Integer
+          let @entries :: own Array⟨Entry⟩
+          model entries = @entries
+          invariant @balance = signed_sum(entries)
+
+          def initialize → void
+            ensures entries′ = []
+            @entries = []
+            @balance = 0
+          end
+
+          pure def balance → Integer ≜ signed_sum(entries)
+            @balance
+          end
+
+          pure def empty? → bool ≜ entries.size = 0
+            @entries.empty?
+          end
+
+          pure def covers?(amount :: Integer) → bool ≜ amount ≤ balance
+            amount <= @balance
+          end
+
+          pure def richer?(other :: Account) → bool ≜ self.balance > other.balance
+            balance > other.balance
+          end
+
+          pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil
+            @entries.first
+          end
+
+          private pure def double → Integer ≜ 2 * balance
+            @balance + @balance
+          end
+
+          pure def twice → Integer
+            ensures result = double
+            double
+          end
+
+          # The body returns another value
+          pure def zero → Integer ≜ 0
+            1
+          end
+
+          pure def never? → bool ≜ false
+            true
+          end
+
+          def deposit(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            ensures balance′ = balance + amount
+            ensures ¬empty?′
+            @entries << new Entry(kind: :deposit, amount: amount)
+            @balance = @balance + amount
+          end
+
+          def withdraw(amount :: Integer) → void
+            requires amount > 0 ∧ covers?(amount)
+            modifies @balance
+            ensures balance′ = balance - amount
+            @entries << new Entry(kind: :withdrawal, amount: amount)
+            @balance = @balance - amount
+          end
+        end
+
+        class Savings < Account
+          pure def rich? → bool ≜ balance > 1000
+            balance > 1000
+          end
+        end
+
+        class Box⟨T⟩
+          var @value :: T?
+          model value :: T?
+          model value = @value
+
+          def initialize → void
+            ensures value′ = nil
+            @value = nil
+          end
+
+          pure def get → T? ≜ value
+            @value
+          end
+
+          pure def full? → bool ≜ get ≠ nil
+            !@value.nil?
+          end
+
+          def put(value :: T) → void
+            modifies @value
+            ensures get′ = value
+            @value = value
+          end
+        end
+
+        class Teller
+          def pay(account :: Account) → Integer
+            requires account.empty?
+            modifies account
+            ensures result = 70 ∧ account.balance′ = 70 ∧ ¬account.empty?′
+            account.deposit(100)
+            account.withdraw(30)
+            assert account.covers?(70) ∧ ¬account.covers?(71)
+            check! account.balance = 70
+            account.balance
+          end
+
+          # What a method with a formula returns is its formula where it is called
+          def careful(account :: Account, amount :: Integer) → bool
+            requires amount > 0
+            modifies account
+            ensures result ⇒ account.balance′ = account.balance - amount
+            ensures ¬result ⇒ account.balance′ = account.balance
+            if account.covers?(amount)
+              account.withdraw(amount)
+              true
+            else
+              false
+            end
+          end
+
+          def read(account :: Account) → Integer
+            ensures result = account.balance
+            let balance = account.balance
+            let twice = account.twice
+            assert twice = 2 * balance
+            balance
+          end
+
+          def compare(left :: Account, right :: Account) → bool
+            requires left.balance = 5 ∧ right.balance = 3
+            ensures result
+            left.richer?(right)
+          end
+
+          def first(account :: Account) → Entry?
+            requires ¬account.empty?
+            ensures result ≠ nil ∧ result = account.first
+            account.first
+          end
+
+          def save(savings :: Savings) → bool
+            requires savings.balance = 0
+            modifies savings
+            ensures ¬result ∧ savings.balance′ = 1000
+            savings.deposit(1000)
+            savings.rich?
+          end
+
+          def fill(times :: Integer) → Account
+            requires times ≥ 0
+            ensures result.balance′ = 10 * times
+            let account = new Account()
+            var i = 0
+            while i < times
+              invariant 0 ≤ i ≤ times
+              invariant account.balance = 10 * i
+              account.deposit(10)
+              i = i + 1
+            end
+            account
+          end
+
+          def box(box :: Box⟨Integer⟩) → Integer
+            requires ¬box.full?
+            modifies box
+            ensures result = 3 ∧ box.full?′
+            box.put(3)
+            let value = box.get
+            value || 0
+          end
+
+          def overdraw(account :: Account) → void
+            requires account.balance = 100
+            modifies account
+            account.withdraw(130)
+          end
+
+          def misread(account :: Account) → Integer
+            requires account.balance = 70
+            ensures result = 71
+            account.balance
+          end
+
+          def refill(account :: Account) → void
+            requires account.balance = 70
+            modifies account
+            ensures account.balance′ = 81
+            account.deposit(10)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_methods_with_formulas_that_are_not_read
+    assert_errors(
+      [
+        "13:28: `count = 0` is not supported in contracts yet",
+        "17:26: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
+        "21:28: `nothing` returns nothing, and a method with a formula returns what it is",
+        "25:24: `total` is not a `pure def`, and only a `pure def` has a formula",
+        "29:41: `limit` is `overridable`, and a method with a formula is one that no class overrides",
+        "33:33: `self.zero` is a method of the class, which does not have a formula yet",
+        "38:43: the formula of `depth` calls `depth`, which is not supported yet",
+        "46:29: the formula of `left` calls `left`, which is not supported yet",
+        "42:28: the formula of `right` calls `right`, which is not supported yet",
+        "51:28: `result` is only in `ensures`",
+        "55:29: `′` is only in `ensures`",
+        "77:37: `area` is `abstract`, and a method with a formula is one that no class overrides",
+        "81:37: `area` is `override`, and a method with a formula is one that no class overrides",
+        "88:21: `secret` is private",
+        "89:13: `with_default` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
+        "90:13: `generic` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
+        "91:13: `plus` takes 1 argument",
+        "92:26: `nil` is `nil`, and `n` of `plus` is `Integer`",
+        "93:21: `zero` of `Account` is not a reader, a field of `data`, or a method with a formula"
+      ],
+      <<~ROUPE
+        class Account
+          model count :: Integer
+
+          var @count :: Integer
+          model count = @count
+
+          def initialize → void
+            ensures count′ = 0
+            @count = 0
+          end
+
+          # A formula of another type
+          pure def size → Integer ≜ count = 0
+            @count
+          end
+
+          pure def none? → bool ≜ count
+            @count == 0
+          end
+
+          pure def nothing → void ≜ 0
+          end
+
+          # Only a `pure def` that no class overrides has a formula
+          def total → Integer ≜ count
+            @count
+          end
+
+          overridable pure def limit → Integer ≜ 100
+            100
+          end
+
+          pure def self.zero → Integer ≜ 0
+            0
+          end
+
+          # A formula does not call its method
+          pure def depth(n :: Integer) → Integer ≜ depth(n)
+            n
+          end
+
+          pure def left → Integer ≜ right
+            1
+          end
+
+          pure def right → Integer ≜ left
+            1
+          end
+
+          # A formula reads the state where the method is called
+          pure def same → Integer ≜ result
+            1
+          end
+
+          pure def later → Integer ≜ count′
+            @count
+          end
+
+          private pure def secret → Integer ≜ 7
+            7
+          end
+
+          pure def with_default(amount = 1 :: Integer) → Integer ≜ amount
+            amount
+          end
+
+          pure def generic⟨T⟩(value :: T) → Integer ≜ 1
+            1
+          end
+
+          pure def plus(n :: Integer) → Integer ≜ count + n
+            @count + n
+          end
+        end
+
+        class Shape
+          abstract pure def area → Integer ≜ 0
+        end
+
+        class Square < Shape
+          override pure def area → Integer ≜ 4
+            4
+          end
+        end
+
+        class Teller
+          def read(account :: Account) → Integer
+            requires account.secret = 7
+            requires account.with_default = 1
+            requires account.generic(1) = 1
+            requires account.plus(1, 2) = 1
+            requires account.plus(nil) = 1
+            requires account.zero = 0
+            requires account.total = 0
+            0
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_measures_that_call_each_other
+    assert_errors(
+      [
+        "3:38: the measure `even` calls itself, which is not supported yet",
+        "1:39: the measure `odd` calls itself, which is not supported yet"
+      ],
+      <<~ROUPE
+        measure even(n :: Integer) → Integer ≜ odd(n)
+
+        measure odd(n :: Integer) → Integer ≜ even(n)
+
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          # A contract that calls them is not one that holds
+          def bump(n :: Integer) → Integer
+            modifies @count
+            ensures even(n) = 3
+            @count = @count + 1
+            2
+          end
+        end
+      ROUPE
+    )
+  end
 end
