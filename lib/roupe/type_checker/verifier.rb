@@ -1166,6 +1166,17 @@ module Roupe
         SMT.text(SMT.apply("int.text", [SMT.number_of(integer)]))
       end
 
+      # The text of a string in the state, or nil for a value of a type that is not of the strings only: an object of
+      # another class can have a reader `text`, which is not what `#{x}` writes of it
+      def string_text(subject, state, value)
+        found = plain_members(subject)
+        read = accessor(subject, :text)
+        unless read && !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && member.name == [:String] }
+          return nil
+        end
+        read.read(state, value)
+      end
+
       # The text with the characters of the texts, in their order
       def joined_text(texts)
         first = texts[0]

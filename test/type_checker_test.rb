@@ -11640,4 +11640,56 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_texts_of_objects_with_a_reader_named_text
+    errors = check(<<~'ROUPE')
+      class Label
+        let @text :: String
+        attr_reader :text
+
+        def initialize(text :: String) → void
+          @text = text
+        end
+      end
+
+      class Tag
+        let @name :: String
+        model text :: String
+        model text = @name
+
+        def initialize(name :: String) → void
+          @name = name
+        end
+      end
+
+      data Item(word :: frozen String, tag :: frozen String where tag.size > 0)
+      end
+
+      class Probe
+        # `#{x}` writes `to_s` of an object, which is not known, and not what its reader `text` gives
+        pure def label(label :: Label) → fresh String
+          ensures result.text = label.text.text
+          "#{label}"
+        end
+
+        pure def tag(tag :: Tag) → fresh String
+          ensures result.text.size = 7
+          "<#{tag}>"
+        end
+
+        # A string that is frozen, or of a refinement, is written with its text
+        pure def string(text :: String, item :: Item) → fresh String
+          ensures result.text = "<" + text.text + item.word.text + item.tag.text + ">"
+          "<#{text}#{item.word}#{item.tag}>"
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "27:4: the postcondition `result.text = label.text.text` of `label` does not hold",
+        "32:4: the postcondition `result.text.size = 7` of `tag` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

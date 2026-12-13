@@ -1363,8 +1363,7 @@ module Roupe
         if subtype?(typed.type, class_type(:Integer))
           return @verifier.digits(value)
         end
-        written = @verifier.accessor(typed.type, :text)
-        written ? written.read(locals, value) : nil
+        @verifier.string_text(typed.type, locals, value)
       end
 
       private def noescape_local?(node, locals)
