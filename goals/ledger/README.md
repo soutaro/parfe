@@ -1,5 +1,7 @@
 # Ledger: a goal
 
+**This goal is met.** `examples/ledger` is this program with the specification in its own files: `roupe check` has no errors there, and all 18 changes of the bodies below are rejected, the last one too, as its specification says how a line is printed. What follows is the goal as it was written, with the syntax that was open then. The files of `src/` are from before a class had a specification and an implementation in two files, so `roupe check` does not read them now.
+
 An account that keeps its entries, written with the contracts that a reviewer would read instead of the code. The type checker does not prove them yet: `roupe check` reports 16 errors. This directory measures how far Roupe is from "review the specification, not the implementation" on code that is about the contents of collections, which `examples/shop` does not reach.
 
 The goal is met when `roupe check` has no errors here and every change of the bodies below, except the last one, is rejected.
