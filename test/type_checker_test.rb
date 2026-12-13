@@ -9606,6 +9606,316 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_blocks_in_the_contracts_of_extern
+    errors = check(<<~ROUPE)
+      type amount = { n :: Integer where n > 0 }
+
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+        pure def deposit? → bool ≜ kind = :deposit
+          kind == :deposit
+        end
+      end
+
+      class Probe
+        let @limit :: Integer
+
+        def initialize(limit :: Integer) → void
+          @limit = limit
+        end
+
+        # A block of one expression is a formula of its parameter, which the contracts of the prelude call
+        pure def large(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements ∧ entry.amount ≥ least
+          ensures ∀ entry ∈ entries.elements. entry.amount ≥ least ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.select { |entry| entry.amount >= least }
+        end
+
+        # It reads the instance variables and calls the methods with formulas
+        pure def limited(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit ∧ entry.amount ≤ @limit
+          entries.select { |entry| entry.deposit? && entry.amount <= @limit }
+        end
+
+        pure def small(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.amount < least
+          ensures ∀ entry ∈ entries.elements. entry.amount < least ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.reject { |entry| entry.amount >= least }
+        end
+
+        pure def checks(entries :: Array⟨Entry⟩) → void
+          let deposits = entries.all? { |entry| entry.kind == :deposit }
+          let some = entries.any? { |entry| entry.kind == :deposit }
+          let none = entries.none?(&:deposit?)
+          if entries.size > 0
+            let first = entries.fetch(0)
+            assert deposits ⇒ first.kind = :deposit
+            assert none ⇒ first.kind = :withdrawal
+            assert first.kind = :deposit ⇒ some
+            assert deposits ⇒ ¬none
+            assert some ⇒ first.kind = :deposit
+          end
+        end
+
+        pure def found(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ entries.elements ∧ result.kind = :deposit
+          ensures result = nil ⇒ ∀ entry ∈ entries.elements. entry.kind = :withdrawal
+          entries.find { |entry| entry.kind == :deposit }
+        end
+
+        pure def amounts(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures result.size = entries.size
+          ensures ∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount
+          entries.map { |entry| entry.amount }
+        end
+
+        pure def doubled(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures ∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount
+          entries.map { |entry| entry.amount * 2 }
+        end
+
+        pure def smallest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. result.amount ≤ entry.amount
+          ensures entries.size > 0 ⇒ result ≠ nil
+          ensures entries.size = 0 ⇒ result = nil
+          entries.min_by(&:amount)
+        end
+
+        pure def largest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount
+          ensures entries.size > 0 ⇒ result ≠ nil
+          entries.max_by { |entry| entry.amount }
+        end
+
+        pure def not_largest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount
+          entries.min_by(&:amount)
+        end
+
+        # What a block that is not such an expression gives is not known
+        pure def memos(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+          ensures result.size ≤ entries.size
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit
+          entries.select do |entry|
+            let kind = entry.kind
+            kind == :deposit
+          end
+        end
+
+        pure def every(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit
+          entries.filter { |entry| entry.kind == :deposit; true }
+        end
+
+        pure def filtered(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements ∧ entry.kind = :deposit
+          ensures ∀ entry ∈ entries.elements. entry.kind = :deposit ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.filter { |entry| entry.kind == :deposit }
+        end
+
+        # `==` of strings is not `=`
+        pure def named(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.memo = memo
+          entries.select { |entry| entry.memo == memo }
+        end
+
+        # A `break` leaves the method, which has not returned
+        pure def broken(entries :: Array⟨Entry⟩) → void
+          let found = entries.select { |entry| break [entry, entry] if entry.amount > 100; entry.kind == :deposit }
+          assert found.size ≤ entries.size
+          let kept = entries.select { |entry| entry.amount > 100 }
+          assert kept.size ≤ entries.size
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "47:6: cannot prove `some ⇒ first.kind = :deposit`",
+        "65:4: the postcondition `∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount` of `doubled` does not hold",
+        "83:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount` of `not_largest` does not hold",
+        "91:4: the postcondition `∀ entry ∈ result.elements. entry.kind = :deposit` of `memos` does not hold",
+        "99:4: the postcondition `∀ entry ∈ result.elements. entry.kind = :deposit` of `every` does not hold",
+        "112:4: the postcondition `∀ entry ∈ result.elements. entry.memo = memo` of `named` does not hold",
+        "118:4: cannot prove `found.size ≤ entries.size`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_expressions_of_blocks_in_contracts
+    errors = check(<<~ROUPE)
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String?)
+      end
+
+      class Journal
+        let @entries :: own Array⟨Entry⟩
+        let @floor :: Integer
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize(floor :: Integer) → void
+          ensures entries′ = []
+          @entries = []
+          @floor = floor
+        end
+
+        pure def length → Integer ≜ entries.size
+          @entries.size
+        end
+
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)
+          @entries.last(count)
+        end
+
+        pure def above?(amount :: Integer) → bool ≜ amount > @floor
+          amount > @floor
+        end
+
+        # The expression of a block calls the methods with formulas, of `self` too, whatever their formulas read
+        pure def over(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          ensures ∀ x ∈ result.elements. x > length ∧ x > @floor
+          xs.select { |x| x > length && above?(x) }
+        end
+
+        # `if`, `!`, `||`, `nil?`, `-`, and `%` are of the formulas too
+        pure def marked(xs :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.memo ≠ nil ∨ entry.amount % 2 = 0
+          xs.reject { |entry| entry.memo.nil? && !(entry.amount % 2 == 0) }
+        end
+
+        pure def signed(xs :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures ∀ i ∈ 0...xs.size. xs.elements[i].kind = :withdrawal ⇒ result.elements[i] = -xs.elements[i].amount
+          ensures ∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1
+          xs.map { |entry| if entry.kind == :deposit then entry.amount else -entry.amount end }
+        end
+
+        # A block holds of a value where what it gives is neither `nil` nor `false`
+        pure def noted(xs :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result.memo ≠ nil
+          ensures result = nil ⇒ ∀ entry ∈ xs.elements. entry.memo = nil
+          xs.find { |entry| entry.memo }
+        end
+
+        # The formula of a method that returns an array is a sequence, which the program does not have
+        pure def lists(xs :: Array⟨Integer⟩) → void
+          let found = xs.map { |x| recent(2) }
+          if found.size > 0
+            let first = found.fetch(0)
+            assert first.size ≤ 2
+          end
+        end
+
+        # `check!` does not run its call either
+        pure def checked → void
+          check! recent(2) ≠ nil
+        end
+
+        # A block that is a value of the method is not known
+        pure def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
+          ensures result.size ≤ xs.size
+          ensures ∀ x ∈ result.elements. x > 0
+          xs.select(&blk)
+        end
+
+        # A method that is not of the integers is not compared
+        pure def longest(xs :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ xs.elements
+          ensures result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount
+          xs.max_by { |entry| entry.amount > 0 }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
+        "58:6: cannot prove `first.size ≤ 2`",
+        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
+        "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_in_contracts_where_they_are_declared
+    errors = check(<<~ROUPE)
+      # The contract of a method of `extern` calls the block of the method in its postconditions
+      extern class Bag⟨T⟩
+        let @items :: Array⟨T⟩
+        attr_reader :items
+
+        pure def pick(&blk :: λ(T) → unknown) → T?
+          requires ∀ x ∈ items.elements. blk(x)
+          ensures  result ≠ nil ⇒ blk(result)
+          ensures  blk(result, result)
+          ensures  blk(1)
+          ensures  result ≠ nil ⇒ block(result)
+        pure def keep(&blk :: λ(T) → unknown) → Bag⟨T⟩
+          ensures ∀ x ∈ result.items.elements. blk(x)
+        pure def rank(&blk :: λ(T) → Integer) → T?
+          ensures result ≠ nil ⇒ ∀ x ∈ items.elements. blk(x) ≤ blk(result)
+        pure def key⟨U⟩(&blk :: λ(T) → U) → T?
+          ensures result ≠ nil ⇒ ∀ x ∈ items.elements. blk(x) ≤ blk(result)
+        def sift(&blk :: λ(T) → unknown) → Bag⟨T⟩
+          ensures ∀ x ∈ result.items.elements. blk(x)
+      end
+
+      interface Chooser
+        abstract def choose(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → unknown) → Integer?
+          ensures result ≠ nil ⇒ blk(result)
+      end
+
+      class Shelf
+        let @books :: Array⟨Integer⟩
+
+        def initialize(books :: Array⟨Integer⟩) → void
+          @books = books
+        end
+
+        pure def every(&blk :: λ(Integer) → unknown) → bool
+          ensures result ⇒ ∀ x ∈ @books.elements. blk(x)
+          @books.all? { |book| yield book }
+        end
+
+        pure def use(bag :: Bag⟨Integer⟩, least :: Integer) → void
+          let kept = bag.keep { |x| x >= least }
+          assert ∀ x ∈ kept.items.elements. x ≥ least
+          let best = bag.rank { |x| x - least }
+          if bag.items.size > 0 && !best.nil?
+            let first = bag.items.fetch(0)
+            assert best ≥ first
+            assert best > first
+          end
+        end
+
+        # A method that is not `pure` can change what the block reads, so what its block gives is not known
+        def change(bag :: Bag⟨Integer⟩, least :: Integer) → void
+          modifies bag
+          let sifted = bag.sift { |x| x >= least }
+          assert ∀ x ∈ sifted.items.elements. x ≥ least
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "35:44: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "46:6: cannot prove `best > first`",
+        "54:4: cannot prove `∀ x ∈ sifted.items.elements. x ≥ least`",
+        "7:35: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "9:13: the block `blk` takes 1 argument",
+        "10:17: `1` is `1`, and the block `blk` takes `T`",
+        "11:28: `block` is not a measure",
+        "17:49: `blk(x)` is `U`, which is not an integer",
+        "17:58: `blk(result)` is `U`, which is not an integer",
+        "24:27: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_calls_that_a_break_leaves
     errors = check(<<~ROUPE)
       class Journal
@@ -9652,6 +9962,61 @@ class TypeCheckerTest < Minitest::Test
       [
         "28:4: cannot prove `journal.count ≥ before`",
         "29:4: cannot prove `journal.count = before + 2`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_of_calls_in_a_row
+    errors = check(<<~ROUPE)
+      type amount = { n :: Integer where n > 0 }
+
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, flagged :: bool)
+      end
+
+      class Account
+        let @entries :: own Array⟨Entry⟩
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize → void
+          ensures entries′ = []
+          @entries = []
+        end
+
+        # What `select` keeps and what `max_by` finds are known of the elements of the array
+        pure def largest_deposit → Entry?
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+          ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+          @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
+        end
+
+        # The contracts do not contradict each other
+        pure def consistent → Entry?
+          let found = @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
+          assert false
+          found
+        end
+
+        pure def by_reject → Entry?
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+          ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+          @entries.reject { |entry| entry.kind != :deposit }.max_by(&:amount)
+        end
+
+        pure def pipeline(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ entries.elements ∧ result.kind = :deposit ∧ result.flagged
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.kind = :deposit ∧ entry.flagged ⇒ entry.amount ≤ result.amount
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries.elements. entry.kind = :deposit ∧ entry.flagged)
+          entries.select { |entry| entry.kind == :deposit }.select { |entry| entry.flagged }.max_by { |entry| entry.amount }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "27:4: cannot prove `false`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

@@ -315,8 +315,11 @@ extern
       ensures result ⇔ size = 0
     pure def any? → bool
     pure def any?(&blk :: λ(T) → unknown) → bool
+      ensures result ⇔ ∃ x ∈ elements. blk(x)
     pure def all?(&blk :: λ(T) → unknown) → bool
+      ensures result ⇔ ∀ x ∈ elements. blk(x)
     pure def none?(&blk :: λ(T) → unknown) → bool
+      ensures result ⇔ ¬(∃ x ∈ elements. blk(x))
     pure def count → Integer
     pure def count(&blk :: λ(T) → unknown) → Integer
     pure def count(element :: unknown) → Integer
@@ -324,6 +327,8 @@ extern
     pure def index(element :: unknown) → Integer?
     pure def index(&blk :: λ(T) → unknown) → Integer?
     pure def find(&blk :: λ(T) → unknown) → T?
+      ensures (∃ x ∈ elements. blk(x)) ⇒ ∃ x ∈ elements. x = result ∧ blk(x)
+      ensures ¬(∃ x ∈ elements. blk(x)) ⇒ result = nil
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
     pure def bsearch_index(&blk :: λ(T) → bool) → Integer?
     pure def each(&blk :: λ(T) → void) → self
@@ -331,16 +336,42 @@ extern
     pure def each_with_index → IndexedEnumerator⟨T⟩
     pure def reverse_each(&blk :: λ(T) → void) → self
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+      ensures result.size = size
+      ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])
     pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
     pure def filter_map⟨U⟩(&blk :: λ(T) → U?) → fresh Array⟨U⟩
     pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      ensures result.size ≤ size
+      ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ result.elements. blk(x)
+      ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def filter(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      ensures result.size ≤ size
+      ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ result.elements. blk(x)
+      ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def reject(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      ensures result.size ≤ size
+      ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ result.elements. ¬blk(x)
+      ensures ∀ x ∈ elements. ¬blk(x) ⇒ x ∈ result.elements
     pure def partition(&blk :: λ(T) → unknown) → [Array⟨T⟩, Array⟨T⟩]
     pure def group_by⟨K⟩(&blk :: λ(T) → K) → fresh Hash⟨K, Array⟨T⟩⟩
     pure def sort_by⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨T⟩
+    pure def min_by(&blk :: λ(T) → Integer) → T?
+      ensures size = 0 ⇒ result = nil
+      ensures size > 0 ⇒ result ∈ elements
+      ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(result) ≤ blk(x)
     pure def min_by⟨U⟩(&blk :: λ(T) → U) → T?
+      ensures size = 0 ⇒ result = nil
+      ensures size > 0 ⇒ result ∈ elements
+    pure def max_by(&blk :: λ(T) → Integer) → T?
+      ensures size = 0 ⇒ result = nil
+      ensures size > 0 ⇒ result ∈ elements
+      ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(x) ≤ blk(result)
     pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
+      ensures size = 0 ⇒ result = nil
+      ensures size > 0 ⇒ result ∈ elements
     pure def sum⟨U⟩(&blk :: λ(T) → U) → U
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
     pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → nil

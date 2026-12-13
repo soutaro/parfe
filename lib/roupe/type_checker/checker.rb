@@ -50,10 +50,10 @@ module Roupe
     Found = Data.define(:method, :mapping)
 
     # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
-    # arguments chose, and the values of the arguments that the checker knows. `broken` is whether a `break` in the block
-    # of the call leaves the method.
-    Called = Data.define(:type, :locals, :inferred, :overload, :values, :broken) do
-      def initialize(broken: false, **fields)
+    # arguments chose, and the values of the arguments that the checker knows. `block` is the block that the method
+    # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken) do
+      def initialize(block: nil, broken: false, **fields)
         super
       end
     end
@@ -123,9 +123,13 @@ module Roupe
         @subtyping.scope(definition.type_parameters, method_type.type_parameters)
         self_type = method.singleton ? Types::ClassInstance.new(name: method.owner, arguments: []) : definition.self_type
         pre = Locals.empty(@values)
+        parameters = node.parameters
+        block = parameters ? parameters.block : nil
         entry = SpecScope.new(
           variables: parameter_bounds(method, [], pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
-          state: pre, post: nil, result: nil, type_context: types, narrowed: {}
+          state: pre, post: nil, result: nil, type_context: types, narrowed: {},
+          # The contract calls the block of the method in the postconditions of a method of `extern` only
+          blocks: block ? { block.name => BlockFunction.new } : nil
         )
         return_type = method_type.return_type
         result = Bound.new(term: @verifier.fresh("result", return_type), type: @subtyping.bounded(return_type))
@@ -134,7 +138,7 @@ module Roupe
           when AST::RequiresNode
             @verifier.check_declared_formula(clause.formula, entry)
           when AST::EnsuresNode
-            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result))
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
           when AST::RaisesNode
             formula = clause.formula
             if formula
@@ -2959,7 +2963,7 @@ module Roupe
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
-          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context, true, called.broken)
+          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context, true, called.block, called.broken)
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
@@ -3332,12 +3336,15 @@ module Roupe
 
         method_block = method_type.block
         breaks = []
+        # The block that the method calls
+        run = nil
         case block
         when AST::BlockNode
           if method_block
             function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
               current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+              run = method_block.escaping ? nil : block
             end
           else
             error("`#{name}` takes no block", block.location)
@@ -3356,6 +3363,7 @@ module Roupe
               else
                 called = symbol_block(expression, function.parameters.size, block.location)
                 current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+                run = method_block.escaping ? nil : called
               end
             end
           elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
@@ -3416,7 +3424,7 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
-        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values, broken: !breaks.empty?)
+        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?)
       end
 
       # The type arguments as a method that changes its receiver takes them: a new object for `own T`
@@ -4734,7 +4742,7 @@ module Roupe
       # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
       # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
       # preconditions are proved before, and what each can change is not known after the call.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, broken = false)
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, block = nil, broken = false)
         frame = context.frame
         current = typed.locals
         reads = pure_call?(method, receiver_type)
@@ -4848,15 +4856,49 @@ module Roupe
         scope = SpecScope.new(
           variables: parameters, receiver: bound, state: pre, post: current, result: Bound.new(term: returned, type: @subtyping.bounded(typed.type)),
           type_context: type_context,
-          narrowed: {}
+          narrowed: {},
+          blocks: block_functions(method, block, reads, pre, context)
         )
         postconditions.each do |postcondition|
+          compared = @verifier.block_compared.size
           term = translate(postcondition, scope, {}, false)
-          if term
+          # The formula of a block says what the block gives where `=` is `==` of what it compares
+          if term && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # The block of a call for the postconditions of a method of `extern`, which call it by the name of the parameter,
+      # `blk(x)`. A block of one expression that a formula says too is that formula, in the state of the call, where a
+      # `pure` method, which changes nothing, calls it. Another block is not known, so what the postconditions say with
+      # it is not either. It is nil for a method that declares no block, or that is not of `extern`.
+      private def block_functions(method, block, pure, locals, context)
+        function = block_declaration(method)
+        unless function
+          return nil
+        end
+        node = method.node
+        parameters = node ? node.parameters : nil
+        declared = parameters ? parameters.block : nil
+        unless declared
+          return nil
+        end
+        names = block && pure ? BlockFormula.parameters(block) : nil
+        body = block && names ? BlockFormula.new(locals.variables.keys + names).term(block.body) : nil
+        unless names && body
+          return { declared.name => BlockFunction.new(type: function) }
+        end
+        { declared.name => BlockFunction.new(type: function, parameters: names, body: body, scope: state_scope(locals, type_context(context))) }
+      end
+
+      # The type of the block of a method of `extern`, as it is declared, whose contract calls the block, or nil
+      private def block_declaration(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        declaration && declaration.extern && function.is_a?(Types::Function) ? function : nil
       end
 
       # The exceptions of the method leave the method that calls it, where they are not rescued: one of
