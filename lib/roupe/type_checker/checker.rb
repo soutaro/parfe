@@ -412,7 +412,7 @@ module Roupe
           frame: frame
         )
         return_type = method_type.return_type
-        entered = enter(frame, locals)
+        entered = enter(frame, default_values(node.parameters, method_type, locals, inner))
         typed =
           if return_type.is_a?(Types::Void)
             body_statements(method_body, entered, inner, nil)
@@ -479,6 +479,65 @@ module Roupe
           function = block_type.function
           declared = block_type.required ? function : Types.optional(function)
           current = block_type.escaping ? current.declare(block.name, :let, declared) : current.declare_block(block.name, declared)
+        end
+        current
+      end
+
+      # The default values of the parameters are of their types. A default value reads the parameters before its own,
+      # and what it does to a variable may have been done in the body: a new object that it gives is new there only
+      # when the argument is given.
+      private def default_values(node, method_type, locals, context)
+        unless node
+          return locals
+        end
+        parameters = method_type.parameters
+        names = []
+        node.requireds.each do |parameter|
+          if parameter.is_a?(AST::RequiredParameterNode)
+            names << parameter.name
+          end
+        end
+        defaults = []
+        node.optionals.each_with_index do |parameter, index|
+          names << parameter.name
+          defaults << [parameter, parameters.optionals[index]]
+        end
+        rest = node.rest
+        if rest
+          names << rest.name
+        end
+        node.keywords.each do |parameter|
+          names << parameter.name
+          if parameter.is_a?(AST::OptionalKeywordParameterNode)
+            defaults << [parameter, parameters.optional_keywords[parameter.name]]
+          end
+        end
+        keyword_rest = node.keyword_rest
+        if keyword_rest
+          names << keyword_rest.name
+        end
+        block = node.block
+        if block
+          names << block.name
+        end
+        current = locals
+        defaults.each do |parameter, declared|
+          # The parameters before this one, and the other variables
+          later = names.drop(names.index(parameter.name) || 0)
+          visible = {}
+          current.variables.each do |name, local|
+            if !later.include?(name)
+              visible[name] = local
+            end
+          end
+          before = current.with(variables: visible)
+          typed = declared ? check(parameter.value, declared, before, context) : synthesize(parameter.value, before, context)
+          visible.each do |name, local|
+            after = typed.locals.get(name)
+            if after && after.current != local.current
+              current = current.narrow(name, Types.union([local.current, after.current]))
+            end
+          end
         end
         current
       end
@@ -2614,23 +2673,71 @@ module Roupe
         # The nodes are the keys by their identity: the hash of a node is of all its tree
         values = {}
         values.compare_by_identity
+        # The parameter of the next argument. After a splat of an array, whose number of elements is not known, it is
+        # nil, and `spread` is where that splat is: an argument from there on can be of any parameter from there on.
+        position = 0
+        spread = nil
+        # The number of the arguments that are known to be given
+        count = 0
         positional.each_with_index do |argument, index|
-          parameter = positional_parameters[index] || parameters.rest
           given = argument_types ? argument_types[index] : nil
-          if argument.is_a?(AST::SplatNode) || parameter.nil?
-            current = given ? current : synthesize(argument, current, context).locals
-          else
-            checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
-            current = checked.locals
-            value = checked.value
-            if value
-              values[argument] = value
+          if argument.is_a?(AST::SplatNode) && given.nil?
+            splatted = synthesize(argument, current, context)
+            current = splatted.locals
+            elements = splat_elements(splatted.type)
+            count += elements ? elements.size : 0
+            if elements && position
+              # The elements of a tuple are the arguments in their order
+              elements.each do |element|
+                parameter = positional_parameters[position] || parameters.rest
+                if parameter
+                  check_argument(argument, element, prepare.call(parameter), free, inferred, current, context)
+                end
+                position += 1
+              end
+            else
+              spread ||= position || 0
+              position = nil
+              candidates = (positional_parameters.drop(spread) + [parameters.rest]).compact.map { |parameter| prepare.call(parameter) }
+              (elements || [splat_element(splatted.type)]).each do |element|
+                check_spread(argument, element, candidates, free, inferred, current, context)
+              end
             end
+          elsif position.nil?
+            count += 1
+            typed = given ? Typed.new(type: given, locals: current) : synthesize(argument, current, context)
+            current = typed.locals
+            candidates = (positional_parameters.drop(spread || 0) + [parameters.rest]).compact.map { |parameter| prepare.call(parameter) }
+            check_spread(argument, typed.type, candidates, free, inferred, current, context)
+          else
+            count += 1
+            parameter = positional_parameters[position] || parameters.rest
+            position += 1
+            if argument.is_a?(AST::SplatNode) || parameter.nil?
+              current = given ? current : synthesize(argument, current, context).locals
+            else
+              checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
+              current = checked.locals
+              value = checked.value
+              if value
+                values[argument] = value
+              end
+            end
+          end
+        end
+        if splat && argument_types.nil?
+          # A splat of an array can give any number of arguments, and one of a tuple gives its elements
+          maximum = parameters.rest ? nil : positional_parameters.size
+          if (spread.nil? && count < parameters.requireds.size) || (maximum && count > maximum)
+            expected_count = maximum == parameters.requireds.size ? "#{maximum}" : (maximum ? "#{parameters.requireds.size}..#{maximum}" : "#{parameters.requireds.size} or more")
+            error("`#{name}` takes #{expected_count} arguments, but #{count}#{spread ? " or more" : ""} given", name_location)
           end
         end
 
         if keywords
           given_names = []
+          # Whether `**options` of a hash gives keywords whose names are not known
+          spread_keywords = false
           keywords.elements.each do |element|
             key = element.is_a?(AST::AssocNode) ? element.key : nil
             if element.is_a?(AST::AssocNode) && key.is_a?(AST::SymbolNode)
@@ -2648,13 +2755,33 @@ module Roupe
                 error("`#{name}` has no keyword `#{keyword}`", key.location)
                 current = synthesize(element.value, current, context).locals
               end
+            elsif element.is_a?(AST::AssocSplatNode)
+              # The values of `**options` are the arguments of the keywords of their names, or of any keyword
+              spread_typed = synthesize(element.value, current, context)
+              current = spread_typed.locals
+              spread_type = spread_typed.type
+              fields = spread_type.is_a?(Types::Record) ? spread_type.fields : nil
+              if fields
+                fields.each do |keyword, field|
+                  parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
+                  if parameter
+                    given_names << keyword
+                    check_argument(element.value, field, prepare.call(parameter), free, inferred, current, context)
+                  else
+                    error("`#{name}` has no keyword `#{keyword}`", element.value.location)
+                  end
+                end
+              else
+                spread_keywords = true
+                candidates = (parameters.required_keywords.values + parameters.optional_keywords.values + [parameters.keyword_rest]).compact
+                check_spread(element.value, hash_value(spread_type), candidates.map { |parameter| prepare.call(parameter) }, free, inferred, current, context)
+              end
             else
-              current = synthesize(element.is_a?(AST::AssocSplatNode) ? element.value : element.key, current, context).locals
+              current = synthesize(element.key, current, context).locals
             end
           end
-          splatted = keywords.elements.any? { |element| element.is_a?(AST::AssocSplatNode) }
           missing = parameters.required_keywords.keys - given_names
-          if !splatted && !missing.empty?
+          if !spread_keywords && !missing.empty?
             error("`#{name}` needs the keywords #{missing.map { |keyword| "`#{keyword}`" }.join(", ")}", name_location)
           end
         elsif !parameters.required_keywords.empty?
@@ -2728,6 +2855,48 @@ module Roupe
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([Types.substitute(prepare_result.call(method_type.return_type), inferred)] + breaks)
         Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+      end
+
+      # The types of the elements of `*pair` of a tuple, which are the arguments in their order. It is nil for the
+      # other types, whose number of elements is not known.
+      private def splat_elements(subject)
+        found = members(subject)
+        only = found.size == 1 ? found[0] : nil
+        only.is_a?(Types::Tuple) ? only.types : nil
+      end
+
+      # The type of the elements of `*xs` of an array, any of which can be an argument. The elements of another value
+      # are not known.
+      private def splat_element(subject)
+        Types.union(members(subject).map do |member|
+          case member
+          when Types::Tuple
+            Types.union(member.types)
+          when Types::ClassInstance
+            member.name == [:Array] ? member.arguments[0] || unknown_type : unknown_type
+          else
+            unknown_type
+          end
+        end)
+      end
+
+      # The type of the values of `**options` of a hash, any of which can be the argument of a keyword
+      private def hash_value(subject)
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.name == [:Hash] ? member.arguments[1] || unknown_type : unknown_type
+        end)
+      end
+
+      # Checks a value of the type against the parameters that it can be the argument of: an element of a splat whose
+      # number of elements is not known, and an argument after it. The first error is reported.
+      private def check_spread(argument, given, candidates, free, inferred, locals, context)
+        candidates.each do |parameter|
+          reported = @diagnostics.size
+          check_argument(argument, given, parameter, free, inferred, locals, context)
+          if @diagnostics.size > reported
+            return
+          end
+        end
       end
 
       # Checks an argument, inferring the free type variables of the parameter. The value is of the argument.
