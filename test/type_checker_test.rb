@@ -8222,4 +8222,62 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_raises_when_of_the_methods_of_an_operator_write
+    assert_errors(
+      [
+        "34:4: `Overdraft` can be raised: add `raises Overdraft` to `add`"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        class Account
+          var @balance :: Integer
+          var @limit :: Integer
+
+          def initialize → void
+            @balance = 0
+            @limit = 0
+          end
+
+          attr_reader :limit
+
+          def balance → Integer
+            raises Overdraft when @limit > 5
+            raise new Overdraft("no") if @limit > 5
+            @balance
+          end
+
+          def balance=(balance :: Integer) → void
+            modifies @balance
+            raises Overdraft when @limit < 0
+            raise new Overdraft("no") if @limit < 0
+            @balance = balance
+          end
+        end
+
+        class Teller
+          # The method that reads can raise, and the one that writes does not
+          def add(account :: Account) → void
+            requires account.limit ≥ 0
+            modifies account.@balance
+            account.balance += 1
+          end
+
+          def add_low(account :: Account) → void
+            requires 0 ≤ account.limit ≤ 5
+            modifies account.@balance
+            account.balance += 1
+          end
+
+          def add_any(account :: Account) → void
+            modifies account.@balance
+            raises Overdraft
+            account.balance += 1
+          end
+        end
+      ROUPE
+    )
+  end
 end

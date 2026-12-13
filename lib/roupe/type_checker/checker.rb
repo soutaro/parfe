@@ -4537,7 +4537,10 @@ module Roupe
         after = current
         conditional.each do |exception, condition|
           if @verifier.prove(pre.facts, SMT.negation(condition), {}).status == :unsat
-            context.raised.delete_if { |raised| raised.location.equal?(location) && raised.type == exception }
+            recorded = recorded_exception(exception, location, context)
+            if recorded
+              context.raised.delete_at(recorded)
+            end
           else
             exceptional_exit(exception, pre.assume(condition), location, context)
           end
@@ -4549,6 +4552,12 @@ module Roupe
           end
         end
         after
+      end
+
+      # The index of the exception that the call at the location has recorded last, without its state yet: two calls
+      # have the same location in `a.b += 1`, which reads and writes
+      private def recorded_exception(exception, location, context)
+        context.raised.rindex { |raised| raised.location.equal?(location) && raised.type == exception && raised.locals.nil? }
       end
 
       # The checked exceptions that the method raises by `raises … when` only, each with its condition at the call
