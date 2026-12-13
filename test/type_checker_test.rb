@@ -8009,4 +8009,87 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_raised_values_that_can_be_checked_exceptions
+    assert_errors(
+      [
+        "13:4: `StandardError` can be raised: add `raises StandardError` to `rethrow`",
+        "20:6: `StandardError` can be raised: add `raises StandardError` to `again`",
+        "28:6: `StandardError` can be raised: add `raises StandardError` to `named`",
+        "33:4: `StandardError` can be raised: add `raises StandardError` to `by_class`",
+        "37:4: `StandardError` can be raised: add `raises StandardError` to `by_object`",
+        "41:4: `StandardError` can be raised: add `raises StandardError` to `by_module`",
+        "45:4: `StandardError` can be raised: add `raises StandardError` to `by_interface`",
+        "49:4: `StandardError` can be raised: add `raises StandardError` to `by_parameter`",
+        "53:4: `Overdraft` can be raised: add `raises Overdraft` to `by_bound`"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        module Named
+        end
+
+        interface Titled
+          abstract def title → String
+        end
+
+        class Probe
+          def rethrow(error :: Exception) → void
+            raise error
+          end
+
+          def again → void
+            begin
+              raise new Overdraft("no")
+            rescue Exception
+              raise
+            end
+          end
+
+          def named → void
+            begin
+              raise new Overdraft("no")
+            rescue Exception => error
+              raise error
+            end
+          end
+
+          def by_class(error :: Class) → void
+            raise error
+          end
+
+          def by_object(error :: Object) → void
+            raise error
+          end
+
+          def by_module(error :: Named) → void
+            raise error
+          end
+
+          def by_interface(error :: Titled) → void
+            raise error
+          end
+
+          def by_parameter⟨E⟩(error :: E) → void
+            raise error
+          end
+
+          def by_bound⟨E < Overdraft⟩(error :: E) → void
+            raise error
+          end
+
+          def declared(error :: Exception) → void
+            raises StandardError
+            raise error
+          end
+
+          def unchecked(error :: ArgumentError, stop :: Interrupt) → void
+            raise error if error.message == "no"
+            raise stop
+          end
+        end
+      ROUPE
+    )
+  end
 end

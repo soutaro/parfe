@@ -37,8 +37,13 @@ module Roupe
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
-    # A checked exception raised at the location
-    Raised = Data.define(:type, :location)
+    # A checked exception raised at the location. `locals` is the state where it is raised, when the code between there
+    # and a `rescue` clause changes nothing: a clause that takes the exception starts with it.
+    Raised = Data.define(:type, :location, :locals) do
+      def initialize(locals: nil, **fields)
+        super
+      end
+    end
 
     # A method found for a call, with the type arguments of its class
     Found = Data.define(:method, :mapping)
@@ -2771,13 +2776,33 @@ module Roupe
               end
             end)
           end
-        raise_exception(exception, node.location, context)
-        members(exception).each do |member|
-          if member.is_a?(Types::ClassInstance) && checked?(member)
-            exceptional_exit(member, current, node.location, context)
-          end
+        checked_exceptions(exception).each do |member|
+          context.raised << Raised.new(type: member, location: node.location, locals: current)
+          exceptional_exit(member, current, node.location, context)
         end
         Typed.new(type: Types::Bottom.new, locals: current)
+      end
+
+      # The checked exceptions that a raised value of the type can be: those of its classes, and any of them, as
+      # `StandardError`, for a type that has the values of the others too, as `Exception`, `Object`, a module, and a
+      # type parameter
+      private def checked_exceptions(raised)
+        standard = class_type(:StandardError)
+        found = []
+        members(@subtyping.bounded(raised)).each do |member|
+          case member
+          when Types::ClassInstance
+            declaration = @definitions.environment.declaration(member.name)
+            if checked?(member)
+              found << member
+            elsif subtype?(standard, member) || member.name == [:Class] || member.name == [:Module] || (declaration && declaration.kind == :module)
+              found << standard
+            end
+          when Types::Interface, Types::Variable
+            found << standard
+          end
+        end
+        found.uniq
       end
 
       # Calls a method of `receiver_type` with the argument nodes, or with the types of the arguments when
