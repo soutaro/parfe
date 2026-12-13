@@ -14,6 +14,6 @@ module Ledger
     Σ entry ∈ entries. (if entry.kind = :deposit then entry.amount else -entry.amount)
 
   # How an entry is printed in a statement
-  measure line(entry :: Entry) → String ≜
-    (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo
+  measure line(entry :: Entry) → Text ≜
+    (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 end

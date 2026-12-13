@@ -557,9 +557,15 @@ module Roupe
           right = operands.fetch(index + 1)
           case operator
           when :"="
+            unless compared_texts?(left, right, node.operands.fetch(index), node.operands.fetch(index + 1))
+              return nil
+            end
             @compared << [left.type, right.type]
             relations << SMT.equality(left.term, right.term)
           when :"≠"
+            unless compared_texts?(left, right, node.operands.fetch(index), node.operands.fetch(index + 1))
+              return nil
+            end
             @compared << [left.type, right.type]
             relations << SMT.negation(SMT.equality(left.term, right.term))
           else
@@ -768,6 +774,14 @@ module Roupe
               Bound.new(term: symbol_value(literal), type: Types::Literal.new(value: literal))
             when Integer
               Bound.new(term: integer_value(literal), type: Types::Literal.new(value: literal))
+            when String
+              @ghost_reads += 1
+              text = text_value(literal)
+              unless text
+                error("`#{node.location.text}` has a character that is not supported in contracts yet", node.location)
+                return nil
+              end
+              Bound.new(term: text, type: text_type)
             else
               return unsupported_value(node)
             end
@@ -870,6 +884,13 @@ module Roupe
         elements = element_type(object.type)
         if elements
           return sequence_call(node, object, elements, scope, labels)
+        end
+        if text?(object.type)
+          return text_call(node, object)
+        end
+        if node.name == :to_s && node.arguments.empty? && @subtyping.subtype?(object.type, Types::ClassInstance.new(name: [:Integer], arguments: []))
+          @ghost_reads += 1
+          return Bound.new(term: digits(object.term), type: text_type)
         end
         defined = defined_method(object.type, node.name)
         if defined
@@ -1058,7 +1079,91 @@ module Roupe
         end
       end
 
-      # `a + b` of integers, and `s + t` of sequences, which has the elements of `s` and then of `t`
+      # --- Texts
+      #
+      # A text of the specifications, `Text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
+      # the digits of an integer. The text of a `String` is one, `memo.text`, which is of its state.
+
+      # Whether the type is of the texts
+      def text?(subject)
+        found = members(subject)
+        member = found[0]
+        found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Text]
+      end
+
+      def text_type
+        Types::ClassInstance.new(name: [:Text], arguments: [])
+      end
+
+      # The text of the characters, or nil of one with a character that Z3 does not have, which has those to U+2FFFF
+      def text_value(characters)
+        known = characters.valid_encoding? && characters.each_char.all? { |character| character.ord <= 0x2FFFF }
+        known ? SMT.text(SMT.characters(characters)) : nil
+      end
+
+      # The digits of an integer as `to_s` writes them, with `-` before those of a negative one
+      def digits(integer)
+        SMT.text(SMT.apply("int.text", [SMT.number_of(integer)]))
+      end
+
+      # The text with the characters of the texts, in their order
+      def joined_text(texts)
+        first = texts[0]
+        unless first
+          return SMT.text(SMT.characters(""))
+        end
+        if texts.size == 1
+          return first
+        end
+        SMT.text(SMT.apply("str.++", texts.map { |text| SMT.text_of(text) }))
+      end
+
+      # `s.size`
+      private def text_call(node, object)
+        @ghost_reads += 1
+        unless node.name == :size || node.name == :length
+          error("`#{node.name}` is not of a text, which has `size`", node.name_location)
+          return nil
+        end
+        unless node.arguments.empty?
+          error("`#{node.name}` of a text takes no arguments", node.name_location)
+          return nil
+        end
+        Bound.new(
+          term: SMT.integer(SMT.apply("str.len", [SMT.text_of(object.term)])), type: Types::ClassInstance.new(name: [:Integer], arguments: [])
+        )
+      end
+
+      # How the text of a value that is not one is written: `memo.text` of a `String`, and `n.to_s` of an integer
+      private def text_hint(node, subject)
+        simple = node.is_a?(AST::Spec::Variable) || node.is_a?(AST::Spec::Call) || node.is_a?(AST::Spec::Post) || node.is_a?(AST::Spec::Result)
+        written = simple ? node.location.text : "(#{node.location.text})"
+        if accessor(subject, :text)
+          return ": write `#{written}.text`"
+        end
+        if @subtyping.subtype?(subject, Types::ClassInstance.new(name: [:Integer], arguments: []))
+          return ": write `#{written}.to_s`"
+        end
+        ""
+      end
+
+      # Whether the two are compared: a text is not a string or an integer, so `memo = "rent"` is an error
+      private def compared_texts?(left, right, left_node, right_node)
+        left_text = text?(left.type)
+        if left_text == text?(right.type)
+          return true
+        end
+        other = left_text ? right : left
+        other_node = left_text ? right_node : left_node
+        hint = text_hint(other_node, other.type)
+        if hint.empty?
+          return true
+        end
+        error("`#{other_node.location.text}` is `#{other.type}`, which is not a text#{hint}", other_node.location)
+        false
+      end
+
+      # `a + b` of integers, `s + t` of sequences, which has the elements of `s` and then of `t`, and `s + t` of texts
       private def sum(node, scope, labels)
         left = value(node.left, scope, labels)
         right = left ? value(node.right, scope, labels) : nil
@@ -1077,6 +1182,26 @@ module Roupe
           other_type = left_elements ? right.type : left.type
           error("`#{other.location.text}` is `#{other_type}`, which is not a sequence: write `[#{other.location.text}]`", other.location)
           return nil
+        end
+        left_text = text?(left.type)
+        right_text = text?(right.type)
+        if left_text && right_text
+          @ghost_reads += 1
+          term = SMT.text(SMT.apply("str.++", [SMT.text_of(left.term), SMT.text_of(right.term)]))
+          return Bound.new(term: term, type: text_type)
+        end
+        if left_text || right_text
+          other = left_text ? node.right : node.left
+          other_type = left_text ? right.type : left.type
+          error("`#{other.location.text}` is `#{other_type}`, which is not a text#{text_hint(other, other_type)}", other.location)
+          return nil
+        end
+        [[left, node.left], [right, node.right]].each do |bound, operand|
+          if accessor(bound.type, :text)
+            # `+` of two strings is of their texts
+            error("`#{operand.location.text}` is `#{bound.type}`, which is not a text#{text_hint(operand, bound.type)}", operand.location)
+            return nil
+          end
         end
         left_number = integer_number(left, node.left)
         right_number = left_number ? integer_number(right, node.right) : nil
@@ -1603,7 +1728,7 @@ module Roupe
         end
       end
 
-      # `@x = nil, y = :paid, n = -1`: the values that are constants or integers
+      # `@x = nil, y = :paid, n = -1, memo.text = "rent"`: the values that are constants, integers, or texts
       private def counterexample(answer, labels)
         # The values of the constants are by their names
         constants = answer.values.keys.select { |name| constant?(name) }
@@ -1612,13 +1737,29 @@ module Roupe
           model = answer.values[term.to_s]
           constant = constants.find { |candidate| answer.values[candidate] == model }
           number = answer.values[SMT.apply("int.of", [term]).to_s]
+          characters = answer.values[SMT.text_of(term).to_s]
+          written = characters && answer.values[instance_of([:Text], term).to_s] == "true" ? written_text(characters) : nil
           if model && constant
             shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
             shown << "#{label} = #{number.start_with?("(- ") ? "-#{number.delete_prefix("(- ").delete_suffix(")")}" : number}"
+          elsif written
+            shown << "#{label} = #{written}"
           end
         end
         shown.uniq.join(", ")
+      end
+
+      # The characters that Z3 writes as `"a""b\u{e9}"`, as Ruby writes them, or nil of what is not written so
+      private def written_text(characters)
+        unless characters.size >= 2 && characters.start_with?("\"") && characters.end_with?("\"")
+          return nil
+        end
+        inner = characters.delete_prefix("\"").delete_suffix("\"")
+        read = inner.gsub("\"\"", "\"").gsub(/\\u\{[0-9a-fA-F]+\}/) do |escape|
+          [escape.delete_prefix("\\u{").delete_suffix("}").to_i(16)].pack("U")
+        end
+        read.inspect
       end
 
       private def constant?(name)
@@ -1710,18 +1851,25 @@ module Roupe
         end
         integers = []
         sequences = []
+        texts = []
         used = {}
         (expanded + type_facts).each do |assertion|
           collect_integers(assertion, integers)
           collect_sequences(assertion, sequences)
+          collect_texts(assertion, texts)
           SMT.functions(assertion, used)
         end
-        # The values shown are asked for their numbers
-        shown.each { |term| collect_integers(term, integers) }
+        # The values shown are asked for their numbers and their characters
+        shown.each do |term|
+          collect_integers(term, integers)
+          collect_texts(term, texts)
+        end
         numbered = !integers.empty? || used.key?("int.of")
         sequenced = !sequences.empty? || used.key?("seq.of")
+        written = !texts.empty? || used.key?("text.of")
         all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
-          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
+          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) +
+          (written ? text_facts(texts.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
         names = {}
         functions = {}
@@ -1764,22 +1912,41 @@ module Roupe
           commands << "(declare-fun seq.of (Value) (Seq Value))"
           commands << "(define-fun #{SMT.empty_sequence} () (Seq Value) (as seq.empty (Seq Value)))"
         end
+        if written
+          commands << "(declare-fun v.text (String) Value)"
+          commands << "(declare-fun text.of (Value) String)"
+        end
+        if functions.key?("int.text")
+          # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
+          commands << "(define-fun int.text ((n Int)) String (ite (>= n 0) (str.from_int n) (str.++ \"-\" (str.from_int (- n)))))"
+        end
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         terms = []
         variables.each { |name| terms << SMT.name(name) }
         applications.uniq.each { |application| terms << application }
         integers.uniq.each { |integer| terms << integer }
-        class_facts(paths, constants, terms, intervals).each { |fact| commands << "(assert #{numbered_classes(fact, intervals)})" }
-        all.each { |assertion| commands << "(assert #{numbered_classes(assertion, intervals)})" }
+        # The texts that are written have names, which the terms are written with
+        text_names = {}
+        asserted = (class_facts(paths, constants, terms, intervals) + all).map do |assertion|
+          "(assert #{numbered_classes(name_texts(assertion, text_names), intervals)})"
+        end
         # The numbers of the values shown, which are integers
         numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : []
-        asked = shown + numbers
-        answer = @solver.check(commands, asked.map { |term| numbered_classes(term, intervals).to_s } + constants.map { |name| SMT.quote(name) })
+        # The characters of those that are texts
+        characters = written ? shown.flat_map { |term| [SMT.text_of(term), instance_of([:Text], term)] } : []
+        asked = shown + numbers + characters
+        asked_texts = asked.map { |term| numbered_classes(name_texts(term, text_names), intervals).to_s }
+        text_names.each_value do |name|
+          commands << "(declare-const #{name} Value)"
+          commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
+        end
+        commands.concat(asserted)
+        answer = @solver.check(commands, asked_texts + constants.map { |name| SMT.quote(name) })
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
         # constants by their names, which are not what is written for a symbol as `:"a|b"`
         values = answer.values.dup
-        asked.each do |term|
-          value = answer.values[numbered_classes(term, intervals).to_s]
+        asked.each_with_index do |term, index|
+          value = answer.values[asked_texts.fetch(index)]
           if value
             values[term.to_s] = value
           end
@@ -2048,6 +2215,38 @@ module Roupe
         end
       end
 
+      # The texts `(v.text t)` in the term
+      private def collect_texts(subject, texts)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "v.text"
+            texts << subject
+          end
+          subject.arguments.each { |argument| collect_texts(argument, texts) }
+        end
+      end
+
+      # The term with a name for each text `(v.text t)` whose characters are written: Z3 does not decide a query where
+      # a function of the values is of characters as those of `n.to_s`, and it decides the one where a name has them.
+      # `named` has the names by the characters, and a name is the text of its characters, as any value of `Text` is.
+      private def name_texts(subject, named)
+        unless subject.is_a?(SMT::Apply)
+          return subject
+        end
+        arguments = subject.arguments.map { |argument| name_texts(argument, named) }
+        characters = arguments[0]
+        unless subject.function == "v.text" && characters && !(characters.is_a?(SMT::Apply) && characters.function == "text.of")
+          return SMT.apply(subject.function, arguments)
+        end
+        key = characters.to_s
+        name = named[key]
+        unless name
+          # A name of a value has no space
+          name = SMT.name("text #{named.size}")
+          named[key] = name
+        end
+        name
+      end
+
       # The path of the `data` of the function `data.Ledger::Entry`
       private def data_path(function)
         function.delete_prefix("data.").split("::").map { |part| part.to_sym }
@@ -2168,6 +2367,25 @@ module Roupe
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:Seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
+        end
+        facts
+      end
+
+      # The characters of a text are the characters it is of, and a value of `Text` is the text of its characters, so
+      # that two texts with the same characters are the same value
+      private def text_facts(texts, variables, applications)
+        facts = []
+        texts.each do |text|
+          characters = text.arguments[0]
+          if characters
+            facts << SMT.equality(SMT.apply("text.of", [text]), characters)
+            facts << instance_of([:Text], text)
+          end
+        end
+        values = applications.dup
+        variables.each { |name| values << SMT.name(name) }
+        values.each do |value|
+          facts << SMT.implication(instance_of([:Text], value), SMT.equality(value, SMT.text(SMT.apply("text.of", [value]))))
         end
         facts
       end

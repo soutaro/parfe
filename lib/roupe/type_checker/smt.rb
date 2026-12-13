@@ -3,9 +3,10 @@ module Roupe
     # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
     # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`, and
     # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
-    # `(Seq Value)`.
+    # `(Seq Value)`. A text of the specifications is the `Value` of `(v.text t)`, whose characters `(text.of x)` are of
+    # the sort `String`.
     #
-    # A term is a `Name`, an `Apply`, a `Number`, a `Quantifier`, or a `Sum`.
+    # A term is a `Name`, an `Apply`, a `Number`, a `Characters`, a `Quantifier`, or a `Sum`.
     module SMT
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       Name = Data.define(:name) do
@@ -25,6 +26,25 @@ module Roupe
       Number = Data.define(:value) do
         def to_s
           value < 0 ? "(- #{-value})" : value.to_s
+        end
+      end
+
+      # The characters of a text, of the sort `String`, as a literal of SMT-LIB: `"` is written twice, and `\` and the
+      # characters that are not printable ones of ASCII as `\u{…}` with their numbers, so that the literal is on one
+      # line, of ASCII, and Z3 reads no escape that the text does not have
+      Characters = Data.define(:value) do
+        def to_s
+          parts = value.each_char.map do |character|
+            number = character.ord
+            if character == "\""
+              "\"\""
+            elsif number < 32 || number > 126 || character == "\\"
+              "\\u{#{number.to_s(16)}}"
+            else
+              character
+            end
+          end
+          "\"#{parts.join}\""
         end
       end
 
@@ -102,6 +122,24 @@ module Roupe
           return value.arguments.fetch(0)
         end
         apply("seq.of", [value])
+      end
+
+      # The characters of a text that is written
+      def self.characters(value)
+        Characters.new(value: value)
+      end
+
+      # The `Value` of the text, whose characters are of the sort `String`
+      def self.text(characters)
+        apply("v.text", [characters])
+      end
+
+      # The characters of the `Value`, which is a text
+      def self.text_of(value)
+        if value.is_a?(Apply) && value.function == "v.text"
+          return value.arguments.fetch(0)
+        end
+        apply("text.of", [value])
       end
 
       # The sequence without elements

@@ -1162,18 +1162,17 @@ module Roupe
         when AST::FloatNode
           Typed.new(type: class_type(:Float), locals: locals)
         when AST::StringNode
-          Typed.new(type: class_type(:String), locals: locals)
+          string_literal(node, locals)
         when AST::InterpolatedStringNode
-          # A new string, which a literal without interpolation is not, as it is frozen in the future
-          created(Typed.new(type: class_type(:String), locals: parts(node.parts, locals, context)), "string", nil, nil)
+          interpolated_string(node, locals, context)
         when AST::SymbolNode
           Typed.new(type: class_type(:Symbol), locals: locals, value: @verifier.symbol_value(node.value))
         when AST::InterpolatedSymbolNode
-          Typed.new(type: class_type(:Symbol), locals: parts(node.parts, locals, context))
+          Typed.new(type: class_type(:Symbol), locals: parts(node.parts, locals, context).locals)
         when AST::RegularExpressionNode
           Typed.new(type: class_type(:Regexp), locals: locals)
         when AST::InterpolatedRegularExpressionNode
-          Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context))
+          Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context).locals)
         when AST::ArrayNode
           created(array(node, nil, locals, context, nil), "array", literal_size(node.elements), literal_elements(node.elements, locals))
         when AST::HashNode
@@ -1251,7 +1250,7 @@ module Roupe
           compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
-            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`", node.location)
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`", node.location)
           end
           @verifier.compared.drop(compared).each do |left, right|
             other = run_equality(left, right)
@@ -1282,21 +1281,90 @@ module Roupe
         end
       end
 
+      # The parts of an interpolation, in their order: the characters that are written, and the value of `#{x}`
       private def parts(nodes, locals, context)
         current = locals
+        pieces = []
         nodes.each do |part|
           if part.is_a?(AST::EmbeddedStatementsNode)
             embedded = part.statements
             only = embedded && embedded.body.size == 1 ? embedded.body[0] : nil
             if only.is_a?(AST::LocalVariableReadNode)
               # An interpolation reads the variable, and does not take its object
-              current = local_read(only, current).locals
+              read = local_read(only, current)
+              current = read.locals
+              pieces << read
             elsif embedded
-              current = statements(embedded, current, context, nil).locals
+              typed = statements(embedded, current, context, nil)
+              current = typed.locals
+              pieces << typed
+            else
+              pieces << ""
             end
+          elsif part.is_a?(AST::StringNode)
+            pieces << part.value
+          else
+            pieces << nil
           end
         end
-        current
+        Interpolated.new(locals: current, pieces: pieces)
+      end
+
+      # The string of a literal, with its characters as its text. It is not a new object, as it is frozen in the future.
+      private def string_literal(node, locals)
+        string_type = class_type(:String)
+        text = @verifier.text_value(node.value)
+        written = text ? @verifier.accessor(string_type, :text) : nil
+        unless text && written
+          return Typed.new(type: string_type, locals: locals)
+        end
+        name = @values.fresh("string", string_type)
+        Typed.new(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.name(name)), text)), value: SMT.name(name))
+      end
+
+      # A new string, which a literal without interpolation is not. Its text is the texts of its parts: the characters
+      # that are written, the digits of an integer, and the text of a string where all the parts have their values,
+      # which is when Ruby reads it.
+      private def interpolated_string(node, locals, context)
+        interpolated = parts(node.parts, locals, context)
+        string = created(Typed.new(type: class_type(:String), locals: interpolated.locals), "string", nil, nil)
+        value = string.value
+        current = string.locals
+        texts = []
+        interpolated.pieces.each do |piece|
+          text =
+            case piece
+            when String
+              @verifier.text_value(piece)
+            when Typed
+              part_text(piece, current)
+            else
+              nil
+            end
+          unless text
+            return string
+          end
+          texts << text
+        end
+        written = @verifier.accessor(string.type, :text)
+        unless value && written
+          return string
+        end
+        string.with(locals: current.assume(SMT.equality(written.read(current, value), @verifier.joined_text(texts))))
+      end
+
+      # What `#{x}` writes of the value: the digits of an integer, and the text of a string. `to_s` of another object is
+      # not known.
+      private def part_text(typed, locals)
+        value = typed.value
+        unless value
+          return nil
+        end
+        if subtype?(typed.type, class_type(:Integer))
+          return @verifier.digits(value)
+        end
+        written = @verifier.accessor(typed.type, :text)
+        written ? written.read(locals, value) : nil
       end
 
       private def noescape_local?(node, locals)

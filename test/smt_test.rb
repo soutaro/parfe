@@ -47,6 +47,27 @@ class SMTTest < Minitest::Test
     end
   end
 
+  # Z3 reads the characters of a text as Ruby has them
+  def test_characters
+    smt = ::Roupe::TypeChecker::SMT
+    assert_equal "\"abc\"", smt.characters("abc").to_s
+    assert_equal "\"a\"\"b\\u{5c}\\u{a}\\u{e9}\"", smt.characters("a\"b\\\né").to_s
+    texts = ["", "abc", "a\"b\"\"", "\\u{41}", "\\x41\\", "\n\t\0", "é√日本", "😀", "\u{2FFFF}", (0..127).map { |byte| byte.chr }.join]
+    solver = smt::Solver.new
+    begin
+      texts.each_with_index do |text, index|
+        commands = ["(declare-const s#{index} String)", "(assert (= s#{index} #{smt.characters(text)}))"]
+        codes = (0...text.size).map { |at| "(str.to_code (str.at s#{index} #{at}))" }
+        answer = ::Timeout.timeout(60) { solver.check(commands, ["(str.len s#{index})"] + codes) }
+        assert_equal :sat, answer.status, answer.message
+        assert_equal text.size.to_s, answer.values["(str.len s#{index})"], text.inspect
+        assert_equal text.each_char.map { |character| character.ord.to_s }, codes.map { |code| answer.values[code] }, text.inspect
+      end
+    ensure
+      solver.close
+    end
+  end
+
   def test_solver
     solver = ::Roupe::TypeChecker::SMT::Solver.new
     begin

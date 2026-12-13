@@ -285,5 +285,9 @@ module Roupe
 
     # The type of a condition, and the variables after it is true and after it is false
     Condition = Data.define(:type, :truthy, :falsy)
+
+    # The parts of an interpolation, as `"a#{b}c"`: the variables after them, and for each part the characters that are
+    # written or what the expression gives, nil of a part that is neither
+    Interpolated = Data.define(:locals, :pieces)
   end
 end
