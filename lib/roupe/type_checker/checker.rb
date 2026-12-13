@@ -66,6 +66,9 @@ module Roupe
         @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
         @represented = {}
+        # Whether each `initialize`, by its node, can give `self` to another object
+        @giving = {}
+        @giving.compare_by_identity
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
         @related = {}
@@ -4273,7 +4276,7 @@ module Roupe
         reads = pure_call?(method, receiver_type)
         self_value = current.receiver
         on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
-        if frame && (!reads || reads_self?(method, on_self || (self_value && receiver_value == SMT.name(self_value)), frame))
+        if frame && (!reads || reads_self?(method, on_self || (self_value && receiver_value == SMT.name(self_value)), frame, context))
           check_invariants(frame, current, "before calling `#{method.name}`", location)
         end
         unless reads
@@ -4773,17 +4776,56 @@ module Roupe
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
       # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
       # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
-      # object that has it. In `initialize`, no other object has `self`, and it is a method of `self` only. The
-      # invariants hold all through a `pure def` that is checked, which changes nothing.
-      private def reads_self?(method, on_self, frame)
+      # object that has it. No other object has `self` in an `initialize` that does not give it, where it is a method of
+      # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
+      private def reads_self?(method, on_self, frame, context)
         called = method.node
         unless called && called.pure && called.body
           return false
         end
         if frame.initializer
-          return on_self ? true : false
+          return on_self || gives_self?(frame.node, context) ? true : false
         end
         !(frame.node.pure && !frame.node.trusted)
+      end
+
+      # Whether `initialize` can give `self` to another object, which is known once for its body
+      private def gives_self?(node, context)
+        unless @giving.key?(node)
+          class_name = context.class_name
+          definition = class_name ? @definitions.class_definition(class_name) : nil
+          @giving[node] = definition ? given?(node.body, definition.self_type) : true
+        end
+        @giving.fetch(node)
+      end
+
+      # Whether the code reads `self` as a value, calls a method of `self` that is of the program or that returns `self`,
+      # calls `super`, or has a block or a lambda, which reads `self` where it runs
+      private def given?(value, self_type)
+        case value
+        when AST::SelfNode, AST::LambdaNode, AST::BlockNode, AST::BlockArgumentNode, AST::SuperNode, AST::YieldNode
+          true
+        when AST::CallNode
+          if value.receiver.nil?
+            found = lookup(self_type, value.name)
+            method = found ? found.method : nil
+            declaration = method ? @definitions.environment.declaration(method.owner) : nil
+            # A reader, a writer, and a method of the core that returns another value, as `puts`, keep `self`
+            kept = method && (method.attribute || (declaration && declaration.extern && method.overloads.none? { |overload| overload.return_type.is_a?(Types::SelfType) }))
+            unless kept
+              return true
+            end
+          end
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        when Array
+          value.any? { |element| given?(element, self_type) }
+        when Location, AST::DefNode
+          false
+        when Data
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        else
+          false
+        end
       end
 
       private def pure_call?(method, receiver_type)

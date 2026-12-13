@@ -7320,7 +7320,8 @@ class TypeCheckerTest < Minitest::Test
       [
         "29:16: the invariant `@twice = 2 * @count` does not hold before calling `twice`, when @twice = 0, @count = 1",
         "39:23: the invariant `@twice = 2 * @count` does not hold before calling `read`, when @twice = 0, @count = 1",
-        "100:15: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10"
+        "100:15: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10",
+        "140:24: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10"
       ],
       <<~ROUPE
         class Counter
@@ -7423,6 +7424,46 @@ class TypeCheckerTest < Minitest::Test
             @most = 10
             @count = 11
             let left = room
+            @count = 0
+          end
+
+          pure def room → Integer
+            ensures result ≥ 0
+            @most - @count
+          end
+        end
+
+        class Registry
+          var @first :: Tracked?
+
+          def initialize → void
+            @first = nil
+          end
+
+          def add(meter :: Tracked) → void
+            modifies @first
+            @first = meter
+          end
+
+          pure def room → Integer
+            let first = @first
+            first ? first.room : 0
+          end
+        end
+
+        class Tracked
+          var @count :: Integer
+          let @most :: Integer
+          invariant 0 ≤ @count ≤ @most
+
+          # The registry has `self`, and reads it where the invariant does not hold
+          def initialize(registry :: Registry) → void
+            modifies registry
+            @most = 10
+            @count = 0
+            registry.add(self)
+            @count = 11
+            let room = registry.room
             @count = 0
           end
 
