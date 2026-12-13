@@ -1137,6 +1137,12 @@ module Roupe
       when ::Roupe::AST::Spec::Sequence
         elements = node.elements.map { |element| spec_doc(element, ::Roupe::Formatter::SPEC_SUM) }
         concat("[", join(elements, ", "), "]")
+      when ::Roupe::AST::Spec::Comprehension
+        binder = node.binder
+        concat(
+          "[", spec_doc(node.body, ::Roupe::Formatter::SPEC_SUM), " | ", binder.name.to_s, " ∈ ",
+          spec_doc(binder.domain, ::Roupe::Formatter::SPEC_SUM), "]"
+        )
       when ::Roupe::AST::Spec::Data
         arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
         concat(type_doc(node.type, false), list("(", arguments, ")"))

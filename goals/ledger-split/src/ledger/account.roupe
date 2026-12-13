@@ -33,6 +33,7 @@ module Ledger
       ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
 
     # One line for each entry
-    pure def statement → fresh Array⟨String⟩ ≜ entries.map(line)
+    pure def statement → fresh Array⟨String⟩
+      ensures [text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]
   end
 end

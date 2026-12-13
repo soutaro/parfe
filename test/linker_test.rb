@@ -272,6 +272,67 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # A comprehension over a model of a sequence says what a method returns of every element
+  def test_comprehension_of_a_sequence_model
+    specification = <<~ROUPE
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          ensures lines′ = lines + [line]
+
+        pure def doubled → fresh Array⟨Integer⟩ ≜ [line * 2 | line ∈ lines]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+
+        def doubled
+          @lines.map { |line| line * 2 }
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      log.add(1)
+      log.add(2)
+      let doubled = log.doubled
+      assert doubled.elements = [2, 4]
+    ROUPE
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/log.roupeb:14:4: `doubled` does not return `[line * 2 | line ∈ lines]`"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("line * 2", "line + 2"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `doubled.elements = [2, 5]`"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("[2, 4]", "[2, 5]") })
+    )
+    assert_equal(
+      ["src/log.roupe:10:63: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({ "log.roupe" => specification.sub("line ∈ lines]", "line ∈ @lines]"), "log.roupeb" => implementation, "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/log.roupe:10:52: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({ "log.roupe" => specification.sub("[line * 2 |", "[line * @lines.size |"), "log.roupeb" => implementation, "main.roupeb" => main })
+    )
+  end
+
   # `modifies` of a model of a sequence is of the array that the object owns, which a caller says with the object
   def test_modifies_of_a_sequence_model
     specification = <<~ROUPE

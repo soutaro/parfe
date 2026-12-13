@@ -11380,4 +11380,264 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # `[t | x ∈ s]` is the sequence of the term `t` for the elements of `s`
+  def test_comprehensions
+    assert_errors(
+      [
+        "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 16",
+        "102:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
+        "103:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
+        "104:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
+        "105:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 1, s.size = 1",
+        "106:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
+        "107:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
+        "108:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 12",
+        "109:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
+        "110:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
+        "120:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
+      ],
+      <<~'ROUPE'
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+        end
+
+        # A comprehension is the sequence of its term for the elements of a sequence, in their order
+        measure amounts(entries :: Seq⟨Entry⟩) → Seq⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
+
+        class Counter
+          var @count :: Integer
+          model count :: Integer
+          model count = @count
+
+          def initialize() → void
+            ensures count′ = 0
+            @count = 0
+          end
+
+          def bump() → void
+            modifies count
+            ensures count′ = count + 1
+            @count += 1
+          end
+        end
+
+        class Journal
+          let @entries :: own Array⟨Entry⟩
+          model entries :: Seq⟨Entry⟩
+          model entries = @entries
+
+          def initialize() → void
+            ensures entries′ = []
+            @entries = []
+          end
+
+          # The formula of a method that returns an array is a sequence, which a comprehension is
+          pure def amounts → fresh Array⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
+            @entries.map { |entry| entry.amount }
+          end
+
+          def add(entry :: Entry) → void
+            modifies entries
+            ensures amounts′ = amounts + [entry.amount]
+            ensures [x.kind | x ∈ entries′] = [x.kind | x ∈ entries] + [entry.kind]
+            @entries << entry
+          end
+
+          pure def doubled() → fresh Array⟨Integer⟩
+            ensures result.elements = [entry.amount * 2 | entry ∈ entries]
+            @entries.map { |entry| entry.amount * 2 }
+          end
+
+          pure def wrong() → fresh Array⟨Integer⟩
+            ensures result.elements = [entry.amount + 1 | entry ∈ entries]
+            @entries.map { |entry| entry.amount }
+          end
+
+          def wrong_add(entry :: Entry) → void
+            modifies entries
+            ensures amounts′ = [entry.amount] + amounts
+            @entries << entry
+          end
+        end
+
+        class Probe
+          pure def proved(s :: Seq⟨Integer⟩, entries :: Seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩, pairs :: Seq⟨Seq⟨Integer⟩⟩) → void
+            # It has the size of the sequence, and the term of each element
+            assert [x + 1 | x ∈ s].size = s.size
+            assert 0 ≤ i < s.size ⇒ [x + 1 | x ∈ s][i] = s[i] + 1
+            assert [x | x ∈ s] = s
+            assert [x + 1 | x ∈ xs.elements].size = xs.size
+            # Of a sequence that is written with its elements and its parts
+            assert [x + 1 | x ∈ []] = []
+            assert [x + 1 | x ∈ [1, 2]] = [2, 3]
+            assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [6]
+            assert amounts(entries + [e]) = amounts(entries) + [e.amount]
+            assert amounts([e, e]) = [e.amount, e.amount]
+            # Two comprehensions with the same term are equal for equal sequences, whatever the element is called
+            assert [x + 1 | x ∈ s] = [y + 1 | y ∈ s]
+            assert s = [1, 2] ⇒ [x * 2 | x ∈ s] = [2, 4]
+            # The quantifiers read its elements
+            assert ∀ y ∈ [x + 1 | x ∈ s]. (∃ x ∈ s. y = x + 1)
+            assert (∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 1
+            assert s.size > 0 ⇒ s[0] + 1 ∈ [x + 1 | x ∈ s]
+            assert (Σ x ∈ [y * 2 | y ∈ [1, 2]]. x) = 6
+            # Two with different terms are equal where the terms are, of every element
+            assert [y * 2 | y ∈ [x + 1 | x ∈ s]] = [(x + 1) * 2 | x ∈ s]
+            assert (∀ x ∈ entries. x.kind = :deposit) ⇒ [x.kind | x ∈ entries] = [:deposit | x ∈ entries]
+            # The term reads the names around it
+            assert [x + i | x ∈ [1, 2]] = [1 + i, 2 + i]
+            assert [[y + 1 | y ∈ s].size + z | z ∈ [0]] = [s.size]
+            # Its elements are of the type of its term, and the elements that the term reads of theirs
+            assert ∀ y ∈ [x | x ∈ s]. y + 0 = y
+            assert 0 ≤ i < s.size ⇒ [x | x ∈ s][i] + 0 = s[i]
+            assert (∀ p ∈ pairs. p.size = 2) ⇒ [p[0] + 0 | p ∈ pairs] = [p[0] | p ∈ pairs]
+            assert (∀ p ∈ pairs. p.size = 2) ⇒ [(if p[0] + 0 = p[0] then 1 else 0) | p ∈ pairs] = [1 | p ∈ pairs]
+            assert [[x, x] | x ∈ [1, 2]] = [[1, 1], [2, 2]]
+            # One of another, of a sequence that is written with its parts
+            assert [y * 2 | y ∈ [x + 1 | x ∈ s + [5]]] = [y * 2 | y ∈ [x + 1 | x ∈ s]] + [12]
+            assert [x + 1 | x ∈ [x + 1 | x ∈ s + [5]]] = [x + 1 | x ∈ [x + 1 | x ∈ s]] + [7]
+          end
+
+          pure def rejected(s :: Seq⟨Integer⟩, entries :: Seq⟨Entry⟩, e :: Entry) → void
+            assert [x + 1 | x ∈ s] = [x + 2 | x ∈ s]
+            assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]
+            assert [x + 1 | x ∈ [1, 2]] = [3, 2]
+            assert [x + 1 | x ∈ s].size = s.size + 1
+            assert [x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]
+            assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]
+            assert amounts(entries + [e]) = [e.amount] + amounts(entries)
+            assert [x | x ∈ s] = [nil | x ∈ s]
+            assert (∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2
+          end
+
+          # The term is of the state that it is read in
+          def states(a :: Counter, b :: Counter) → void
+            requires a ≠ b
+            modifies a
+            ensures [c.count′ | c ∈ [a, b]] = [c.count + 1 | c ∈ [a]] + [b.count]
+            ensures [c.count | c ∈ [a, b]]′ = [a.count + 1, b.count]
+            ensures [c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]
+            a.bump()
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The lines of a statement are a comprehension of texts
+  def test_comprehensions_of_texts
+    errors = check(<<~'ROUPE')
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+      end
+
+      measure line(entry :: Entry) → Text ≜
+        (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
+
+      measure lines(entries :: Seq⟨Entry⟩) → Seq⟨Text⟩ ≜ [line(entry) | entry ∈ entries]
+
+      class Journal
+        let @entries :: own Array⟨Entry⟩
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize() → void
+          ensures entries′ = []
+          @entries = []
+        end
+
+        # What a new entry adds to the lines, without the elements of the sequences
+        def add(entry :: Entry) → void
+          modifies entries
+          ensures lines(entries′) = lines(entries) + [line(entry)]
+          @entries << entry
+        end
+
+        # The texts of the strings of an array are a comprehension of its elements
+        pure def memos() → fresh Array⟨String⟩
+          ensures [memo.text | memo ∈ result.elements] = [entry.memo.text | entry ∈ entries]
+          @entries.map { |entry| entry.memo }
+        end
+
+        pure def wrong_memos() → fresh Array⟨String⟩
+          ensures [memo.text | memo ∈ result.elements] = [line(entry) | entry ∈ entries]
+          @entries.map { |entry| entry.memo }
+        end
+      end
+
+      class Probe
+        pure def texts(entries :: Seq⟨Entry⟩, e :: Entry, strings :: Seq⟨String⟩) → void
+          assert lines(entries + [e]) = lines(entries) + [line(e)]
+          assert lines([e]) = [line(e)]
+          assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ lines([e, e]) = ["+5 rent", "+5 rent"]
+          assert [x.text + "!" | x ∈ strings].size = strings.size
+          assert ∀ x ∈ [y.text + "!" | y ∈ strings]. x.size ≥ 1
+          assert [n.to_s | n ∈ [1, 20]] = ["1", "20"]
+        end
+
+        pure def rejected(entries :: Seq⟨Entry⟩, e :: Entry) → void
+          assert [entry.memo.text | entry ∈ entries + [e]] = [e.memo.text] + [entry.memo.text | entry ∈ entries]
+          assert lines(entries) = [entry.memo.text | entry ∈ entries]
+          assert [n.to_s | n ∈ [1, 20]] = ["1", "2"]
+          assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ lines([e, e]) = ["+5 rent", "-5 rent"]
+        end
+      end
+    ROUPE
+    # Z3 chooses the texts that it shows
+    assert_equal(
+      [
+        "34:4: the postcondition `[memo.text | memo ∈ result.elements] = [line(entry) | entry ∈ entries]` of `wrong_memos` does not hold",
+        "49:4: cannot prove `[entry.memo.text | entry ∈ entries + [e]] = [e.memo.text] + [entry.memo.text | entry ∈ entries]`",
+        "50:4: cannot prove `lines(entries) = [entry.memo.text | entry ∈ entries]`",
+        "51:4: cannot prove `[n.to_s | n ∈ [1, 20]] = [\"1\", \"2\"]`",
+        "52:4: cannot prove `e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = \"rent\" ⇒ lines([e, e]) = [\"+5 rent\", \"-5 rent\"]`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_comprehensions_that_are_not_written
+    assert_errors(
+      [
+        "4:24: `n` is `Integer`, which is not a sequence",
+        "5:24: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
+        "7:12: `∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet",
+        "8:13: `∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet",
+        "10:25: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "11:20: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "12:21: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "13:12: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "15:4: cannot prove `∀ t ∈ [s, s]. [x | x ∈ s] = t`",
+        "16:4: cannot prove `∀ k ∈ s. [x | x ∈ s] ≠ [k, k]`",
+        "18:14: `size` of `Integer` is not a reader, a field of `data`, or a method with a formula",
+        "20:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
+        "21:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`"
+      ],
+      <<~'ROUPE'
+        class Probe
+          pure def errors(s :: Seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
+            # A comprehension is of a sequence
+            assert [x + 1 | x ∈ n].size = 0
+            assert [x + 1 | x ∈ xs].size = 0
+            # Its term has no quantifier and no sum
+            assert [(Σ y ∈ s. y) + x | x ∈ s].size = s.size
+            assert [(if x ∈ s then 1 else 0) | x ∈ s].size = s.size
+            # It does not read the variable of a quantifier, of a sum, or of another comprehension
+            assert ∀ t ∈ [s, s]. [y + 1 | y ∈ t].size = t.size
+            assert ∀ k ∈ s. [y + k | y ∈ s].size = s.size
+            assert (Σ k ∈ s. [y + k | y ∈ s].size) = 0
+            assert [[y + z | y ∈ s].size | z ∈ s].size = s.size
+            # An equality under a quantifier is not read by the elements of its sequences
+            assert ∀ t ∈ [s, s]. [x | x ∈ s] = t
+            assert ∀ k ∈ s. [x | x ∈ s] ≠ [k, k]
+            # The term is checked as one of the element
+            assert [x.size | x ∈ s].size = s.size
+            # The program does not have it
+            check! [x + 1 | x ∈ s].size = s.size
+            check! [x | x ∈ s] = [x | x ∈ s]
+          end
+        end
+      ROUPE
+    )
+  end
 end
