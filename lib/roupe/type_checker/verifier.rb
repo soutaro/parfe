@@ -48,6 +48,9 @@ module Roupe
     # type arguments of the type, and `definition` is the definition of that class
     Defined = Data.define(:method, :ancestor, :definition)
 
+    # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
+    DataField = Data.define(:name, :family, :type, :visibility)
+
     # Translates the formulas of contracts into SMT terms, and proves them with Z3.
     #
     # The values of Ruby are of the sort `Value`. `nil`, `true`, `false`, and the symbols are the constants `v.nil`,
@@ -87,6 +90,8 @@ module Roupe
         @measuring = []
         # The methods whose formulas are being read, as their classes and names
         @defining = []
+        # Whether the values that formulas write with literals are of the refinements, by the values and the types
+        @written = {}
         # The number of the models, the measures, and the sequences that the formulas read, which are of the
         # specifications: `check!` reads none, as the program does not have them when it runs
         @ghost_reads = 0
@@ -248,6 +253,31 @@ module Roupe
         else
           [subject]
         end
+      end
+
+      # The members of the type without their refinements
+      private def plain_members(subject)
+        members(subject).flat_map { |member| member.is_a?(Types::Refinement) ? plain_members(member.base) : [member] }
+      end
+
+      # Whether a value of a formula is one of the type, where a measure, a method with a formula, or a field of a
+      # `data` takes it: by its type, as a formula does not prove a refinement. A value that is written with literals
+      # only, as `70` of `amount`, is of a refinement when the formula of the refinement holds of it, which Z3 decides.
+      private def given?(bound, expected)
+        if @subtyping.subtype?(bound.type, expected)
+          return true
+        end
+        names = {}
+        SMT.names(bound.term, names)
+        literal = names.each_key.all? { |name| name == "v.nil" || name == "v.true" || name == "v.false" || name.start_with?("v.:") }
+        unless literal && @subtyping.subtype?(bound.type, Types.union(plain_members(expected)))
+          return false
+        end
+        key = "#{bound.term} :: #{expected}"
+        unless @written.key?(key)
+          @written[key] = prove([], type_fact(bound.term, expected), {}).status == :unsat
+        end
+        @written.fetch(key)
       end
 
       # --- Fields
@@ -448,13 +478,14 @@ module Roupe
           nil
         when AST::Spec::Quantifier
           quantifier(node, node.binders, scope, labels)
-        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call, AST::Spec::Sum
+        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call, AST::Spec::Sum,
+             AST::Spec::Data
           bound = value(node, scope, labels)
           unless bound
             return nil
           end
           unless @subtyping.subtype?(bound.type, Types::Bool.new)
-            hint = node.is_a?(AST::Spec::Sum) ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
+            hint = node.is_a?(AST::Spec::Sum) || node.is_a?(AST::Spec::Data) ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
             error("`#{node.location.text}` is `#{bound.type}`, which is not a condition#{hint}", node.location)
             return nil
           end
@@ -711,6 +742,8 @@ module Roupe
             )
           when AST::Spec::Sequence
             sequence_literal(node, scope, labels)
+          when AST::Spec::Data
+            data_value(node, scope, labels)
           when AST::Spec::Sum
             added = summation(node, node.binders, scope, labels)
             unless added
@@ -738,7 +771,7 @@ module Roupe
           return nil
         end
         # A sequence is not shown with the values that break a proof
-        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !node.is_a?(AST::Spec::Sequence)
+        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !node.is_a?(AST::Spec::Sequence) && !node.is_a?(AST::Spec::Data)
           # `result` of the formula of a method is not written
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text] = found.term
         end
@@ -1063,7 +1096,7 @@ module Roupe
             return nil
           end
           declared = @definitions.resolve(parameter.type, context)
-          unless @subtyping.subtype?(bound.type, declared)
+          unless given?(bound, declared)
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
             return nil
           end
@@ -1207,7 +1240,7 @@ module Roupe
             return nil
           end
           expected = Types.substitute(declared.parameters.requireds.fetch(index), mapping)
-          unless @subtyping.subtype?(bound.type, expected)
+          unless given?(bound, expected)
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`", argument.location)
             return nil
           end
@@ -1238,6 +1271,87 @@ module Roupe
         @defining.pop
         @ghost_reads = ghost_reads
         found
+      end
+
+      # --- Values of `data`
+      #
+      # `Entry(:deposit, amount)` is the value of the `data` with the fields, in the order of its declaration. Z3 reads
+      # it as a function of the fields, `data.Entry`, and a query that has one says what the fields of its value are,
+      # and that each value of `Entry` in it is the function of its fields: two values with the same fields are equal.
+
+      # The fields of the `data`, in the order of its declaration
+      private def data_fields(path)
+        definition = @definitions.class_definition(path)
+        unless definition
+          return []
+        end
+        definition.fields.map do |field|
+          family = "#{path.join("::")}.#{field.name}"
+          @values.declare_family(Family.new(name: family, type: field.type, mutable: false))
+          DataField.new(name: field.name, family: family, type: field.type, visibility: field.visibility)
+        end
+      end
+
+      private def data_value(node, scope, labels)
+        written = node.type
+        name = written.path.join("::")
+        created = @definitions.resolve(written, scope.type_context)
+        if created.is_a?(Types::Invalid)
+          return nil
+        end
+        definition = created.is_a?(Types::ClassInstance) ? @definitions.class_definition(created.name) : nil
+        unless created.is_a?(Types::ClassInstance) && definition && definition.kind == :data
+          error("`#{name}` is not a `data`, and a formula writes only a value of a `data` with its fields", written.location)
+          return nil
+        end
+        path = created.name
+        unless definition.type_parameters.size == created.arguments.size
+          count = definition.type_parameters.size
+          error("`#{name}` takes #{count} type #{count == 1 ? "argument" : "arguments"}", written.location)
+          return nil
+        end
+        mapping = @subtyping.mapping(definition.type_parameters, created.arguments)
+        definition.type_parameters.each_with_index do |parameter, index|
+          bound = parameter.upper_bound
+          argument = created.arguments.fetch(index)
+          expected = bound ? Types.substitute(bound, mapping) : nil
+          if expected && !@subtyping.subtype?(argument, expected)
+            error("the type parameter `#{parameter.name}` of `#{name}` is `#{argument}`, which is not `#{expected}`", written.location)
+            return nil
+          end
+        end
+        # The methods of the `data`, of its values and of the class, read its private fields and write its values
+        inside = scope.type_context.scopes.fetch(0).namespace == path
+        if definition.private_new && !inside
+          error("`#{name}` has `private new`, and its values are written only in its methods", written.location)
+          return nil
+        end
+        fields = data_fields(path)
+        unless fields.size == node.arguments.size
+          listed = fields.map { |field| "`#{field.name}`" }.join(", ")
+          error("`#{name}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", node.location)
+          return nil
+        end
+        @ghost_reads += 1
+        terms = []
+        fields.each_with_index do |field, index|
+          argument = node.arguments.fetch(index)
+          unless field.visibility == :public || inside
+            error("the field `#{field.name}` of `#{name}` is #{field.visibility}", argument.location)
+            return nil
+          end
+          bound = value(argument, scope, labels)
+          unless bound
+            return nil
+          end
+          expected = Types.substitute(field.type, mapping)
+          unless given?(bound, expected)
+            error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`", argument.location)
+            return nil
+          end
+          terms << bound.term
+        end
+        Bound.new(term: SMT.apply("data.#{path.join("::")}", terms), type: created)
       end
 
       # The class or the module of `is C`
@@ -1365,6 +1479,7 @@ module Roupe
         state_applications = []
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         expanded = expanded_assertions + observer_facts(state_applications.uniq)
+        expanded += data_facts(expanded)
         found = {}
         applications = []
         observations = []
@@ -1445,6 +1560,12 @@ module Roupe
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         sums.functions.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
+        functions.each_key do |name|
+          if name.start_with?("data.")
+            fields = data_fields(data_path(name))
+            commands << "(declare-fun #{SMT.quote(name)} (#{fields.map { "Value" }.join(" ")}) Value)"
+          end
+        end
         if functions.key?("own.of")
           commands << "(declare-fun own.of (Value) Value)"
           commands << "(declare-fun own.at (Value) Int)"
@@ -1735,6 +1856,101 @@ module Roupe
             sequences << subject
           end
           subject.arguments.each { |argument| collect_sequences(argument, sequences) }
+        end
+      end
+
+      # The path of the `data` of the function `data.Ledger::Entry`
+      private def data_path(function)
+        function.delete_prefix("data.").split("::").map { |part| part.to_sym }
+      end
+
+      private def collect_data(subject, written)
+        if subject.is_a?(SMT::Apply)
+          if subject.function.start_with?("data.")
+            written << subject
+          end
+          subject.arguments.each { |argument| collect_data(argument, written) }
+        end
+      end
+
+      # What the values of `data` written with their fields are, in the assertions that have one: its fields are the
+      # ones it is written with, and a value of its `data` in the assertions is the one with its fields
+      private def data_facts(assertions)
+        written = []
+        assertions.each { |assertion| collect_data(assertion, written) }
+        if written.empty?
+          return []
+        end
+        state = Locals.empty(@values)
+        facts = []
+        fields = {}
+        written.uniq.each do |term|
+          path = data_path(term.function)
+          unless fields.key?(path)
+            fields[path] = data_fields(path)
+          end
+          facts << instance_of(path, term)
+          fields.fetch(path).each_with_index do |field, index|
+            argument = term.arguments[index]
+            if argument
+              facts << SMT.equality(state.read(field.family, term), argument)
+            end
+          end
+        end
+        names = {}
+        applications = []
+        elements = []
+        assertions.each do |assertion|
+          SMT.names(assertion, names)
+          collect_applications(assertion, applications)
+          collect_elements(assertion, elements)
+        end
+        names.each_key do |name|
+          declared = @values.type_of(name)
+          if declared
+            facts.concat(whole_facts(SMT.name(name), declared, nil, fields, state))
+          end
+        end
+        applications.uniq.each do |application|
+          version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
+          if version
+            facts.concat(whole_facts(application, version.type, nil, fields, state))
+          end
+        end
+        elements.uniq.each do |element|
+          element_type = @elements[element.to_s]
+          sequence = element.arguments[0]
+          index = element.arguments[1]
+          if element_type && sequence && index
+            within = SMT.conjunction([SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [sequence])])])
+            facts.concat(whole_facts(element, element_type, within, fields, state))
+          end
+        end
+        facts
+      end
+
+      # The value of the type is the value of its `data` with its fields, when it is of one of `fields`, by their paths
+      private def whole_facts(term, declared, condition, fields, state)
+        all = members(declared)
+        all.filter_map do |member|
+          base = member
+          while base.is_a?(Types::Refinement)
+            base = base.base
+          end
+          listed = base.is_a?(Types::ClassInstance) ? fields[base.name] : nil
+          unless base.is_a?(Types::ClassInstance) && listed
+            next nil
+          end
+          whole = SMT.apply("data.#{base.name.join("::")}", listed.map { |field| state.read(field.family, term) })
+          premises = []
+          if condition
+            premises << condition
+          end
+          if all.size > 1
+            premises << instance_of(base.name, term)
+          end
+          equal = SMT.equality(term, whole)
+          premises.empty? ? equal : SMT.implication(SMT.conjunction(premises), equal)
         end
       end
 

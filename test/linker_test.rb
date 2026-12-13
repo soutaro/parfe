@@ -582,4 +582,80 @@ class LinkerTest < Minitest::Test
       check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ cached"), "log.roupeb" => cached, "main.roupeb" => "" })
     )
   end
+
+  def test_data_values
+    specification = <<~ROUPE
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+      end
+
+      class Account
+        model entries :: Seq⟨Entry⟩
+
+        def initialize → void
+          ensures entries′ = []
+
+        def deposit(amount :: Integer, memo :: String) → void
+          modifies entries
+          ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
+
+        pure def last → Entry
+          requires entries.size > 0
+          ensures  result = entries[entries.size - 1]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      data Note(text :: Symbol)
+      end
+
+      class Account
+        let @entries :: own Array⟨Entry⟩
+        model entries = @entries
+
+        def initialize
+          @entries = []
+        end
+
+        def deposit(amount, memo)
+          ensures Note(:added).text = :added
+          @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+        end
+
+        def last
+          @entries.fetch(@entries.size - 1)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let account = new Account
+      let memo = "salary"
+      account.deposit(100, memo)
+      let last = account.last
+      assert last = Entry(:deposit, 100, memo)
+      assert last.amount = 100
+    ROUPE
+    assert_equal [], check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation, "main.roupeb" => main })
+    # The body writes the value that the specification says, and the caller reads it
+    assert_equal(
+      ["src/ledger.roupeb:14:4: the postcondition `entries′ = entries + [Entry(:deposit, amount, memo)]` of `deposit` does not hold"],
+      check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation.sub("kind: :deposit", "kind: :withdrawal"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `last = Entry(:deposit, 101, memo)`"],
+      check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation, "main.roupeb" => main.sub("Entry(:deposit, 100", "Entry(:deposit, 101") })
+    )
+    # A value of a specification is written with what the specification reads, and is of a `data` that it declares
+    assert_equal(
+      ["src/ledger.roupe:12:51: a specification does not read `@count`, which is of the implementation: declare a `model`"],
+      check({ "ledger.roupe" => specification.sub("amount, memo)]", "@count, memo)]"), "ledger.roupeb" => implementation, "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/ledger.roupe:16:13: `Note` is internal to the implementation, and a specification cannot name it"],
+      check({
+        "ledger.roupe" => specification.sub("ensures  result = entries[entries.size - 1]", "ensures  Note(:read).text = :read"),
+        "ledger.roupeb" => implementation, "main.roupeb" => ""
+      })
+    )
+  end
 end

@@ -1143,7 +1143,7 @@ module Roupe
           compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
-            error("`check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`", node.location)
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`", node.location)
           end
           @verifier.compared.drop(compared).each do |left, right|
             other = run_equality(left, right)

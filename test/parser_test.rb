@@ -808,6 +808,52 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
+  def test_data_value
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Post, { subject: spec_var(:entries) }],
+        :"=",
+        [:Binary, { operator: :+, left: spec_var(:entries), right: [:Sequence, { elements: [
+          [:Data, { type: named(:Entry), arguments: [[:Literal, { value: :deposit }], spec_var(:amount)] }]
+        ] }] }]
+      ) }],
+      statement("def deposit(amount :: Integer) → void
+  ensures entries′ = entries + [Entry(:deposit, amount)]
+end")[1][:contract][0]
+    )
+    # The name is written as a type is, and a value is read as any other
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Result],
+        :"=",
+        [:Call, {
+          receiver: [:Data, {
+            type: named(:Ledger, :Pair, arguments: [named(:Integer), named(:Symbol)]), arguments: [spec_int(1), [:Literal, { value: :x }]]
+          }],
+          name: :left
+        }]
+      ) }],
+      statement("def left → Integer
+  ensures result = Ledger::Pair⟨Integer, Symbol⟩(
+    1,
+    :x
+  ).left
+end")[1][:contract][0]
+    )
+    assert_equal(
+      [:RequiresNode, { formula: compare(spec_var(:unit), :"=", [:Data, { type: [:Name, { path: [:Unit], absolute: true }] }]) }],
+      statement("def take(unit :: Unit) → void
+  requires unit = ::Unit()
+end")[1][:contract][0]
+    )
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `LIMIT(…)`", "def add(a :: Integer) → void
+  requires a < LIMIT
+end"
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `Ledger::Entry(…)`", "def add(a :: Entry) → void
+  requires a = Ledger::Entry (1)
+end"
+  end
+
   def test_sequence
     assert_equal(
       [:EnsuresNode, { formula: compare(

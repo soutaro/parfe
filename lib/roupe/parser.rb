@@ -3311,6 +3311,16 @@ module Roupe
       when :ivar
         advance(:spec)
         ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
+      when :constant, :"::"
+        # `Entry(:deposit, amount)`, `Ledger::Entry(:deposit, amount)`, `::Entry(:deposit, amount)`
+        switch_mode(:type)
+        type = parse_type_name
+        switch_mode(:spec)
+        unless peek.type == :"(" && !peek.space_before
+          raise_error("a constant in a formula is a `data` with its fields, as `#{type.location.text}(…)`", token)
+        end
+        arguments = parse_spec_arguments
+        ::Roupe::AST::Spec::Data.new(type: type, arguments: arguments, location: location_from(start))
       when :integer
         advance(:spec)
         ::Roupe::AST::Spec::Literal.new(value: ::Kernel.Integer(token.value), location: token.location)

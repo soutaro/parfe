@@ -180,6 +180,8 @@ module Roupe
         check_formula(node.subject)
       when AST::Spec::Sequence
         node.elements.each { |element| check_formula(element) }
+      when AST::Spec::Data
+        node.arguments.each { |argument| check_formula(argument) }
       end
     end
 

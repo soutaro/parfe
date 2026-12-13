@@ -313,6 +313,10 @@ class EmitterTest < Minitest::Test
     )
     result = emit("check! Σ x ∈ xs. x\n")
     assert_equal ["test.roupe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    result = emit("check! entry = Entry(:deposit, 1)\n")
+    assert_equal(
+      ["test.roupe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
   end
 
   def test_data

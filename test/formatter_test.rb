@@ -621,6 +621,59 @@ class FormatterTest < Minitest::Test
     ROUPE
   end
 
+  def test_data_values
+    assert_format(<<~ROUPE, <<~INPUT)
+      module Ledger
+        measure opening(memo :: String) → Entry ≜ Entry(:deposit, 0, memo)
+
+        class Account
+          def deposit(amount :: amount, memo :: String) → void
+            modifies entries
+            ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def pair → Pair⟨Integer, Symbol⟩
+            ensures result = ::Ledger::Pair⟨Integer, Symbol⟩(1, :x) ∧ Unit() = Unit()
+            ensures Wrapped(Entry(:deposit, 1, memo), [Entry(:deposit, 2, memo)]).entry.amount = 1
+            @pair
+          end
+
+          pure def last → Entry ≜
+              Entry(
+                :deposit,
+                a_long_name_of_an_amount_of_the_entry,
+                a_long_name_of_a_memo_of_the_entry_that_is_written
+              )
+            @last
+          end
+        end
+      end
+    ROUPE
+      module Ledger
+        measure opening(memo :: String) → Entry ≜ Entry( :deposit , 0,memo )
+
+        class Account
+          def deposit(amount :: amount, memo :: String) → void
+            modifies entries
+            ensures entries′ = entries + [ Entry(:deposit, amount, memo) ]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def pair → Pair⟨Integer, Symbol⟩
+            ensures result = ::Ledger::Pair⟨Integer,Symbol⟩(1,:x) ∧ Unit( ) = Unit()
+            ensures Wrapped(Entry(:deposit, 1, memo), [Entry(:deposit, 2, memo)]).entry.amount = 1
+            @pair
+          end
+
+          pure def last → Entry ≜ Entry(:deposit, a_long_name_of_an_amount_of_the_entry, a_long_name_of_a_memo_of_the_entry_that_is_written)
+            @last
+          end
+        end
+      end
+    INPUT
+  end
+
   def test_methods_with_formulas
     assert_format(<<~ROUPE, <<~INPUT)
       class Account

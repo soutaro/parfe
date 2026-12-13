@@ -3349,7 +3349,7 @@ class TypeCheckerTest < Minitest::Test
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
         "16:13: `thrice` is not a measure",
-        "17:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         module Main
@@ -3386,7 +3386,7 @@ class TypeCheckerTest < Minitest::Test
   # `check!` runs when the program runs, where the models are not
   def test_check_of_model
     assert_errors(
-      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"],
+      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"],
       <<~ROUPE
         class Door
           model state :: :open | :closed
@@ -3440,7 +3440,7 @@ class TypeCheckerTest < Minitest::Test
         "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
         "4:15: `first` is not of a sequence, which has `size` and `[i]`",
         "5:15: `a` is `Integer`, which is not a sequence",
-        "6:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`",
+        "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
       ],
       <<~ROUPE
@@ -6357,7 +6357,7 @@ class TypeCheckerTest < Minitest::Test
         "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence or a range of integers: write `xs.elements`",
         "98:32: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
         "102:23: `xs` is `Array⟨Integer⟩`, which is not an integer",
-        "106:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`",
+        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
         "112:11: `x` is not a parameter or a variable"
       ],
       <<~ROUPE
@@ -6637,7 +6637,7 @@ class TypeCheckerTest < Minitest::Test
         "21:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "22:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
-        "30:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"
+        "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
@@ -7470,6 +7470,246 @@ class TypeCheckerTest < Minitest::Test
           pure def room → Integer
             ensures result ≥ 0
             @most - @count
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_values_of_data_in_formulas
+    assert_errors(
+      [
+        "49:4: the postcondition `entries′ = entries + [Entry(:withdrawal, 1, memo)]` of `wrong_kind` does not hold",
+        "55:4: the postcondition `entries′ = entries + [Entry(:deposit, amount, memo)]` of `wrong_amount` does not hold, when amount = 5",
+        "60:4: the postcondition `entries′ = entries + [Entry(:deposit, 1, memo)]` of `wrong_memo` does not hold",
+        "71:4: cannot prove `account.entries[0] = Entry(:deposit, 5, b)`",
+        "81:4: cannot prove `a = b`",
+        "86:4: cannot prove `a = b`"
+      ],
+      <<~ROUPE
+        type amount = { n :: Integer where n > 0 }
+
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+        end
+
+        data Priced(price :: amount)
+        end
+
+        data Pair⟨A, B⟩(left :: A, right :: B?)
+        end
+
+        measure deposit(amount :: Integer, memo :: String) → Entry ≜ Entry(:deposit, amount, memo)
+
+        measure twice(n :: amount) → Integer ≜ n + n
+
+        class Account
+          model entries :: Seq⟨Entry⟩
+
+          let @entries :: own Array⟨Entry⟩
+          model entries = @entries
+
+          def initialize → void
+            ensures entries′ = []
+            @entries = []
+          end
+
+          pure def covers?(amount :: amount) → bool ≜ amount ≤ entries.size
+            amount <= @entries.size
+          end
+
+          def deposit(amount :: Integer, memo :: String) → void
+            ensures entries′ = entries + [Entry(:deposit, amount, memo)]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def withdraw(amount :: Integer, memo :: String) → void
+            ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
+            @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+          end
+
+          def deposit_twice(amount :: Integer, memo :: String) → void
+            ensures entries′ = entries + [deposit(amount, memo), Entry(:deposit, amount, memo)]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def wrong_kind(memo :: String) → void
+            ensures entries′ = entries + [Entry(:withdrawal, 1, memo)]
+            @entries << new Entry(kind: :deposit, amount: 1, memo: memo)
+          end
+
+          def wrong_amount(amount :: Integer, memo :: String) → void
+            requires amount = 5
+            ensures entries′ = entries + [Entry(:deposit, amount, memo)]
+            @entries << new Entry(kind: :deposit, amount: amount + 1, memo: memo)
+          end
+
+          def wrong_memo(memo :: String, other :: String) → void
+            ensures entries′ = entries + [Entry(:deposit, 1, memo)]
+            @entries << new Entry(kind: :deposit, amount: 1, memo: other)
+          end
+        end
+
+        class Reader
+          def fields(account :: Account, a :: String, b :: String) → void
+            requires account.entries = [Entry(:deposit, 5, a), Entry(:withdrawal, 3, b)]
+            assert account.entries[1].kind = :withdrawal ∧ account.entries[0].amount = 5
+            assert Entry(:deposit, 5, a).amount = 5 ∧ Entry(:deposit, 5, a).memo = a
+            assert Entry(:deposit, 5, a) ≠ Entry(:deposit, 6, a)
+            assert account.entries[0] = Entry(:deposit, 5, a)
+            assert account.entries[0] = Entry(:deposit, 5, b)
+          end
+
+          def same(a :: Entry, b :: Entry, memo :: String) → void
+            requires a = Entry(:deposit, 1, memo) ∧ b.kind = :deposit ∧ b.amount = 1 ∧ b.memo = a.memo
+            assert a = b
+          end
+
+          def different(a :: Entry, b :: Entry, memo :: String) → void
+            requires a = Entry(:deposit, 1, memo) ∧ b.kind = :deposit ∧ b.amount = 2
+            assert a = b
+          end
+
+          def unwritten(a :: Entry, b :: Entry) → void
+            requires a.kind = b.kind ∧ a.amount = b.amount ∧ a.memo = b.memo
+            assert a = b
+          end
+
+          def nilable(a :: Entry?, memo :: String) → bool
+            requires a ≠ nil ⇒ a.kind = :deposit ∧ a.amount = 1 ∧ a.memo = memo
+            ensures result ⇔ a = Entry(:deposit, 1, memo)
+            a != nil
+          end
+
+          def created(memo :: String) → Entry
+            ensures result = Entry(:deposit, 1, memo)
+            new Entry(kind: :deposit, amount: 1, memo: memo)
+          end
+
+          def compared(a :: Priced, b :: Priced) → bool
+            requires a = Priced(3)
+            ensures result ⇔ b = Priced(3)
+            assert a.price = 3 ∧ twice(2) = 4
+            a == b
+          end
+
+          def pairs(a :: Pair⟨Integer, Symbol⟩, b :: Pair⟨Integer, Symbol⟩) → void
+            requires a = Pair⟨Integer, Symbol⟩(1, :x) ∧ b.left = 1 ∧ b.right = :x
+            assert Pair⟨Integer, Symbol⟩(1, nil).right = nil
+            assert a = b
+          end
+
+          def covered(account :: Account) → void
+            requires account.entries.size = 2
+            assert account.covers?(2) ∧ ¬account.covers?(3)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_values_of_data_that_are_not_written
+    assert_errors(
+      [
+        "56:17: cannot find the type `Missing`",
+        "77:13: `Shop::Secret` is private in `Shop`",
+        "52:17: `Entry` has 3 fields: `kind`, `amount`, `memo`",
+        "53:23: `:refund` is `:refund`, and the field `kind` of `Entry` is `:deposit | :withdrawal`",
+        "54:33: `memo` is `String`, and the field `amount` of `Entry` is `Integer`",
+        "55:17: `Counter` is not a `data`, and a formula writes only a value of a `data` with its fields",
+        "57:17: `amount` is not a measure",
+        "58:13: `Entry(:deposit, 1, memo)` is `Entry`, which is not a condition",
+        "59:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "59:4: `check!` runs `=` as `==`, which is not `=` of `Entry`: use `assert`",
+        "64:24: `n` is `Integer`, and the field `price` of `Priced` is `amount`",
+        "65:24: `0` is `0`, and the field `price` of `Priced` is `amount`",
+        "66:19: `0` is `0`, and `n` of `twice` is `amount`",
+        "67:27: `-1` is `Integer`, and `count` of `room?` is `amount`",
+        "68:27: `n` is `Integer`, and `count` of `room?` is `amount`",
+        "72:17: `Box` takes 1 type argument",
+        "73:17: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "74:28: the field `weight` of `Tagged` is private",
+        "75:17: `Token` has `private new`, and its values are written only in its methods",
+        "76:17: `T` is not a `data`, and a formula writes only a value of a `data` with its fields"
+      ],
+      <<~ROUPE
+        type amount = { n :: Integer where n > 0 }
+
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+        end
+
+        data Priced(price :: amount)
+        end
+
+        data Node(name :: Symbol)
+        end
+
+        data Box⟨T < Node⟩(value :: T)
+        end
+
+        data Tagged(name :: Symbol, private weight :: Integer)
+          pure def heavy? → bool
+            ensures result ⇔ self = Tagged(name, 100)
+            weight == 100
+          end
+        end
+
+        data Token(text :: Symbol)
+          private new
+
+          def self.word → Token
+            ensures result = Token(:word)
+            new Token(text: :word)
+          end
+        end
+
+        module Shop
+          private data Secret(code :: Integer)
+          end
+        end
+
+        measure twice(n :: amount) → Integer ≜ n + n
+
+        class Counter
+          let @most :: Integer
+
+          def initialize(most :: Integer) → void
+            @most = most
+          end
+
+          pure def room?(count :: amount) → bool ≜ count ≤ 10
+            count <= 10
+          end
+        end
+
+        class Reader
+          def entries(a :: Entry, memo :: String) → void
+            requires a = Entry(:deposit, 1)
+            requires a = Entry(:refund, 1, memo)
+            requires a = Entry(:deposit, memo, memo)
+            requires a = Counter(1)
+            requires a = Missing(1)
+            requires a = amount(1)
+            requires Entry(:deposit, 1, memo)
+            check! a = Entry(:deposit, 1, memo)
+          end
+
+          def refinements(a :: Priced, n :: Integer, counter :: Counter) → void
+            requires n > 0
+            requires a = Priced(n)
+            requires a = Priced(0)
+            requires twice(0) = 0
+            requires counter.room?(-1)
+            requires counter.room?(n)
+          end
+
+          def others⟨T⟩(a :: Box⟨Node⟩, b :: Tagged, c :: Token, d :: T) → void
+            requires a = Box(Node(:x))
+            requires a = Box⟨Integer⟩(1)
+            requires b = Tagged(:x, 1)
+            requires c = Token(:x)
+            requires d = T(1)
+            requires Shop::Secret(1).code = 1
           end
         end
       ROUPE
