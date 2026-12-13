@@ -621,6 +621,96 @@ class FormatterTest < Minitest::Test
     ROUPE
   end
 
+  def test_raises_when
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Account
+        def withdraw(amount :: Integer, memo :: String) → void
+          modifies entries
+          raises   Overdraft when amount > balance
+          ensures  entries′ = entries + [Entry(:withdrawal, amount, memo)]
+          @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+        end
+
+        def close(amount :: Integer) → void
+          raises Overdraft, Closed when amount > balance ∧ closed
+          raises Other
+          raises Third ensures balance′ = balance
+          @closed = true
+        end
+      end
+    ROUPE
+      class Account
+        def withdraw(amount :: Integer, memo :: String) → void
+          modifies entries
+          raises Overdraft   when   amount>balance
+          ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
+          @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+        end
+
+        def close(amount :: Integer) → void
+          raises Overdraft, Closed when amount > balance ∧
+            closed
+          raises Other
+          raises Third ensures balance′ = balance
+          @closed = true
+        end
+      end
+    INPUT
+  end
+
+  def test_data_values
+    assert_format(<<~ROUPE, <<~INPUT)
+      module Ledger
+        measure opening(memo :: String) → Entry ≜ Entry(:deposit, 0, memo)
+
+        class Account
+          def deposit(amount :: amount, memo :: String) → void
+            modifies entries
+            ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def pair → Pair⟨Integer, Symbol⟩
+            ensures result = ::Ledger::Pair⟨Integer, Symbol⟩(1, :x) ∧ Unit() = Unit()
+            ensures Wrapped(Entry(:deposit, 1, memo), [Entry(:deposit, 2, memo)]).entry.amount = 1
+            @pair
+          end
+
+          pure def last → Entry ≜
+              Entry(
+                :deposit,
+                a_long_name_of_an_amount_of_the_entry,
+                a_long_name_of_a_memo_of_the_entry_that_is_written
+              )
+            @last
+          end
+        end
+      end
+    ROUPE
+      module Ledger
+        measure opening(memo :: String) → Entry ≜ Entry( :deposit , 0,memo )
+
+        class Account
+          def deposit(amount :: amount, memo :: String) → void
+            modifies entries
+            ensures entries′ = entries + [ Entry(:deposit, amount, memo) ]
+            @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+          end
+
+          def pair → Pair⟨Integer, Symbol⟩
+            ensures result = ::Ledger::Pair⟨Integer,Symbol⟩(1,:x) ∧ Unit( ) = Unit()
+            ensures Wrapped(Entry(:deposit, 1, memo), [Entry(:deposit, 2, memo)]).entry.amount = 1
+            @pair
+          end
+
+          pure def last → Entry ≜ Entry(:deposit, a_long_name_of_an_amount_of_the_entry, a_long_name_of_a_memo_of_the_entry_that_is_written)
+            @last
+          end
+        end
+      end
+    INPUT
+  end
+
   def test_methods_with_formulas
     assert_format(<<~ROUPE, <<~INPUT)
       class Account
@@ -668,6 +758,58 @@ class FormatterTest < Minitest::Test
 
         pure def total → Integer ≜ (Σ entry ∈ entries. signed(entry))
           @balance
+        end
+      end
+    INPUT
+  end
+
+  def test_constraints
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        invariant lines.size ≥ 0
+        constraint lines ⊑ lines′ ∧ (lines + [1] ⊑ lines′ ∨ lines′ = lines)
+      end
+    ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        invariant   lines.size >= 0
+        constraint  lines ⊑ lines′ && ((lines + [1]) ⊑ lines′ || lines′ == lines)
+      end
+    INPUT
+  end
+
+  def test_refinements_of_parameters
+    assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
+    assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"
+    assert_formatted "measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n\n"
+    assert_formatted "f = ->(index :: Integer where index ≥ 0) { index }\n"
+    # A formula has `|`, which ends the parameters of a block
+    assert_formatted "xs.each { |x :: { x :: Integer where x > 0 }| x }\n"
+    # A refinement of the parameter is written without the braces, and one of another name with them
+    assert_format(
+      "def take(count :: Integer where count ≥ 0, other :: { n :: Integer where n ≥ 0 }) → void\nend\n",
+      "def take(count :: { count :: Integer where count >= 0 }, other :: { n :: Integer where n >= 0 }) -> void\nend"
+    )
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Window
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result ≥ 0
+          left
+        end
+      end
+    ROUPE
+      class Window
+        pure def scaled(left :: Integer where left >= 0, by = 2 :: Integer where by > 0, offset: 0 :: Integer where offset >= 0, limit: :: Integer where limit > 0) -> Integer
+          ensures result >= 0
+          left
         end
       end
     INPUT
