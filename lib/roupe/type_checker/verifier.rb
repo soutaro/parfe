@@ -34,6 +34,9 @@ module Roupe
       end
     end
 
+    # The objects of a query that were there where the method began, `old`, and those that the method created, `made`
+    Known = Data.define(:old, :made)
+
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
     # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
@@ -1950,6 +1953,32 @@ module Roupe
         query(facts + [fact], []).status != :unsat
       end
 
+      # What a formula reads where a method began of an object that is not known to have been there then, or to be
+      # created by the method: the texts of `labels` with the terms of the fields that they read so, the shortest first
+      def unknown_reads(labels)
+        found = []
+        labels.each do |label, term|
+          read = unknown_read(term)
+          if read
+            found << [label, read]
+          end
+        end
+        found.sort_by { |label, _| label.size }
+      end
+
+      private def unknown_read(term)
+        unless term.is_a?(SMT::Apply)
+          return nil
+        end
+        term.arguments.each do |argument|
+          inner = unknown_read(argument)
+          if inner
+            return inner
+          end
+        end
+        @values.old_version?(term.function) ? term : nil
+      end
+
       # Reports `message` unless the answer shows that the goal holds, with the values that break it
       def report(answer, message, location, labels)
         case answer.status
@@ -2053,7 +2082,12 @@ module Roupe
         end
         # Whether the facts are of `initialize`, which is making its `self`
         making = named.keys.any? { |name| @values.initializing?(name) }
-        expanded_assertions = assertions.map { |assertion| expand(assertion, objects, making) }
+        applied = {}
+        assertions.each { |assertion| SMT.functions(assertion, applied) }
+        # What a field was where the method began is said only of a field that is read so
+        read = assertions.reject { |assertion| unread?(assertion, applied) }
+        known = known_objects(read, named.keys, making)
+        expanded_assertions = read.map { |assertion| expand(assertion, objects, known, making) }
         state_applications = []
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         expanded = expanded_assertions + observer_facts(state_applications.uniq)
@@ -2692,14 +2726,60 @@ module Roupe
         subject.arguments.each { |argument| collect_objects(argument, objects) }
       end
 
-      # `=frame`, `=same`, and `=kept` for the objects. `making` is whether the facts are of `initialize`.
-      private def expand(subject, objects, making)
+      # Whether the assertion is `=old` of a version that nothing reads
+      private def unread?(assertion, applied)
+        first = assertion.is_a?(SMT::Apply) && assertion.function == "=old" ? assertion.arguments[0] : nil
+        first.is_a?(SMT::Name) && !applied.key?(first.name)
+      end
+
+      # The objects in the assertions that were there where the method began, and those that the method created, for
+      # `=old`: nil without it
+      private def known_objects(assertions, names, making)
+        unless assertions.any? { |assertion| assertion.is_a?(SMT::Apply) && assertion.function == "=old" }
+          return nil
+        end
+        values = []
+        assertions.each { |assertion| collect_values(assertion, values) }
+        names.each do |name|
+          # The names of the values, which the versions of `=frame` are not
+          unless @values.type_of(name).nil?
+            values << SMT.name(name)
+          end
+        end
+        candidates = values.uniq
+        Known.new(
+          old: candidates.select { |value| @values.old?(value, making) },
+          made: candidates.select { |value| value.is_a?(SMT::Name) && @values.made?(value.name) }
+        )
+      end
+
+      # The values of the fields and the elements of the sequences in the term, which can be objects
+      private def collect_values(subject, values)
+        unless subject.is_a?(SMT::Apply)
+          return
+        end
+        if subject.function == "seq.nth" || (subject.arguments.size == 1 && @values.version(subject.function))
+          values << subject
+        end
+        subject.arguments.each { |argument| collect_values(argument, values) }
+      end
+
+      # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
+      private def expand(subject, objects, known, making)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
         arguments = subject.arguments
         first = arguments[0]
         second = arguments[1]
+        third = arguments[2]
+        if subject.function == "=old" && known && first.is_a?(SMT::Name) && second.is_a?(SMT::Name) && third.is_a?(SMT::Name)
+          # The version of `first` is the one of `second`, where the method began, for the objects that were there, and
+          # the one of `third`, where it leaves, for those that it created
+          facts = known.old.map { |object| SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object])) }
+          facts += known.made.map { |object| SMT.equality(SMT.apply(first.name, [object]), SMT.apply(third.name, [object])) }
+          return SMT.conjunction(facts)
+        end
         if (subject.function == "=frame" || subject.function == "=same") && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
           version = @values.version(first.name)
           applied = version ? objects[version.family] || [] : []
@@ -2707,7 +2787,7 @@ module Roupe
           time = @values.stamp(first.name)
           return SMT.conjunction(applied.map do |object|
             equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
-            different = changed.nil? || separate?(object, changed) || apart?(object, changed, time, making)
+            different = changed.nil? || separate?(object, changed) || apart?(object, changed, time, making) || written_after?(object, changed, making)
             different ? equal : SMT.implication(SMT.negation(SMT.equality(object, changed)), equal)
           end)
         end
@@ -2734,7 +2814,18 @@ module Roupe
           end
           return SMT.conjunction(facts)
         end
-        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects, making) })
+        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects, known, making) })
+      end
+
+      # Whether the object is the string of a literal that is written after the object that changes was there: the
+      # string of a literal is a new one, or one that does not change, so it is not that object
+      private def written_after?(object, changed, making)
+        unless object.is_a?(SMT::Name) && @values.literal?(object.name)
+          return false
+        end
+        written = @values.stamp(object.name)
+        before = age(changed, making)
+        !written.nil? && !before.nil? && before < written
       end
 
       # Whether the objects are different by their ownership: an object of the representation of `self` is not shared

@@ -22,6 +22,7 @@ module Roupe
         # new objects
         @stamps = {}
         @created = {}
+        @literals = {}
         # The names of `self` in `initialize`
         @initializing = {}
         # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
@@ -62,6 +63,18 @@ module Roupe
 
       def frozen_version?(name)
         name.end_with?("#frozen")
+      end
+
+      # The version of the field where a method began, as the formulas of the state where it leaves read it without
+      # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
+      def old_version(family, subject)
+        version = "#{family}.old"
+        @versions[version] = Version.new(family: family, type: subject)
+        version
+      end
+
+      def old_version?(name)
+        name.end_with?(".old")
       end
 
       # The fields that change
@@ -166,6 +179,51 @@ module Roupe
       # Ruby makes once
       def forget_created(name)
         @created.delete(name)
+      end
+
+      # The name is of the string of a literal, which is a new object or one that does not change
+      def declare_literal(name)
+        @literals[name] = true
+      end
+
+      def literal?(name)
+        @literals.key?(name)
+      end
+
+      # Whether the name is of an object that the method creates, or of one that has not changed since the method began:
+      # its state where the method leaves is the one that a caller reads of it after the call
+      def made?(name)
+        @created.key?(name) || @literals.key?(name)
+      end
+
+      # Whether the value of the term was there where the method began, so that it is not an object that the method
+      # creates: `self` and a parameter, what a field had then for such an object, as a field that does not change has,
+      # and an element of what a sequence was then. `making` is whether the method is `initialize`, which gives the
+      # fields that do not change their values.
+      def old?(term, making)
+        case term
+        when SMT::Name
+          @stamps[term.name] == 0
+        when SMT::Apply
+          inner = term.arguments[0]
+          unless inner && old?(inner, making)
+            return false
+          end
+          if term.function == "seq.nth" || term.function == "seq.of"
+            return true
+          end
+          found = @versions[term.function]
+          field = found ? @families[found.family] : nil
+          if @observers.key?(term.function)
+            true
+          elsif found && field
+            field.mutable ? @stamps[term.function] == 0 : !making
+          else
+            false
+          end
+        else
+          false
+        end
       end
 
       # The name is of `self` in `initialize`, which is making the object: its fields that do not change get their
