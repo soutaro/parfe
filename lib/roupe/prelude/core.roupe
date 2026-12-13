@@ -289,14 +289,18 @@ extern
     def pop → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
       ensures size > 0 ⇒ elements = elements′ + [result]
+      ensures size = 0 ⇒ result = nil
     def shift → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
       ensures size > 0 ⇒ elements = [result] + elements′
+      ensures size = 0 ⇒ result = nil
     pure def first → T?
       ensures size > 0 ⇒ result = elements[0]
+      ensures size = 0 ⇒ result = nil
     pure def first(count :: Integer) → fresh Array⟨T⟩
     pure def last → T?
       ensures size > 0 ⇒ result = elements[size - 1]
+      ensures size = 0 ⇒ result = nil
     pure def last(count :: Integer) → fresh Array⟨T⟩
     pure def fetch(index :: Integer) → T
       ensures 0 ≤ index < size ⇒ result = elements[index]

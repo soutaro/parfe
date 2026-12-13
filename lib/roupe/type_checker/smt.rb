@@ -5,7 +5,7 @@ module Roupe
     # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
     # `(Seq Value)`.
     #
-    # A term is a `Name`, an `Apply`, or a `Number`.
+    # A term is a `Name`, an `Apply`, a `Number`, or a `Quantifier`.
     module SMT
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       Name = Data.define(:name) do
@@ -25,6 +25,15 @@ module Roupe
       Number = Data.define(:value) do
         def to_s
           value < 0 ? "(- #{-value})" : value.to_s
+        end
+      end
+
+      # `∀ i. low ≤ i < high ⇒ body` and `∃ i. low ≤ i < high ∧ body`, of the numbers between the two. `kind` is
+      # `:forall` or `:exists`, and `variable` is the `Name` of the number in `body`, which is of the sort `Int`. A query
+      # is written without it, with the numbers that it has for the variable, so Z3 does not read it.
+      Quantifier = Data.define(:kind, :variable, :low, :high, :body) do
+        def to_s
+          "(#{kind} #{variable} #{low} #{high} #{body})"
         end
       end
 
@@ -171,16 +180,38 @@ module Roupe
           found[subject.name] = true
         when Apply
           subject.arguments.each { |argument| names(argument, found) }
+        when Quantifier
+          names(subject.low, found)
+          names(subject.high, found)
+          names(subject.body, found)
         end
       end
 
       # The functions in the term
       def self.functions(subject, found)
-        if subject.is_a?(Apply)
+        case subject
+        when Apply
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
+        when Quantifier
+          functions(subject.low, found)
+          functions(subject.high, found)
+          functions(subject.body, found)
         end
       end
+
+      # Whether the term has a quantifier
+      def self.quantified?(subject)
+        case subject
+        when Quantifier
+          true
+        when Apply
+          subject.arguments.any? { |argument| quantified?(argument) }
+        else
+          false
+        end
+      end
+
 
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
