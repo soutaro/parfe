@@ -15,15 +15,16 @@ module Roupe
     # - `takes` are the instance variables of `unique T` whose objects the enclosing loop or block takes: they are
     #   assigned again where a round ends. `in_use` is the instance variable of `unique T` whose object the call that
     #   is checked changes in place, for its block.
-    # - `keeps` is whether the enclosing loop or block calls the block of the method: the invariants of the class hold
-    #   where a round of it ends.
+    # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
+    #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
+    #   call that is checked does while its block runs, for its block.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use, :keeps
+      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use, :keeps, :during
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, **fields
+        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil, **fields
       )
         super
       end
@@ -61,11 +62,18 @@ module Roupe
     # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
     # arguments chose, and the values of the arguments that the checker knows. `block` is the block that the method
     # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
-    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken) do
-      def initialize(block: nil, broken: false, **fields)
+    # `entry` is the state where the method begins: after the arguments, and before the block, which the method calls.
+    # `changes` is whether the block can change an object that is there while the method runs.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes) do
+      def initialize(block: nil, broken: false, changes: false, **fields)
         super
       end
     end
+
+    # What the method of a call does while its block runs: `families` are the fields that it can change before it
+    # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
+    # where the block begins and where a round of it ends, where the method goes on
+    During = Data.define(:families, :keeps)
 
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
@@ -3202,7 +3210,12 @@ module Roupe
         end
         found.each { |member, member_found| check_copy(member, member_found.method, name_location) }
         foreign = !receiver.nil? && !receiver.is_a?(AST::SelfNode)
-        called = call_overloads(first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign)
+        # The block runs while one of the methods does
+        during = block ? during_call(found.map { |member, member_found| [member, member_found.method] }, receiver, receiver_value, locals, context) : nil
+        called = call_overloads(
+          first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, during ? context.with(during: during) : context,
+          expected, foreign
+        )
         # The other members of a union receiver use the types inferred for the first
         types = found.map do |member_receiver, member_found|
           if member_receiver == first_receiver
@@ -3221,18 +3234,21 @@ module Roupe
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
-          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context, true, called.block, called.broken)
+          contracted = call_contract(
+            chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
+            unknown_return?(called, chosen)
+          )
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
         # of them changes is not known after it, as their postconditions are not
         found.each do |member_receiver, member_found|
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
-          check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), typed.locals, name_location)
+          check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
         end
         changed = typed
         found.each do |member_receiver, member_found|
-          changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, name_location, locals, context, false)
+          changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, called.entry, name_location, locals, context, false)
         end
         typed.with(locals: changed.locals)
       end
@@ -3389,7 +3405,9 @@ module Roupe
         # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
         # of the calls in its arguments: it has no object in the block, which runs while the method has it
         in_use = outer.in_use
-        context = in_use ? outer.with(in_use: nil) : outer
+        # What the method does while its block runs is of this call too
+        during = outer.during
+        context = in_use || during ? outer.with(in_use: nil, during: nil) : outer
         renaming = mapping.dup
         method_type.type_parameters.each { |parameter| renaming[parameter.name] = fresh_variable(parameter.name) }
         free = method_type.type_parameters.map { |parameter| renaming.fetch(parameter.name) }.filter_map { |variable| variable.is_a?(Types::Variable) ? variable.name : nil }
@@ -3597,15 +3615,19 @@ module Roupe
 
         method_block = method_type.block
         breaks = []
+        # The method begins after its arguments, and calls the block
+        entry = current
         # The block that the method calls
         run = nil
+        changes = false
         case block
         when AST::BlockNode
           if method_block
             function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
-              current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+              current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use, during)
               run = method_block.escaping ? nil : block
+              changes = !method_block.escaping && changing_block?(block, entry, context)
             end
           else
             error("`#{name}` takes no block", block.location)
@@ -3623,8 +3645,9 @@ module Roupe
                 error("`&:#{expression.value}` calls `#{expression.value}` of what the block is given, and the block of `#{name}` is given nothing", block.location)
               else
                 called = symbol_block(expression, function.parameters.size, block.location)
-                current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+                current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use, during)
                 run = method_block.escaping ? nil : called
+                changes = !method_block.escaping && changing_block?(called, entry, context)
               end
             end
           elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
@@ -3643,6 +3666,7 @@ module Roupe
             check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
             current = after_block(current, context)
+            changes = true
           else
             current = check_argument(expression, nil, Types.optional(block_type(prepare_block.call(method_block.function), inferred, taken)), free, inferred, current, context).locals
           end
@@ -3690,7 +3714,25 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
-        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?)
+        Called.new(
+          type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?, entry: entry,
+          changes: changes
+        )
+      end
+
+      # Whether the block of a call, which does not escape, can change an object that was there: it assigns an instance
+      # variable, calls a method that can change a field, or calls the block of the method, which changes anything.
+      # What it does to the objects that it creates is of them too, as the calls are known by their names.
+      private def changing_block?(node, locals, context)
+        body = node.body
+        !assigned_fields(body, context).empty? || !changed_families(body, locals, context).empty?
+      end
+
+      # Whether what a call says of the method where it returns is not known: a `break` in the block leaves the method
+      # where it calls the block, and a method of `extern`, whose contract is not proved, is declared with a block
+      # that changes nothing that the contract reads
+      private def unknown_return?(called, method)
+        called.broken || (called.changes && extern_method?(method))
       end
 
       # The type arguments of the receiver where a call reads them, in its result and in the parameters of its block. An
@@ -3910,16 +3952,19 @@ module Roupe
       #
       # The block of a call. `in_use` is the instance variable of `unique T` whose object the method changes in place:
       # the method has the object while the block runs, so the instance variable has none in the block.
-      private def used_block(node, function, escapes, free, inferred, breaks, locals, context, in_use)
+      private def used_block(node, function, escapes, free, inferred, breaks, locals, context, in_use, during)
         unless in_use && !escapes
-          return block_node(node, function, escapes, free, inferred, breaks, locals, context)
+          return block_node(node, function, escapes, free, inferred, breaks, locals, context, during)
         end
-        block_node(node, function, escapes, free, inferred, breaks, locals.lend(in_use), context).return_lent(in_use)
+        block_node(node, function, escapes, free, inferred, breaks, locals.lend(in_use), context, during).return_lent(in_use)
       end
 
       # A block that does not escape raises its exceptions in the method, and collects the values of `break` in `breaks`.
       # An escaping block raises only the exceptions of its function, and cannot assign the variables outside it.
-      private def block_node(node, function, escapes, free, inferred, breaks, locals, context)
+      #
+      # The method calls the block where it has changed what `during` says, and goes on after it: a method that needs
+      # the invariants of the class, which are proved before the call, has them where a round of the block ends.
+      private def block_node(node, function, escapes, free, inferred, breaks, locals, context, during)
         parameter_types = function.parameters.map { |parameter| Types.substitute(parameter, inferred) }
         # A block runs any number of times: the variables and the instance variables that it assigns have unknown values
         # in it and after it. An escaping block runs after the method, which may have changed anything.
@@ -3930,8 +3975,10 @@ module Roupe
         read = []
         collect_read(node.body, escapes, read)
         released = release(locals, read, nil)
-        keeps = !escapes && keeps_invariants(node.body, locals, "before the block", node.location, context)
-        inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        needed = !escapes && !during.nil? && during.keeps
+        keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block", node.location, context))
+        changed = during ? (families + during.families).uniq : families
+        inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
         takes = escapes ? [] : taken_names(node.body, context)
         parameters = node.parameters
         if parameters
@@ -4138,8 +4185,13 @@ module Roupe
         end
         overload = found.method.overloads.fetch(0)
         constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
-        called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
-        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals, context)
+        # The block runs while `initialize` does
+        during = node.block ? during_call([[receiver, found.method]], nil, nil, locals, context).with(keeps: creation_reads_self?(found.method, context)) : nil
+        called = check_arguments(
+          :new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals,
+          during ? context.with(during: during) : context, expected, true, true
+        )
+        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context)
       end
 
       # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
@@ -4156,8 +4208,8 @@ module Roupe
       end
 
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
-      # `data` are the values of its keywords.
-      private def new_object(method, definition, arguments, values, created, location, before, context)
+      # `data` are the values of its keywords. `entry` is the state where `initialize` begins, before its block.
+      private def new_object(method, definition, arguments, values, created, entry, location, before, context)
         # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
         # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
         # new object and what it creates.
@@ -4182,13 +4234,13 @@ module Roupe
         # The code of `initialize` can read `self` with the invariants of its class, as that of a call does
         frame = context.frame
         if frame && creation_reads_self?(method, context)
-          check_invariants(frame, typed.locals, "before `new` of `#{definition.name.join("::")}`", location)
+          check_invariants(frame, entry, "before `new` of `#{definition.name.join("::")}`", location)
         end
-        pre = typed.locals.created(name)
+        pre = entry.created(name)
         bound = Bound.new(term: object, type: typed.type.is_a?(Types::ClassInstance) ? typed.type : definition.self_type)
         parameters = parameter_bounds(method, arguments, before, values)
         check_requires(method, bound, parameters, pre, location)
-        current = pre
+        current = typed.locals.created(name)
         definition.instance_variables.each do |field_name, variable|
           family = @verifier.instance_family(definition.name, field_name)
           if family && variable.kind == :var
@@ -4290,10 +4342,15 @@ module Roupe
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         block = node.block || given_block(found.method, node, context)
-        called = call_overloads(context.self_type, found, node.arguments, nil, block, node.location, node.location, locals, context, nil)
+        # The block runs while the method of the superclass does
+        during = block ? during_call([[context.self_type, found.method]], nil, nil, locals, context) : nil
+        called = call_overloads(context.self_type, found, node.arguments, nil, block, node.location, node.location, locals, during ? context.with(during: during) : context, nil)
         # The method of the superclass is called on `self`, with its contract
         chosen = found.method.overload(called.overload)
-        contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context, true, called.block, called.broken)
+        contracted = call_contract(
+          chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, node.location,
+          locals, context, true, called.block, unknown_return?(called, chosen)
+        )
         unless method_name == :initialize
           return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
         end
@@ -4534,9 +4591,9 @@ module Roupe
       # changes what the caller can: the fields of any object, of `self` and of what it owns too, as the block can call
       # the methods of `self`. The invariants of the class, which hold before the block is called, hold after it: the
       # methods that the block calls keep them, and a block that assigns the fields of `self` is given to a call of a
-      # method of the program, before which the invariants are proved of any values of those fields.
+      # method of the program or of `new`, where each round of the block ends with them.
       private def after_block(locals, context)
-        forgotten = locals.call_block(@values.mutable_families)
+        forgotten = locals.call_block(@verifier.changing_families)
         frame = context.frame
         frame ? assume_invariants(frame, forgotten) : forgotten
       end
@@ -5171,15 +5228,19 @@ module Roupe
       # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
       # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
       # preconditions are proved before, and what each can change is not known after the call.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, block = nil, broken = false)
+      #
+      # `entry` is the state where the method begins, after the arguments and before the block of the call, which the
+      # method calls: the invariant and the precondition are proved there, and it is what the postconditions read
+      # without `′`. `typed` has the state after the block, which the changes of the method are made to.
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false)
         frame = context.frame
         trust(method, context)
         current = typed.locals
         reads = pure_call?(method, receiver_type)
         self_value = current.receiver
         on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
-        if frame && (!reads || reads_self?(method, on_self || (self_value && receiver_value == SMT.name(self_value)), frame, context))
-          check_invariants(frame, current, "before calling `#{method.name}`", location)
+        if frame && needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
+          check_invariants(frame, entry, "before calling `#{method.name}`", location)
         end
         unless reads
           check_taken(current, "before calling `#{method.name}`", location)
@@ -5200,10 +5261,10 @@ module Roupe
         bound = Bound.new(term: object, type: object_type)
         parameters = parameter_bounds(method, arguments, before, values)
         if known
-          check_requires(method, bound, parameters, current, location)
+          check_requires(method, bound, parameters, entry, location)
         end
-        pre = current
-        changes = footprint(method, bound, parameters, current)
+        pre = entry
+        changes = footprint(method, bound, parameters, pre)
         # The methods of `extern` on `self` do not change its instance variables. Those of a superclass change the
         # instance variables of the superclass, and keep the invariants of that class only.
         other_class = on_self && method.owner != context.class_name && extern_method?(method)
@@ -5259,7 +5320,8 @@ module Roupe
         # exception leaves is the state before the call, a call without the condition does not raise, and one that
         # returns did not have it
         # A `break` in the block leaves the method where it calls the block: the method has not returned, so what it
-        # says of the state where it returns is not known, as after a method that is not the one that the call runs
+        # says of the state where it returns is not known, as after a method that is not the one that the call runs.
+        # `broken` says so, and of a method of `extern` whose block changes what its contract can read too.
         returns = known && !broken
         if returns
           # The method keeps the constraints of its class, where it returns and where it raises
@@ -5861,6 +5923,38 @@ module Roupe
         !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :own }
       end
 
+      # Whether a call of the method needs the invariants of the class where it begins: one that is not `pure`, or that
+      # can run a `pure def` of `self`
+      private def needs_invariants?(method, receiver, receiver_type, receiver_value, locals, context)
+        frame = context.frame
+        unless frame
+          return false
+        end
+        unless pure_call?(method, receiver_type)
+          return true
+        end
+        self_value = locals.receiver
+        on_self = receiver.nil? || receiver.is_a?(AST::SelfNode) || (!self_value.nil? && receiver_value == SMT.name(self_value))
+        reads_self?(method, on_self, frame, context)
+      end
+
+      # What the methods that a call with a block can run do while the block runs: the fields that a call of them can
+      # change, as `changed_by` says, and whether one of them needs the invariants of the class
+      private def during_call(found, receiver, receiver_value, locals, context)
+        families = []
+        keeps = false
+        found.each do |member, method|
+          # What the receiver owns is of its class, which can inherit the method
+          definition = member.is_a?(Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
+          definition ||= @definitions.class_definition(method.owner)
+          if definition && !pure_call?(method, member)
+            families.concat(changed_by(definition, method))
+          end
+          keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
+        end
+        During.new(families: families.uniq, keeps: keeps)
+      end
+
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
       # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
       # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
@@ -6116,7 +6210,7 @@ module Roupe
       private def changed_families(node, locals, context)
         # The block of the method changes any field
         if calls_block?(node, locals)
-          return @values.mutable_families
+          return @verifier.changing_families
         end
         names = []
         self_names = []
@@ -6150,11 +6244,13 @@ module Roupe
       # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
       # receiver and the objects in its `modifies` own, when it is not `pure`
       private def method_families(definition, name)
-        families = []
         method = definition.methods[name]
-        unless method
-          return families
-        end
+        method ? changed_by(definition, method) : []
+      end
+
+      # The fields that a call of the method, which is of the class or one that the class inherits, can change
+      private def changed_by(definition, method)
+        families = []
         receiver = Bound.new(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
         parameters = parameter_bounds(method, [], Locals.empty(@values), {})
         footprint(method, receiver, parameters, Locals.empty(@values)).each do |family, _changed|

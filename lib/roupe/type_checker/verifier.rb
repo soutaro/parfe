@@ -130,6 +130,8 @@ module Roupe
         # Whether the formula that is read next is given: a fact, which holds, at a place where a formula that it
         # implies can be written for it
         @given = false
+        # Whether the fields that change are all declared
+        @changing = false
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -328,6 +330,24 @@ module Roupe
         family = "#{owner.join("::")}#{name}"
         @values.declare_family(Family.new(name: family, type: variable.type, mutable: variable.kind == :var))
         family
+      end
+
+      # The fields that change: the `var` instance variables of the classes, and the states of the objects of the
+      # classes of `extern` that have them. A field is declared where it is first read, and the code that changes any
+      # field, as the block of a method, changes those that are first read after it too.
+      def changing_families
+        unless @changing
+          @definitions.class_definitions.each do |definition|
+            definition.instance_variables.each do |name, variable|
+              if variable.kind == :var
+                instance_family(definition.name, name)
+              end
+            end
+          end
+          [[:Array], [:Hash], [:String]].each { |path| state_family(path) }
+          @changing = true
+        end
+        @values.mutable_families
       end
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
