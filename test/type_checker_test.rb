@@ -11353,4 +11353,31 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # Two texts are the same value where Z3 computes the same characters for them
+  def test_texts_of_the_digits_of_a_field
+    assert_errors(
+      [
+        "12:4: cannot prove `e.amount = 5 ⇒ e.amount.to_s + \"!\" = \"6!\"`, when e.amount = 5, e.amount.to_s = \"5\"",
+        "13:4: cannot prove `e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = \"rent\" ⇒ line(e) = \"-5 rent\"`, when e.kind = :deposit, e.amount = 5, e.memo.text = \"rent\", line(e) = \"+5 rent\""
+      ],
+      <<~'ROUPE'
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+        end
+
+        measure line(entry :: Entry) → Text ≜
+          (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
+
+        class Probe
+          # The digits of an integer that a fact gives, as the field of an entry
+          pure def digits(e :: Entry) → void
+            assert e.amount = 5 ⇒ e.amount.to_s + "!" = "5!"
+            assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ line(e) = "+5 rent"
+            assert e.amount = 5 ⇒ e.amount.to_s + "!" = "6!"
+            assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ line(e) = "-5 rent"
+          end
+        end
+      ROUPE
+    )
+  end
 end

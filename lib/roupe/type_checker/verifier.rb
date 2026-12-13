@@ -84,6 +84,9 @@ module Roupe
     # `(own.at x)` the number of the field, which a query says for the fields of `own T` in it: such a field takes a
     # new object only, so the object of one is not the object of another.
     class Verifier
+      # The most texts of a query that are compared, each with each
+      COMPARED_TEXTS = 20
+
       def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
         @subtyping = subtyping
@@ -2372,7 +2375,9 @@ module Roupe
       end
 
       # The characters of a text are the characters it is of, and a value of `Text` is the text of its characters, so
-      # that two texts with the same characters are the same value
+      # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
+      # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
+      # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
       private def text_facts(texts, variables, applications)
         facts = []
         texts.each do |text|
@@ -2380,6 +2385,13 @@ module Roupe
           if characters
             facts << SMT.equality(SMT.apply("text.of", [text]), characters)
             facts << instance_of([:Text], text)
+          end
+        end
+        compared = texts.first(COMPARED_TEXTS)
+        compared.each_with_index do |first, index|
+          compared.drop(index + 1).each do |second|
+            same = SMT.equality(SMT.apply("text.of", [first]), SMT.apply("text.of", [second]))
+            facts << SMT.implication(same, SMT.equality(first, second))
           end
         end
         values = applications.dup
