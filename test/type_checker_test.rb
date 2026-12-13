@@ -473,7 +473,7 @@ class TypeCheckerTest < Minitest::Test
           :square
         end
 
-        override def to_s → String
+        override pure def to_s → String
           "square"
         end
       end
@@ -10917,6 +10917,9 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
+        # The override says nothing of what it returns, and its callers read the contract of `Base#each`
+        "21:15: `each` is not compatible with `Base#each`: it does not ensure `result = 1`, which the parent does",
+        "21:15: `each` is not compatible with `Base#each`: it does not ensure `@n′ = 5`, which the parent does",
         "24:4: cannot prove `x = 1`",
         "25:4: cannot prove `n = 5`"
       ],
@@ -15096,6 +15099,922 @@ class TypeCheckerTest < Minitest::Test
         "250:6: the invariant `level ≥ 0` does not hold where the block is left",
         "250:6: the invariant `level ≥ 0` does not hold when `drained_wrong` returns",
         "267:4: cannot prove `counter.count = 0`, where the `ensure` clause runs after `Failed` is raised in line 263"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_contracts_of_methods_that_override
+    errors = check(<<~'ROUPE')
+      class Failed < StandardError
+      end
+
+      class Base
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        overridable def take(amount :: Integer, step: :: Integer) → Integer
+          requires amount ≥ 0
+          requires step > 0
+          ensures result ≥ amount
+          amount
+        end
+
+        overridable def bump → void
+          modifies @count
+          ensures count′ = count + 1
+          @count = @count + 1
+        end
+
+        overridable def needs → Integer
+          requires count > 0
+          ensures result > 0
+          @count
+        end
+
+        overridable def made → fresh Array⟨Integer⟩
+          ensures result.size = 2
+          ensures ∀ x ∈ result.elements. x > 0
+          [1, 2]
+        end
+
+        overridable def limited(count :: Integer where count ≥ 0) → Integer
+          ensures result ≥ 0
+          count
+        end
+
+        overridable def risky(amount :: Integer) → Integer
+          raises Failed when amount < 0
+          ensures result = amount
+          if amount < 0
+            raise new Failed()
+          end
+          amount
+        end
+
+        overridable def idle → void
+          ensures count′ = count
+          nil
+        end
+
+        abstract def run(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures result ≥ count
+      end
+
+      # The callers of the methods of `Base` can call these
+      class Right < Base
+        # It needs less and says more, with another name for the parameter
+        override def take(n :: Integer, step: :: Integer) → Integer
+          requires step > 0
+          ensures result = n + step
+          n + step
+        end
+
+        override def bump → void
+          modifies @count
+          ensures count′ = count + 1
+          super()
+        end
+
+        override def needs → Integer
+          ensures result > 0
+          1
+        end
+
+        override def made → fresh Array⟨Integer⟩
+          ensures result.size = 2
+          ensures ∀ x ∈ result.elements. x > 0
+          [3, 4]
+        end
+
+        # The refinement of the parameter is a precondition here
+        override def limited(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures result ≥ 0
+          count + 1
+        end
+
+        override def risky(amount :: Integer) → Integer
+          raises Failed when amount < 0
+          ensures result = amount
+          if amount < 0
+            raise new Failed()
+          end
+          amount
+        end
+
+        # It has no `modifies`, so its callers know that it changes no field
+        override def idle → void
+          nil
+        end
+
+        override def run(count :: Integer) → Integer
+          ensures result = count + 1
+          count + 1
+        end
+      end
+
+      # A method that overrides one of `Right` is compared with that one
+      class Below < Right
+        override def take(n :: Integer, step: :: Integer) → Integer
+          ensures result = n + step
+          n + step
+        end
+
+        # `Right#needs` has no precondition
+        override def needs → Integer
+          requires count > 0
+          ensures result > 0
+          count
+        end
+      end
+
+      class Wrong < Base
+        # It needs more
+        override def take(amount :: Integer, step: :: Integer) → Integer
+          requires amount > 5
+          requires step > 0
+          ensures result ≥ amount
+          amount
+        end
+
+        # It says nothing of the state where it returns
+        override def bump → void
+          modifies @count
+          super()
+        end
+
+        # A precondition of the state
+        override def needs → Integer
+          requires count > 1
+          ensures result > 0
+          count
+        end
+
+        # It says less of what it returns
+        override def made → fresh Array⟨Integer⟩
+          ensures result.size = 2
+          [0, 0]
+        end
+
+        # More than the refinement of the parameter
+        override def limited(count :: Integer) → Integer
+          requires count > 0
+          ensures result ≥ 0
+          0
+        end
+
+        override def risky(amount :: Integer) → Integer
+          raises Failed when amount < 0
+          ensures result ≥ amount
+          if amount < 0
+            raise new Failed()
+          end
+          amount + 1
+        end
+
+        # The body is proved with the contract that is written here only
+        override def run(count :: Integer) → Integer
+          -1
+        end
+      end
+
+      class Gauge
+        var @level :: Integer
+        attr_reader :level
+        constraint level ≤ level′
+
+        def initialize → void
+          ensures level′ = 0
+          @level = 0
+        end
+
+        def raise_level → void
+          modifies @level
+          ensures level′ = level + 1
+          @level = @level + 1
+        end
+
+        overridable def step → void
+          modifies @level
+          ensures level′ ≥ level
+          raise_level
+        end
+
+        private overridable def shift → void
+          modifies @level
+          ensures level′ ≥ level
+          raise_level
+        end
+
+        private def lower → void
+          modifies @level
+          @level = @level - 1
+        end
+      end
+
+      class Steady < Gauge
+        # Its callers know the constraint of the class, which its body is proved to keep
+        override def step → void
+          modifies @level
+          raise_level
+        end
+
+        # The constraint does not bind a private method
+        private override def shift → void
+          modifies @level
+          lower
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "123:15: `needs` is not compatible with `Right#needs`: it requires `count > 0`, which the parent does not",
+        "132:15: `take` is not compatible with `Base#take`: it requires `amount > 5`, which the parent does not",
+        "140:15: `bump` is not compatible with `Base#bump`: it does not ensure `count′ = count + 1`, which the parent does",
+        "146:15: `needs` is not compatible with `Base#needs`: it requires `count > 1`, which the parent does not",
+        "153:15: `made` is not compatible with `Base#made`: it does not ensure `∀ x ∈ result.elements. x > 0`, which the parent does",
+        "159:15: `limited` is not compatible with `Base#limited`: it requires `count > 0`, which the parent does not",
+        "165:15: `risky` is not compatible with `Base#risky`: it does not ensure `result = amount`, which the parent does",
+        "175:15: `run` is not compatible with `Base#run`: it does not ensure `result ≥ count`, which the parent does",
+        "222:23: `shift` is not compatible with `Gauge#shift`: it does not ensure `level′ ≥ level`, which the parent does"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_what_methods_that_override_change_and_their_blocks
+    errors = check(<<~'ROUPE')
+      class Log
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize → void
+          ensures size′ = 0
+          @size = 0
+        end
+
+        def add → void
+          modifies @size
+          ensures size′ = size + 1
+          @size = @size + 1
+        end
+      end
+
+      class Base
+        var @count :: Integer
+        var @other :: Integer
+        let @log :: Log
+        let @marks :: own Array⟨Integer⟩
+        model marks :: Seq⟨Integer⟩
+        model marks = @marks
+        attr_reader :count, :other
+
+        def initialize(log :: Log) → void
+          @count = 0
+          @other = 0
+          @log = log
+          @marks = []
+        end
+
+        overridable pure def marked → Integer
+          ensures result = marks.size′
+          @marks.size
+        end
+
+        overridable def keep(log :: Log) → void
+          modifies log
+          ensures log.size′ ≥ log.size
+          log.add
+        end
+
+        overridable def touch(log :: Log) → void
+          modifies log.@size
+          nil
+        end
+
+        overridable def peek(log :: Log) → void
+          nil
+        end
+
+        overridable def both(left :: Log, right :: Log) → void
+          modifies left
+          left.add
+        end
+
+        overridable def bump → void
+          modifies @count
+          @count = @count + 1
+        end
+
+        overridable def idle → void
+          nil
+        end
+
+        overridable pure def read → Integer
+          1
+        end
+
+        overridable def each_one(&blk :: λ(Integer) → void) → void
+          modifies @count
+          ensures count′ = 5
+          yield 1
+          @count = 5
+        end
+
+        overridable def plain → void
+          nil
+        end
+
+        overridable def maybe(&blk :: (λ() → void)?) → void
+          nil
+        end
+
+        overridable def wide(&blk :: λ(Integer?) → void) → void
+          yield nil
+        end
+
+        abstract def each(&blk :: λ(Integer) → void) → void
+          ensures count′ = count
+
+        def reset_other → void
+          modifies @other
+          @other = 0
+        end
+
+        def log_it → void
+          modifies @log
+          @log.add
+        end
+      end
+
+      class Right < Base
+        var @extra :: Integer
+        var @kept :: (λ(Integer) → void)?
+
+        def initialize(log :: Log) → void
+          @extra = 0
+          @kept = nil
+          super(log)
+        end
+
+        # It changes less
+        override def keep(log :: Log) → void
+          ensures log.size′ = log.size
+          nil
+        end
+
+        override def touch(log :: Log) → void
+          modifies log.@size
+          log.add
+        end
+
+        # A field that `Base` does not have is not one that `Base#bump` can name
+        override def bump → void
+          modifies @extra
+          @extra = @extra + 1
+        end
+
+        override pure def read → Integer
+          2
+        end
+
+        # A `pure` method changes nothing, of what its object owns either
+        override pure def marked → Integer
+          ensures result = marks.size
+          super()
+        end
+
+        # What it does after the block
+        override def each_one(&blk :: λ(Integer) → void) → void
+          modifies @count
+          ensures count′ = 5
+          yield 2
+          super() { |v| nil }
+        end
+
+        override def plain(&blk :: (λ() → void)?) → void
+          nil
+        end
+
+        override def maybe → void
+          nil
+        end
+
+        override def each(&blk :: λ(Integer) → void) → void
+          ensures count′ = count
+          nil
+        end
+
+        # It gives the block what the block of `Base#wide` takes
+        override def wide(&blk :: λ(Integer) → void) → void
+          yield 1
+        end
+      end
+
+      class Wrong < Base
+        var @kept :: (λ(Integer) → void)?
+        let @mine :: Log
+
+        def initialize(log :: Log) → void
+          @kept = nil
+          @mine = log
+          super(log)
+        end
+
+        # The whole object, where `Base#touch` says one field
+        override def touch(log :: Log) → void
+          modifies log
+          log.add
+        end
+
+        # A field of a parameter
+        override def peek(log :: Log) → void
+          modifies log.@size
+          log.add
+        end
+
+        # The other parameter
+        override def both(left :: Log, right :: Log) → void
+          modifies right
+          right.add
+        end
+
+        # Another field of `Base`
+        override def bump → void
+          modifies @other
+          reset_other
+        end
+
+        # The object of an instance variable of `Base`
+        override def idle → void
+          modifies @log
+          log_it
+        end
+
+        # The object of an instance variable of its own
+        override def keep(log :: Log) → void
+          modifies @mine
+          ensures log.size′ ≥ log.size
+          @mine.add
+        end
+
+        override def read → Integer
+          3
+        end
+
+        # It keeps the block
+        override def each_one(escaping &blk :: λ(Integer) → void) → void
+          modifies @count, @kept
+          ensures count′ = 5
+          @kept = blk
+          super() { |v| nil }
+        end
+
+        override def plain(&blk :: λ() → void) → void
+          yield
+        end
+
+        override def maybe(&blk :: λ() → void) → void
+          yield
+        end
+
+        # The block of the caller can change `count`
+        override def each(&blk :: λ(Integer) → void) → void
+          yield 1
+        end
+      end
+
+      class Typed < Base
+        def initialize(log :: Log) → void
+          super(log)
+        end
+
+        override def each_one(&blk :: λ(Integer?) → void) → void
+          modifies @count
+          ensures count′ = 5
+          yield nil
+          super() { |v| nil }
+        end
+
+        override def each(&blk :: λ(Integer) → Integer) → void
+          ensures count′ = count
+          nil
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "179:15: `touch` is not compatible with `Base#touch`: it modifies `log`, which the parent does not",
+        "185:15: `peek` is not compatible with `Base#peek`: it modifies `log.@size`, which the parent does not",
+        "191:15: `both` is not compatible with `Base#both`: it modifies `right`, which the parent does not",
+        "197:15: `bump` is not compatible with `Base#bump`: it modifies `@other`, which the parent does not",
+        "203:15: `idle` is not compatible with `Base#idle`: it modifies `@log`, which the parent does not",
+        "209:15: `keep` is not compatible with `Base#keep`: it modifies `@mine`, which the parent does not",
+        "215:15: `read` is not compatible with `Base#read`: it is not `pure`, which the parent is",
+        "220:15: `each_one` is not compatible with `Base#each_one`: its block is `escaping`, which the block of the parent is not",
+        "227:15: `plain` is not compatible with `Base#plain`: it needs a block, which the parent does not take",
+        "231:15: `maybe` is not compatible with `Base#maybe`: it needs a block, which the parent does not",
+        "236:15: `each` is not compatible with `Base#each`: it does not ensure `count′ = count`, which the parent does",
+        "246:15: `each_one` is not compatible with `Base#each_one`: its block is `λ(Integer | nil) → void`, not `λ(Integer) → void`",
+        "253:15: `each` is not compatible with `Base#each`: its block is `λ(Integer) → Integer`, not `λ(Integer) → void`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_contracts_of_methods_that_implement
+    errors = check(<<~'ROUPE')
+      interface Sized
+        abstract pure def size → Integer
+          ensures result ≥ 0
+
+        abstract def grow(amount :: Integer) → Integer
+          requires amount > 0
+          ensures result ≥ amount
+      end
+
+      # The reader returns the instance variable, which has a refinement
+      class Stack
+        implements Sized
+        var @size :: Integer where @size ≥ 0
+        attr_reader :size
+
+        def initialize → void
+          @size = 0
+        end
+
+        def grow(amount :: Integer) → Integer
+          requires amount ≥ 0
+          modifies @size
+          ensures result = size′
+          ensures size′ = size + amount
+          @size = @size + amount
+          @size
+        end
+      end
+
+      # The invariant of the class holds where its methods return
+      class Rect
+        implements Sized
+        let @width :: Integer
+        let @height :: Integer
+        invariant @width ≥ 0 ∧ @height ≥ 0
+
+        def initialize(width :: Integer, height :: Integer) → void
+          requires width ≥ 0 ∧ height ≥ 0
+          @width = width
+          @height = height
+        end
+
+        pure def size → Integer
+          ensures result = @width + @height
+          @width + @height
+        end
+
+        # The precondition holds by the invariant
+        def grow(amount :: Integer) → Integer
+          requires @width ≥ 0
+          ensures result = amount + @width
+          amount + @width
+        end
+      end
+
+      # The reader returns the instance variable, of which the invariant holds where `grow` returns too
+      class Pile
+        implements Sized
+        var @size :: Integer
+        attr_reader :size
+        invariant @size ≥ 1
+
+        def initialize → void
+          @size = 1
+        end
+
+        def grow(amount :: Integer) → Integer
+          requires amount > 0
+          modifies @size
+          ensures result = amount + @size′
+          @size = @size + 1
+          amount + @size
+        end
+      end
+
+      class Loose
+        implements Sized
+        let @width :: Integer
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize(width :: Integer) → void
+          @width = width
+          @size = 0
+        end
+
+        def grow(amount :: Integer) → Integer
+          requires amount > 1
+          ensures result = amount + @width
+          amount + @width
+        end
+      end
+
+      class Counting
+        implements Sized
+        var @calls :: Integer
+
+        def initialize → void
+          @calls = 0
+        end
+
+        def size → Integer
+          modifies @calls
+          ensures result ≥ 0
+          @calls = @calls + 1
+          0
+        end
+
+        def grow(amount :: Integer) → Integer
+          amount
+        end
+      end
+
+      class Holder
+        pure def size → Integer
+          -1
+        end
+
+        def grow(amount :: Integer) → Integer
+          requires amount > 2
+          ensures result ≥ amount
+          amount
+        end
+      end
+
+      # The methods that the class has from its superclass implement the interface
+      class Held < Holder
+        implements Sized
+      end
+
+      class User
+        def total(sized :: Sized) → Integer
+          ensures result ≥ 1
+          sized.size + sized.grow(1)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "77:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
+        "77:2: `grow` is not compatible with `Sized`: it requires `amount > 1`, which the parent does not",
+        "77:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
+        "95:2: `size` is not compatible with `Sized`: it is not `pure`, which the parent is",
+        "95:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
+        "128:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
+        "128:2: `grow` is not compatible with `Sized`: it requires `amount > 2`, which the parent does not"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_methods_of_modules_that_override
+    errors = check(<<~'ROUPE')
+      class Base
+        def initialize → void
+        end
+
+        overridable def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+          ensures result ≥ 0
+          amount
+        end
+
+        def fixed → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      module Counted
+        def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+          ensures result ≥ amount
+          amount + 1
+        end
+      end
+
+      module Loose
+        def take(amount :: Integer) → Integer
+          -1
+        end
+
+        def fixed → Integer
+          2
+        end
+      end
+
+      module Named
+        abstract def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+      end
+
+      module Shown
+        def to_s → String
+          "shown"
+        end
+      end
+
+      module Printed
+        pure def to_s → String
+          "printed"
+        end
+      end
+
+      # `Counted#take` is what the objects of the class run for `take`
+      class Right < Base
+        mix Counted
+        mix Printed
+      end
+
+      class Wrong < Base
+        mix Loose
+        mix Shown
+      end
+
+      # `Named#take` is the contract that `take` of the class is compared with
+      class Between < Base
+        mix Named
+
+        override def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+          -1
+        end
+      end
+
+      # The methods of the module take the place of those of the class
+      class Before < Base
+        mix prepend: Loose
+
+        override def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+          ensures result ≥ 0
+          0
+        end
+      end
+
+      class After < Base
+        mix prepend: Counted
+
+        override def take(amount :: Integer) → Integer
+          requires amount ≥ 0
+          ensures result ≥ 0
+          0
+        end
+      end
+
+      module Inner
+        overridable def take(amount :: Integer) → Integer
+          -1
+        end
+      end
+
+      module Outer
+        mix Inner
+
+        override def take(amount :: Integer) → Integer
+          -2
+        end
+
+        def initialize → void
+        end
+      end
+
+      # `Outer#take` is the method of the objects, and `Inner#take` is not compared
+      class Nested < Base
+        mix Outer
+      end
+
+      class Never
+        override pure def ==(other :: unknown) → bool
+          ensures result = false
+          false
+        end
+      end
+
+      # `==` of `Comparable` takes the place of `Never#==`
+      class Ordered < Never
+        mix Comparable
+      end
+
+      class User
+        def use(base :: Base) → Integer
+          ensures result ≥ 0
+          base.take(1)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "59:2: `take` of `Loose` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
+        "59:2: `fixed` of `Loose` overrides `Base#fixed`, which cannot be overridden",
+        "60:2: `to_s` of `Shown` is not compatible with `Object#to_s`: it is not `pure`, which the parent is",
+        "65:2: `take` of `Named` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
+        "75:2: `take` of `Loose` is not compatible with `Before#take`: it does not ensure `result ≥ 0`, which the parent does",
+        "75:2: `fixed` of `Loose` overrides `Base#fixed`, which cannot be overridden",
+        "113:2: `take` of `Outer` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
+        "125:2: `==` of `Comparable` is not compatible with `Never#==`: it does not ensure `result = false`, which the parent does"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_attributes_that_override
+    errors = check(<<~'ROUPE')
+      class Base
+        overridable pure def size → Integer
+          ensures result ≥ 0
+          0
+        end
+
+        def fixed → Integer
+          ensures result = 1
+          1
+        end
+
+        overridable def level=(value :: Integer) → Integer
+          value
+        end
+
+        abstract pure def width → Integer
+          ensures result ≥ 0
+
+        abstract pure def name → String
+
+        overridable def sum(*values :: Integer) → Integer
+          0
+        end
+      end
+
+      # The readers return the instance variables, which have refinements
+      class Right < Base
+        var @size :: Integer where @size ≥ 0
+        var @level :: Integer
+        let @width :: Integer where @width ≥ 0
+        let @name :: String
+        attr_reader :size, :width, :name
+        attr_writer :level
+
+        def initialize → void
+          @size = 0
+          @level = 0
+          @width = 0
+          @name = "right"
+        end
+      end
+
+      class Wrong < Base
+        var @size :: Integer
+        var @fixed :: Integer
+        let @width :: Integer
+        let @name :: Symbol
+        var @level :: Integer
+        attr_reader :size, :fixed, :width, :name, :level
+
+        def initialize → void
+          @size = -1
+          @fixed = 2
+          @width = -3
+          @name = :wrong
+          @level = 0
+        end
+
+        # A writer that is written as a method is compared as a method is
+        override def level=(value :: Integer) → Integer
+          requires value > 0
+          modifies @level
+          @level = value
+        end
+
+        # The precondition reads what the callers of `Base#sum` do not give by a name
+        override def sum(*values :: Integer) → Integer
+          requires values.size > 0
+          1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "49:14: `size` of `Wrong` is not compatible with `Base#size`: it does not ensure `result ≥ 0`, which the parent does",
+        "49:21: `fixed` of `Wrong` overrides `Base#fixed`, which cannot be overridden",
+        "49:29: `width` of `Wrong` is not compatible with `Base#width`: it does not ensure `result ≥ 0`, which the parent does",
+        "49:37: `name` of `Wrong` is not compatible with `Base#name`: it returns `Symbol`, not `String`",
+        "60:15: `level=` is not compatible with `Base#level=`: it requires `value > 0`, which the parent does not",
+        "67:15: `sum` is not compatible with `Base#sum`: it requires `values.size > 0`, which the parent does not"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
