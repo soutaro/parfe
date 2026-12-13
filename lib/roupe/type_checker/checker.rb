@@ -5088,7 +5088,7 @@ module Roupe
       private def changed_families(node, context)
         names = []
         self_names = []
-        collect_called(node, names, self_names)
+        collect_called(node, names, self_names, context.method_name)
         families = []
         names.uniq.each do |name|
           known = @called[name]
@@ -5142,8 +5142,9 @@ module Roupe
         families
       end
 
-      # The names of the methods called on receivers other than `self`, and on `self`
-      private def collect_called(value, names, self_names)
+      # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
+      # name, of the superclass, on `self`
+      private def collect_called(value, names, self_names, method_name)
         case value
         when AST::CallNode
           receiver = value.receiver
@@ -5152,13 +5153,18 @@ module Roupe
           else
             self_names << value.name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
+        when AST::SuperNode
+          if method_name
+            self_names << method_name
+          end
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         when Array
-          value.each { |element| collect_called(element, names, self_names) }
+          value.each { |element| collect_called(element, names, self_names, method_name) }
         when Location, AST::DefNode, AST::LambdaNode
           nil
         when Data
-          value.to_h.each_value { |field| collect_called(field, names, self_names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         end
       end
 

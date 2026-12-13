@@ -4338,6 +4338,83 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
+  def test_what_super_changes_in_a_body
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          ensures @n′ = 0
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def step(k :: Integer) → void
+          modifies @n
+          raises Overdraft
+          @n = @n + 1
+          raise new Overdraft("no") if k > 3
+        end
+
+        overridable def run(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+
+        overridable def each(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+      end
+
+      class Child < Base
+        # What `super` changed is not known in a `rescue` clause
+        override def step(k :: Integer) → void
+          modifies @n
+          let before = n
+          begin
+            super(k)
+          rescue Overdraft
+            assert n = before
+          end
+        end
+
+        # ... after a loop
+        override def run(k :: Integer) → void
+          modifies @n
+          let before = n
+          var i = 0
+          while i < k
+            super(k)
+            i = i + 1
+          end
+          assert n = before
+        end
+
+        # ... and after a block
+        override def each(k :: Integer) → void
+          modifies @n
+          let before = n
+          [1, 2].each { |x| super(x) }
+          assert n = before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "40:6: cannot prove `n = before`",
+        "53:4: cannot prove `n = before`",
+        "61:4: cannot prove `n = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   # The objects in the instance variables of a superclass are those of `self` in the methods of a subclass: one of
   # the representation changes with `self`, and a shared one is in `modifies`
   def test_objects_of_superclass_instance_variables
