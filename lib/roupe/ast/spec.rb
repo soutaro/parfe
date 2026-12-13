@@ -58,6 +58,10 @@ module Roupe
       # `[a, b]` and `[]`: the sequence of the values
       Sequence = ::Data.define(:elements, :location)
 
+      # `[line(entry) | entry ∈ entries]`: the sequence of the term `body` for the elements of a sequence, in their
+      # order. `binder` is the `Binder` of the element, whose `domain` is the term of the sequence.
+      Comprehension = ::Data.define(:body, :binder, :location)
+
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
       # is the `Types::Name` of the `data`.
       Data = ::Data.define(:type, :arguments, :location)

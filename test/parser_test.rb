@@ -1007,6 +1007,14 @@ end")[1][:body][1][:body][0]
       formula("n = Σ x ∈ s + t, y ∈ x. y + 1")
     )
     assert_equal(
+      compare(
+        [:Comprehension, { body: binary(:+, spec_var(:x), spec_int(1)), binder: [:Binder, { name: :x, domain: binary(:+, spec_var(:s), spec_var(:t)) }] }],
+        :"=",
+        [:Sequence, { elements: [[:Comprehension, { body: spec_var(:y), binder: [:Binder, { name: :y, domain: spec_var(:u) }] }]] }]
+      ),
+      formula("[x + 1 | x ∈ s + t] = [[y |\n  y in u]]")
+    )
+    assert_equal(
       [:If, { condition: compare(spec_var(:x), :"=", [:Nil]), then_branch: spec_int(0), else_branch: binary(:+, spec_var(:x), spec_int(1)) }],
       formula("if x = nil then 0 else x + 1")
     )
@@ -1037,6 +1045,10 @@ end"
     assert_syntax_error "expected a method name, but found `(`", "assert ∀ i ∈ s.(i)"
     assert_syntax_error "expected `.` and a space after the binders, but found `=`", "assert Σ x ∈ s = 0"
     assert_syntax_error "expected `∈`, but found `.`", "assert (Σ x. x) = 0"
+    assert_syntax_error "expected `∈`, but found `]`", "assert [x | x] = s"
+    assert_syntax_error "expected a name, but found `1`", "assert [x | 1 ∈ s] = s"
+    assert_syntax_error "expected `]`, but found `,`", "assert [x + y | x ∈ s, y ∈ t] = s"
+    assert_syntax_error "expected `]`, but found `|`", "assert [x, y | x ∈ s] = s"
     assert_syntax_error "floating-point numbers are not supported in specifications", "assert x = 1.5"
     assert_syntax_error "strings in specifications cannot be interpolated", "assert x = \"a\#{b}\""
     assert_syntax_error "`result` is only in specifications", "result"

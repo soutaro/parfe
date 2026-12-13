@@ -577,6 +577,8 @@ class FormatterTest < Minitest::Test
     assert_formatted "assert a ∧ (∃ i ∈ 1..n. i = 2)\n"
     assert_format "assert total = (Σ x ∈ s + [a], y ∈ x. if y > 0 then y else -y)\n", "assert total == Σ x in s + [a], y in x. (if y > 0 then y else -y)"
     assert_formatted "assert (Σ x ∈ s. x) + 1 = -(Σ x ∈ s. 2 * x)\n"
+    assert_format "assert [x + 1 | x ∈ s + [a]] = [(if y > 0 then y else -y) | y ∈ t]\n", "assert [ x+1|x in s + [a] ] == [(if y > 0 then y else -y) | y in t]"
+    assert_formatted "assert [line(entry) | entry ∈ entries].size = (Σ x ∈ [y * 2 | y ∈ s]. x)\n"
     assert_formatted "assert x = \"a\" ∧ y = false ∧ self ≠ nil\n"
     # A long formula breaks after the operators
     assert_format(<<~ROUPE, "assert some_long_predicate_name(x) && another_long_predicate_name(x, x) && yet_another_one(x) && the_last(x)")

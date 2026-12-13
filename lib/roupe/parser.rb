@@ -3410,14 +3410,18 @@ module Roupe
       end
     end
 
-    # `[a, b]` and `[]`, the sequence of the values
+    # `[a, b]` and `[]`, the sequence of the values, and `[t | x ∈ s]`, the sequence of `t` for the elements of `s`
     private def parse_spec_sequence
       start = peek.location.start_pos
       advance_operator
       elements = []
       until peek.type == :"]"
-        elements << parse_term
+        element = parse_term
         skip_spec_newlines
+        if elements.empty? && peek.type == :"|"
+          return parse_comprehension(element, start)
+        end
+        elements << element
         unless accept(:",", :spec)
           break
         end
@@ -3425,6 +3429,25 @@ module Roupe
       end
       expect(:"]", :spec)
       ::Roupe::AST::Spec::Sequence.new(elements: elements, location: location_from(start))
+    end
+
+    # `| x ∈ s]` after the term of a comprehension, which reads `x`
+    private def parse_comprehension(body, start)
+      advance(:spec)
+      skip_spec_newlines
+      binder_start = peek.location.start_pos
+      name = expect(:identifier, :spec)
+      unless peek.type == :"∈" || peek.type == :in
+        raise_expected("`∈`")
+      end
+      advance(:spec)
+      domain = parse_term
+      binder = ::Roupe::AST::Spec::Binder.new(
+        name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(binder_start)
+      )
+      skip_spec_newlines
+      expect(:"]", :spec)
+      ::Roupe::AST::Spec::Comprehension.new(body: body, binder: binder, location: location_from(start))
     end
 
     # `∀ i ∈ 0...n, j ∈ 0...m. φ`. The formula after `.` extends as far as it can.

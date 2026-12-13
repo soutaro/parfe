@@ -84,6 +84,9 @@ module Roupe
     # `(own.at x)` the number of the field, which a query says for the fields of `own T` in it: such a field takes a
     # new object only, so the object of one is not the object of another.
     class Verifier
+      # The most texts of a query that are compared, each with each
+      COMPARED_TEXTS = 20
+
       def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
         @subtyping = subtyping
@@ -120,6 +123,8 @@ module Roupe
         @block_compared = []
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
+        # The functions of the comprehensions that the formulas read
+        @maps = Maps.new
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -800,6 +805,8 @@ module Roupe
             )
           when AST::Spec::Sequence
             sequence_literal(node, scope, labels)
+          when AST::Spec::Comprehension
+            comprehension(node, scope, labels)
           when AST::Spec::Data
             data_value(node, scope, labels)
           when AST::Spec::Sum
@@ -829,7 +836,8 @@ module Roupe
           return nil
         end
         # A sequence is not shown with the values that break a proof
-        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !node.is_a?(AST::Spec::Sequence) && !node.is_a?(AST::Spec::Data)
+        written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data)
+        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !written
           # `result` of the formula of a method is not written
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text] = found.term
         end
@@ -1035,6 +1043,58 @@ module Roupe
         Bound.new(
           term: sequence_value(bounds.map { |bound| bound.term }), type: sequence_type(Types.union(bounds.map { |bound| bound.type }))
         )
+      end
+
+      # `[t | x ∈ s]`, the sequence of the term for the elements of `s`, in their order. It is a function of `s`, which
+      # a query says what it is of: the term reads no variable of a quantifier, of a sum, or of another comprehension,
+      # as a query says it before it writes them.
+      private def comprehension(node, scope, labels)
+        binder = node.binder
+        domain = binder.domain
+        sequence = value(domain, scope, labels)
+        unless sequence
+          return nil
+        end
+        elements = element_type(sequence.type)
+        unless elements
+          text = domain.location.text
+          hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+          error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
+          return nil
+        end
+        @ghost_reads += 1
+        variable = SMT.name("?#{@binding}")
+        @binding += 1
+        bound = Bound.new(term: variable, type: elements)
+        body = value(node.body, scope.with(variables: scope.variables.merge({ binder.name => bound })), {})
+        @binding -= 1
+        unless body
+          return nil
+        end
+        if SMT.quantified?(body.term) || SMT.summed?(body.term)
+          error("`∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet", node.body.location)
+          return nil
+        end
+        names = {}
+        SMT.names(sequence.term, names)
+        SMT.names(body.term, names)
+        if names.keys.any? { |name| name.start_with?("?") && name != variable.name }
+          error("a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet", node.location)
+          return nil
+        end
+        function = @maps.function(variable, body.term, elements, body.type)
+        Bound.new(term: SMT.sequence(SMT.apply(function, [SMT.sequence_of(sequence.term)])), type: sequence_type(body.type))
+      end
+
+      # Two sequences are equal where their sizes are equal and their elements are, at every index: of the two values
+      # of each pair, where they are sequences
+      private def same_sequences(equalities)
+        equalities.map do |left, right|
+          first = SMT.sequence_of(left)
+          second = SMT.sequence_of(right)
+          same = SMT.conjunction([SMT.equality(SMT.apply("seq.len", [first]), SMT.apply("seq.len", [second])), Maps.same_elements(first, second)])
+          SMT.implication(SMT.conjunction([instance_of([:Seq], left), instance_of([:Seq], right)]), SMT.apply("=", [SMT.equality(left, right), same]))
+        end
       end
 
       # `s.size`, `s[i]`, and the first and the last elements, `s.first(n)` and `s.last(n)` of an `n` that is not
@@ -1789,9 +1849,13 @@ module Roupe
         # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
         # shown are of the functions
         sums = Sums.new
-        assertions = sums.expand(quantifiers.expand(given))
+        # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
+        # is written with quantifiers
+        described = @maps.describe(given)
+        described.elements.each { |element, element_type| @elements[element] = element_type }
+        assertions = sums.expand(quantifiers.expand(given + described.facts + same_sequences(@maps.equalities(given))))
         shown = wanted.map { |term| sums.replace(term) }
-        (quantifiers.origins + sums.origins).each do |written, original|
+        (described.origins + quantifiers.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
           if element_type
             @elements[written] = element_type
@@ -1898,6 +1962,9 @@ module Roupe
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         sums.functions.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
         functions.each_key do |name|
+          if @maps.function?(name)
+            commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) (Seq Value))"
+          end
           if name.start_with?("data.")
             fields = data_fields(data_path(name))
             commands << "(declare-fun #{SMT.quote(name)} (#{fields.map { "Value" }.join(" ")}) Value)"
@@ -2372,7 +2439,9 @@ module Roupe
       end
 
       # The characters of a text are the characters it is of, and a value of `Text` is the text of its characters, so
-      # that two texts with the same characters are the same value
+      # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
+      # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
+      # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
       private def text_facts(texts, variables, applications)
         facts = []
         texts.each do |text|
@@ -2380,6 +2449,13 @@ module Roupe
           if characters
             facts << SMT.equality(SMT.apply("text.of", [text]), characters)
             facts << instance_of([:Text], text)
+          end
+        end
+        compared = texts.first(COMPARED_TEXTS)
+        compared.each_with_index do |first, index|
+          compared.drop(index + 1).each do |second|
+            same = SMT.equality(SMT.apply("text.of", [first]), SMT.apply("text.of", [second]))
+            facts << SMT.implication(same, SMT.equality(first, second))
           end
         end
         values = applications.dup
