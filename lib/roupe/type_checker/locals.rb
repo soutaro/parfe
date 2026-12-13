@@ -4,6 +4,11 @@ module Roupe
     # its value. A block parameter that does not escape is `noescape`.
     Local = Data.define(:kind, :declared, :current, :noescape, :value)
 
+    # The fields that a method has changed where it leaves, by their names: `left` has the versions that they have
+    # there, and `unknown` the versions of what they were where the method began for the objects that are not known to
+    # have been there or to be created by the method. `making` is whether the method is `initialize`.
+    Began = Data.define(:unknown, :left, :making)
+
     # The state at a point of a method: the local variables, the versions of the fields, and the facts that hold there.
     #
     # - `heap` has the current versions of the fields that changed: the others are at their `base` versions.
@@ -15,8 +20,10 @@ module Roupe
     # - `unassigned` are the instance variables of `self` that `initialize` has not assigned yet, and `:super` until
     #   it calls `super`, which assigns those of the superclasses.
     # - `values` names the new values.
-    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned) do
-      def initialize(receiver: nil, owner: nil, taken: [], lent: [], written: [], unassigned: [], **fields)
+    # - `began` is of the state where a method began as the formulas of the state where it leaves read it, and nil of
+    #   another state.
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began) do
+      def initialize(receiver: nil, owner: nil, taken: [], lent: [], written: [], unassigned: [], began: nil, **fields)
         super
       end
 
@@ -86,9 +93,21 @@ module Roupe
         heap[family] || values.base(family)
       end
 
-      # The value of the field of the object
+      # The value of the field of the object. Where a method began, as the formulas of the state where it leaves read
+      # it, a field that the method has changed has the value that it had for an object that was there, and the value
+      # that it has where the method leaves for an object that the method created; for another object, which can be
+      # either, it is of a version that no fact is of.
       def read(family, object)
-        SMT.apply(version(family), [object])
+        view = began
+        unknown = view ? view.unknown[family] : nil
+        left = view ? view.left[family] : nil
+        if unknown.nil? || left.nil? || values.old?(object, view.making)
+          SMT.apply(version(family), [object])
+        elsif object.is_a?(SMT::Name) && values.made?(object.name)
+          SMT.apply(left, [object])
+        else
+          SMT.apply(unknown, [object])
+        end
       end
 
       # The family of an instance variable of `self`

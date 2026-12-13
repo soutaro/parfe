@@ -11271,14 +11271,6 @@ class TypeCheckerTest < Minitest::Test
           "\u{10FFFF}"
         end
 
-        # A literal is not a new object, so the string that changes can be it
-        def kept(s :: String) → void
-          modifies s
-          let a = "x"
-          s << "y"
-          assert a.text = "x"
-        end
-
         def added(s :: String) → void
           modifies s
           ensures  s.size′ ≥ s.size
@@ -11304,10 +11296,9 @@ class TypeCheckerTest < Minitest::Test
         "10:4: the postcondition `s ≠ nil ⇒ result.text = s.text` of `nilable` does not hold",
         "16:4: the postcondition `result.text = n.to_s` of `based` does not hold",
         "22:4: the postcondition `result.size = 1` of `plane` does not hold",
-        "30:4: cannot prove `a.text = \"x\"`",
-        "37:4: the postcondition `s.text.size′ = s.text.size + 1` of `added` does not hold",
-        "43:4: the postcondition `result ⇒ a.text = b.text` of `same` does not hold",
-        "48:4: the postcondition `result.text.size = s.text.size` of `upcase` does not hold"
+        "29:4: the postcondition `s.text.size′ = s.text.size + 1` of `added` does not hold",
+        "35:4: the postcondition `result ⇒ a.text = b.text` of `same` does not hold",
+        "40:4: the postcondition `result.text.size = s.text.size` of `upcase` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -13446,6 +13437,632 @@ class TypeCheckerTest < Minitest::Test
       [
         "5:4: cannot prove `n = log.size`",
         "10:4: cannot prove `n = counter.count`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_states_of_objects_that_methods_create
+    errors = check(<<~'ROUPE')
+      class Maker
+        # An array that the method creates is not there where the method begins: what a postcondition reads of it without
+        # ′ is its state where the method returns
+        pure def pair → fresh Array⟨Integer⟩
+          ensures result.size = 2
+          ensures result.elements = [5, 1]
+          ensures result.size′ = 2
+          let ys = [5]
+          ys << 1
+          ys
+        end
+
+        pure def pair_wrong → fresh Array⟨Integer⟩
+          ensures result.size = 1
+          let ys = [5]
+          ys << 1
+          ys
+        end
+
+        def shared → Array⟨Integer⟩
+          ensures result.elements = [5, 1]
+          let ys = [5]
+          ys << 1
+          ys
+        end
+
+        def shared_wrong → Array⟨Integer⟩
+          ensures result.elements = [5]
+          let ys = [5]
+          ys << 1
+          ys
+        end
+
+        # The result of a method that returns `fresh T` is new too
+        def longer → fresh Array⟨Integer⟩
+          ensures result.elements = [5, 1, 9]
+          let ys = pair
+          ys << 9
+          ys
+        end
+
+        def longer_wrong → fresh Array⟨Integer⟩
+          ensures result.elements = [5, 1]
+          let ys = pair
+          ys << 9
+          ys
+        end
+
+        def counter → fresh Counter
+          ensures result.count = 1
+          let made = new Counter()
+          made.bump
+          made
+        end
+
+        def counter_wrong → fresh Counter
+          ensures result.count = 0
+          let made = new Counter()
+          made.bump
+          made
+        end
+
+        # It is read where the method returns, at each `return`
+        def early(short :: bool) → fresh Array⟨Integer⟩
+          ensures short ⇒ result.size = 1
+          ensures ¬short ⇒ result.size = 2
+          let ys = [5]
+          if short
+            return ys
+          end
+          ys << 1
+          ys
+        end
+
+        def early_wrong(short :: bool) → fresh Array⟨Integer⟩
+          ensures result.size = 1
+          let ys = [5]
+          if short
+            return ys
+          end
+          ys << 1
+          ys
+        end
+
+        # A parameter was there: without ′ its state is the one where the method begins
+        def push(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          modifies xs
+          ensures result = xs
+          ensures result.size′ = result.size + 1
+          xs << 1
+          xs
+        end
+
+        def push_wrong(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          modifies xs
+          ensures result.size = xs.size + 1
+          xs << 1
+          xs
+        end
+
+        # The formula of a method that returns an array is of the array where the method returns
+        pure def both → fresh Array⟨Integer⟩ ≜ [1, 2]
+          let ys = [1]
+          ys << 2
+          ys
+        end
+
+        pure def both_wrong → fresh Array⟨Integer⟩ ≜ [1]
+          let ys = [1]
+          ys << 2
+          ys
+        end
+
+        pure def chosen(first :: bool) → fresh Array⟨Integer⟩ ≜ [1, 2]
+          let ys = [1]
+          ys << 2
+          let zs = [1, 2, 3]
+          zs.pop
+          first ? ys : zs
+        end
+
+        # A string with interpolation is new, and a literal is a new string or one that does not change
+        def named(count :: Integer) → String
+          ensures result.text = "n" + count.to_s + "!"
+          let text = "n#{count}"
+          text << "!"
+          text
+        end
+
+        def named_wrong(count :: Integer) → String
+          ensures result.text = "n" + count.to_s
+          let text = "n#{count}"
+          text << "!"
+          text
+        end
+
+        def done(buffer :: String) → String
+          modifies buffer
+          ensures result.text = "done"
+          buffer << "x"
+          "done"
+        end
+
+        def done_wrong(buffer :: String) → String
+          modifies buffer
+          ensures result.text = "x"
+          buffer << "x"
+          "done"
+        end
+
+        # The string of a literal is not an object that was there before it and that changes
+        def kept(buffer :: String) → String
+          modifies buffer
+          ensures result.text = "done"
+          let text = "done"
+          buffer << "x"
+          assert text.text = "done"
+          text
+        end
+
+        def kept_wrong(buffer :: String) → String
+          modifies buffer
+          ensures result.text = "donex"
+          let text = "done"
+          buffer << "x"
+          assert buffer.text = "done"
+          text
+        end
+
+        # It is the object that another name of it changes
+        def renamed → void
+          let text = "done"
+          let same = text
+          same << "x"
+          assert text.text = "done"
+        end
+      end
+
+      class Counter
+        model count :: Integer
+        var @count :: Integer
+        model count = @count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def bump → void
+          modifies @count
+          ensures count′ = count + 1
+          @count = @count + 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "17:4: the postcondition `result.size = 1` of `pair_wrong` does not hold",
+        "31:4: the postcondition `result.elements = [5]` of `shared_wrong` does not hold",
+        "46:4: the postcondition `result.elements = [5, 1]` of `longer_wrong` does not hold",
+        "60:4: the postcondition `result.count = 0` of `counter_wrong` does not hold",
+        "82:4: the postcondition `result.size = 1` of `early_wrong` does not hold",
+        "98:4: the postcondition `result.size = xs.size + 1` of `push_wrong` does not hold",
+        "111:4: `both_wrong` does not return `[1]`",
+        "134:4: the postcondition `result.text = \"n\" + count.to_s` of `named_wrong` does not hold",
+        "148:4: the postcondition `result.text = \"x\"` of `done_wrong` does not hold",
+        "166:4: cannot prove `buffer.text = \"done\"`",
+        "167:4: the postcondition `result.text = \"donex\"` of `kept_wrong` does not hold",
+        "174:9: `<<` changes an object of `String`, which is not in the `modifies` of `renamed`",
+        "175:4: cannot prove `text.text = \"done\"`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_states_of_objects_that_are_not_known_to_be_new
+    errors = check(<<~'ROUPE')
+      class Shop
+        # The object in a field of a new object can be one that was there, which the new object is given: what a
+        # postcondition reads of it without ′ is not known where the method has changed such an object, and ′ reads it
+        # where the method returns
+        def filled → fresh Cart
+          ensures result.items′ = [1]
+          let cart = new Cart()
+          cart.add(1)
+          cart
+        end
+
+        def filled_unknown → fresh Cart
+          ensures result.items = [1]
+          let cart = new Cart()
+          cart.add(1)
+          cart
+        end
+
+        def filled_wrong → fresh Cart
+          ensures result.items.size = 0
+          let cart = new Cart()
+          cart.add(1)
+          cart
+        end
+
+        # It is known where no method has changed an array since the method began
+        def empty → fresh Cart
+          ensures result.items = []
+          new Cart()
+        end
+
+        # An object that is one that was there or a new one is known in each case
+        def either(given :: bool, xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          modifies xs
+          ensures given ⇒ result.size = xs.size
+          ensures ¬given ⇒ result.size = 2
+          ensures result.size′ ≥ 1
+          xs << 1
+          let ys = [2]
+          ys << 3
+          given ? xs : ys
+        end
+
+        def either_wrong(given :: bool, xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          modifies xs
+          ensures result.size ≥ 1
+          xs << 1
+          let ys = [2]
+          ys << 3
+          given ? xs : ys
+        end
+
+        # An element that is the object that the method created is known by what it is equal to
+        def counters → fresh Array⟨Counter⟩
+          ensures result.size = 1
+          ensures ∀ counter ∈ result.elements. counter.count = 1
+          let made = new Counter()
+          made.bump
+          [made]
+        end
+
+        def counters_wrong → fresh Array⟨Counter⟩
+          ensures ∀ counter ∈ result.elements. counter.count = 0
+          let made = new Counter()
+          made.bump
+          [made]
+        end
+
+        # What a method returns that is not `fresh T` is not known to be new
+        def kept(counter :: Counter) → Counter
+          modifies counter
+          ensures result.count′ = 0
+          counter.bump
+          made_counter
+        end
+
+        def kept_unknown(counter :: Counter) → Counter
+          modifies counter
+          ensures result.count = 0
+          counter.bump
+          made_counter
+        end
+
+        def made_counter → Counter
+          ensures result.count = 0
+          new Counter()
+        end
+      end
+
+      class Bag
+        let @counters :: own Array⟨own Counter⟩
+
+        def initialize → void
+          @counters = []
+        end
+
+        # An element of what an array was where the method begins was there
+        def bump_first → view Counter
+          requires @counters.size > 0
+          ensures result.count′ = result.count + 1
+          let first = @counters.fetch(0)
+          first.bump
+          first
+        end
+
+        def bump_first_wrong → view Counter
+          requires @counters.size > 0
+          ensures result.count′ = result.count
+          let first = @counters.fetch(0)
+          first.bump
+          first
+        end
+
+        # The element that the method adds is the object that it created
+        def bump_last → view Counter
+          ensures result.count = 1
+          ensures result.count′ = 1
+          @counters << new Counter()
+          let last = @counters.fetch(@counters.size - 1)
+          last.bump
+          last
+        end
+
+        def bump_last_wrong → view Counter
+          ensures result.count = 0
+          @counters << new Counter()
+          let last = @counters.fetch(@counters.size - 1)
+          last.bump
+          last
+        end
+      end
+
+      class Cart
+        model items :: Seq⟨Integer⟩
+        let @items :: own Array⟨Integer⟩
+        model items = @items
+
+        def initialize → void
+          ensures items′ = []
+          @items = []
+        end
+
+        def add(item :: Integer) → void
+          modifies items
+          ensures items′ = items + [item]
+          @items << item
+        end
+      end
+
+      class Seeded
+        model items :: Seq⟨Integer⟩
+        let @items :: own Array⟨Integer⟩
+        model items = @items
+        model buffered :: Seq⟨Integer⟩
+        var @buffer :: own Array⟨Integer⟩
+        model buffered = @buffer
+
+        # The array of the instance variable is the one that `initialize` creates
+        def initialize → void
+          ensures items = [1]
+          ensures items′ = [1]
+          ensures buffered′ = []
+          @items = []
+          @items << 1
+          @buffer = []
+        end
+
+        # The array that the instance variable had is read without ′, and the one that it has with it
+        def renew → void
+          requires buffered = [7]
+          modifies buffered
+          ensures buffered = [7]
+          ensures buffered′ = [1]
+          @buffer = []
+          @buffer << 1
+        end
+
+        def renew_wrong → void
+          modifies buffered
+          ensures buffered = [1]
+          @buffer = []
+          @buffer << 1
+        end
+
+        # What the instance variable has where the method returns is the array that the method created
+        def renewed → view Array⟨Integer⟩
+          modifies buffered
+          ensures result.size = 1
+          @buffer = []
+          @buffer << 1
+          @buffer
+        end
+
+        def renewed_wrong → view Array⟨Integer⟩
+          modifies buffered
+          ensures result.size = 0
+          @buffer = []
+          @buffer << 1
+          @buffer
+        end
+      end
+
+      class Rows
+        let @rows :: own Array⟨own Array⟨Integer⟩⟩
+
+        # A constraint reads a new object without ′ as a postcondition does: a new row is as long as it is
+        constraint ∀ row ∈ @rows.elements′. row.size ≤ row.size′
+
+        def initialize → void
+          @rows = []
+        end
+
+        def reset → void
+          @rows.clear
+          let row = [1, 2]
+          row.pop
+          @rows << row
+        end
+      end
+
+      class Holder
+        let @held :: Counter
+
+        def initialize(held :: Counter) → void
+          @held = held
+        end
+
+        pure def held → Counter
+          ensures result = @held
+          @held
+        end
+
+        # The result of a call is known to be an object that was there by what it is equal to
+        def bump → Counter
+          modifies @held
+          ensures result.count′ = result.count + 1
+          let same = held
+          @held.bump
+          same
+        end
+
+        def bump_wrong → Counter
+          modifies @held
+          ensures result.count′ = result.count
+          let same = held
+          @held.bump
+          same
+        end
+      end
+
+      class SeededWrong
+        model items :: Seq⟨Integer⟩
+        let @items :: own Array⟨Integer⟩
+        model items = @items
+
+        def initialize → void
+          ensures items = []
+          @items = []
+          @items << 1
+        end
+      end
+
+      class Counter
+        model count :: Integer
+        var @count :: Integer
+        model count = @count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def bump → void
+          modifies @count
+          ensures count′ = count + 1
+          @count = @count + 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "16:4: the postcondition `result.items = [1]` of `filled_unknown` does not hold: `result.items` without `′` is not known, as its object is not known to be there where `filled_unknown` begins, or to be created by it",
+        "23:4: the postcondition `result.items.size = 0` of `filled_wrong` does not hold: `result.items` without `′` is not known, as its object is not known to be there where `filled_wrong` begins, or to be created by it",
+        "50:4: the postcondition `result.size ≥ 1` of `either_wrong` does not hold",
+        "66:4: the postcondition `∀ counter ∈ result.elements. counter.count = 0` of `counters_wrong` does not hold",
+        "81:4: the postcondition `result.count = 0` of `kept_unknown` does not hold: `result.count` without `′` is not known, as its object is not known to be there where `kept_unknown` begins, or to be created by it",
+        "111:4: the postcondition `result.count′ = result.count` of `bump_first_wrong` does not hold",
+        "129:4: the postcondition `result.count = 0` of `bump_last_wrong` does not hold",
+        "182:4: the postcondition `buffered = [1]` of `renew_wrong` does not hold",
+        "199:4: the postcondition `result.size = 0` of `renewed_wrong` does not hold",
+        "247:4: the postcondition `result.count′ = result.count` of `bump_wrong` does not hold",
+        "259:4: the postcondition `items = []` of `initialize` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_callers_of_methods_that_return_new_objects
+    errors = check(<<~'ROUPE')
+      class User
+        # A caller reads what the postconditions say without ′ of a result of `fresh T` as its state after the call, also
+        # where the call changes what its receiver owns
+        def use(shop :: Shop, xs :: Array⟨Integer⟩) → void
+          modifies shop, xs
+          let made = shop.make
+          assert made.size = 2
+          let grown = shop.grow(xs)
+          assert grown.elements = [1, 2, 3]
+          grown << 4
+          assert grown.size = 4
+          assert xs.size ≥ 1
+          let counter = shop.counter
+          assert counter.count = 1
+          counter.bump
+          assert counter.count = 2
+        end
+
+        def use_wrong(shop :: Shop, xs :: Array⟨Integer⟩) → void
+          modifies shop, xs
+          let made = shop.make
+          assert made.size = 3
+          let grown = shop.grow(xs)
+          assert grown.elements = [1, 2]
+          let counter = shop.counter
+          assert counter.count = 0
+        end
+
+        # The result of a method that is not `fresh T` can be an object that the call changed
+        def use_shared(shop :: Shop, xs :: Array⟨Integer⟩) → void
+          requires xs.size = 0
+          modifies shop, xs
+          let same = shop.push(xs)
+          assert same.size = 1
+          assert same.size = 0
+        end
+      end
+
+      class Shop
+        let @log :: own Array⟨Integer⟩
+        let @total :: own Counter
+
+        def initialize → void
+          @log = []
+          @total = new Counter()
+        end
+
+        def make → fresh Array⟨Integer⟩
+          ensures result.size = 2
+          @log << 1
+          [1, 2]
+        end
+
+        def grow(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          modifies xs
+          ensures result.elements = [1, 2, 3]
+          ensures xs.size′ = xs.size + 1
+          xs << 1
+          let made = [1, 2]
+          made << 3
+          made
+        end
+
+        def counter → fresh Counter
+          ensures result.count = 1
+          @total.bump
+          let made = new Counter()
+          made.bump
+          made
+        end
+
+        def push(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          modifies xs
+          ensures result = xs
+          ensures result.size′ = result.size + 1
+          xs << 1
+          xs
+        end
+      end
+
+      class Counter
+        model count :: Integer
+        var @count :: Integer
+        model count = @count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def bump → void
+          modifies @count
+          ensures count′ = count + 1
+          @count = @count + 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "22:4: cannot prove `made.size = 3`",
+        "24:4: cannot prove `grown.elements = [1, 2]`",
+        "26:4: cannot prove `counter.count = 0`",
+        "35:4: cannot prove `same.size = 0`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

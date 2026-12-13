@@ -1329,6 +1329,7 @@ module Roupe
           return Typed.new(type: string_type, locals: locals)
         end
         name = @values.fresh("string", string_type)
+        @values.declare_literal(name)
         Typed.new(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.name(name)), text)), value: SMT.name(name))
       end
 
@@ -4794,15 +4795,16 @@ module Roupe
         current = locals.havoc_fields(context.cleanup)
         returned = Bound.new(term: value || @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         scope = exit_scope(frame, current, returned)
+        left = leaving(frame, current)
         # The result is what the formula of the method is
         defined = @verifier.result_formula(frame.node, returned.type)
         formula = frame.node.formula
         if defined && formula
-          prove_formula(current, defined, scope, "`#{frame.method.name}` does not return `#{text_of(formula)}`", location)
+          prove_left(frame, left, defined, scope, "`#{frame.method.name}` does not return `#{text_of(formula)}`", location)
         end
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::EnsuresNode)
-            prove_formula(current, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
+            prove_left(frame, left, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
           end
           # A method raises when the condition of `raises … when` holds where it begins, so it returns without it
           condition = clause.is_a?(AST::RaisesNode) ? clause.condition : nil
@@ -4832,12 +4834,13 @@ module Roupe
         end
         current = locals.havoc_fields(context.cleanup)
         scope = exit_scope(frame, current, nil)
+        left = leaving(frame, current)
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::RaisesNode)
             formula = clause.formula
             declared_here = clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
             if formula && declared_here
-              prove_formula(current, formula, scope, "the postcondition `#{text_of(formula)}` of `#{frame.method.name}` does not hold when it raises `#{exception}`", location)
+              prove_left(frame, left, formula, scope, "the postcondition `#{text_of(formula)}` of `#{frame.method.name}` does not hold when it raises `#{exception}`", location)
             end
             condition = clause.condition
             if condition && declared_here
@@ -4898,10 +4901,48 @@ module Roupe
       # the method
       private def exit_scope(frame, locals, returned)
         SpecScope.new(
-          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: frame.entry, post: locals, result: returned,
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: began(frame, locals), post: locals, result: returned,
           type_context: frame.type_context,
           narrowed: {}
         )
+      end
+
+      # The fields that have changed since the method began
+      private def changed_since(frame, locals)
+        entry = frame.entry
+        locals.heap.keys.select { |family| locals.version(family) != entry.version(family) }
+      end
+
+      # The state where the method began, as the formulas of the state where it leaves with `locals` read it without
+      # `′`. An object that the method creates is not there where it begins: its state is read as it is where the method
+      # leaves, which is what a caller reads of it after the call. So a field that has changed since is read by the
+      # object, as `Locals#read` says: the others have the values that they had for every object.
+      private def began(frame, locals)
+        entry = frame.entry
+        unknown = {}
+        left = {}
+        changed_since(frame, locals).each do |family|
+          before = @values.version(entry.version(family))
+          after = @values.version(locals.version(family))
+          unknown[family] = @values.old_version(family, Types.union([before, after].filter_map { |version| version ? version.type : nil }))
+          left[family] = locals.version(family)
+        end
+        entry.with(began: Began.new(unknown: unknown, left: left, making: frame.initializer))
+      end
+
+      # The state where the method leaves, with what the versions of `began` for the objects that are not known are: a
+      # proof finds that such an object is one that was there, or one that the method created, by what it is equal to
+      private def leaving(frame, locals)
+        entry = frame.entry
+        view = began(frame, locals).began
+        current = locals
+        if view
+          view.unknown.each do |family, unknown|
+            versions = [unknown, entry.version(family), locals.version(family)]
+            current = current.assume(SMT.apply("=old", versions.map { |version| SMT.name(version) }))
+          end
+        end
+        current
       end
 
       private def check_invariants(frame, locals, place, location)
@@ -5141,14 +5182,16 @@ module Roupe
         unless receiver
           return
         end
+        old = began(frame, locals)
+        left = leaving(frame, locals)
         frame.constraints.each do |constraint, self_type|
           scope = SpecScope.new(
-            variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: frame.entry, post: locals, result: nil,
+            variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: old, post: locals, result: nil,
             type_context: constraint.type_context,
             narrowed: {}
           )
           formula = constraint.node.formula
-          prove_formula(locals, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
+          prove_left(frame, left, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
         end
       end
 
@@ -5347,6 +5390,7 @@ module Roupe
           return typed.with(locals: current)
         end
         returned = @verifier.fresh(method.name.to_s, typed.type)
+        current = created_state(method, returned, typed.type, pre, current)
         scope = SpecScope.new(
           variables: parameters, receiver: bound, state: pre, post: current, result: Bound.new(term: returned, type: @subtyping.bounded(typed.type)),
           type_context: type_context,
@@ -5362,6 +5406,38 @@ module Roupe
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # The result of a method that returns `fresh T` is an object that the method created, which was not there before
+      # the call: what the postconditions read of it without `′` is its state where the method returned, as the proof
+      # of the method reads it. So the fields that the call changed have for it, in the state before the call, the
+      # values that they have after it.
+      private def created_state(method, returned, returned_type, pre, current)
+        declared = method.overloads.fetch(0).return_type
+        unless declared.is_a?(Types::ClassInstance) && declared.ownership == :fresh
+          return current
+        end
+        after = current
+        members(returned_type).each do |member|
+          state_families(member).each do |family|
+            after = after.assume(SMT.equality(current.read(family, returned), pre.read(family, returned)))
+          end
+        end
+        after
+      end
+
+      # The fields of the objects of the type that change: the state of an object of a class of `extern` that has one,
+      # and the `var` instance variables of a class of the program
+      private def state_families(subject)
+        unless subject.is_a?(Types::ClassInstance)
+          return []
+        end
+        if @verifier.observed?(subject.name)
+          return [@verifier.state_family(subject.name)]
+        end
+        definition = @definitions.class_definition(subject.name)
+        fields = definition ? instance_fields(definition) : []
+        fields.select { |field| field.variable.kind == :var }.map { |field| field.family }
       end
 
       # A method of `extern` that the body of a method calls is one that its proof trusts. The code at the top of a file
@@ -6140,6 +6216,35 @@ module Roupe
         if term
           @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
         end
+      end
+
+      # Reports `message` unless the facts where the method leaves imply the formula of the two states. What the formula
+      # reads without `′` of an object that is not known to have been there where the method began, or to be created by
+      # it, is not known: the message says it.
+      private def prove_left(frame, left, node, scope, message, location)
+        labels = {}
+        term = translate(node, scope, labels, false)
+        if term
+          answer = @verifier.prove(left.facts, term, labels)
+          reads = answer.status == :unsat ? [] : @verifier.unknown_reads(labels)
+          unknown = reads.find { |_, read| !settled?(left, scope.state, read) }
+          hint = unknown ? "`#{unknown.fetch(0)}` without `′` is not known, as its object is not known to be there where `#{frame.method.name}` begins, or to be created by it" : nil
+          @verifier.report(answer, hint ? "#{message}: #{hint}" : message, location, labels)
+        end
+      end
+
+      # Whether the facts where the method leaves say what the field of `read` was for its object in `old`, the state
+      # where the method began as `began` gives it: the object is equal to one that is known, in each case of the facts
+      private def settled?(left, old, read)
+        version = @values.version(read.function)
+        view = old.began
+        object = read.arguments[0]
+        unless version && view && object
+          return true
+        end
+        versions = [old.version(version.family), view.left[version.family]].compact
+        known = SMT.disjunction(versions.map { |found| SMT.equality(read, SMT.apply(found, [object])) })
+        @verifier.prove(left.facts, known, {}).status == :unsat
       end
 
       private def text_of(node)
