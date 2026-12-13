@@ -12234,4 +12234,83 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_invariants_before_pure_methods_without_bodies
+    errors = check(<<~'ROUPE')
+      interface Sized
+        abstract pure def size → Integer
+          ensures result ≥ 0
+      end
+
+      class Shape
+        implements Sized
+
+        var @x :: Integer
+
+        invariant @x ≥ 0
+
+        def initialize → void
+          @x = 0
+        end
+
+        pure def size → Integer
+          ensures result ≥ 0
+          @x
+        end
+
+        # The method of a class that inherits the shape can call `size`, which reads `@x` with the invariant
+        abstract pure def area → Integer
+          ensures result ≥ 0
+
+        def broken → Integer
+          modifies @x
+          ensures  result ≥ 0
+          @x = -1
+          let a = area
+          @x = 0
+          a
+        end
+
+        def whole → Integer
+          modifies @x
+          ensures  result ≥ 0
+          @x = 0
+          area
+        end
+
+        # So can the method of a class that implements the interface, which can be the shape
+        def measured(sized :: Sized) → Integer
+          modifies @x
+          ensures  result ≥ 0
+          @x = -1
+          let size = sized.size
+          @x = 0
+          size
+        end
+
+        # A method of `extern` does not read the shape
+        def counted(xs :: Array⟨Integer⟩) → Integer
+          modifies @x
+          @x = -1
+          let size = xs.size
+          @x = size
+          size
+        end
+      end
+
+      class Square < Shape
+        override pure def area → Integer
+          ensures result ≥ 0
+          size
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "30:12: the invariant `@x ≥ 0` does not hold before calling `area`",
+        "47:21: the invariant `@x ≥ 0` does not hold before calling `size`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

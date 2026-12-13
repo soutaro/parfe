@@ -5753,11 +5753,12 @@ module Roupe
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
       # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
       # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
-      # object that has it. No other object has `self` in an `initialize` that does not give it, where it is a method of
+      # object that has it, and one without a body too, as an `abstract def` and a method of an interface, whose bodies
+      # are in other classes. No other object has `self` in an `initialize` that does not give it, where it is a method of
       # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
       private def reads_self?(method, on_self, frame, context)
         called = method.node
-        unless called && called.pure && called.body
+        unless called && called.pure && !extern_method?(method)
           return false
         end
         if frame.initializer
