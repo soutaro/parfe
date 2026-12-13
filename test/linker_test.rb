@@ -207,6 +207,71 @@ class LinkerTest < Minitest::Test
     assert_equal ["src/main.roupeb:4:0: cannot prove `log.lines = [2, 1]`"], errors
   end
 
+  # A sum over a model of a sequence is what the callers know of the state, and what the implementation keeps
+  def test_sum_of_a_sequence_model
+    specification = <<~ROUPE
+      measure total(lines :: Seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
+
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          ensures lines′ = lines + [line]
+
+        pure def sum → Integer
+          ensures result = total(lines)
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        var @sum :: Integer
+        model lines = @lines
+        invariant @sum = total(lines)
+
+        def initialize
+          @lines = []
+          @sum = 0
+        end
+
+        def add(line)
+          modifies @sum
+          @lines << line
+          @sum = @sum + line
+        end
+
+        def sum
+          @sum
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      log.add(1)
+      log.add(2)
+      let sum = log.sum
+      assert sum = 3
+    ROUPE
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/log.roupeb:15:4: the invariant `@sum = total(lines)` does not hold when `add` returns"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("@sum = @sum + line", "@sum = @sum + 1"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `sum = 4`, when sum = 3"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("sum = 3", "sum = 4") })
+    )
+    assert_equal(
+      ["src/log.roupe:13:31: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({ "log.roupe" => specification.sub("ensures result = total(lines)", "ensures result = (Σ line ∈ @lines. line)"), "log.roupeb" => implementation, "main.roupeb" => main })
+    )
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(

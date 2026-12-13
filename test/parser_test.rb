@@ -911,6 +911,16 @@ end")[1][:body][1][:body][0]
       formula("exists i in 1..n.\n  i == 2")
     )
     assert_equal(
+      compare(
+        spec_var(:n), :"=",
+        [:Sum, {
+          binders: [[:Binder, { name: :x, domain: binary(:+, spec_var(:s), spec_var(:t)) }], [:Binder, { name: :y, domain: spec_var(:x) }]],
+          body: binary(:+, spec_var(:y), spec_int(1))
+        }]
+      ),
+      formula("n = Σ x ∈ s + t, y ∈ x. y + 1")
+    )
+    assert_equal(
       [:If, { condition: compare(spec_var(:x), :"=", [:Nil]), then_branch: spec_int(0), else_branch: binary(:+, spec_var(:x), spec_int(1)) }],
       formula("if x = nil then 0 else x + 1")
     )
@@ -939,6 +949,8 @@ end"
     assert_syntax_error "`⇔` does not chain; add parentheses", "assert a ⇔ b ⇔ c"
     assert_syntax_error "expected `.` and a space after the binders, but found `x`", "assert ∀ i ∈ s x"
     assert_syntax_error "expected a method name, but found `(`", "assert ∀ i ∈ s.(i)"
+    assert_syntax_error "expected `.` and a space after the binders, but found `=`", "assert Σ x ∈ s = 0"
+    assert_syntax_error "expected `∈`, but found `.`", "assert (Σ x. x) = 0"
     assert_syntax_error "floating-point numbers are not supported in specifications", "assert x = 1.5"
     assert_syntax_error "strings in specifications cannot be interpolated", "assert x = \"a\#{b}\""
     assert_syntax_error "`result` is only in specifications", "result"

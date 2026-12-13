@@ -575,6 +575,8 @@ class FormatterTest < Minitest::Test
     assert_format "assert ⟦price <= limit⟧ ∧ ⟦xs.size⟧ = 1\n", "assert [| price <= limit |] && [|xs.size|] == 1"
     assert_formatted "assert (if x = nil then 0 else x + 1) > 0 ∧ (let y = x in y > 0)\n"
     assert_formatted "assert a ∧ (∃ i ∈ 1..n. i = 2)\n"
+    assert_format "assert total = (Σ x ∈ s + [a], y ∈ x. if y > 0 then y else -y)\n", "assert total == Σ x in s + [a], y in x. (if y > 0 then y else -y)"
+    assert_formatted "assert (Σ x ∈ s. x) + 1 = -(Σ x ∈ s. 2 * x)\n"
     assert_formatted "assert x = \"a\" ∧ y = false ∧ self ≠ nil\n"
     # A long formula breaks after the operators
     assert_format(<<~ROUPE, "assert some_long_predicate_name(x) && another_long_predicate_name(x, x) && yet_another_one(x) && the_last(x)")
@@ -586,6 +588,10 @@ class FormatterTest < Minitest::Test
     assert_formatted(<<~ROUPE)
       assert ∀ i ∈ 0...xs.size.
         ∃ j ∈ 0...xs.size. some_long_predicate_name(xs[i], xs[j]) ∧ another_long_predicate_name(xs[j])
+    ROUPE
+    assert_formatted(<<~ROUPE)
+      measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜
+        Σ entry ∈ entries. if entry.kind = :deposit then entry.amount else -entry.amount
     ROUPE
   end
 

@@ -1079,11 +1079,16 @@ module Roupe
     # A formula or a term, with parentheses where its precedence is lower than `min`
     private def spec_doc(node, min)
       case node
-      when ::Roupe::AST::Spec::Quantifier
+      when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
         binders = node.binders.map do |binder|
           concat(binder.name.to_s, " ∈ ", spec_domain_doc(binder.domain))
         end
-        symbol = node.kind == :forall ? "∀ " : "∃ "
+        symbol =
+          if node.is_a?(::Roupe::AST::Spec::Sum)
+            "Σ "
+          else
+            node.kind == :forall ? "∀ " : "∃ "
+          end
         doc = group(symbol, join(binders, ", "), ".", nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
         parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
       when ::Roupe::AST::Spec::If

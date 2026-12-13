@@ -7195,4 +7195,325 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_sums
+    assert_errors(
+      [
+        "47:6: the postcondition `total([a, 2]) = 2` of `wrong_literal` does not hold, when a = 1, total([a, 2]) = 3",
+        "52:6: the postcondition `(Σ x ∈ s + [1]. x) = (Σ x ∈ s. x)` of `wrong_part` does not hold",
+        "56:6: the postcondition `(Σ x ∈ [a, 2], y ∈ [x]. y) = 2` of `wrong_binders` does not hold, when a = 1",
+        "62:6: the postcondition `(Σ x ∈ s. x) = (Σ x ∈ s. x + 0)` of `other_term` does not hold",
+        "66:6: the postcondition `(Σ x ∈ s. x) ≥ 0` of `every` does not hold",
+        "72:6: the postcondition `(Σ x ∈ s. x) = 5` of `by_size` does not hold"
+      ],
+      <<~ROUPE
+        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+
+        measure positives(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. if number > 0 then 1 else 0
+
+        class Sums
+          # The sum of a sequence that is written with its elements
+          def literals(a :: Integer, b :: Integer) → void
+            ensures total([]) = 0
+            ensures total([a]) = a
+            ensures total([a, b]) = a + b
+            ensures (Σ x ∈ [a, b, 3]. 2 * x) = 2 * a + 2 * b + 6
+            ensures positives([1, 0, 2, -1]) = 2
+          end
+
+          # The sum of a sequence that is written with its parts
+          def parts(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩, a :: Integer) → void
+            ensures total(s + t) = total(s) + total(t)
+            ensures total(s + [a]) = total(s) + a
+            ensures total([a] + s + t) = total(t) + a + total(s)
+            ensures positives(s + [1]) = positives(s) + 1
+            ensures positives(s + [0]) = positives(s)
+            ensures total(if a > 0 then s + [a] else s) ≥ total(s)
+          end
+
+          # Equal sequences have equal sums
+          def equal(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩) → void
+            ensures s = t ⇒ total(s) = total(t)
+            ensures s.size = 0 ⇒ total(s) = 0
+            ensures s = t + [1] ⇒ total(s) = total(t) + 1
+          end
+
+          # Several binders are the sum of the sums
+          def binders(s :: Seq⟨Integer⟩, a :: Integer, b :: Integer) → void
+            ensures (Σ x ∈ [a, b]. Σ y ∈ [x, 1]. x + y) = 3 * a + 3 * b + 2
+            ensures (Σ x ∈ [a, b], y ∈ [x, 1]. x + y) = 3 * a + 3 * b + 2
+            ensures (Σ x ∈ [a, b], y ∈ s + [x]. y) = 2 * total(s) + a + b
+          end
+
+          # A sum in a quantifier is of the sequence for each index, and the same term is the same sum there
+          def quantified(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩) → void
+            requires ∀ i ∈ 0...3. total(s + [i]) = total(t) + i
+            requires ∀ i ∈ 0...2. (Σ x ∈ s, y ∈ [x, i]. y) = 7 + i
+            ensures total(s) = total(t)
+            ensures (Σ x ∈ s, y ∈ [x, 1]. y) = 8
+          end
+
+          def wrong_literal(a :: Integer) → void
+            requires a = 1
+            ensures total([a, 2]) = 2
+          end
+
+          def wrong_part(s :: Seq⟨Integer⟩) → void
+            ensures (Σ x ∈ s + [1]. x) = (Σ x ∈ s. x)
+          end
+
+          def wrong_binders(a :: Integer) → void
+            requires a = 1
+            ensures (Σ x ∈ [a, 2], y ∈ [x]. y) = 2
+          end
+
+          # Two terms are two sums, and a sum is not known from every element
+          def other_term(s :: Seq⟨Integer⟩) → void
+            ensures (Σ x ∈ s. x) = (Σ x ∈ s. x + 0)
+          end
+
+          def every(s :: Seq⟨Integer⟩) → void
+            requires ∀ x ∈ s. x > 0
+            ensures (Σ x ∈ s. x) ≥ 0
+          end
+
+          # A sum is not known for a sequence that is not written with its parts
+          def by_size(s :: Seq⟨Integer⟩) → void
+            requires s.size = 1 ∧ s[0] = 5
+            ensures (Σ x ∈ s. x) = 5
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_sums_that_are_not_read
+    assert_errors(
+      [
+        "5:19: `Σ` is of the elements of a sequence, and `0...n` is a range of integers",
+        "9:19: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
+        "13:19: `n` is `Integer`, which is not a sequence",
+        "17:29: `name` is `String`, which is not an integer",
+        "21:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
+        "22:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
+        "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
+        "30:4: `check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`"
+      ],
+      <<~ROUPE
+        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+
+        class Sums
+          def range(n :: Integer) → void
+            ensures (Σ i ∈ 0...n. i) ≥ 0
+          end
+
+          def array(xs :: Array⟨Integer⟩) → void
+            ensures (Σ x ∈ xs. x) = total(xs)
+          end
+
+          def number(n :: Integer) → void
+            ensures (Σ x ∈ n. x) = 0
+          end
+
+          def strings(names :: Seq⟨String⟩) → void
+            ensures (Σ name ∈ names. name) = 0
+          end
+
+          def quantifiers(s :: Seq⟨Integer⟩) → void
+            ensures (Σ x ∈ s. if x ∈ s then 1 else 0) = s.size
+            ensures (Σ x ∈ s. if (∀ i ∈ 0...x. i < 3) then 1 else 0) = 0
+          end
+
+          def condition(s :: Seq⟨Integer⟩) → void
+            ensures Σ x ∈ s. x
+          end
+
+          def checked(xs :: Array⟨Integer⟩) → void
+            check! total(xs.elements) = 0
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_sums_of_arrays
+    assert_errors(
+      [
+        "73:4: the postcondition `(Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1` of `same_counter` does not hold",
+        "79:4: the postcondition `(Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)` of `wrong_push` does not hold"
+      ],
+      <<~ROUPE
+        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize(count :: Integer) → void
+            ensures count′ = count
+            @count = count
+          end
+
+          def bump → void
+            modifies @count
+            ensures count′ = count + 1
+            @count = @count + 1
+          end
+        end
+
+        class Arrays
+          # The contracts of the methods of `Array` say what its elements are after them, with their parts
+          def push(xs :: Array⟨Integer⟩, x :: Integer) → void
+            modifies xs
+            ensures total(xs.elements′) = total(xs.elements) + x
+            xs << x
+          end
+
+          def pop(xs :: Array⟨Integer⟩) → Integer
+            requires xs.size > 0
+            modifies xs
+            ensures total(xs.elements′) = total(xs.elements) - result
+            let x = xs.pop
+            x == nil ? 0 : x
+          end
+
+          def shift(xs :: Array⟨Integer⟩) → Integer?
+            modifies xs
+            ensures result ≠ nil ⇒ total(xs.elements′) = total(xs.elements) - result
+            xs.shift
+          end
+
+          def concat(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Array⟨Integer⟩
+            ensures total(result.elements′) = total(xs.elements) + total(ys.elements)
+            xs + ys
+          end
+
+          # A loop keeps the sum of the array that it adds to
+          def twos(n :: Integer) → Array⟨Integer⟩
+            requires n ≥ 0
+            ensures total(result.elements′) = 2 * n
+            let ys = [] :: Array⟨Integer⟩
+            var i = 0
+            while i < n
+              invariant 0 ≤ i ≤ n
+              invariant total(ys.elements) = 2 * i
+              ys << 2
+              i += 1
+            end
+            ys
+          end
+
+          # The term of a sum is in the state where it is written
+          def counters(a :: Counter, b :: Counter) → void
+            requires a ≠ b
+            modifies a
+            ensures (Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1
+            a.bump
+          end
+
+          def same_counter(a :: Counter, b :: Counter) → void
+            requires a = b
+            modifies a
+            ensures (Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1
+            a.bump
+          end
+
+          def wrong_push(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            ensures (Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)
+            xs << 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_sums_of_the_entries_of_an_account
+    assert_errors(
+      [
+        "49:4: the invariant `signed_sum(entries) ≥ 0` does not hold when `refund` returns, when signed_sum(entries) = -5",
+        "49:4: the invariant `@balance = signed_sum(entries)` does not hold when `refund` returns, when @balance = 5, signed_sum(entries) = -5",
+        "56:4: the invariant `@balance = signed_sum(entries)` does not hold when `forget` returns, when @balance = 0, signed_sum(entries) = 5",
+        "74:12: the precondition `0 < amount ≤ signed_sum(entries)` of `withdraw` does not hold, when amount = 130, signed_sum(entries) = 100"
+      ],
+      <<~ROUPE
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+        end
+
+        measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount
+
+        measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
+
+        class Account
+          model entries :: Seq⟨Entry⟩
+          invariant signed_sum(entries) ≥ 0
+
+          var @balance :: Integer
+          let @entries :: own Array⟨Entry⟩
+          model entries = @entries
+          invariant @balance = signed_sum(entries)
+
+          def initialize → void
+            ensures entries′ = []
+            @entries = []
+            @balance = 0
+          end
+
+          pure def balance → Integer
+            ensures result = signed_sum(entries)
+            @balance
+          end
+
+          def deposit(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            ensures signed_sum(entries′) = signed_sum(entries) + amount
+            @entries << new Entry(kind: :deposit, amount: amount)
+            @balance = @balance + amount
+          end
+
+          def withdraw(amount :: Integer) → void
+            requires 0 < amount ≤ signed_sum(entries)
+            modifies @balance
+            ensures signed_sum(entries′) = signed_sum(entries) - amount
+            @entries << new Entry(kind: :withdrawal, amount: amount)
+            @balance = @balance - amount
+          end
+
+          # The entry is one that takes the amount out
+          def refund(amount :: Integer) → void
+            requires amount = 5 ∧ entries = []
+            modifies @balance
+            @entries << new Entry(kind: :withdrawal, amount: amount)
+            @balance = @balance + amount
+          end
+
+          # The balance is not what the entries add up to
+          def forget(amount :: Integer) → void
+            requires amount = 5 ∧ entries = []
+            modifies @balance
+            @entries << new Entry(kind: :deposit, amount: amount)
+          end
+        end
+
+        class Teller
+          def pay(account :: Account) → Integer
+            requires account.entries = []
+            modifies account
+            ensures result = 70
+            account.deposit(100)
+            account.withdraw(30)
+            account.balance
+          end
+
+          def overdraw(account :: Account) → void
+            requires account.entries = []
+            modifies account
+            account.deposit(100)
+            account.withdraw(130)
+          end
+        end
+      ROUPE
+    )
+  end
 end

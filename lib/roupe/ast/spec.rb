@@ -6,6 +6,10 @@ module Roupe
       # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
       Quantifier = ::Data.define(:kind, :binders, :body, :location)
 
+      # `Σ entry ∈ entries. entry.amount`: the terms of the elements of a sequence, added up. With several binders, it
+      # is the sum of the sums: `Σ x ∈ s, y ∈ t. x + y` is `Σ x ∈ s. Σ y ∈ t. x + y`.
+      Sum = ::Data.define(:binders, :body, :location)
+
       # `i ∈ 0...xs.size`. `domain` is a `Range`, or a term of a set.
       Binder = ::Data.define(:name, :name_location, :domain, :location)
 

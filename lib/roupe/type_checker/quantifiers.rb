@@ -164,30 +164,8 @@ module Roupe
       # hold
       private def instance(quantifier, holds, index)
         within = SMT.conjunction([SMT.apply("<=", [quantifier.low, index]), SMT.apply("<", [index, quantifier.high])])
-        body = substitute(quantifier.body, quantifier.variable.name, index)
+        body = SMT.substitute(quantifier.body, quantifier.variable.name, index, @origins)
         [within, holds ? body : SMT.negation(body)]
-      end
-
-      # The term with the index for the variable
-      private def substitute(subject, variable, index)
-        case subject
-        when SMT::Name
-          subject.name == variable ? index : subject
-        when SMT::Apply
-          replaced = SMT.apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, index) })
-          if subject.function == "seq.nth" && replaced != subject
-            @origins << [replaced.to_s, subject.to_s]
-          end
-          replaced
-        when SMT::Quantifier
-          # The variable of a quantifier is its own in its body
-          subject.with(
-            low: substitute(subject.low, variable, index), high: substitute(subject.high, variable, index),
-            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, index)
-          )
-        else
-          subject
-        end
       end
 
       # Whether the term has the variable of a quantifier, which `Verifier` names `?0`, `?1`, and so on
@@ -200,6 +178,10 @@ module Roupe
       # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are
       # written with
       private def collect_indexes(subject, found)
+        if subject.is_a?(SMT::Sum)
+          collect_indexes(subject.sequence, found)
+          collect_indexes(subject.body, found)
+        end
         unless subject.is_a?(SMT::Apply)
           return
         end

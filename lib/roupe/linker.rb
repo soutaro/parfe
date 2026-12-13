@@ -139,7 +139,7 @@ module Roupe
         if receiver
           check_formula(receiver)
         end
-      when AST::Spec::Quantifier
+      when AST::Spec::Quantifier, AST::Spec::Sum
         node.binders.each do |binder|
           domain = binder.domain
           if domain.is_a?(AST::Spec::Range)

@@ -1,12 +1,12 @@
 # Ledger, with the specification in its own files: a draft
 
-`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, and `∀` and `∃` over them are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it in each file: `constraint` and `⊑`, `Σ`, and `lemma`, and after them `raises … when`, `pure def … = formula`, `Entry(…)` in a formula, `last(count)` and `map` of a sequence, and the contracts of the methods that take blocks, as `select` and `max_by`.
+`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, `∀` and `∃` over them, and `Σ` are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it: `constraint` and `⊑`, and after them `raises … when`, `pure def … = formula`, `Entry(…)` in a formula, `last(count)` and `map` of a sequence, and the contracts of the methods that take blocks, as `select` and `max_by`.
 
 | File | Read by | What it has |
 | --- | --- | --- |
 | `src/ledger/entry.roupe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
 | `src/ledger/account.roupe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
-| `src/ledger/account.roupeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, the bodies, and a lemma |
+| `src/ledger/account.roupeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, and the bodies |
 | `src/main.roupeb` | the checker only | the program, unchanged: top-level code has no specification |
 
 The rules the draft follows:
@@ -16,5 +16,7 @@ The rules the draft follows:
 - A specification never reads an instance variable, and names only what `.roupe` files, `extern`, and the prelude declare.
 - The implementation of a method in the specification writes the names of the parameters, not their types. It may add `ensures` for the proof, not `requires`. A public method that is not in the specification is an error.
 - `pure def m(…) → T = formula` in a specification is the contract `ensures result = formula`, and lets other formulas call `m`.
+
+The implementation has no lemma for what an entry adds to `signed_sum`: the checker writes what `Σ` is of `entries + [entry]`, the sequence after `<<`, so `deposit` and `withdraw` keep `@balance = signed_sum(entries)` without one.
 
 Compared with `goals/ledger`, the specification now says how a line of `statement` is printed (`measure line`): its body is no longer read, so the change that swaps the signs is rejected by the specification, and all 18 changes of the bodies in `goals/ledger/README.md` are rejected at the goal.

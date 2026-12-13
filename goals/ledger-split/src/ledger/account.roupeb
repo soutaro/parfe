@@ -21,18 +21,14 @@ module Ledger
 
     def deposit(amount, memo)
       modifies @balance
-      let entry = new Entry(kind: :deposit, amount: amount, memo: memo)
-      signed_sum_append(entries, entry)
-      @entries << entry
+      @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
       @balance = @balance + amount
     end
 
     def withdraw(amount, memo)
       modifies @balance
       raise new Overdraft("the balance is #{@balance}") if amount > @balance
-      let entry = new Entry(kind: :withdrawal, amount: amount, memo: memo)
-      signed_sum_append(entries, entry)
-      @entries << entry
+      @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
       @balance = @balance - amount
     end
 
@@ -49,13 +45,6 @@ module Ledger
         let sign = entry.kind == :deposit ? "+" : "-"
         "#{sign}#{entry.amount} #{entry.memo}"
       end
-    end
-
-    # Adding an entry at the end adds its signed amount
-    private lemma signed_sum_append(entries :: Seq⟨Entry⟩, entry :: Entry)
-      ensures signed_sum(entries + [entry]) =
-        signed_sum(entries) + (if entry.kind = :deposit then entry.amount else -entry.amount)
-      # by the definition of `Σ`, with no steps
     end
   end
 end

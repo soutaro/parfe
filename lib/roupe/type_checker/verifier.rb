@@ -450,13 +450,14 @@ module Roupe
           nil
         when AST::Spec::Quantifier
           quantifier(node, node.binders, scope, labels)
-        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call
+        when AST::Spec::Variable, AST::Spec::InstanceVariable, AST::Spec::Result, AST::Spec::Post, AST::Spec::Call, AST::Spec::Sum
           bound = value(node, scope, labels)
           unless bound
             return nil
           end
           unless @subtyping.subtype?(bound.type, Types::Bool.new)
-            error("`#{node.location.text}` is `#{bound.type}`, which is not a condition: compare it, as `#{node.location.text} ≠ nil`", node.location)
+            hint = node.is_a?(AST::Spec::Sum) ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
+            error("`#{node.location.text}` is `#{bound.type}`, which is not a condition#{hint}", node.location)
             return nil
           end
           term = bound.term
@@ -708,6 +709,17 @@ module Roupe
             )
           when AST::Spec::Sequence
             sequence_literal(node, scope, labels)
+          when AST::Spec::Sum
+            added = summation(node, node.binders, scope, labels)
+            unless added
+              return nil
+            end
+            # The quantifiers of a query are written before its sums, for the indexes it has then
+            if SMT.quantified?(added)
+              error("`∀`, `∃`, and `∈` are not supported in `Σ` yet", node.location)
+              return nil
+            end
+            return Bound.new(term: SMT.integer(added), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
           when AST::Spec::Unary, AST::Spec::Binary
             unless arithmetic?(node)
               return unsupported_value(node)
@@ -723,7 +735,8 @@ module Roupe
         unless found
           return nil
         end
-        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal)
+        # A sequence is not shown with the values that break a proof
+        if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !node.is_a?(AST::Spec::Sequence)
           labels[node.location.text] = found.term
         end
         narrowed = scope.narrowed[found.term.to_s]
@@ -951,6 +964,43 @@ module Roupe
         body ? SMT::Quantifier.new(kind: node.kind, variable: variable, low: low, high: high, body: body) : nil
       end
 
+      # --- Sums
+      #
+      # `Σ x ∈ s. t`, the integers `t` of the elements of a sequence, added up. A query writes it as a function of the
+      # sequences, and what the function is of the sequences that it is written with, in `Sums`.
+
+      # The number of the sum of the binders, the first one outside. The terms have the variables, so they are not
+      # shown with the values that break a proof.
+      private def summation(node, binders, scope, labels)
+        binder = binders[0]
+        unless binder
+          return number(node.body, scope, {})
+        end
+        domain = binder.domain
+        if domain.is_a?(AST::Spec::Range)
+          error("`Σ` is of the elements of a sequence, and `#{domain.location.text}` is a range of integers", domain.location)
+          return nil
+        end
+        sequence = value(domain, scope, labels)
+        unless sequence
+          return nil
+        end
+        elements = element_type(sequence.type)
+        unless elements
+          text = domain.location.text
+          hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
+          error("`#{text}` is `#{sequence.type}`, which is not a sequence#{hint}", domain.location)
+          return nil
+        end
+        @ghost_reads += 1
+        variable = SMT.name("?#{@binding}")
+        @binding += 1
+        bound = Bound.new(term: variable, type: elements)
+        body = summation(node, binders.drop(1), scope.with(variables: scope.variables.merge({ binder.name => bound })), {})
+        @binding -= 1
+        body ? SMT::Sum.new(variable: variable, sequence: SMT.sequence_of(sequence.term), body: body) : nil
+      end
+
       # --- Measures
       #
       # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
@@ -1136,12 +1186,16 @@ module Roupe
 
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
-      private def query(given, shown)
+      private def query(given, wanted)
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
         # they are written for
         quantifiers = Quantifiers.new(@values)
-        assertions = quantifiers.expand(given)
-        quantifiers.origins.each do |written, original|
+        # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
+        # shown are of the functions
+        sums = Sums.new
+        assertions = sums.expand(quantifiers.expand(given))
+        shown = wanted.map { |term| sums.replace(term) }
+        (quantifiers.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
           if element_type
             @elements[written] = element_type
@@ -1238,6 +1292,7 @@ module Roupe
           commands << "(declare-fun int.of (Value) Int)"
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
+        sums.functions.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
         if functions.key?("own.of")
           commands << "(declare-fun own.of (Value) Value)"
           commands << "(declare-fun own.at (Value) Int)"
@@ -1271,6 +1326,22 @@ module Roupe
           value = answer.values[SMT.quote(name)]
           if value
             values[name] = value
+          end
+        end
+        # The values of the terms with sums are the values of the terms that are written for them
+        wanted.each_with_index do |term, index|
+          written = shown.fetch(index)
+          if written != term
+            pairs = [
+              [term, written], [SMT.apply("int.of", [term]), SMT.apply("int.of", [written])],
+              [instance_of([:Integer], term), instance_of([:Integer], written)]
+            ]
+            pairs.each do |original, replaced|
+              value = values[replaced.to_s]
+              if value
+                values[original.to_s] = value
+              end
+            end
           end
         end
         answer.with(values: values)

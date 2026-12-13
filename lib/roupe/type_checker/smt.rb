@@ -5,7 +5,7 @@ module Roupe
     # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
     # `(Seq Value)`.
     #
-    # A term is a `Name`, an `Apply`, a `Number`, or a `Quantifier`.
+    # A term is a `Name`, an `Apply`, a `Number`, a `Quantifier`, or a `Sum`.
     module SMT
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       Name = Data.define(:name) do
@@ -34,6 +34,15 @@ module Roupe
       Quantifier = Data.define(:kind, :variable, :low, :high, :body) do
         def to_s
           "(#{kind} #{variable} #{low} #{high} #{body})"
+        end
+      end
+
+      # `Σ x ∈ s. t`: the numbers `body`, of the sort `Int`, of the elements of `sequence`, of the sort `(Seq Value)`,
+      # added up, which is of the sort `Int`. `variable` is the `Name` of the element in `body`, which is of the sort
+      # `Value`. A query is written without it, with a function of the sequences for `body`, so Z3 does not read it.
+      Sum = Data.define(:variable, :sequence, :body) do
+        def to_s
+          "(sum #{variable} #{sequence} #{body})"
         end
       end
 
@@ -184,6 +193,9 @@ module Roupe
           names(subject.low, found)
           names(subject.high, found)
           names(subject.body, found)
+        when Sum
+          names(subject.sequence, found)
+          names(subject.body, found)
         end
       end
 
@@ -197,6 +209,9 @@ module Roupe
           functions(subject.low, found)
           functions(subject.high, found)
           functions(subject.body, found)
+        when Sum
+          functions(subject.sequence, found)
+          functions(subject.body, found)
         end
       end
 
@@ -207,11 +222,55 @@ module Roupe
           true
         when Apply
           subject.arguments.any? { |argument| quantified?(argument) }
+        when Sum
+          quantified?(subject.sequence) || quantified?(subject.body)
         else
           false
         end
       end
 
+      # Whether the term has a sum
+      def self.summed?(subject)
+        case subject
+        when Sum
+          true
+        when Apply
+          subject.arguments.any? { |argument| summed?(argument) }
+        when Quantifier
+          summed?(subject.low) || summed?(subject.high) || summed?(subject.body)
+        else
+          false
+        end
+      end
+
+      # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
+      # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
+      # is written for.
+      def self.substitute(subject, variable, value, origins)
+        case subject
+        when Name
+          subject.name == variable ? value : subject
+        when Apply
+          replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
+          if subject.function == "seq.nth" && replaced != subject
+            origins << [replaced.to_s, subject.to_s]
+          end
+          replaced
+        when Quantifier
+          # The variable of a quantifier is its own in its body
+          subject.with(
+            low: substitute(subject.low, variable, value, origins), high: substitute(subject.high, variable, value, origins),
+            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
+          )
+        when Sum
+          subject.with(
+            sequence: substitute(subject.sequence, variable, value, origins),
+            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
+          )
+        else
+          subject
+        end
+      end
 
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
