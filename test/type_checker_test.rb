@@ -10019,6 +10019,170 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The invariants of a class hold of the methods that it inherits, by their contracts, as its constraints do
+  def test_invariants_of_inherited_methods
+    errors = check(<<~ROUPE)
+      class Refused < StandardError
+      end
+
+      class Gauge
+        var @level :: Integer
+        model level :: Integer
+        model level = @level
+        attr_writer :level
+
+        def initialize → void
+          ensures level′ = 0
+          @level = 0
+        end
+
+        pure def read → Integer ≜ level
+          @level
+        end
+
+        def lift → void
+          modifies level
+          ensures  level′ = level + 1
+          @level = @level + 1
+        end
+
+        def lower → void
+          modifies level
+          ensures  level′ = level - 1
+          @level = @level - 1
+        end
+
+        def touch → void
+          modifies level
+          @level = @level + 1
+        end
+
+        def drop → void
+          modifies level
+          raises   Refused ensures level′ = level - 2
+          ensures  level′ = level
+          @level = @level - 2
+          raise new Refused("dropped")
+        end
+
+        def refuse → void
+          modifies level
+          raises   Refused when level < 0
+          ensures  level′ = level + 1
+          raise new Refused("refused") if @level < 0
+          @level = @level + 1
+        end
+
+        def sink(depth :: Integer) → void
+          requires depth ≤ 0
+          modifies level
+          ensures  level′ = level - depth
+          @level = @level - depth
+        end
+
+        private def reset → void
+          modifies level
+          ensures  level′ = -1
+          @level = -1
+        end
+      end
+
+      # The methods that a class inherits keep its invariant by their contracts
+      class Floor < Gauge
+        invariant level ≥ 0
+
+        def positive → Integer
+          ensures result ≥ 0
+          read
+        end
+      end
+
+      # The `initialize` that a class inherits gives the object a state with the invariant
+      class High < Gauge
+        invariant level ≥ 1
+      end
+
+      # An invariant of the instance variables of the class, which the methods that it inherits do not change
+      class Counted < Gauge
+        var @steps :: Integer
+        invariant @steps ≥ 0
+
+        def initialize → void
+          @steps = 0
+          super()
+        end
+
+        def step → void
+          modifies @steps
+          @steps = @steps + 1
+        end
+      end
+
+      class Roll
+        let @floor :: Integer
+        let @marks :: own Array⟨Integer⟩
+        var @size :: Integer
+        var @tag :: Integer
+        model floor :: Integer
+        model floor = @floor
+        model marks :: Seq⟨Integer⟩
+        model marks = @marks
+        model size :: Integer
+        model size = @size
+        attr_reader :tag
+
+        def initialize(floor :: Integer) → void
+          raises Refused
+          ensures marks′ = [] ∧ size′ = 0
+          raise new Refused("no") if floor > 100
+          @floor = floor
+          @marks = []
+          @size = 0
+          @tag = 0
+        end
+
+        pure def count → Integer ≜ marks.size
+          @marks.size
+        end
+
+        def mark(value :: Integer) → void
+          requires value > 0
+          modifies marks, size
+          ensures marks′ = marks + [value]
+          ensures size′ = size + 1
+          @marks << value
+          @size = @size + 1
+        end
+      end
+
+      # The invariants hold where an inherited method begins, and not where the inherited `initialize` does. The readers,
+      # the `pure` methods, and the methods of `extern` change nothing that an invariant reads.
+      class Positive < Roll
+        invariant ∀ x ∈ marks. x > 0
+        invariant floor ≥ 0
+        invariant size ≥ 0
+        invariant size ≠ -1
+      end
+    ROUPE
+    assert_equal(
+      [
+        "68:2: the invariant `level ≥ 0` does not hold after `lower`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `touch`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `drop`, which `Floor` inherits from `Gauge`, where it raises `Refused`",
+        "68:2: the invariant `level ≥ 0` does not hold after `reset`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `level=`, which `Floor` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `initialize`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `lower`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `touch`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `drop`, which `High` inherits from `Gauge`, where it raises `Refused`",
+        "78:2: the invariant `level ≥ 1` does not hold after `reset`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `level=`, which `High` inherits from `Gauge`",
+        "138:2: the invariant `floor ≥ 0` does not hold after `initialize`, which `Positive` inherits from `Roll`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_refinements_of_parameters
     errors = check(<<~ROUPE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n

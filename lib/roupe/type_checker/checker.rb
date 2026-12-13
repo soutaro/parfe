@@ -38,6 +38,10 @@ module Roupe
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
+    # The states of a call of an inherited method as its callers know them: where it begins, where it returns, and
+    # where it raises each exception
+    InheritedCall = Data.define(:pre, :returned, :raised)
+
     # An instance variable of the objects of a class, with the field of its values
     InstanceField = Data.define(:name, :variable, :family)
 
@@ -4700,7 +4704,60 @@ module Roupe
           return
         end
         state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
-        translate(node.formula, state_scope(state, type_context(context)), {}, true)
+        types = type_context(context)
+        if translate(node.formula, state_scope(state, types), {}, true)
+          check_inherited_invariant(node, definition, types)
+        end
+      end
+
+      # The methods that the class inherits keep the invariant by their contracts, as they keep a constraint: their bodies
+      # are proved with the invariants of their own classes, and a method of the class or of a class that inherits it
+      # calls them on `self`. The `initialize` that the class inherits gives the object its first state.
+      private def check_inherited_invariant(node, definition, types)
+        seen = []
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && changing?(method)
+              check_invariant_after(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_invariant_after(node, definition, method, ancestor, types)
+        receiver = @values.fresh("self", definition.self_type)
+        bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
+        before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+        created = method.name == :initialize
+        unless created
+          # The invariants of the class hold where the method begins
+          definition.invariants.each do |clause|
+            term = translate(clause.formula, state_scope(before, types), {}, false)
+            if term
+              before = before.assume(term)
+            end
+          end
+        end
+        call = inherited_call(method, ancestor, bound, before)
+        formula = node.formula
+        place = "the invariant `#{text_of(formula)}` does not hold after `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
+        prove_formula(call.returned, formula, state_scope(call.returned, types), place, node.location)
+        unless created
+          call.raised.each do |exception, raising|
+            prove_formula(raising, formula, state_scope(raising, types), "#{place}, where it raises `#{exception}`", node.location)
+          end
+        end
+      end
+
+      # Whether a call of the method can change what an invariant reads: a method of the objects that is not `pure` and
+      # not a reader. The methods of `extern` read and assign no instance variable of the program.
+      private def changing?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=")
+        !method.singleton && !(node && node.pure) && !reader && !extern_method?(method)
       end
 
       # A constraint reads the state where a method begins, and with `′` the state where it leaves. It holds of a method
@@ -4745,7 +4802,22 @@ module Roupe
         self_type = definition.self_type
         object = @verifier.fresh("object", self_type)
         bound = Bound.new(term: object, type: self_type)
-        pre = Locals.empty(@values)
+        call = inherited_call(method, ancestor, bound, Locals.empty(@values))
+        formula = node.formula
+        place = "the constraint `#{text_of(formula)}` does not hold of `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
+        prove_formula(call.returned, formula, SpecScope.new(variables: {}, receiver: bound, state: call.pre, post: call.returned, result: nil, type_context: types, narrowed: {}), place, node.location)
+        call.raised.each do |exception, raising|
+          scope = SpecScope.new(variables: {}, receiver: bound, state: call.pre, post: raising, result: nil, type_context: types, narrowed: {})
+          prove_formula(raising, formula, scope, "#{place}, where it raises `#{exception}`", node.location)
+        end
+      end
+
+      # The states of a call of the method of the ancestor on the object, as a method that calls it knows them: the state
+      # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
+      # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
+      private def inherited_call(method, ancestor, bound, before)
+        object = bound.term
+        pre = before
         parameters = parameter_bounds(method, [], pre, {})
         contract = method.node ? method.node.contract : []
         method_types = method.type_context
@@ -4769,7 +4841,7 @@ module Roupe
             current = current.forget_families(families, @verifier.kept(whole.term, false, current))
           end
         end
-        current = current.forget_families(represented(self_type.name), @verifier.kept(object, false, current))
+        current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
         # The method is proved to keep the constraints of its own class
         class_constraints(ancestor).each do |constraint, constraint_type|
           kept_scope = SpecScope.new(
@@ -4782,8 +4854,6 @@ module Roupe
             current = current.assume(term)
           end
         end
-        formula = node.formula
-        place = "the constraint `#{text_of(formula)}` does not hold of `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
         returned = current
         if method_types
           result = Bound.new(term: @verifier.fresh(method.name.to_s, method.overloads.fetch(0).return_type), type: @subtyping.bounded(method.overloads.fetch(0).return_type))
@@ -4795,20 +4865,18 @@ module Roupe
             end
           end
         end
-        prove_formula(returned, formula, SpecScope.new(variables: {}, receiver: bound, state: pre, post: returned, result: nil, type_context: types, narrowed: {}), place, node.location)
-        # A method that raises by `raises … when` has changed nothing
+        raised = []
         contract.each do |clause|
           if clause.is_a?(AST::RaisesNode) && clause.condition.nil? && method_types
             clause.types.each do |declared|
               exception = @definitions.resolve(declared, method_types)
               if exception.is_a?(Types::ClassInstance) && checked?(exception)
-                raising = raise_postconditions(method, bound, parameters, pre, current, exception)
-                scope = SpecScope.new(variables: {}, receiver: bound, state: pre, post: raising, result: nil, type_context: types, narrowed: {})
-                prove_formula(raising, formula, scope, "#{place}, where it raises `#{exception}`", node.location)
+                raised << [exception, raise_postconditions(method, bound, parameters, pre, current, exception)]
               end
             end
           end
         end
+        InheritedCall.new(pre: pre, returned: returned, raised: raised)
       end
 
       # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
