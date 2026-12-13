@@ -4338,6 +4338,242 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The objects of a class have one instance variable of a name, with those of its superclasses
+  def test_instance_variables_of_superclasses_declared_again
+    assert_errors(
+      [
+        "21:2: `@level` is an instance variable of `Base`, which `Child` inherits: its objects have one `@level`"
+      ],
+      <<~ROUPE
+        class Base
+          var @level :: Integer
+
+          def initialize → void
+            @level = 0
+          end
+
+          attr_reader :level
+        end
+
+        class Middle < Base
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+            super()
+          end
+        end
+
+        class Child < Middle
+          var @level :: Integer
+          var @steps :: Integer
+
+          def initialize → void
+            @level = 5
+            @steps = 0
+            super()
+            assert @level = 5
+          end
+        end
+
+        class Other
+          var @level :: Integer
+
+          def initialize → void
+            @level = 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
+  def test_what_super_changes_in_a_body
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          ensures @n′ = 0
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def step(k :: Integer) → void
+          modifies @n
+          raises Overdraft
+          @n = @n + 1
+          raise new Overdraft("no") if k > 3
+        end
+
+        overridable def run(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+
+        overridable def each(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+      end
+
+      class Child < Base
+        # What `super` changed is not known in a `rescue` clause
+        override def step(k :: Integer) → void
+          modifies @n
+          let before = n
+          begin
+            super(k)
+          rescue Overdraft
+            assert n = before
+          end
+        end
+
+        # ... after a loop
+        override def run(k :: Integer) → void
+          modifies @n
+          let before = n
+          var i = 0
+          while i < k
+            super(k)
+            i = i + 1
+          end
+          assert n = before
+        end
+
+        # ... and after a block
+        override def each(k :: Integer) → void
+          modifies @n
+          let before = n
+          [1, 2].each { |x| super(x) }
+          assert n = before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "40:6: cannot prove `n = before`",
+        "53:4: cannot prove `n = before`",
+        "61:4: cannot prove `n = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # The objects in the instance variables of a superclass are those of `self` in the methods of a subclass: one of
+  # the representation changes with `self`, and a shared one is in `modifies`
+  def test_objects_of_superclass_instance_variables
+    assert_errors(
+      [
+        "48:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
+        "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
+        "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
+      ],
+      <<~ROUPE
+        class Journal
+          let @lines :: own Array⟨Integer⟩
+          let @log :: Array⟨Integer⟩
+          model lines :: Seq⟨Integer⟩
+          model lines = @lines
+
+          def initialize(log :: Array⟨Integer⟩) → void
+            ensures lines′ = []
+            @lines = []
+            @log = log
+          end
+
+          def add(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line]
+            @lines << line
+          end
+
+          def note(line :: Integer) → void
+            modifies @log
+            @log << line
+          end
+        end
+
+        class Audited < Journal
+          def twice(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line, line]
+            add(line)
+            add(line)
+          end
+
+          def held(line :: Integer) → void
+            modifies @lines
+            add(line)
+          end
+
+          def plain(line :: Integer) → void
+            add(line)
+          end
+
+          def noted(line :: Integer) → void
+            modifies @log
+            note(line)
+          end
+
+          def unsaid(line :: Integer) → void
+            note(line)
+          end
+
+          def wrong(line :: Integer) → void
+            requires line = 7
+            modifies lines
+            ensures lines′ = lines + [line]
+            add(line)
+            add(line)
+          end
+        end
+
+        class Shop
+          let @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+          end
+        end
+
+        class Keeper
+          let @shop :: Shop
+
+          def initialize(shop :: Shop) → void
+            @shop = shop
+          end
+
+          def restock(item :: Integer) → void
+            modifies @shop
+            @shop.add(item)
+          end
+        end
+
+        # A shared object of the superclass changes with what it owns
+        class Helper < Keeper
+          def again(item :: Integer) → void
+            modifies @shop
+            restock(item)
+            restock(item)
+          end
+
+          def unsaid(item :: Integer) → void
+            restock(item)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_new_objects_of_own_instance_variables
     assert_errors(
       [

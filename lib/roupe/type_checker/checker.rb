@@ -37,6 +37,9 @@ module Roupe
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
+    # An instance variable of the objects of a class, with the field of its values
+    InstanceField = Data.define(:name, :variable, :family)
+
     # A checked exception raised at the location
     Raised = Data.define(:type, :location)
 
@@ -163,6 +166,7 @@ module Roupe
             check_invariant_formula(statement, current_context)
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [], true, true, statement.kind == :var)
+            check_inherited_variable(statement, current_context)
           when AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
@@ -1768,6 +1772,27 @@ module Roupe
       private def check_initialized(locals, used, location)
         unless locals.unassigned.empty?
           error("#{used} before `initialize` #{unassigned_text(locals.unassigned)}", location)
+        end
+      end
+
+      # An object has one instance variable of a name, which the methods of its class and of the superclasses read and
+      # assign: a class does not declare one that a superclass declares
+      private def check_inherited_variable(node, context)
+        class_name = context.class_name
+        unless class_name
+          return
+        end
+        definition = @definitions.class_definition(class_name)
+        superclass = definition ? definition.superclass : nil
+        seen = []
+        while superclass.is_a?(Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          if parent && parent.instance_variables.key?(node.name)
+            error("`#{node.name}` is an instance variable of `#{parent.name.join("::")}`, which `#{class_name.join("::")}` inherits: its objects have one `#{node.name}`", node.location)
+            return
+          end
+          superclass = parent ? parent.superclass : nil
         end
       end
 
@@ -4798,13 +4823,12 @@ module Roupe
         self_value = entry.receiver
         definition = @definitions.class_definition(frame.method.owner)
         if self_value && definition
-          definition.instance_variables.each do |holder, variable|
-            holder_family = entry.own_family(holder)
-            if holder_family && variable.kind == :let && object == entry.read(holder_family, SMT.name(self_value))
-              if footprint.held.include?(holder) || owns_all?(variable.type)
+          instance_fields(definition).each do |field|
+            if field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+              if footprint.held.include?(field.name) || owns_all?(field.variable.type)
                 return
               end
-              named = named || holder.to_s
+              named = named || field.name.to_s
             end
           end
         end
@@ -4845,11 +4869,10 @@ module Roupe
         definition = @definitions.class_definition(class_name)
         if self_value && definition
           receiver = SMT.name(self_value)
-          covered = definition.instance_variables.any? do |holder, variable|
-            holder_family = entry.own_family(holder)
-            in_field = holder_family ? object == entry.read(holder_family, receiver) || object == locals.read(holder_family, receiver) : false
+          covered = instance_fields(definition).any? do |field|
+            in_field = object == entry.read(field.family, receiver) || object == locals.read(field.family, receiver)
             # The object in an instance variable of `modifies`, or of the representation of `self`
-            in_field && (footprint.held.include?(holder) || owns_all?(variable.type))
+            in_field && (footprint.held.include?(field.name) || owns_all?(field.variable.type))
           end
           if covered
             return
@@ -4863,10 +4886,9 @@ module Roupe
           end
         end
         if named.nil? && self_value && definition
-          definition.instance_variables.each do |holder, variable|
-            holder_family = entry.own_family(holder)
-            if named.nil? && variable.kind == :let && holder_family && object == entry.read(holder_family, SMT.name(self_value))
-              named = holder.to_s
+          instance_fields(definition).each do |field|
+            if named.nil? && field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+              named = field.name.to_s
             end
           end
         end
@@ -4876,6 +4898,26 @@ module Roupe
         else
           error("`#{method.name}` modifies `#{name}` of an object that is not in the `modifies` of `#{frame.method.name}`", location)
         end
+      end
+
+      # The instance variables of the objects of the class, each with its field: those that the class declares, and those
+      # of its superclasses, whose methods the objects have
+      private def instance_fields(definition)
+        fields = []
+        seen = []
+        current = definition
+        while current && !seen.include?(current.name)
+          seen << current.name
+          current.instance_variables.each do |name, variable|
+            family = @verifier.instance_family(current.name, name)
+            if family
+              fields << InstanceField.new(name: name, variable: variable, family: family)
+            end
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        fields
       end
 
       # Whether the objects of the type are of the representation
@@ -5068,7 +5110,7 @@ module Roupe
       private def changed_families(node, context)
         names = []
         self_names = []
-        collect_called(node, names, self_names)
+        collect_called(node, names, self_names, context.method_name)
         families = []
         names.uniq.each do |name|
           known = @called[name]
@@ -5122,8 +5164,9 @@ module Roupe
         families
       end
 
-      # The names of the methods called on receivers other than `self`, and on `self`
-      private def collect_called(value, names, self_names)
+      # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
+      # name, of the superclass, on `self`
+      private def collect_called(value, names, self_names, method_name)
         case value
         when AST::CallNode
           receiver = value.receiver
@@ -5132,13 +5175,18 @@ module Roupe
           else
             self_names << value.name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
+        when AST::SuperNode
+          if method_name
+            self_names << method_name
+          end
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         when Array
-          value.each { |element| collect_called(element, names, self_names) }
+          value.each { |element| collect_called(element, names, self_names, method_name) }
         when Location, AST::DefNode, AST::LambdaNode
           nil
         when Data
-          value.to_h.each_value { |field| collect_called(field, names, self_names) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         end
       end
 
