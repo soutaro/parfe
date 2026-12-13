@@ -84,6 +84,9 @@ module Roupe
         @ghost_reads = 0
         # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
         @elements = {}
+        # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
+        # as `==` and `!=`
+        @compared = []
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -464,8 +467,10 @@ module Roupe
           right = operands.fetch(index + 1)
           case operator
           when :"="
+            @compared << [left.type, right.type]
             relations << SMT.equality(left.term, right.term)
           when :"≠"
+            @compared << [left.type, right.type]
             relations << SMT.negation(SMT.equality(left.term, right.term))
           else
             left_number = integer_number(left, node.operands.fetch(index))
@@ -879,7 +884,7 @@ module Roupe
       # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
       # does not call itself.
 
-      attr_reader :ghost_reads
+      attr_reader :ghost_reads, :compared
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters
       def check_measure(definition)
