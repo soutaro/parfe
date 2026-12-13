@@ -43,9 +43,9 @@ module Roupe
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
-    # The states of a call of an inherited method as its callers know them: where it begins, where it returns, and
-    # where it raises each exception
-    InheritedCall = Data.define(:pre, :returned, :raised)
+    # The states of a call of a method as its callers know them: where it begins, where it returns, with `result` for
+    # what it returns, and where it raises each exception
+    InheritedCall = Data.define(:pre, :returned, :raised, :result)
 
     # An instance variable of the objects of a class, with the field of its values
     InstanceField = Data.define(:name, :variable, :family)
@@ -279,7 +279,10 @@ module Roupe
           when AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
-          when AST::MixNode, AST::ConstantDeclarationNode
+          when AST::MixNode
+            check_declared(statement.type, type_context(current_context), true, true)
+            check_mixin(statement, current_context)
+          when AST::ConstantDeclarationNode
             check_declared(statement.type, type_context(current_context), true, true)
           when AST::SelfTypeNode, AST::ExternNode, AST::ModelNode, AST::ModelValueNode
             nil
@@ -290,6 +293,7 @@ module Roupe
             end
           when AST::CallNode
             if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
+              check_attributes(statement, current_context)
               check_writers(statement, current_context)
             else
               current_locals = synthesize(statement, current_locals, current_context).locals
@@ -4520,17 +4524,88 @@ module Roupe
           # The types are compared with the type parameters of the method
           scope(context, method.overloads.fetch(0).type_parameters)
           reason = incompatibility(method.overloads.fetch(0), {}, parent.method.overloads.fetch(0), parent.mapping)
+          prefix = "`#{node.name}` is not compatible with `#{parent_name}`"
           if reason
-            error("`#{node.name}` is not compatible with `#{parent_name}`: #{reason}", node.name_location)
+            error("#{prefix}: #{reason}", node.name_location)
+          else
+            check_contract(definition, method, parent.method, prefix, node.name_location, type_context(context))
           end
         end
       end
 
-      # The method of the ancestors after the class, which the method of the class overrides
-      private def inherited_method(definition, name)
+      # The methods of a module that a class mixes in take the place of the methods that the class has from the
+      # ancestors after the module, its superclass and its other modules, as the methods that override them do: such a
+      # method is one that can be overridden, and the method of the module has a compatible type and contract, for the
+      # objects of the class. An `abstract def` of the module is checked so too, as the method that implements it is
+      # checked with its contract only. Of the modules that the module mixes in itself, the first method of a name is
+      # the one that takes the place. A method of `extern` that takes the place of one of `extern` is trusted.
+      private def check_mixin(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        mixed = resolve(node.type, context)
+        unless definition && mixed.is_a?(Types::ClassInstance)
+          return
+        end
         ancestors = @subtyping.ancestors(definition.self_type)
-        index = ancestors.index { |ancestor| ancestor.name == definition.name } || 0
-        ancestors.drop(index + 1).each do |ancestor|
+        brought = @subtyping.ancestors(mixed).map { |ancestor| ancestor.name }
+        seen = [:initialize]
+        ancestors.each_with_index do |ancestor, index|
+          module_definition = brought.include?(ancestor.name) ? @definitions.class_definition(ancestor.name) : nil
+          methods = module_definition ? module_definition.methods.values : []
+          later = ancestors.drop(index + 1).reject { |other| brought.include?(other.name) }
+          methods.each do |method|
+            parent = seen.include?(method.name) ? nil : method_of(later, method.name)
+            seen << method.name
+            if module_definition && parent && !(extern_method?(method) && extern_method?(parent.method))
+              mapping = @subtyping.mapping(module_definition.type_parameters, ancestor.arguments)
+              check_replaced(definition, Found.new(method: method, mapping: mapping), parent, node.location, context)
+            end
+          end
+        end
+      end
+
+      # The reader or the writer of an attribute with the name of a method of an ancestor takes the place of that
+      # method, as a method that overrides it does, without `override`
+      private def check_attributes(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        if definition.nil? || node.name == :private_constant
+          return
+        end
+        node.arguments.each do |argument|
+          names = argument.is_a?(AST::SymbolNode) ? [argument.value, :"#{argument.value}="] : []
+          names.each do |name|
+            method = definition.methods[name]
+            parent = method && method.attribute ? inherited_method(definition, name) : nil
+            if method && parent
+              check_replaced(definition, Found.new(method: method, mapping: {}), parent, argument.location, context)
+            end
+          end
+        end
+      end
+
+      # The method of a module, or of an attribute, takes the place of `parent` in the objects of the class
+      private def check_replaced(definition, found, parent, location, context)
+        method = found.method
+        name = "`#{method.name}` of `#{method.owner.join("::")}`"
+        parent_name = "#{parent.method.owner.join("::")}##{method.name}"
+        unless overridable?(parent.method)
+          error("#{name} overrides `#{parent_name}`, which cannot be overridden", location)
+          return
+        end
+        scope(context, method.overloads.fetch(0).type_parameters)
+        reason = incompatibility(method.overloads.fetch(0), found.mapping, parent.method.overloads.fetch(0), parent.mapping)
+        prefix = "#{name} is not compatible with `#{parent_name}`"
+        if reason
+          error("#{prefix}: #{reason}", location)
+        else
+          check_contract(definition, method, parent.method, prefix, location, type_context(context))
+        end
+      end
+
+      # The first method of the name in the ancestors
+      private def method_of(ancestors, name)
+        ancestors.each do |ancestor|
           ancestor_definition = @definitions.class_definition(ancestor.name)
           method = ancestor_definition ? ancestor_definition.methods[name] : nil
           if ancestor_definition && method
@@ -4538,6 +4613,13 @@ module Roupe
           end
         end
         nil
+      end
+
+      # The method of the ancestors after the class, which the method of the class overrides
+      private def inherited_method(definition, name)
+        ancestors = @subtyping.ancestors(definition.self_type)
+        index = ancestors.index { |ancestor| ancestor.name == definition.name } || 0
+        method_of(ancestors.drop(index + 1), name)
       end
 
       # A method of `extern` can be overridden unless it is `final`, and a method of Roupe when it is `overridable`,
@@ -4611,7 +4693,156 @@ module Roupe
             reasons << "it raises `#{child_exception}`, which the parent does not"
           end
         end
+        reasons.concat(block_incompatibility(child.block, child_mapping, parent.block, renaming))
         reasons.empty? ? nil : reasons.join(", ")
+      end
+
+      # Why the method of the block `child` cannot be given the block of a call of the method of the block `parent`: it
+      # needs a block where the call can have none, it calls the block as a function that the block is not, or it keeps
+      # the block, which the caller wrote as one that runs while the method does
+      private def block_incompatibility(child, child_mapping, parent, renaming)
+        child_function = child ? child.function : nil
+        parent_function = parent ? parent.function : nil
+        unless child && child_function
+          return []
+        end
+        unless parent && parent_function
+          return child.required ? ["it needs a block, which the parent does not take"] : []
+        end
+        reasons = []
+        given = Types.substitute(parent_function, renaming)
+        taken = Types.substitute(child_function, child_mapping)
+        unless subtype?(given, taken)
+          reasons << "its block is `#{taken}`, not `#{given}`"
+        end
+        if child.required && !parent.required
+          reasons << "it needs a block, which the parent does not"
+        end
+        if child.escaping && !parent.escaping
+          reasons << "its block is `escaping`, which the block of the parent is not"
+        end
+        reasons
+      end
+
+      # A method that overrides or implements `other` is called where `other` is, by a caller that reads the contract of
+      # `other` and has an object of the class. So it is `pure` where `other` is; its preconditions hold where those of
+      # `other` do; what its `modifies` says that a call changes is what that of `other` says; and the postconditions
+      # of `other` hold after a call of it as its callers know the call, with its `modifies` and its postconditions,
+      # where the block that it takes, the code of the caller, has changed any field before. The invariants of the class
+      # hold where the method begins and where it returns. A field of `self` that the class of `other` does not have is
+      # not one that the `modifies` of `other` can name.
+      private def check_contract(definition, method, other, prefix, location, types)
+        self_type = definition.self_type
+        if pure_call?(other, self_type) && !pure_call?(method, self_type)
+          error("#{prefix}: it is not `pure`, which the parent is", location)
+          return
+        end
+        bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
+        before = assume_class_invariants(definition, bound, Locals.empty(@values), types)
+        given = parameter_bounds(other, [], before, {})
+        pre = assume_requires(other, bound, given, before)
+        parameters = same_parameters(method, other, given, pre)
+        node = method.node
+        method_types = method.type_context
+        if node && method_types
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: nil, result: nil, type_context: method_types, narrowed: {})
+          node.contract.each do |clause|
+            if clause.is_a?(AST::RequiresNode)
+              prove_compatible(pre, clause.formula, scope, "#{prefix}: it requires `#{text_of(clause.formula)}`, which the parent does not", location)
+            end
+          end
+        end
+        check_modified(method, other, bound, parameters, given, pre, prefix, location)
+        block = method.overloads.fetch(0).block
+        changed = block && block.function ? pre.havoc_families(@verifier.changing_families) : pre
+        # The method is proved to keep the constraints of its own class, which bind it
+        ancestor = @subtyping.ancestors(self_type).find { |found| found.name == method.owner } || self_type
+        call = called(method, constrained?(method) ? class_constraints(ancestor) : [], bound, parameters, pre, changed)
+        returned = assume_class_invariants(definition, bound, call.returned, types)
+        other_node = other.node
+        other_types = other.type_context
+        unless other_node && other_types
+          return
+        end
+        scope = SpecScope.new(variables: given, receiver: bound, state: pre, post: returned, result: call.result, type_context: other_types, narrowed: {})
+        other_node.contract.each do |clause|
+          if clause.is_a?(AST::EnsuresNode)
+            prove_compatible(returned, clause.formula, scope, "#{prefix}: it does not ensure `#{text_of(clause.formula)}`, which the parent does", location)
+          end
+        end
+      end
+
+      # Reports `message` unless the facts imply the formula. A formula that is not read here, as one of the block of a
+      # method of `extern`, is not known to hold.
+      private def prove_compatible(locals, node, scope, message, location)
+        labels = {}
+        term = translate(node, scope, labels, false)
+        if term
+          @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
+        else
+          error(message, location)
+        end
+      end
+
+      # What the `modifies` of the method says that a call changes is what that of `other`, which it overrides, says: the
+      # callers of `other` know nothing else to change. The fields of `self` that the class of `other` does not have are
+      # not compared, and the instance variable of a writer is one of them.
+      private def check_modified(method, other, bound, parameters, given, pre, prefix, location)
+        node = method.node
+        unless node
+          return
+        end
+        allowed = footprint(other, bound, given, pre)
+        wholes = changed_objects(other, bound, given, pre).map { |whole| whole.term }
+        owner = @definitions.class_definition(other.owner)
+        known = owner ? instance_fields(owner).map { |field| field.family } : []
+        modifies_targets(node).each do |written|
+          changes = target_changes(written, method, bound, parameters, pre).reject { |family, object| object == bound.term && !known.include?(family) }
+          objects = target_objects(written, method, bound, parameters, pre)
+          unless changes.all? { |change| allowed.include?(change) } && objects.all? { |whole| wholes.include?(whole.term) }
+            error("#{prefix}: it modifies `#{written.location.text}`, which the parent does not", location)
+          end
+        end
+      end
+
+      # The values of the parameters of the method, which are those of the parameters of `other`, which it overrides: by
+      # the order of the parameters, and by the names of the keywords
+      private def same_parameters(method, other, given, locals)
+        own = parameter_bounds(method, [], locals, {})
+        names = positional_names(method)
+        other_names = positional_names(other)
+        shared = {}
+        own.each do |name, parameter|
+          index = names.index(name)
+          other_name = index ? other_names[index] : name
+          value = other_name ? given[other_name] : nil
+          shared[name] = value ? parameter.with(term: value.term) : parameter
+        end
+        shared
+      end
+
+      # The names of the parameters of the method that are given by their order, with nil for one without a name
+      private def positional_names(method)
+        node = method.node
+        parameters = node ? node.parameters : nil
+        unless parameters
+          return []
+        end
+        requireds = parameters.requireds.map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil }
+        requireds + parameters.optionals.map { |parameter| parameter.name }
+      end
+
+      # The state with the invariants of the class for the object
+      private def assume_class_invariants(definition, bound, locals, types)
+        current = locals
+        definition.invariants.each do |clause|
+          scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: types, narrowed: {})
+          term = translate(clause.formula, scope, {}, false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        current
       end
 
       # The abstract methods that the class does not implement
@@ -4649,8 +4880,11 @@ module Roupe
           found = lookup(definition.self_type, required.name)
           if found
             reason = incompatibility(found.method.overloads.fetch(0), found.mapping, required.overloads.fetch(0), mapping)
+            prefix = "`#{required.name}` is not compatible with `#{implemented}`"
             if reason
-              error("`#{required.name}` is not compatible with `#{implemented}`: #{reason}", node.location)
+              error("#{prefix}: #{reason}", node.location)
+            else
+              check_contract(definition, found.method, required, prefix, node.location, type_context(context))
             end
           else
             error("`#{definition.name.join("::")}` needs `#{required.name}` of `#{implemented}`", node.location)
@@ -5203,24 +5437,44 @@ module Roupe
       # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
       # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
       private def inherited_call(method, ancestor, bound, before)
-        object = bound.term
-        pre = before
-        parameters = parameter_bounds(method, [], pre, {})
-        contract = method.node ? method.node.contract : []
+        parameters = parameter_bounds(method, [], before, {})
+        pre = assume_requires(method, bound, parameters, before)
+        called(method, class_constraints(ancestor), bound, parameters, pre, pre)
+      end
+
+      # The state with the preconditions of the method, for the object and the values of the parameters
+      private def assume_requires(method, bound, parameters, locals)
+        node = method.node
         method_types = method.type_context
-        if method_types
-          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: nil, result: nil, type_context: method_types, narrowed: {})
-          contract.each do |clause|
-            term = clause.is_a?(AST::RequiresNode) ? translate(clause.formula, scope, {}, false) : nil
-            if term
-              pre = pre.assume(term)
-            end
+        unless node && method_types
+          return locals
+        end
+        current = locals
+        scope = SpecScope.new(variables: parameters, receiver: bound, state: locals, post: nil, result: nil, type_context: method_types, narrowed: {})
+        node.contract.each do |clause|
+          term = clause.is_a?(AST::RequiresNode) ? translate(clause.formula, scope, {}, false) : nil
+          if term
+            current = current.assume(term)
           end
         end
-        current = pre
-        footprint(method, bound, parameters, pre).each do |family, changed|
+        current
+      end
+
+      # The states of a call of the method that begins in `pre`, on the object and with the values of the parameters.
+      # From `changed`, which is `pre` or what the block of the call has made of it, what the `modifies` of the method
+      # says has changed, and what the object owns unless the method is `pure`; and the result is what the constraints,
+      # those of the class of the method that it is proved to keep, and its postconditions say, and the field of a
+      # reader.
+      private def called(method, constraints, bound, parameters, pre, changed)
+        object = bound.term
+        node = method.node
+        contract = node ? node.contract : []
+        method_types = method.type_context
+        method_type = method.overloads.fetch(0)
+        current = changed
+        footprint(method, bound, parameters, pre).each do |family, written|
           found = @values.family(family)
-          current = current.update(family, changed, found ? found.type : unknown_type)
+          current = current.update(family, written, found ? found.type : unknown_type)
         end
         changed_objects(method, bound, parameters, pre).each do |whole|
           members(whole.type).each do |member|
@@ -5228,9 +5482,10 @@ module Roupe
             current = current.forget_families(families, @verifier.kept(whole.term, false, current))
           end
         end
-        current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
-        # The method is proved to keep the constraints of its own class
-        class_constraints(ancestor).each do |constraint, constraint_type|
+        unless pure_call?(method, bound.type)
+          current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
+        end
+        constraints.each do |constraint, constraint_type|
           kept_scope = SpecScope.new(
             variables: {}, receiver: Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
             type_context: constraint.type_context,
@@ -5242,8 +5497,10 @@ module Roupe
           end
         end
         returned = current
+        read = parameters.empty? ? @verifier.accessor(bound.type, method.name) : nil
+        value = read ? read.read(current, object) : @verifier.fresh(method.name.to_s, method_type.return_type)
+        result = Bound.new(term: value, type: @subtyping.bounded(method_type.return_type))
         if method_types
-          result = Bound.new(term: @verifier.fresh(method.name.to_s, method.overloads.fetch(0).return_type), type: @subtyping.bounded(method.overloads.fetch(0).return_type))
           scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result, type_context: method_types, narrowed: {})
           contract.each do |clause|
             term = clause.is_a?(AST::EnsuresNode) ? translate(clause.formula, scope, {}, false) : nil
@@ -5263,7 +5520,7 @@ module Roupe
             end
           end
         end
-        InheritedCall.new(pre: pre, returned: returned, raised: raised)
+        InheritedCall.new(pre: pre, returned: returned, raised: raised, result: result)
       end
 
       # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
@@ -5870,48 +6127,54 @@ module Roupe
           changes << [@verifier.state_family(method.owner), receiver.term]
           return changes
         end
-        node.contract.each do |clause|
-          if clause.is_a?(AST::ModifiesNode)
-            clause.targets.each do |written|
-              target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
-              case target
-              when AST::Spec::InstanceVariable
-                target_receiver = target.receiver
-                case target_receiver
-                when nil
-                  family = @verifier.instance_family(method.owner, target.name)
-                  found = family ? @values.family(family) : nil
-                  if family && found
-                    # A `var` instance variable is assigned, and the object in a `let` one changes
-                    if found.mutable
-                      changes << [family, receiver.term]
-                    else
-                      changes.concat(object_changes(found.type, locals.read(family, receiver.term)))
-                    end
-                  end
-                when AST::Spec::Variable
-                  parameter = parameters[target_receiver.name]
-                  parameter_type = parameter ? parameter.type : nil
-                  family = parameter_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(parameter_type.name, target.name) : nil
-                  if parameter && family
-                    changes << [family, parameter.term]
-                  end
-                when AST::Spec::InstanceVariable
-                  holder = @verifier.instance_family(method.owner, target_receiver.name)
-                  found = holder ? @values.family(holder) : nil
-                  held_type = found ? found.type : nil
-                  family = held_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(held_type.name, target.name) : nil
-                  if holder && family
-                    changes << [family, locals.read(holder, receiver.term)]
-                  end
-                end
-              when AST::Spec::Variable
-                parameter = parameters[target.name]
-                if parameter
-                  changes.concat(object_changes(parameter.type, parameter.term))
-                end
+        modifies_targets(node).each { |written| changes.concat(target_changes(written, method, receiver, parameters, locals)) }
+        changes
+      end
+
+      # What the `modifies` of the method names
+      private def modifies_targets(node)
+        node.contract.flat_map { |clause| clause.is_a?(AST::ModifiesNode) ? clause.targets : [] }
+      end
+
+      # The fields and the objects that change by one target of the `modifies` of the method
+      private def target_changes(written, method, receiver, parameters, locals)
+        changes = []
+        target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
+        case target
+        when AST::Spec::InstanceVariable
+          target_receiver = target.receiver
+          case target_receiver
+          when nil
+            family = @verifier.instance_family(method.owner, target.name)
+            found = family ? @values.family(family) : nil
+            if family && found
+              # A `var` instance variable is assigned, and the object in a `let` one changes
+              if found.mutable
+                changes << [family, receiver.term]
+              else
+                changes.concat(object_changes(found.type, locals.read(family, receiver.term)))
               end
             end
+          when AST::Spec::Variable
+            parameter = parameters[target_receiver.name]
+            parameter_type = parameter ? parameter.type : nil
+            family = parameter_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(parameter_type.name, target.name) : nil
+            if parameter && family
+              changes << [family, parameter.term]
+            end
+          when AST::Spec::InstanceVariable
+            holder = @verifier.instance_family(method.owner, target_receiver.name)
+            found = holder ? @values.family(holder) : nil
+            held_type = found ? found.type : nil
+            family = held_type.is_a?(Types::ClassInstance) ? @verifier.instance_family(held_type.name, target.name) : nil
+            if holder && family
+              changes << [family, locals.read(holder, receiver.term)]
+            end
+          end
+        when AST::Spec::Variable
+          parameter = parameters[target.name]
+          if parameter
+            changes.concat(object_changes(parameter.type, parameter.term))
           end
         end
         changes
@@ -5942,29 +6205,28 @@ module Roupe
       # The objects that a call of the method changes as wholes, with what they own: the parameters and the objects in
       # the `let` instance variables that its `modifies` names
       private def changed_objects(method, receiver, parameters, locals)
-        objects = []
         node = method.node
         unless node
-          return objects
+          return []
         end
-        node.contract.each do |clause|
-          if clause.is_a?(AST::ModifiesNode)
-            clause.targets.each do |written|
-              target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
-              case target
-              when AST::Spec::InstanceVariable
-                family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
-                found = family ? @values.family(family) : nil
-                if family && found && !found.mutable
-                  objects << Bound.new(term: locals.read(family, receiver.term), type: found.type)
-                end
-              when AST::Spec::Variable
-                parameter = parameters[target.name]
-                if parameter
-                  objects << parameter
-                end
-              end
-            end
+        modifies_targets(node).flat_map { |written| target_objects(written, method, receiver, parameters, locals) }
+      end
+
+      # The object that changes as a whole by one target of the `modifies` of the method
+      private def target_objects(written, method, receiver, parameters, locals)
+        objects = []
+        target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
+        case target
+        when AST::Spec::InstanceVariable
+          family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
+          found = family ? @values.family(family) : nil
+          if family && found && !found.mutable
+            objects << Bound.new(term: locals.read(family, receiver.term), type: found.type)
+          end
+        when AST::Spec::Variable
+          parameter = parameters[target.name]
+          if parameter
+            objects << parameter
           end
         end
         objects
