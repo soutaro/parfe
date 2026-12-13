@@ -3808,6 +3808,7 @@ module Roupe
             end
           end
         end
+        current = initialized(method, bound, parameters, pre, current, location, context)
         node = method.node
         type_context = method.type_context
         if node && type_context
@@ -3823,6 +3824,46 @@ module Roupe
         end
         current = call_exits(method, bound, parameters, pre, current, location, context, true)
         Typed.new(type: typed.type, locals: current, value: object)
+      end
+
+      # The state after `initialize` has changed the objects of its `modifies`, which are those that it is given: the
+      # method that creates the object changes them, as with a call
+      private def initialized(method, created, parameters, pre, locals, location, context)
+        frame = context.frame
+        current = locals
+        changes = footprint(method, created, parameters, pre).reject { |_family, changed| changed == created.term }
+        wholes = changed_objects(method, created, parameters, pre).reject { |whole| whole.term == created.term }
+        outside = (changes.map { |_family, changed| changed } + wholes.map { |whole| whole.term }).reject do |changed|
+          changed.is_a?(SMT::Name) && pre.fresh.include?(changed.name)
+        end
+        node = frame ? frame.node : nil
+        place = context.escaping
+        owner = method.owner.join("::")
+        if place && !outside.empty?
+          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        elsif node && node.pure && !node.trusted && !outside.empty?
+          error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        end
+        checked = frame && place.nil? && !frame.node.pure
+        changes.each do |family, changed|
+          if frame && checked
+            check_covered(frame, current, family, changed, method, location)
+          end
+          found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
+        end
+        wholes.each do |whole|
+          members(whole.type).each do |member|
+            whole_families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
+            unless whole_families.empty?
+              if frame && checked
+                check_object_covered(frame, current, whole.term, method, location)
+              end
+              current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+            end
+          end
+        end
+        current
       end
 
       private def super_node(node, locals, context)

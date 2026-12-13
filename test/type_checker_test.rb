@@ -5358,7 +5358,8 @@ class TypeCheckerTest < Minitest::Test
         "95:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
         "97:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
         "98:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
-        "100:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before"
+        "100:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
+        "100:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
       <<~ROUPE
         class Buffer
@@ -8089,6 +8090,135 @@ class TypeCheckerTest < Minitest::Test
             raise stop
           end
         end
+      ROUPE
+    )
+  end
+
+  def test_new_with_initialize_that_changes_its_arguments
+    assert_errors(
+      [
+        "72:4: cannot prove `registry.count = 0`, when registry.count = 1",
+        "76:8: `initialize` modifies `@count` of an object that is not in the `modifies` of `quiet`",
+        "76:8: `initialize` changes what `registry` owns, which is not in the `modifies` of `quiet`",
+        "83:4: cannot prove `gauge.level = 0`, when gauge.level = 5",
+        "87:8: `initialize` modifies `@level` of an object that is not in the `modifies` of `other_field`",
+        "99:8: `reads` is `pure`, and cannot create `Item`, whose `initialize` changes what it is given",
+        "105:13: a lambda cannot create `Item`, whose `initialize` changes what it is given",
+        "112:0: cannot prove `registry.count = 0`, when registry.count = 1"
+      ],
+      <<~ROUPE
+        class Registry
+          var @count :: Integer
+          let @names :: own Array⟨String⟩
+
+          def initialize → void
+            ensures @count′ = 0
+            @count = 0
+            @names = []
+          end
+
+          attr_reader :count
+
+          def add → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count = @count + 1
+          end
+
+          def name(name :: String) → void
+            modifies @names
+            @names << name
+          end
+        end
+
+        class Item
+          def initialize(registry :: Registry) → void
+            modifies registry
+            ensures registry.count′ = registry.count + 1
+            registry.add
+            registry.name("item")
+          end
+        end
+
+        class Gauge
+          var @level :: Integer
+
+          def initialize → void
+            @level = 0
+          end
+
+          attr_reader :level
+
+          def set(level :: Integer) → void
+            modifies @level
+            ensures @level′ = level
+            @level = level
+          end
+        end
+
+        class Counted
+          def initialize(gauge :: Gauge) → void
+            modifies gauge.@level
+            ensures gauge.level′ = 5
+            gauge.set(5)
+          end
+        end
+
+        class Probe
+          # What `initialize` changes is what the method that creates the object changes
+          def make(registry :: Registry) → Integer
+            requires registry.count = 0
+            modifies registry
+            ensures result = 1
+            new Item(registry)
+            registry.count
+          end
+
+          def kept(registry :: Registry) → void
+            requires registry.count = 0
+            modifies registry
+            new Item(registry)
+            assert registry.count = 0
+          end
+
+          def quiet(registry :: Registry) → void
+            new Item(registry)
+          end
+
+          def field(gauge :: Gauge) → void
+            requires gauge.level = 0
+            modifies gauge.@level
+            new Counted(gauge)
+            assert gauge.level = 0
+          end
+
+          def other_field(gauge :: Gauge) → void
+            new Counted(gauge)
+          end
+
+          # A new object is changed without `modifies`
+          def created → Integer
+            ensures result = 1
+            let registry = new Registry()
+            new Item(registry)
+            registry.count
+          end
+
+          pure def reads(registry :: Registry) → Integer
+            new Item(registry)
+            new Item(new Registry())
+            registry.count
+          end
+
+          def later(registry :: Registry) → λ() → void
+            -> { new Item(registry) }
+          end
+        end
+
+        let registry = new Registry()
+        new Item(registry)
+        assert registry.count = 1
+        assert registry.count = 0
       ROUPE
     )
   end
