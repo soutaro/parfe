@@ -897,7 +897,8 @@ module Roupe
         )
       end
 
-      # `s.size` and `s[i]`
+      # `s.size`, `s[i]`, and the first and the last elements, `s.first(n)` and `s.last(n)` of an `n` that is not
+      # negative
       private def sequence_call(node, object, elements, scope, labels)
         @ghost_reads += 1
         sequence = SMT.sequence_of(object.term)
@@ -918,8 +919,22 @@ module Roupe
           term = SMT.apply("seq.nth", [sequence, position])
           @elements[term.to_s] = elements
           Bound.new(term: term, type: elements)
+        when :first, :last
+          argument = node.arguments.size == 1 ? node.arguments[0] : nil
+          unless argument
+            error("`#{node.name}` of a sequence takes the number of the elements, as `s.#{node.name}(2)`", node.name_location)
+            return nil
+          end
+          count = number(argument, scope, labels)
+          unless count
+            return nil
+          end
+          # The elements from where `count` of them are left, or from the first when the sequence has fewer
+          rest = SMT.apply("-", [SMT.apply("seq.len", [sequence]), count])
+          start = node.name == :first ? SMT.number(0) : SMT.condition(SMT.apply(">=", [rest, SMT.number(0)]), rest, SMT.number(0))
+          Bound.new(term: SMT.sequence(SMT.apply("seq.extract", [sequence, start, count])), type: sequence_type(elements))
         else
-          error("`#{node.name}` is not of a sequence, which has `size` and `[i]`", node.name_location)
+          error("`#{node.name}` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
           nil
         end
       end
@@ -1198,9 +1213,30 @@ module Roupe
         result = AST::Spec::Result.new(location: term.location)
         if @subtyping.subtype?(return_type, Types::Bool.new)
           AST::Spec::Binary.new(operator: :"⇔", left: result, right: term, location: term.location)
+        elsif array_elements(return_type)
+          # The formula of a method that returns an `Array` is the sequence of the elements of the array
+          elements = AST::Spec::Call.new(receiver: result, name: :elements, name_location: term.location, arguments: [], location: term.location)
+          AST::Spec::Comparison.new(operands: [elements, term], operators: [:"="], location: term.location)
         else
           AST::Spec::Comparison.new(operands: [result, term], operators: [:"="], location: term.location)
         end
+      end
+
+      # The type of the elements of an `Array`, whose method with a formula says the sequence of them, or nil
+      private def array_elements(subject)
+        found = members(subject)
+        member = found[0]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Array]
+          return member.arguments[0] || Types::Unknown.new
+        end
+        nil
+      end
+
+      # The type that the formula of a method is of: the type that the method returns, and for an `Array` the sequence of
+      # its elements
+      private def formula_type(return_type)
+        elements = array_elements(return_type)
+        elements ? sequence_type(elements) : return_type
       end
 
       # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
@@ -1218,8 +1254,8 @@ module Roupe
           formula(term, scope, {})
         else
           bound = value(term, scope, {})
-          if bound && !@subtyping.subtype?(bound.type, return_type)
-            error("`#{node.name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+          if bound && !@subtyping.subtype?(bound.type, formula_type(return_type))
+            error("`#{node.name}` returns `#{return_type}`, and its formula is `#{bound.type}`#{sequence_hint(return_type)}", term.location)
           end
         end
         @defining.pop
@@ -1286,15 +1322,21 @@ module Roupe
             condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: return_type) : nil
           else
             bound = value(term, inner, {})
-            if bound && !@subtyping.subtype?(bound.type, return_type)
-              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+            if bound && !@subtyping.subtype?(bound.type, formula_type(return_type))
+              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`#{sequence_hint(return_type)}", term.location)
               bound = nil
             end
-            bound ? bound.with(type: return_type) : nil
+            bound ? bound.with(type: formula_type(return_type)) : nil
           end
         @defining.pop
         @ghost_reads = ghost_reads
         found
+      end
+
+      # What the formula of a method that returns an `Array` is, for the error of one that is not
+      private def sequence_hint(return_type)
+        elements = array_elements(return_type)
+        elements ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{sequence_type(elements)}`" : ""
       end
 
       # --- Values of `data`

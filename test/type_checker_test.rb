@@ -3438,7 +3438,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
-        "4:15: `first` is not of a sequence, which has `size` and `[i]`",
+        "4:15: `reverse` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`",
         "5:15: `a` is `Integer`, which is not a sequence",
         "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
@@ -3447,7 +3447,7 @@ class TypeCheckerTest < Minitest::Test
         class Box
           def run(a :: Integer) → void
             assert [a] + a = [a]
-            assert [a].first = a
+            assert [a].reverse = [a]
             assert a ∈ a
             check! [a] = [a]
             assert [a][:x] = a
@@ -9398,6 +9398,141 @@ class TypeCheckerTest < Minitest::Test
         "97:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
         "108:40: `limit` is not `n`, the value of the refinement, which is all that its formula reads",
         "109:55: `low` is not `high`, the value of the refinement, which is all that its formula reads"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_parts_of_sequences_and_formulas_of_arrays
+    errors = check(<<~ROUPE)
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+        model lines :: Seq⟨Integer⟩
+        model lines = @lines
+
+        def initialize → void
+          ensures lines′ = []
+          @lines = []
+        end
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+          @lines << line
+        end
+
+        # The formula of a method that returns an `Array` is the sequence of its elements
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+          @lines.last(count)
+        end
+
+        pure def oldest(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.first(count)
+          @lines.take(count)
+        end
+
+        pure def wrong(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+          @lines.first(count)
+        end
+
+        pure def longer(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+          @lines.last(count + 1)
+        end
+
+        pure def same(xs :: Array⟨Integer⟩) → Array⟨Integer⟩ ≜ xs
+          xs
+        end
+
+        pure def symbols → fresh Array⟨Symbol⟩ ≜ lines.first(1)
+          []
+        end
+
+        pure def head → fresh Array⟨Integer⟩ ≜ lines.first
+          @lines.first(1)
+        end
+
+        pure def size → Integer ≜ lines.size
+          @lines.size
+        end
+
+        # A contract calls the method as the sequence
+        pure def newest → Integer?
+          ensures size > 0 ⇒ result = recent(1)[0]
+          ensures size = 0 ⇒ result = nil
+          @lines.last
+        end
+      end
+
+      class Probe
+        def known → void
+          let journal = new Journal()
+          journal.add(1)
+          journal.add(2)
+          journal.add(3)
+          let recent = journal.recent(2)
+          assert recent.size = 2
+          assert recent.elements = [2, 3]
+          let first = recent.fetch(0)
+          assert first = 2
+          assert journal.recent(2) = [2, 3]
+          assert journal.recent(5) = [1, 2, 3]
+          assert journal.recent(0) = []
+          assert journal.oldest(2) = [1, 2]
+          assert 3 ∈ journal.recent(1)
+          assert journal.recent(2) = [1, 2]
+          check! journal.recent(2).size = 2
+        end
+
+        def lengths(journal :: Journal, count :: Integer where count ≥ 0) → void
+          let recent = journal.recent(count)
+          assert recent.size ≤ count
+          assert recent.size ≤ journal.size
+          if journal.size >= count
+            assert recent.size = count
+          end
+          assert recent.size = count
+        end
+
+        # The parts of a sequence
+        pure def parts(xs :: Array⟨Integer⟩, n :: Integer where n ≥ 0) → Integer
+          requires n ≤ xs.size
+          ensures  xs.elements.first(n) + xs.elements.last(xs.size - n) = xs.elements
+          ensures  xs.elements.first(n).size = n
+          ensures  xs.elements.first(n) ⊑ xs.elements
+          ensures  ∀ x ∈ xs.elements.first(n). x ∈ xs.elements
+          ensures  n > 0 ⇒ xs.elements.first(n)[0] = xs.elements[0]
+          ensures  n > 0 ⇒ xs.elements.last(n)[n - 1] = xs.elements[xs.size - 1]
+          ensures  xs.elements.first(xs.size + 1) = xs.elements
+          ensures  xs.elements.last(n).size = n + 1
+          0
+        end
+
+        # What `first`, `last`, and `take` of an `Array` give
+        pure def arrays(xs :: Array⟨Integer⟩) → void
+          requires xs.size = 3
+          let front = xs.first(2)
+          assert front.elements = [xs.elements[0], xs.elements[1]]
+          let back = xs.last(2)
+          assert back.elements = [xs.elements[1], xs.elements[2]]
+          let taken = xs.take(5)
+          assert taken.elements = xs.elements
+          assert back.elements = front.elements
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "27:4: `wrong` does not return `lines.last(count)`",
+        "31:4: `longer` does not return `lines.last(count)`",
+        "34:57: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `Seq⟨Integer⟩`",
+        "35:4: `same` does not return `xs`",
+        "38:43: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `Seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `Seq⟨Symbol⟩`",
+        "39:4: `symbols` does not return `lines.first(1)`",
+        "42:47: `first` of a sequence takes the number of the elements, as `s.first(2)`",
+        "74:4: cannot prove `journal.recent(2) = [1, 2]`",
+        "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "85:4: cannot prove `recent.size = count`",
+        "99:4: the postcondition `xs.elements.last(n).size = n + 1` of `parts` does not hold",
+        "111:4: cannot prove `back.elements = front.elements`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

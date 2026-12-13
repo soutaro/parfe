@@ -298,10 +298,12 @@ extern
       ensures size > 0 ⇒ result = elements[0]
       ensures size = 0 ⇒ result = nil
     pure def first(count :: Integer) → fresh Array⟨T⟩
+      ensures count ≥ 0 ⇒ result.elements = elements.first(count)
     pure def last → T?
       ensures size > 0 ⇒ result = elements[size - 1]
       ensures size = 0 ⇒ result = nil
     pure def last(count :: Integer) → fresh Array⟨T⟩
+      ensures count ≥ 0 ⇒ result.elements = elements.last(count)
     pure def fetch(index :: Integer) → T
       ensures 0 ≤ index < size ⇒ result = elements[index]
     pure def size → Integer
@@ -352,6 +354,7 @@ extern
     pure def flatten → fresh Array⟨unknown⟩
     pure def drop(count :: Integer) → fresh Array⟨T⟩
     pure def take(count :: Integer) → fresh Array⟨T⟩
+      ensures count ≥ 0 ⇒ result.elements = elements.first(count)
     pure def dup → fresh Array⟨T⟩
       ensures result.elements = elements
     def delete(element :: unknown) → T?
