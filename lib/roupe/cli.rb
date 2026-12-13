@@ -7,6 +7,7 @@ module Roupe
         build [CONFIG]  Compile the project of CONFIG (roupe.yml) into Ruby, without type checking
         check [CONFIG]  Check the types of the project of CONFIG (roupe.yml)
         format FILE     Print the formatted source of FILE, a specification (.roupe) or an implementation (.roupeb)
+        review [CONFIG] Print what a person reads to review the project of CONFIG (roupe.yml), which it checks
         version         Print the version
         help            Print this message
     TEXT
@@ -24,6 +25,8 @@ module Roupe
         run_check(argv.drop(1))
       when "format"
         run_format(argv.drop(1))
+      when "review"
+        run_review(argv.drop(1))
       when "version", "--version"
         @stdout.puts "roupe #{::Roupe::VERSION}"
         0
@@ -75,6 +78,34 @@ module Roupe
         @stdout.puts "#{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         1
       end
+    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+      @stderr.puts error.message
+      1
+    end
+
+    # The review is of the specifications as they are proved: the errors of the check are printed first, and with them
+    # the command fails
+    private def run_review(arguments)
+      unless arguments.size <= 1
+        @stderr.puts "Usage: roupe review [CONFIG]"
+        return 1
+      end
+      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      loaded = ::Roupe::Builder.new(project).load
+      unless loaded.diagnostics.empty?
+        loaded.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+        @stdout.puts "#{loaded.diagnostics.size} #{loaded.diagnostics.size == 1 ? "error" : "errors"}"
+        return 1
+      end
+      checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      diagnostics = checked.diagnostics
+      diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      unless diagnostics.empty?
+        @stdout.puts "Not proved: #{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
+        @stdout.puts ""
+      end
+      ::Roupe::Review.new(project, loaded, checked).lines.each { |line| @stdout.puts line }
+      diagnostics.empty? ? 0 : 1
     rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1

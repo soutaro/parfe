@@ -38,9 +38,21 @@ module Roupe
     # holds. In `ensures`, `post` is the state after the method, where `x′` is read, and `result` is its value. They are
     # nil elsewhere. `narrowed` has the types of the values, by their terms, that the conditions on the left narrow, as
     # `x ≠ nil` in `x ≠ nil ⇒ x > 0`. `refined` is the name of the value in the formula of a refinement, which reads
-    # no other variable.
-    SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined) do
-      def initialize(receiver: nil, post: nil, result: nil, refined: nil, **fields)
+    # no other variable. `blocks` has the block of the method, by the name of its parameter, in the postconditions of a
+    # method of `extern`, which call it, and it is nil elsewhere.
+    SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks) do
+      def initialize(receiver: nil, post: nil, result: nil, refined: nil, blocks: nil, **fields)
+        super
+      end
+    end
+
+    # The block of a call as the contract of the method reads it, `blk(x)`. `type` is the type of the block as the method
+    # declares it, and nil where the contract does not call the block: in a precondition, and in a method that is not
+    # of `extern`. `parameters` are the names of the parameters of the block and `body` is the formula that its
+    # expression is, of `scope`, which has the variables, `self`, and the state of the call. They are nil where the
+    # method is declared, and for a call without a block that is a formula, whose `blk(x)` is not known.
+    BlockFunction = Data.define(:type, :parameters, :body, :scope) do
+      def initialize(type: nil, parameters: nil, body: nil, scope: nil)
         super
       end
     end
@@ -96,11 +108,16 @@ module Roupe
         # The number of the models, the measures, and the sequences that the formulas read, which are of the
         # specifications: `check!` reads none, as the program does not have them when it runs
         @ghost_reads = 0
+        # Whether the formula is of a method without a body, where it is declared
+        @declaring = false
         # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
         @elements = {}
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
         # as `==` and `!=`
         @compared = []
+        # The types of the two values of each `=` and `≠` in the formulas of the blocks that the contracts call, which
+        # the program runs as `==` and `!=`
+        @block_compared = []
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
       end
@@ -284,13 +301,21 @@ module Roupe
       # --- Fields
 
       # The field of an instance variable of the class
+      # The field of an instance variable of the objects of the class, which the class or a superclass declares
       def instance_family(path, name)
-        definition = @definitions.class_definition(path)
+        owner = path
+        definition = @definitions.class_definition(owner)
         variable = definition ? definition.instance_variables[name] : nil
-        unless variable
+        while definition && variable.nil?
+          superclass = definition.superclass
+          owner = superclass ? superclass.name : nil
+          definition = owner ? @definitions.class_definition(owner) : nil
+          variable = definition ? definition.instance_variables[name] : nil
+        end
+        unless variable && owner
           return nil
         end
-        family = "#{path.join("::")}#{name}"
+        family = "#{owner.join("::")}#{name}"
         @values.declare_family(Family.new(name: family, type: variable.type, mutable: variable.kind == :var))
         family
       end
@@ -414,6 +439,14 @@ module Roupe
 
       # --- Formulas
 
+      # Reports the errors of a formula of a method without a body, which the calls of the method read. A product and
+      # a quotient of two parameters are not errors there: a call that gives a literal for one reads them.
+      def check_declared_formula(node, scope)
+        @declaring = true
+        formula(node, scope, {})
+        @declaring = false
+      end
+
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
       def formula(node, scope, labels)
@@ -489,6 +522,10 @@ module Roupe
             return nil
           end
           unless @subtyping.subtype?(bound.type, Types::Bool.new)
+            # A block holds of a value where what it gives is neither `nil` nor `false`, as Ruby reads it
+            if node.is_a?(AST::Spec::Call) && block_function(node, scope)
+              return truthy(bound.term)
+            end
             hint = node.is_a?(AST::Spec::Sum) || node.is_a?(AST::Spec::Data) ? "" : ": compare it, as `#{node.location.text} ≠ nil`"
             error("`#{node.location.text}` is `#{bound.type}`, which is not a condition#{hint}", node.location)
             return nil
@@ -573,13 +610,13 @@ module Roupe
             when :+, :-
               return SMT.apply(operator.to_s, [left, right])
             when :*
-              unless left.is_a?(SMT::Number) || right.is_a?(SMT::Number)
+              unless left.is_a?(SMT::Number) || right.is_a?(SMT::Number) || @declaring
                 error("`#{node.location.text}` is not linear: one side of `*` must be an integer literal", node.location)
                 return nil
               end
               return SMT.apply("*", [left, right])
             else
-              unless right.is_a?(SMT::Number) && right.value > 0
+              unless (right.is_a?(SMT::Number) && right.value > 0) || @declaring
                 error("`#{node.location.text}` divides by what is not a positive integer literal", node.location)
                 return nil
               end
@@ -803,6 +840,11 @@ module Roupe
       private def path_value(node, scope, labels)
         receiver = node.receiver
         unless receiver
+          # The block of the method is nearer than a method or a measure of its name
+          function = block_function(node, scope)
+          if function
+            return block_value(function, node, scope, labels)
+          end
           # A method of `self` with a formula is nearer than a measure
           current = scope.receiver
           defined = current ? defined_method(current.type, node.name) : nil
@@ -811,6 +853,11 @@ module Roupe
           end
           measure = @definitions.resolve_measure(node.name, scope.type_context.scopes)
           unless measure
+            variable = scope.variables[node.name]
+            if variable && variable.type.is_a?(Types::Function)
+              # The block of a method of the program is not a formula for its callers, whose proofs it would bind
+              return block_value(BlockFunction.new, node, scope, labels)
+            end
             error("`#{node.name}` is not a measure", node.name_location)
             return nil
           end
@@ -844,6 +891,78 @@ module Roupe
           @ghost_reads += 1
         end
         Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # --- Blocks
+      #
+      # `blk(x)` in a postcondition of a method of `extern` is what the block of the call gives for `x`: the formula that
+      # the expression of the block is, with `x` for its parameter, in the state of the call. A `pure` method changes
+      # nothing, so the block gives it each time the method calls it with `x`. A call whose block is not such a formula
+      # does not know the postcondition.
+
+      # The block that the call in the formula is of, or nil
+      private def block_function(node, scope)
+        blocks = scope.blocks
+        node.receiver.nil? && blocks ? blocks[node.name] : nil
+      end
+
+      private def block_value(function, node, scope, labels)
+        declared = function.type
+        unless declared
+          error("the block `#{node.name}` is called in the postconditions of a method of `extern` only, where `#{node.location.text}` is what the block of a call gives", node.location)
+          return nil
+        end
+        expected = declared.parameters
+        unless node.arguments.size == expected.size
+          error("the block `#{node.name}` takes #{expected.size} #{expected.size == 1 ? "argument" : "arguments"}", node.location)
+          return nil
+        end
+        arguments = []
+        node.arguments.each_with_index do |argument, index|
+          bound = value(argument, scope, labels)
+          unless bound
+            return nil
+          end
+          parameter = expected.fetch(index)
+          # The types of a contract are read where it is declared, with the type parameters as they are written
+          if @declaring && !@subtyping.subtype?(bound.type, parameter)
+            error("`#{argument.location.text}` is `#{bound.type}`, and the block `#{node.name}` takes `#{parameter}`", argument.location)
+            return nil
+          end
+          arguments << bound
+        end
+        names = function.parameters
+        body = function.body
+        outer = function.scope
+        unless names && body && outer
+          # Where the method is declared, the block gives a value of its type, and no call knows what a block that is
+          # not a formula gives
+          return @declaring ? Bound.new(term: fresh(node.name.to_s, declared.return_type), type: @subtyping.bounded(declared.return_type)) : nil
+        end
+        unless names.size == arguments.size
+          return nil
+        end
+        variables = outer.variables.dup
+        names.each_with_index { |name, index| variables[name] = arguments.fetch(index) }
+        inner = outer.with(variables: variables)
+        reads = @ghost_reads
+        compared = @compared.size
+        # An expression that compares or joins conditions is a formula, whose value is whether it holds
+        compares = body.is_a?(AST::Spec::Comparison) || ((body.is_a?(AST::Spec::Unary) || body.is_a?(AST::Spec::Binary)) && !arithmetic?(body))
+        found =
+          if compares
+            condition = formula(body, inner, {})
+            condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: Types::Bool.new) : nil
+          else
+            value(body, inner, {})
+          end
+        # The program does not have the names of the specifications, which the expression of a block does not read
+        if @ghost_reads > reads
+          @ghost_reads = reads
+          return nil
+        end
+        @block_compared.concat(@compared.drop(compared))
+        found
       end
 
       # --- Sequences
@@ -897,7 +1016,8 @@ module Roupe
         )
       end
 
-      # `s.size` and `s[i]`
+      # `s.size`, `s[i]`, and the first and the last elements, `s.first(n)` and `s.last(n)` of an `n` that is not
+      # negative
       private def sequence_call(node, object, elements, scope, labels)
         @ghost_reads += 1
         sequence = SMT.sequence_of(object.term)
@@ -918,8 +1038,22 @@ module Roupe
           term = SMT.apply("seq.nth", [sequence, position])
           @elements[term.to_s] = elements
           Bound.new(term: term, type: elements)
+        when :first, :last
+          argument = node.arguments.size == 1 ? node.arguments[0] : nil
+          unless argument
+            error("`#{node.name}` of a sequence takes the number of the elements, as `s.#{node.name}(2)`", node.name_location)
+            return nil
+          end
+          count = number(argument, scope, labels)
+          unless count
+            return nil
+          end
+          # The elements from where `count` of them are left, or from the first when the sequence has fewer
+          rest = SMT.apply("-", [SMT.apply("seq.len", [sequence]), count])
+          start = node.name == :first ? SMT.number(0) : SMT.condition(SMT.apply(">=", [rest, SMT.number(0)]), rest, SMT.number(0))
+          Bound.new(term: SMT.sequence(SMT.apply("seq.extract", [sequence, start, count])), type: sequence_type(elements))
         else
-          error("`#{node.name}` is not of a sequence, which has `size` and `[i]`", node.name_location)
+          error("`#{node.name}` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
           nil
         end
       end
@@ -1080,7 +1214,7 @@ module Roupe
       # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
       # does not call itself.
 
-      attr_reader :ghost_reads, :compared
+      attr_reader :ghost_reads, :compared, :block_compared
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters
       def check_measure(definition)
@@ -1198,9 +1332,30 @@ module Roupe
         result = AST::Spec::Result.new(location: term.location)
         if @subtyping.subtype?(return_type, Types::Bool.new)
           AST::Spec::Binary.new(operator: :"⇔", left: result, right: term, location: term.location)
+        elsif array_elements(return_type)
+          # The formula of a method that returns an `Array` is the sequence of the elements of the array
+          elements = AST::Spec::Call.new(receiver: result, name: :elements, name_location: term.location, arguments: [], location: term.location)
+          AST::Spec::Comparison.new(operands: [elements, term], operators: [:"="], location: term.location)
         else
           AST::Spec::Comparison.new(operands: [result, term], operators: [:"="], location: term.location)
         end
+      end
+
+      # The type of the elements of an `Array`, whose method with a formula says the sequence of them, or nil
+      private def array_elements(subject)
+        found = members(subject)
+        member = found[0]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Array]
+          return member.arguments[0] || Types::Unknown.new
+        end
+        nil
+      end
+
+      # The type that the formula of a method is of: the type that the method returns, and for an `Array` the sequence of
+      # its elements
+      private def formula_type(return_type)
+        elements = array_elements(return_type)
+        elements ? sequence_type(elements) : return_type
       end
 
       # Reports the errors of the formula of a method, with the names at its entry: it is a value of the type that the
@@ -1218,8 +1373,8 @@ module Roupe
           formula(term, scope, {})
         else
           bound = value(term, scope, {})
-          if bound && !@subtyping.subtype?(bound.type, return_type)
-            error("`#{node.name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+          if bound && !@subtyping.subtype?(bound.type, formula_type(return_type))
+            error("`#{node.name}` returns `#{return_type}`, and its formula is `#{bound.type}`#{sequence_hint(return_type)}", term.location)
           end
         end
         @defining.pop
@@ -1286,15 +1441,25 @@ module Roupe
             condition ? Bound.new(term: SMT.condition(condition, true_value, false_value), type: return_type) : nil
           else
             bound = value(term, inner, {})
-            if bound && !@subtyping.subtype?(bound.type, return_type)
-              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`", term.location)
+            if bound && !@subtyping.subtype?(bound.type, formula_type(return_type))
+              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`#{sequence_hint(return_type)}", term.location)
               bound = nil
             end
-            bound ? bound.with(type: return_type) : nil
+            bound ? bound.with(type: formula_type(return_type)) : nil
           end
         @defining.pop
         @ghost_reads = ghost_reads
+        # The call of a method that returns an `Array` is the sequence of its elements, which the program does not have
+        if array_elements(return_type)
+          @ghost_reads += 1
+        end
         found
+      end
+
+      # What the formula of a method that returns an `Array` is, for the error of one that is not
+      private def sequence_hint(return_type)
+        elements = array_elements(return_type)
+        elements ? ": the formula of a method that returns an `Array` is the sequence of its elements, `#{sequence_type(elements)}`" : ""
       end
 
       # --- Values of `data`

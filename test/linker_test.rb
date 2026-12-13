@@ -925,4 +925,63 @@ class LinkerTest < Minitest::Test
       })
     )
   end
+
+  def test_formulas_of_methods_that_return_arrays
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # The last `count` lines, oldest first
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+
+        def recent(count)
+          @lines.last(count)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(1)
+      journal.add(2)
+      journal.add(3)
+      assert journal.recent(2) = [2, 3]
+      let recent = journal.recent(2)
+      let first = recent.fetch(0)
+      assert first = 2
+      puts first
+    ROUPE
+    assert_equal [], check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/journal.roupeb:15:4: `recent` does not return `lines.last(count)`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines.last(count)", "@lines.first(count)"), "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.recent(2) = [1, 2]`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main.sub("= [2, 3]", "= [1, 2]") })
+    )
+  end
 end
