@@ -11,9 +11,11 @@ module Roupe
     # - `fresh` are the objects created in the method, which it can change without `modifies`.
     # - `taken` are the instance variables of `unique T` of `self` whose objects local variables took: they have no
     #   object until they are assigned. `lent` are those whose objects a method is changing in place, in its block.
+    # - `unassigned` are the instance variables of `self` that `initialize` has not assigned yet, and `:super` until
+    #   it calls `super`, which assigns those of the superclasses.
     # - `values` names the new values.
-    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent) do
-      def initialize(receiver: nil, owner: nil, taken: [], lent: [], **fields)
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :unassigned) do
+      def initialize(receiver: nil, owner: nil, taken: [], lent: [], unassigned: [], **fields)
         super
       end
 
@@ -193,6 +195,11 @@ module Roupe
         taken.include?(name) ? with(taken: taken - [name]) : self
       end
 
+      # `initialize` has assigned the instance variable, or has called `super` for `:super`
+      def assigned(name)
+        unassigned.include?(name) ? with(unassigned: unassigned - [name]) : self
+      end
+
       # A method changes the object of the instance variable in place, and has it until it returns
       def lend(name)
         lent.include?(name) ? self : with(lent: lent + [name])
@@ -206,7 +213,7 @@ module Roupe
       # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable or a field
       # with a different value in each branch has a new value, which is the value of the branch: the facts after the
       # branches are the facts before them, and the facts of one branch or the other. An instance variable whose object
-      # one branch took has no object.
+      # one branch took has no object, and one that one branch did not assign is not assigned.
       def join(other)
         common = common_facts(other)
         mine = facts.drop(common)
@@ -249,7 +256,7 @@ module Roupe
         fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
         with(
           variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq,
-          taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq
+          taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq, unassigned: (unassigned + other.unassigned).uniq
         )
       end
 

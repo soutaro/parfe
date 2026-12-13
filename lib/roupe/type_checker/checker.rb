@@ -52,7 +52,8 @@ module Roupe
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant]
 
-      # The exceptions that a caller causes, which are not checked: they become preconditions with refinements
+      # The exceptions that a caller causes, which are not checked. One of them, and an exception that is not a
+      # `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses do not run.
       UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError]
 
       def initialize(definitions)
@@ -139,6 +140,7 @@ module Roupe
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
           when AST::ClassNode
             check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            check_initializer(statement, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::ModuleNode, AST::InterfaceNode
             check_header(statement.name, statement.type_parameters, nil, current_context)
@@ -369,6 +371,27 @@ module Roupe
         end
       end
 
+      # An instance variable that needs a value has it from an `initialize` of its class: an object of a class without
+      # one is made by the `initialize` of a superclass, which does not assign it
+      private def check_initializer(node, context)
+        path = context.scopes.fetch(0).namespace + [node.name]
+        definition = @definitions.class_definition(path)
+        declaration = @definitions.environment.declaration(path)
+        if definition.nil? || (declaration && declaration.extern)
+          return
+        end
+        initializer = definition.methods[:initialize]
+        if initializer && initializer.owner == path
+          return
+        end
+        node.body.body.each do |statement|
+          variable = statement.is_a?(AST::InstanceVariableDeclarationNode) ? definition.instance_variables[statement.name] : nil
+          if variable && valued?(variable)
+            error("`#{variable.name}` has no value: `#{path.join("::")}` has no `initialize` that assigns it", statement.location)
+          end
+        end
+      end
+
       # The body of a class runs with the class as `self`
       private def class_body(name, statements, context)
         path = context.scopes.fetch(0).namespace + [name]
@@ -413,7 +436,7 @@ module Roupe
         if made && node.name == :initialize
           # The facts of `initialize` have its `self`, by which the proofs know that the object is being made
           @values.declare_initializing(made)
-          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value)))
+          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
         end
         frame = Frame.new(
           method: found,
@@ -1021,6 +1044,7 @@ module Roupe
         when AST::FalseNode
           Typed.new(type: Types::Literal.new(value: false), locals: locals, value: @verifier.false_value)
         when AST::SelfNode
+          check_initialized(locals, "`self` is used", node.location)
           self_value = locals.receiver
           Typed.new(type: context.self_type, locals: locals, value: self_value ? SMT.name(self_value) : nil)
         when AST::IntegerNode
@@ -1135,6 +1159,7 @@ module Roupe
         when AST::BeginNode
           begin_node(node, locals, context, nil)
         when AST::RescueModifierNode
+          error("`rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`", node.location)
           typed = synthesize(node.expression, locals, context)
           rescued = synthesize(node.rescue_expression, locals, context)
           Typed.new(type: Types.union([typed.type, rescued.type]), locals: typed.locals.join(rescued.locals))
@@ -1680,11 +1705,92 @@ module Roupe
         unless variable
           return Typed.new(type: invalid, locals: locals)
         end
+        check_assigned(node.name, locals, node.location)
         unless handing?(variable.type)
           return Typed.new(type: variable.type, locals: locals, value: simple_value(node, locals))
         end
         check_not_taken(node.name, locals, node.location)
         Typed.new(type: given(variable.type, :view), locals: locals, value: simple_value(node, locals))
+      end
+
+      # The instance variables that `initialize` assigns: those whose types do not take nil, which Ruby gives an
+      # instance variable that is not assigned, and `:super`, the call that assigns those of the superclasses
+      private def unassigned_at_entry(definition)
+        names = definition.instance_variables.values.filter_map { |variable| valued?(variable) ? variable.name : nil }
+        inherited_values?(definition) ? names + [:super] : names
+      end
+
+      # Whether the instance variable needs a value from `initialize`: its type does not take nil
+      private def valued?(variable)
+        members(variable.type).none? { |member| member.is_a?(Types::Nil) || member.is_a?(Types::Unknown) }
+      end
+
+      # Whether a superclass has an instance variable that needs a value from its `initialize`
+      private def inherited_values?(definition)
+        superclass = definition.superclass
+        seen = []
+        while superclass.is_a?(Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          unless parent
+            return false
+          end
+          if parent.instance_variables.values.any? { |variable| valued?(variable) }
+            return true
+          end
+          superclass = parent.superclass
+        end
+        false
+      end
+
+      # What `initialize` has not done yet: `assigns `@a`, `@b` and calls `super``
+      private def unassigned_text(names)
+        fields = names.reject { |name| name == :super }.sort
+        parts = []
+        unless fields.empty?
+          parts << "assigns #{fields.map { |name| "`#{name}`" }.join(", ")}"
+        end
+        if names.include?(:super)
+          parts << "calls `super`"
+        end
+        parts.join(" and ")
+      end
+
+      # An instance variable has no value until `initialize` assigns it
+      private def check_assigned(name, locals, location)
+        if locals.unassigned.include?(name)
+          error("`#{name}` is read before `initialize` assigns it", location)
+        end
+      end
+
+      # `self` is not used until `initialize` gives the instance variables their values: the methods of the class, and
+      # the objects that are given `self`, read them
+      private def check_initialized(locals, used, location)
+        unless locals.unassigned.empty?
+          error("#{used} before `initialize` #{unassigned_text(locals.unassigned)}", location)
+        end
+      end
+
+      # The instance variable that the class or a superclass declares
+      private def inherited_instance_variable(definition, name)
+        current = definition
+        seen = []
+        while current && !seen.include?(current.name)
+          seen << current.name
+          variable = current.instance_variables[name]
+          if variable
+            return variable
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        nil
+      end
+
+      # Whether the method is of a class of `extern`, whose code reads no instance variable of the program
+      private def extern_method?(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        !declaration.nil? && declaration.extern
       end
 
       # An instance variable of `unique T` whose object a local variable took has no object until it is assigned, and
@@ -1705,6 +1811,7 @@ module Roupe
         unless variable && node.is_a?(AST::InstanceVariableReadNode)
           return nil
         end
+        check_assigned(node.name, locals, node.location)
         value = locals.field(node.name)
         if locals.taken.include?(node.name) || locals.lent.include?(node.name)
           check_not_taken(node.name, locals, node.location)
@@ -1788,7 +1895,7 @@ module Roupe
           current = current.narrow(taken, transfer(before.current, variable.type))
         end
         value = value_term(typed, node.name.to_s)
-        Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assign_field(node.name, value, typed.type), value: value)
+        Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assigned(node.name).assign_field(node.name, value, typed.type), value: value)
       end
 
       # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
@@ -2112,11 +2219,15 @@ module Roupe
             exception_typed = synthesize(exception, rescue_locals, context)
             members(exception_typed.type).each do |member|
               if member.is_a?(Types::ClassSingleton)
-                exceptions << Types::ClassInstance.new(name: member.name, arguments: [])
+                rescued = Types::ClassInstance.new(name: member.name, arguments: [])
+                check_rescued(rescued, exception.location)
+                exceptions << rescued
               else
                 element = collection_argument(member, :Array, 0)
                 if element.is_a?(Types::ClassSingleton)
-                  exceptions << Types::ClassInstance.new(name: element.name, arguments: [])
+                  rescued = Types::ClassInstance.new(name: element.name, arguments: [])
+                  check_rescued(rescued, exception.location)
+                  exceptions << rescued
                 else
                   error("`rescue` takes exception classes", exception.location)
                 end
@@ -2142,6 +2253,15 @@ module Roupe
           return typed.with(locals: ensured.locals)
         end
         typed
+      end
+
+      # A `rescue` clause takes the checked exceptions only: one that is not checked stops the program, so the code
+      # after it does not see the objects that a method left midway. `rescue StandardError` and `rescue Exception` take
+      # the checked ones.
+      private def check_rescued(exception, location)
+        unless checked?(exception) || subtype?(class_type(:StandardError), exception)
+          error("`#{exception}` is not checked, and stops the program: `rescue` takes the checked exceptions", location)
+        end
       end
 
       # The classes of the exceptions that a `rescue` clause takes, read without errors: a clause without them takes
@@ -2394,11 +2514,18 @@ module Roupe
         if node.name == :initialize
           # The `let` instance variables have the values that `new` gave them
           error("`initialize` cannot be called: `new` calls it, and `super` in `initialize`", node.name_location)
+          return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         current = locals
         receiver_type = context.self_type
         receiver_value = nil
         block_called = false
+        if receiver.nil? && !current.unassigned.empty?
+          found = lookup(receiver_type, node.name)
+          if found && !extern_method?(found.method)
+            check_initialized(current, "`#{node.name}` is called on `self`", node.name_location)
+          end
+        end
         # The local variable of a new object that the receiver is
         origin = nil
         # The instance variable of `unique T` that the receiver is: the method is called on its object in place
@@ -2800,7 +2927,7 @@ module Roupe
           else
             overload = member_found.method.overloads.fetch(0)
             declared = foreign ? Types.read(overload.return_type) : overload.return_type
-            bind_result(read_arguments(read_arguments(declared, member_found.mapping, []), called.inferred, []), member_receiver)
+            bind_result(read_arguments(read_arguments(declared, seen_arguments(member_found.mapping, member_receiver, foreign), []), called.inferred, []), member_receiver)
           end
         end
         typed = Typed.new(type: Types.union(types), locals: called.locals)
@@ -2870,7 +2997,7 @@ module Roupe
           return nil
         end
         element = Types.union(members(method_type.return_type).reject { |member| member.is_a?(Types::Nil) })
-        bind_receiver(read_arguments(foreign ? Types.read(element) : element, found.mapping, []), receiver_type)
+        bind_receiver(read_arguments(foreign ? Types.read(element) : element, seen_arguments(found.mapping, receiver_type, foreign), []), receiver_type)
       end
 
       # One error for the members of the receiver without the method
@@ -2994,9 +3121,12 @@ module Roupe
           declared = foreign ? Types.adapt(subject, :own, :unique) : subject
           bind_receiver(Types.substitute(declared, kept), keeper)
         end
+        # The objects of the representation of the receiver in its type arguments are only read through a shared
+        # receiver or a view, as the elements of `xs :: Array⟨own Counter⟩`
+        seen = seen_arguments(renaming, receiver_type, foreign)
         prepare_result = ->(subject) do
           declared = foreign ? Types.read(subject) : subject
-          bind_result(read_arguments(declared, renaming, []), receiver_type)
+          bind_result(read_arguments(declared, seen, []), receiver_type)
         end
         # The block of another object reads what the method gives it of its representation, and gives it new objects
         prepare_block = ->(function) do
@@ -3012,7 +3142,7 @@ module Roupe
           bound =
             if declared.is_a?(Types::Function)
               declared.with(
-                parameters: declared.parameters.map { |parameter| read_arguments(parameter, renaming, []) },
+                parameters: declared.parameters.map { |parameter| read_arguments(parameter, seen, []) },
                 return_type: Types.substitute(declared.return_type, kept)
               )
             else
@@ -3269,6 +3399,21 @@ module Roupe
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
         Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+      end
+
+      # The type arguments of the receiver where a call reads them, in its result and in the parameters of its block. An
+      # object of the representation in them, as `own Counter` of `Array⟨own Counter⟩`, is of the receiver: it is of
+      # the representation of `self` only where the receiver is, and a shared receiver or a view has it as its own,
+      # which the others only read.
+      private def seen_arguments(mapping, receiver_type, foreign)
+        found = members(receiver_type)
+        shared = foreign && !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership != :own && !sole?(member.ownership) }
+        unless shared
+          return mapping
+        end
+        seen = {}
+        mapping.each { |name, argument| seen[name] = Types.read(argument) }
+        seen
       end
 
       # The type arguments as a method that changes its receiver takes them: a new object for `own T`
@@ -3784,12 +3929,20 @@ module Roupe
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         called = call_overloads(context.self_type, found, node.arguments, nil, node.block, node.location, node.location, locals, context, nil)
-        frame = context.frame
-        if frame
-          check_invariants(frame, called.locals, "before calling `super`", node.location)
+        # The method of the superclass is called on `self`, with its contract
+        chosen = found.method.overload(called.overload)
+        contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context)
+        unless method_name == :initialize
+          return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
         end
-        check_taken(called.locals, "before calling `super`", node.location)
-        Typed.new(type: called.type, locals: called.locals)
+        # The `initialize` of the superclass can call the methods of `self` that the class overrides, which read its
+        # instance variables
+        fields = called.locals.unassigned.reject { |name| name == :super }
+        overriding = definition.methods.values.find { |method| method.owner == class_name && !method.singleton && method.node && [:override, :redefine].include?(method.node.modifier) }
+        if !fields.empty? && overriding && !extern_method?(found.method)
+          error("`super` is called before `initialize` #{unassigned_text(fields)}, which `#{overriding.name}` can read when the superclass calls it", node.location)
+        end
+        Typed.new(type: contracted.type, locals: contracted.locals.assigned(:super), value: contracted.value)
       end
 
       # --- Overriding
@@ -3988,7 +4141,7 @@ module Roupe
       # The facts in the state are proved by Z3. A method assumes its precondition and the invariants of its class at
       # its entry, and proves its postconditions and the invariants where it returns or raises. A call proves the
       # precondition of the method and assumes its postconditions, and the fields in its `modifies` change. The calls
-      # of the methods of other classes on `self` are assumed not to change the instance variables of `self`.
+      # of the methods of `extern` on `self` are assumed not to change the instance variables of `self`.
 
       # The state at the entry of a method: `self`, whose `var` instance variables are nil in `initialize`
       private def entry_fields(definition, node, self_type)
@@ -4027,8 +4180,9 @@ module Roupe
                 receiver = target.receiver
                 case receiver
                 when nil
-                  # A `var` instance variable is assigned, and the object in a `let` instance variable is changed
-                  variable = definition.instance_variables[target.name]
+                  # A `var` instance variable is assigned, and the object in a `let` instance variable is changed. One
+                  # of a superclass is changed by its methods.
+                  variable = inherited_instance_variable(definition, target.name)
                   if variable.nil?
                     error("`#{target.name}` is not declared in the class", target.location)
                   elsif variable.kind == :var
@@ -4156,6 +4310,9 @@ module Roupe
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
+        unless current.unassigned.empty?
+          error("`initialize` returns before it #{unassigned_text(current.unassigned)}", location)
+        end
       end
 
       # A checked exception that leaves the method keeps the postconditions of its `raises` and the invariants
@@ -4269,8 +4426,10 @@ module Roupe
         end
         pre = current
         changes = footprint(method, bound, parameters, current)
-        # The methods of other classes on `self` do not change its instance variables
-        other_class = on_self && method.owner != context.class_name
+        # The methods of `extern` on `self` do not change its instance variables. Those of a superclass change the
+        # instance variables of the superclass, and keep the invariants of that class only.
+        other_class = on_self && method.owner != context.class_name && extern_method?(method)
+        inherited = on_self && method.owner != context.class_name
         owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
         # The object of an instance variable of `unique T` is of the representation while it is there
         owned ||= !handing_variable(receiver, context).nil?
@@ -4311,7 +4470,7 @@ module Roupe
           end
           current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
         end
-        if frame && on_self && !changes.empty? && !other_class
+        if frame && on_self && !changes.empty? && !inherited
           # The method keeps the invariants
           current = assume_invariants(frame, current)
         end
@@ -4504,6 +4663,16 @@ module Roupe
         unless node
           return changes
         end
+        # `initialize`, which `super` calls, assigns the `var` instance variables of its class
+        definition = method.name == :initialize && !method.singleton ? @definitions.class_definition(method.owner) : nil
+        if definition
+          definition.instance_variables.each do |name, variable|
+            family = variable.kind == :var ? @verifier.instance_family(method.owner, name) : nil
+            if family
+              changes << [family, receiver.term]
+            end
+          end
+        end
         # A method of an observed class that is not `pure` changes the state of its receiver
         if @verifier.observed?(method.owner) && !node.pure
           changes << [@verifier.state_family(method.owner), receiver.term]
@@ -4651,7 +4820,7 @@ module Roupe
         entry = frame.entry
         self_value = entry.receiver
         if state.nil? && self_value && object == SMT.name(self_value)
-          if frame.initializer || (entry.own_family(name) == family && frame.footprint.fields.include?(name))
+          if frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family }
             return
           end
           error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
