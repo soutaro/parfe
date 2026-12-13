@@ -1340,6 +1340,10 @@ module Roupe
           end
         @defining.pop
         @ghost_reads = ghost_reads
+        # The call of a method that returns an `Array` is the sequence of its elements, which the program does not have
+        if array_elements(return_type)
+          @ghost_reads += 1
+        end
         found
       end
 

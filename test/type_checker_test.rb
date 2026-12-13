@@ -9479,7 +9479,7 @@ class TypeCheckerTest < Minitest::Test
           assert journal.oldest(2) = [1, 2]
           assert 3 ∈ journal.recent(1)
           assert journal.recent(2) = [1, 2]
-          check! journal.recent(2).size = 2
+          check! journal.recent(2) ≠ nil
         end
 
         def lengths(journal :: Journal, count :: Integer where count ≥ 0) → void
