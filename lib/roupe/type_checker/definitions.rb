@@ -343,7 +343,11 @@ module Roupe
           # The type parameters of the class are seen in the superclass, but not the names in the class
           context = TypeContext.new(scopes: scopes, variables: definition.type_parameters.map { |parameter| parameter.name })
           resolved = resolve(superclass, context)
-          if resolved.is_a?(Types::ClassInstance)
+          inherited = resolved.is_a?(Types::ClassInstance) ? @classes[resolved.name] : nil
+          if inherited && inherited.kind == :data
+            # `==` of a `data` compares the fields of two objects, whatever a class adds to them
+            error("`#{resolved}` is a `data`, and a class does not inherit from one", superclass.location)
+          elsif resolved.is_a?(Types::ClassInstance)
             definition.superclass = resolved
           else
             error("the superclass must be a class: `#{resolved}`", superclass.location)

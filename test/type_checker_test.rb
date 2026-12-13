@@ -7475,4 +7475,40 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_classes_that_inherit_from_data
+    assert_errors(
+      [
+        "7:16: `Entry` is a `data`, and a class does not inherit from one",
+        "16:13: `Pair⟨Integer⟩` is a `data`, and a class does not inherit from one"
+      ],
+      <<~ROUPE
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
+        end
+
+        data Pair⟨A⟩(left :: A, right :: A)
+        end
+
+        class Special < Entry
+          let @extra :: Integer
+          attr_reader :extra
+
+          def initialize(extra :: Integer) → void
+            @extra = extra
+          end
+        end
+
+        class Twin < Pair⟨Integer⟩
+        end
+
+        class Reader
+          def extras(a :: Special, b :: Special) → void
+            if a == b
+              assert a.extra = b.extra
+            end
+          end
+        end
+      ROUPE
+    )
+  end
 end
