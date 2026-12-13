@@ -44,6 +44,7 @@ class TypeCheckerTest < Minitest::Test
 
     assert_errors(
       [
+        "2:2: `@name` has no value: `Item` has no `initialize` that assigns it",
         "8:4: `x` is `let`, and cannot be assigned",
         "9:4: `@name` is `let`, and can be assigned only in `initialize`",
         "10:4: declare `z` with `let` or `var`",
@@ -683,6 +684,79 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An exception that is not checked stops the program: `rescue` takes the checked ones only
+  def test_exceptions_that_stop_the_program
+    assert_errors(
+      [
+        "14:11: `IndexError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "16:20: `KeyError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "18:11: `SystemExit` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "44:4: `rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`",
+        # A conversion that does not raise gives nil
+        "49:10: expected `Integer`, but `Integer | nil`"
+      ],
+      <<~ROUPE
+      class Failure < StandardError
+      end
+
+      class Reader
+        pure def parse(text :: String) → Integer
+          raises Failure
+          raise new Failure("bad") if text.empty?
+          text.size
+        end
+
+        def named(xs :: Array⟨Integer⟩, text :: String) → Integer
+          begin
+            parse(text) + xs.fetch(0)
+          rescue IndexError
+            0
+          rescue Failure, KeyError
+            1
+          rescue SystemExit
+            2
+          end
+        end
+
+        def all(text :: String) → Integer
+          begin
+            parse(text)
+          rescue StandardError
+            0
+          rescue Exception
+            1
+          end
+        end
+
+        def bare(text :: String) → Integer
+          begin
+            parse(text)
+          rescue
+            0
+          ensure
+            puts("done")
+          end
+        end
+
+        def modifier(text :: String) → Integer
+          Integer(text) rescue 0
+        end
+
+        def converted(text :: String) → Integer
+          let n = Integer(text, exception: false)
+          count(n)
+          let ratio = Float(text, exception: false) || 0.0
+          n || 0
+        end
+
+        pure def count(n :: Integer) → Integer
+          n
+        end
+      end
+      ROUPE
+    )
+  end
+
   # A private type is seen only in its namespace, and not in public signatures
   def test_visibility
     assert_errors(
@@ -1216,6 +1290,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formulas_in_contracts
     assert_errors(
       [
+        "2:2: `@count` has no value: `Counter` has no `initialize` that assigns it",
         "12:13: `@count` is `let`, which `modifies` does not need",
         "5:13: `amount * amount` is not linear: one side of `*` must be an integer literal",
         "6:13: `result` is only in `ensures`",
@@ -3916,13 +3991,13 @@ class TypeCheckerTest < Minitest::Test
         def initialize(other :: Box?, same :: bool) → void
           @second = []
           @kept = []
+          @first = [1]
           var seen = other
           if same
             seen = self
           end
-          @first = [1]
-          if seen
-            assert @first ≠ seen.kept
+          if seen && other
+            assert @first ≠ other.kept
             assert @first ≠ seen.first
           end
         end
@@ -3995,6 +4070,459 @@ class TypeCheckerTest < Minitest::Test
     assert_equal "66:6: cannot prove `next_one ≠ last`", errors[6]
     assert_equal "76:4: cannot prove `box.kept ≠ xs`", errors[7]
     assert_equal "82:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
+  end
+
+  # `initialize` gives the instance variables whose types do not take nil their values, and `super` those of the
+  # superclasses, before it reads them and before it uses `self`: a method of the class, and an object that is
+  # given `self`, read them
+  def test_values_of_instance_variables_in_initialize
+    assert_errors(
+      [
+        "21:17: `self` is used before `initialize` assigns `@count`, `@total`",
+        "22:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
+        "23:16: `@count` is read before `initialize` assigns it",
+        "24:13: `@total` is read before `initialize` assigns it",
+        "47:6: `initialize` returns before it assigns `@b`",
+        "59:4: `initialize` returns before it assigns `@c`",
+        "83:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "109:4: `initialize` returns before it calls `super`",
+        "114:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "123:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+      ],
+      <<~ROUPE
+        class Registry
+          let @holders :: own Array⟨Holder⟩
+
+          def initialize → void
+            @holders = []
+          end
+
+          def add(holder :: Holder) → void
+            @holders << holder
+          end
+        end
+
+        class Holder
+          let @count :: Integer
+          var @total :: Integer
+          var @note :: String?
+
+          def initialize(registry :: Registry, flag :: bool) → void
+            modifies registry
+            puts "making"
+            registry.add(self)
+            let early = size
+            let first = @count
+            @total = @total + 1
+            @count = 1
+            [1].each { |n| @total = n }
+            if flag
+              return
+            end
+            @total = 0
+            registry.add(self)
+            puts size + @note.to_s.size
+          end
+
+          pure def size → Integer
+            @count
+          end
+        end
+
+        class Early
+          let @a :: Integer
+          let @b :: Integer
+
+          def initialize(flag :: bool) → void
+            @a = 1
+            if flag
+              return
+            end
+            @b = 2
+          end
+        end
+
+        class Looped
+          var @c :: Integer
+
+          def initialize(count :: Integer) → void
+            [1].each { |n| @c = n }
+            var index = 0
+            while index < count
+              @c = index
+              index += 1
+            end
+          end
+        end
+
+        class Base
+          let @x :: Integer
+
+          def initialize(x :: Integer) → void
+            @x = x
+            describe
+          end
+
+          overridable def describe → void
+          end
+        end
+
+        class Child < Base
+          let @y :: Integer
+
+          def initialize(late :: bool) → void
+            if late
+              super(1)
+              @y = 1
+            else
+              @y = 2
+              super(@y)
+            end
+          end
+
+          override def describe → void
+            puts @y
+          end
+        end
+
+        class Plain < Base
+          let @v :: Integer
+
+          def initialize → void
+            super(1)
+            @v = 1
+          end
+        end
+
+        class Orphan < Base
+          let @z :: Integer
+
+          def initialize → void
+            @z = 1
+          end
+        end
+
+        class Bare
+          let @a :: Integer
+          var @b :: String?
+        end
+
+        class Nilable
+          var @b :: String?
+        end
+
+        class Inherited < Base
+          let @w :: Integer
+        end
+
+        class Failure < StandardError
+          let @code :: Integer
+
+          def initialize(code :: Integer) → void
+            super("failure")
+            @code = code
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A method of a superclass that is called on `self`, and `super`, is a call with the contract of the method: the
+  # precondition, what it modifies, which the caller says by the instance variables or the models of the superclass,
+  # and the postconditions
+  def test_methods_of_superclasses_on_self
+    assert_errors(
+      [
+        "50:4: the precondition `start ≥ 0` of `initialize` does not hold, when start = -1",
+        "50:4: `initialize` modifies `@count` of an object that is not in the `modifies` of `initialize`",
+        "56:4: `raise_level` modifies `@level`: add `modifies @level` to `raised`",
+        "57:4: the postcondition `result = 0` of `raised` does not hold, when result = 1",
+        "69:4: `give` modifies `@count` of an object that is not in the `modifies` of `given`",
+        "73:4: the precondition `n > 0` of `step` does not hold, when n = 0",
+        "88:10: `declared` modifies `@level` of an object that is not in the `modifies` of `use`",
+        "89:4: the postcondition `result = 0` of `use` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count = @count + 1
+          end
+        end
+
+        class Base
+          model height :: Integer
+          var @level :: Integer
+          model height = @level
+
+          def initialize(start :: Integer, counter :: Counter) → void
+            requires start ≥ 0
+            modifies counter
+            @level = start
+            counter.increment
+          end
+
+          attr_reader :level
+
+          def raise_level → void
+            modifies height
+            ensures height′ = height + 1
+            @level = @level + 1
+          end
+
+          def give(counter :: Counter) → void
+            modifies counter
+            counter.increment
+          end
+
+          overridable def step(n :: Integer) → Integer
+            requires n > 0
+            n
+          end
+        end
+
+        class Child < Base
+          def initialize(counter :: Counter) → void
+            super(-1, counter)
+          end
+
+          def raised → Integer
+            ensures result = 0
+            let before = level
+            raise_level
+            level == before ? 0 : 1
+          end
+
+          def declared → Integer
+            modifies height
+            ensures result = 1
+            let before = level
+            raise_level
+            level == before + 1 ? 1 : 0
+          end
+
+          def given(counter :: Counter) → void
+            give(counter)
+          end
+
+          override def step(n :: Integer) → Integer
+            super(0)
+          end
+        end
+
+        class Grandchild < Child
+          def initialize(counter :: Counter) → void
+            modifies counter
+            super(counter)
+          end
+        end
+
+        class User
+          def use(child :: Child) → Integer
+            ensures result = 0
+            let before = child.level
+            child.declared
+            child.level == before ? 0 : 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
+  def test_what_super_changes_in_a_body
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          ensures @n′ = 0
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def step(k :: Integer) → void
+          modifies @n
+          raises Overdraft
+          @n = @n + 1
+          raise new Overdraft("no") if k > 3
+        end
+
+        overridable def run(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+
+        overridable def each(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+      end
+
+      class Child < Base
+        # What `super` changed is not known in a `rescue` clause
+        override def step(k :: Integer) → void
+          modifies @n
+          let before = n
+          begin
+            super(k)
+          rescue Overdraft
+            assert n = before
+          end
+        end
+
+        # ... after a loop
+        override def run(k :: Integer) → void
+          modifies @n
+          let before = n
+          var i = 0
+          while i < k
+            super(k)
+            i = i + 1
+          end
+          assert n = before
+        end
+
+        # ... and after a block
+        override def each(k :: Integer) → void
+          modifies @n
+          let before = n
+          [1, 2].each { |x| super(x) }
+          assert n = before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "40:6: cannot prove `n = before`",
+        "53:4: cannot prove `n = before`",
+        "61:4: cannot prove `n = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # The objects in the instance variables of a superclass are those of `self` in the methods of a subclass: one of
+  # the representation changes with `self`, and a shared one is in `modifies`
+  def test_objects_of_superclass_instance_variables
+    assert_errors(
+      [
+        "48:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
+        "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
+        "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
+      ],
+      <<~ROUPE
+        class Journal
+          let @lines :: own Array⟨Integer⟩
+          let @log :: Array⟨Integer⟩
+          model lines :: Seq⟨Integer⟩
+          model lines = @lines
+
+          def initialize(log :: Array⟨Integer⟩) → void
+            ensures lines′ = []
+            @lines = []
+            @log = log
+          end
+
+          def add(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line]
+            @lines << line
+          end
+
+          def note(line :: Integer) → void
+            modifies @log
+            @log << line
+          end
+        end
+
+        class Audited < Journal
+          def twice(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line, line]
+            add(line)
+            add(line)
+          end
+
+          def held(line :: Integer) → void
+            modifies @lines
+            add(line)
+          end
+
+          def plain(line :: Integer) → void
+            add(line)
+          end
+
+          def noted(line :: Integer) → void
+            modifies @log
+            note(line)
+          end
+
+          def unsaid(line :: Integer) → void
+            note(line)
+          end
+
+          def wrong(line :: Integer) → void
+            requires line = 7
+            modifies lines
+            ensures lines′ = lines + [line]
+            add(line)
+            add(line)
+          end
+        end
+
+        class Shop
+          let @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+          end
+        end
+
+        class Keeper
+          let @shop :: Shop
+
+          def initialize(shop :: Shop) → void
+            @shop = shop
+          end
+
+          def restock(item :: Integer) → void
+            modifies @shop
+            @shop.add(item)
+          end
+        end
+
+        # A shared object of the superclass changes with what it owns
+        class Helper < Keeper
+          def again(item :: Integer) → void
+            modifies @shop
+            restock(item)
+            restock(item)
+          end
+
+          def unsaid(item :: Integer) → void
+            restock(item)
+          end
+        end
+      ROUPE
+    )
   end
 
   def test_new_objects_of_own_instance_variables
@@ -4717,6 +5245,89 @@ class TypeCheckerTest < Minitest::Test
             if slot
               slot.increment
             end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_own_type_arguments_of_shared_receivers
+    # An object of `own T` in the type arguments of a receiver is of the receiver. It is of the representation of
+    # `self` only where the receiver is, and another object, which a shared receiver or a view is, only reads it.
+    assert_errors(
+      [
+        "34:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "49:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "50:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "51:32: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "52:20: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "53:19: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "63:4: expected `own Counter`, but `view Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Base⟨T⟩
+          let @value :: T
+
+          def initialize(value :: T) → void
+            @value = value
+          end
+
+          pure def value → T
+            @value
+          end
+        end
+
+        class Board < Base⟨own Counter⟩
+          def bump → void
+            value.increment
+          end
+
+          def bump_other(other :: Board) → void
+            other.value.increment
+          end
+        end
+
+        class User
+          let @list :: Array⟨own Counter⟩
+          let @all :: own Array⟨own Counter⟩
+
+          def initialize → void
+            @list = []
+            @all = []
+          end
+
+          def poke(board :: Board, xs :: Array⟨own Counter⟩, named :: Hash⟨Symbol, own Counter⟩) → void
+            modifies board, xs, named, @list
+            board.value.increment
+            xs.fetch(0).increment
+            xs.each { |counter| counter.increment }
+            named.fetch(:a).increment
+            @list.fetch(0).increment
+            @all.fetch(0).increment
+            @all.each { |counter| counter.increment }
+          end
+
+          def read(board :: Board, xs :: Array⟨own Counter⟩) → Integer
+            board.value.count + xs.fetch(0).count
+          end
+
+          def leak(board :: Board) → own Counter
+            board.value
           end
         end
       ROUPE
@@ -7762,8 +8373,6 @@ class TypeCheckerTest < Minitest::Test
         "72:4: `noted` changes an object of `Array` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
         "77:26: `′` is only in `ensures`",
         "78:26: `result` is only in `ensures`",
-        "93:4: `initialize` changes what `super` changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
-        "93:4: `initialize` returns when `amount > 10`, and it raises `Overdraft` then, when amount = 11",
         "110:4: `pay_wrong` returns when `amount ≥ account.balance`, and it raises `Overdraft` then, when amount = 1, account.balance = 1",
         "123:12: `Overdraft` can be raised: add `raises Overdraft` to `pay_unsure`",
         "138:4: `run` raises `Overdraft` only when `amount > 5`, when amount = 0",
@@ -7934,6 +8543,92 @@ class TypeCheckerTest < Minitest::Test
         assert account.balance = 70
         account.withdraw(100)
         assert false
+      ROUPE
+    )
+  end
+
+  # `super`, and a method of a superclass that is called on `self`, are calls: one raises with the condition of the
+  # method, and what the method modifies is changed where it raises without one
+  def test_raises_when_of_superclass_methods
+    assert_errors(
+      [
+        "40:4: `initialize` raises `Overdraft` only when `level > 20`, when level = 11",
+        "53:4: `raise_by` raises `Overdraft` only when `amount > 5`, when amount = 0",
+        "53:4: `raise_by` changes `@level` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "53:4: `raise_by` returns when `amount > 5`, and it raises `Overdraft` then, when amount = 6",
+        "68:4: `lower_late` changes `@level` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        class Gauge
+          var @level :: Integer
+
+          def initialize(level :: Integer) → void
+            raises Overdraft when level > 10
+            raise new Overdraft("no") if level > 10
+            @level = level
+          end
+
+          overridable def raise_by(amount :: Integer) → void
+            modifies @level
+            raises Overdraft
+            @level = @level + amount
+            raise new Overdraft("no") if amount > 5
+          end
+
+          def lower(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            raise new Overdraft("no") if amount > 3
+            @level = @level - amount
+          end
+        end
+
+        # `super` is a call of the method of the superclass, which raises with its condition
+        class Strict < Gauge
+          def initialize(level :: Integer) → void
+            raises Overdraft when level > 10
+            super(level)
+          end
+        end
+
+        class Loose < Gauge
+          def initialize(level :: Integer) → void
+            requires level = 11
+            raises Overdraft when level > 20
+            super(level)
+          end
+        end
+
+        class Capped < Gauge
+          def initialize → void
+            super(0)
+          end
+
+          # What `super` changes is changed where it raises
+          override def raise_by(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 5
+            super(amount)
+          end
+
+          # A method of the superclass on `self` raises with its condition too
+          def lower_twice(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            lower(amount)
+            lower(amount)
+          end
+
+          def lower_late(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            lower(1)
+            lower(amount)
+          end
+        end
       ROUPE
     )
   end
@@ -8848,6 +9543,7 @@ class TypeCheckerTest < Minitest::Test
         "99:6: cannot prove `counter.count = 1`",
         "109:6: cannot prove `false`",
         "121:6: cannot prove `counter.count = 1`",
+        "131:11: `Invalid` is not checked, and stops the program: `rescue` takes the checked exceptions",
         "132:6: cannot prove `counter.count = 1`",
         "145:6: cannot prove `counter.count = 1`",
         "155:6: cannot prove `false`"
@@ -8925,16 +9621,19 @@ class TypeCheckerTest < Minitest::Test
       # The methods of a subclass keep the constraints of the class
       class Audited < Journal
         override def tidy → void
+          modifies lines, count
           add(1)
           add(2)
         end
 
         def twice(line :: Integer) → void
+          modifies lines, count
           add(line)
           tidy
         end
 
         def wipe → void
+          modifies lines
           drop
         end
       end
@@ -8998,17 +9697,17 @@ class TypeCheckerTest < Minitest::Test
         "47:4: the constraint `lines ⊑ lines′` does not hold when `failing` raises `Overdraft`",
         "53:4: the constraint `lines ⊑ lines′` does not hold when `forget` returns",
         "53:4: the constraint `count′ ≥ count` does not hold when `forget` returns",
-        "78:4: the constraint `lines ⊑ lines′` does not hold when `wipe` returns",
-        "89:2: the constraint `@level′ > @level` does not hold of a method that changes nothing",
-        "98:16: the invariant `@level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
-        "98:16: the constraint `@level′ > @level` does not hold after `level=`, which assigns any value of its type to `@level`",
-        "98:24: the constraint `@level′ > @level` does not hold after `free=`, which assigns any value of its type to `@free`",
-        "99:14: the invariant `@level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "99:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "99:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "116:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
-        "131:28: `n` is `Integer`, which is not a sequence",
-        "132:12: `n` is `Integer`, which is not a sequence"
+        "81:4: the constraint `lines ⊑ lines′` does not hold when `wipe` returns",
+        "92:2: the constraint `@level′ > @level` does not hold of a method that changes nothing",
+        "101:16: the invariant `@level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "101:16: the constraint `@level′ > @level` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "101:24: the constraint `@level′ > @level` does not hold after `free=`, which assigns any value of its type to `@free`",
+        "102:14: the invariant `@level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "102:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "102:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "119:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
+        "134:28: `n` is `Integer`, which is not a sequence",
+        "135:12: `n` is `Integer`, which is not a sequence"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -9184,9 +9883,9 @@ class TypeCheckerTest < Minitest::Test
         constraint marks ⊑ marks′
 
         def initialize → void
-          super()
           @steps = 0
           @marks = []
+          super()
         end
 
         pure def count → Integer ≜ steps
@@ -9962,6 +10661,47 @@ class TypeCheckerTest < Minitest::Test
       [
         "28:4: cannot prove `journal.count ≥ before`",
         "29:4: cannot prove `journal.count = before + 2`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # `super` is a call too: a `break` in its block leaves the method of the superclass where it calls the block
+  def test_super_that_a_break_leaves
+    errors = check(<<~ROUPE)
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def each(&blk :: λ(Integer) → void) → Integer
+          modifies @n
+          ensures result = 1
+          ensures @n′ = 5
+          yield 1
+          @n = 5
+          1
+        end
+      end
+
+      class Child < Base
+        override def each(&blk :: λ(Integer) → void) → Integer
+          modifies @n
+          let x = super() { |v| break 2 }
+          assert x = 1
+          assert n = 5
+          x
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "24:4: cannot prove `x = 1`",
+        "25:4: cannot prove `n = 5`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
