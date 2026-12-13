@@ -658,4 +658,330 @@ class LinkerTest < Minitest::Test
       })
     )
   end
+
+  def test_raises_when
+    specification = <<~ROUPE
+      class Overdraft < StandardError
+      end
+
+      class Account
+        model funds :: Integer
+        invariant funds ≥ 0
+
+        def initialize(opening :: Integer) → void
+          requires opening ≥ 0
+          ensures  funds′ = opening
+
+        pure def balance → Integer ≜ funds
+
+        def withdraw(amount :: Integer) → void
+          requires amount > 0
+          modifies funds
+          raises   Overdraft when amount > balance
+          ensures  balance′ = balance - amount
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Account
+        var @funds :: Integer
+        model funds = @funds
+
+        def initialize(opening)
+          @funds = opening
+        end
+
+        def balance
+          @funds
+        end
+
+        def withdraw(amount)
+          raise new Overdraft("the balance is \#{@funds}") if amount > @funds
+          @funds = @funds - amount
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let account = new Account(100)
+      account.withdraw(30)
+      assert account.balance = 70
+      account.withdraw(71)
+      assert false
+    ROUPE
+    assert_equal [], check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main })
+    # The body raises with the condition of the specification, and only with it
+    assert_equal(
+      [
+        "src/account.roupeb:15:4: `withdraw` returns when `amount > balance`, and it raises `Overdraft` then",
+        "src/account.roupeb:15:4: the invariant `funds ≥ 0` does not hold when `withdraw` returns"
+      ],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount > @funds + 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    assert_equal(
+      ["src/account.roupeb:14:4: `withdraw` raises `Overdraft` only when `amount > balance`"],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount >= @funds"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A call that does not have the condition does not raise, and one that can have it is not known to return
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `false`"],
+      check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main.sub("withdraw(71)", "withdraw(70)") })
+    )
+    # The condition is written in the specification
+    assert_equal(
+      ["src/account.roupeb:14:4: `raises` of `Account#withdraw` is written in the specification"],
+      check({
+        "account.roupe" => specification,
+        "account.roupeb" => implementation.sub("def withdraw(amount)\n", "def withdraw(amount)\n    raises Overdraft when amount > @funds\n"),
+        "main.roupeb" => main
+      })
+    )
+    assert_equal(
+      ["src/account.roupe:17:37: a specification does not read `@funds`, which is of the implementation: declare a `model`"],
+      check({ "account.roupe" => specification.sub("when amount > balance", "when amount > @funds"), "account.roupeb" => implementation, "main.roupeb" => main })
+    )
+  end
+
+  def test_constraints
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        constraint lines ⊑ lines′
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # Changes the lines somehow
+        def tidy → void
+          modifies lines
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+        var @count :: Integer
+        model lines = @lines
+        constraint @count′ ≥ @count
+
+        def initialize
+          @lines = []
+          @count = 0
+        end
+
+        def add(line)
+          modifies @count
+          @lines << line
+          @count = @count + 1
+        end
+
+        def tidy
+          @lines << 0
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(5)
+      journal.tidy
+      assert journal.lines[0] = 5
+      assert journal.lines.size = 1
+    ROUPE
+    # A caller knows the constraint of the specification after a method that says nothing else
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.lines.size = 1`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # The bodies keep the constraint of the specification and the one of the implementation
+    assert_equal(
+      ["src/journal.roupeb:19:4: the constraint `lines ⊑ lines′` does not hold when `tidy` returns"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines << 0", "@lines.clear"), "main.roupeb" => "" })
+    )
+    assert_equal(
+      ["src/journal.roupeb:15:4: the constraint `@count′ ≥ @count` does not hold when `add` returns"],
+      check({
+        "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@count = @count + 1", "@count = @count - 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A constraint of a specification reads the models
+    assert_equal(
+      ["src/journal.roupe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({
+        "journal.roupe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines.elements ⊑ lines′"), "journal.roupeb" => implementation, "main.roupeb" => ""
+      })
+    )
+  end
+
+  def test_refinements_of_parameters
+    specification = <<~ROUPE
+      # The entries that a window shows
+      class Window
+        model entries :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures entries′ = []
+
+        def push(value :: Integer where value ≠ 0) → void
+          modifies entries
+          ensures  entries′ = entries + [value]
+
+        # The entry at the index, counted from the first
+        pure def at(index :: Integer where index ≥ 0) → Integer
+          requires index < entries.size
+          ensures  result = entries[index]
+
+        # The sum of the two, each scaled
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result = left + by + offset
+          ensures result ≥ 0
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Window
+        let @entries :: own Array⟨Integer⟩
+
+        model entries = @entries
+
+        def initialize
+          @entries = []
+        end
+
+        def push(value)
+          @entries << value
+        end
+
+        def at(index)
+          @entries.fetch(index)
+        end
+
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+          left + by + offset
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let window = new Window()
+      window.push(3)
+      window.push(-4)
+      let first = window.at(0)
+      assert first = 3
+      let total = window.scaled(first, 2, offset: 0, limit: 9)
+      assert total = 5
+      let more = window.scaled(first, 3, offset: 1, limit: 9)
+      assert more = 7
+      puts first
+      puts total
+      puts more
+    ROUPE
+    assert_equal [], check({ "window.roupe" => specification, "window.roupeb" => implementation, "main.roupeb" => main })
+    # A call proves the refinement of each parameter
+    assert_equal(
+      [
+        "src/main.roupeb:3:12: `0` may not be `{ value :: Integer where value ≠ 0 }`",
+        "src/main.roupeb:4:23: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
+        "src/main.roupeb:9:25: `-4` may not be `{ left :: Integer where left ≥ 0 }`",
+        "src/main.roupeb:9:29: `0` may not be `{ by :: Integer where by > 0 }`",
+        "src/main.roupeb:9:40: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
+        "src/main.roupeb:9:51: `0` may not be `{ limit :: Integer where limit > 0 }`"
+      ],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation,
+        "main.roupeb" => main.sub("window.push(-4)\n", "window.push(0)\nlet second = window.at(-1)\n").sub("(first, 3, offset: 1, limit: 9)", "(-4, 0, offset: -1, limit: 0)")
+      })
+    )
+    # The body has the refinements of the specification
+    assert_equal(
+      ["src/window.roupeb:24:4: the postcondition `result ≥ 0` of `scaled` does not hold"],
+      check({ "window.roupe" => specification.sub("left :: Integer where left ≥ 0,", "left :: Integer,"), "window.roupeb" => implementation, "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/window.roupe:22:36: `offset` is not `limit`, the value of the refinement, which is all that its formula reads"],
+      check({ "window.roupe" => specification.sub("where limit > 0", "where limit > offset"), "window.roupeb" => implementation, "main.roupeb" => "" })
+    )
+    # The implementation writes the names of the parameters only
+    assert_equal(
+      ["src/window.roupeb:14:8: the types of the parameters of `Window#at` are written in the specification"],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation.sub("def at(index)", "def at(index :: Integer where index ≥ 0)"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
+  def test_formulas_of_methods_that_return_arrays
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # The last `count` lines, oldest first
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+
+        def recent(count)
+          @lines.last(count)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(1)
+      journal.add(2)
+      journal.add(3)
+      assert journal.recent(2) = [2, 3]
+      let recent = journal.recent(2)
+      let first = recent.fetch(0)
+      assert first = 2
+      puts first
+    ROUPE
+    assert_equal [], check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/journal.roupeb:15:4: `recent` does not return `lines.last(count)`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines.last(count)", "@lines.first(count)"), "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.recent(2) = [1, 2]`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main.sub("= [2, 3]", "= [1, 2]") })
+    )
+  end
 end

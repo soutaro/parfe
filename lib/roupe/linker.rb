@@ -106,7 +106,7 @@ module Roupe
                 check_formula(formula)
               end
               member.contract.each { |clause| check_clause(clause) }
-            when AST::InvariantNode
+            when AST::InvariantNode, AST::ConstraintNode
               check_formula(member.formula)
             when AST::ModelNode
               specified.models[member.name] ||= member
@@ -127,6 +127,10 @@ module Roupe
         formula = clause.formula
         if formula
           check_formula(formula)
+        end
+        condition = clause.condition
+        if condition
+          check_formula(condition)
         end
       when AST::ModifiesNode
         clause.targets.each { |target| check_formula(target) }
