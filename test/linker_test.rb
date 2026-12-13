@@ -272,6 +272,62 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `modifies` of a model of a sequence is of the array that the object owns, which a caller says with the object
+  def test_modifies_of_a_sequence_model
+    specification = <<~ROUPE
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures lines′ = lines + [line]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+      end
+    ROUPE
+    writer_specification = <<~ROUPE
+      class Writer
+        def write(log :: Log) → void
+          modifies log
+          ensures log.lines′ = log.lines + [1, 2]
+      end
+    ROUPE
+    writer = <<~ROUPE
+      class Writer
+        def write(log)
+          log.add(1)
+          log.add(2)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      new Writer().write(log)
+      assert log.lines = [1, 2]
+    ROUPE
+    files = { "log.roupe" => specification, "log.roupeb" => implementation, "writer.roupe" => writer_specification, "writer.roupeb" => writer, "main.roupeb" => main }
+    assert_equal [], check(files)
+    assert_equal(
+      ["src/writer.roupeb:3:8: `add` changes what `log` owns, which is not in the `modifies` of `write`", "src/writer.roupeb:4:8: `add` changes what `log` owns, which is not in the `modifies` of `write`"],
+      check(files.merge({ "writer.roupe" => writer_specification.sub("    modifies log\n", "") }))
+    )
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(

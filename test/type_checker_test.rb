@@ -6856,4 +6856,88 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_modifies_of_a_model_of_a_sequence
+    assert_errors(
+      [
+        "42:9: `add` changes what `cart` owns, which is not in the `modifies` of `without`",
+        "55:12: `add` changes what `@shared` owns, which is not in the `modifies` of `held_without`",
+        "65:9: `add` is not pure, and cannot be called on `view Cart`, which is only read",
+        "69:9: `unchanged` is `pure`, and cannot call `add`, which is not pure"
+      ],
+      <<~ROUPE
+        class Cart
+          model items :: Seq⟨Integer⟩
+          let @items :: own Array⟨Integer⟩
+          model items = @items
+
+          def initialize → void
+            ensures items′ = []
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            modifies items
+            ensures items′ = items + [item]
+            @items << item
+          end
+
+          def add_two(item :: Integer) → void
+            modifies items
+            ensures items′ = items + [item, item]
+            add(item)
+            add(item)
+          end
+        end
+
+        class Shopper
+          let @cart :: own Cart
+          let @shared :: Cart
+
+          def initialize(shared :: Cart) → void
+            @cart = new Cart()
+            @shared = shared
+          end
+
+          # The array of the model is what the cart owns, which changes with the cart
+          def buy(cart :: Cart) → void
+            modifies cart
+            ensures cart.items′ = cart.items + [1]
+            cart.add(1)
+          end
+
+          def without(cart :: Cart) → void
+            cart.add(1)
+          end
+
+          def own → void
+            @cart.add(1)
+          end
+
+          def held → void
+            modifies @shared
+            @shared.add(1)
+          end
+
+          def held_without → void
+            @shared.add(1)
+          end
+
+          def created → Cart
+            let cart = new Cart()
+            cart.add(1)
+            cart
+          end
+
+          def read(cart :: view Cart) → void
+            cart.add(1)
+          end
+
+          pure def unchanged(cart :: Cart) → void
+            cart.add(1)
+          end
+        end
+      ROUPE
+    )
+  end
 end

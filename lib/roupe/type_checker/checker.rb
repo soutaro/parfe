@@ -4274,11 +4274,14 @@ module Roupe
         owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
         # The object of an instance variable of `unique T` is of the representation while it is there
         owned ||= !handing_variable(receiver, context).nil?
+        # What another object owns changes with it, as the object of the model in its `modifies`, which the `modifies`
+        # of the caller says of the object below
+        parts = on_self ? [] : owned_parts(object_type, object, pre)
         unless other_class
           changes.each do |family, changed|
             # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
             # `pure` method, which changes only what it creates, has the errors of its calls
-            if frame && !(owned && changed == object) && !frame.node.pure
+            if frame && !(owned && changed == object) && !parts.include?(changed) && !frame.node.pure
               check_covered(frame, current, family, changed, method, location)
             end
             found = @values.family(family)
@@ -4707,6 +4710,23 @@ module Roupe
         else
           error("`#{method.name}` modifies `#{name}` of an object that is not in the `modifies` of `#{frame.method.name}`", location)
         end
+      end
+
+      # The objects in the instance variables of the object that are of its representation
+      private def owned_parts(subject, object, locals)
+        parts = []
+        related_classes(subject.name).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owns_all?(variable.type)
+                parts << locals.read(family, object)
+              end
+            end
+          end
+        end
+        parts
       end
 
       # Whether the objects of the type are of the representation
