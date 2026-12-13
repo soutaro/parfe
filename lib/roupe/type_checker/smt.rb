@@ -282,9 +282,19 @@ module Roupe
       end
 
       # `z3 -in`, which starts at the first query and runs until `close`. A query is between `(push 1)` and `(pop 1)`,
-      # so that it does not see the others. When Z3 cannot start, or stops, the queries after it fail without it.
+      # so that it does not see the others. Z3 answers the easy ones at once so, and takes several times as long for a
+      # hard one, as the counterexample of a proof over sequences, after the queries before it as it takes for it at
+      # the start. So a query that it does not answer with `LIMIT` of its resources, which it counts the same on every
+      # machine, is given to it again after `(reset)`, as at the start. When Z3 cannot start, or stops, the queries
+      # after it fail without it.
       class Solver
-        def initialize
+        OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n"
+
+        # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
+        LIMIT = 2_000_000
+
+        def initialize(limit: LIMIT)
+          @limit = limit
           @io = nil
           @failure = nil
         end
@@ -297,26 +307,32 @@ module Roupe
             return Answer.new(status: :failed, values: {}, message: @failure)
           end
           begin
-            io.write("(push 1)\n#{commands.join("\n")}\n(check-sat)\n(echo \"end\")\n")
-            io.flush
+            problem = "(push 1)\n#{commands.join("\n")}\n"
             lines = []
-            unless read_lines(io, lines)
+            # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
+            unless ask(io, "#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n", lines)
               return stopped(io, lines.join("\n"))
             end
             status = status_of(lines)
+            again = status == :unknown
+            if again
+              lines = []
+              unless ask(io, "(reset)\n#{OPTIONS}#{problem}(check-sat)\n", lines)
+                return stopped(io, lines.join("\n"))
+              end
+              status = status_of(lines)
+            end
             values = {}
             if status == :sat
               terms.each do |term|
-                io.write("(get-value (#{term}))\n(echo \"end\")\n")
-                io.flush
                 answered = []
-                unless read_lines(io, answered)
+                unless ask(io, "(get-value (#{term}))\n", answered)
                   return stopped(io, answered.join("\n"))
                 end
                 values[term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip
               end
             end
-            io.write("(pop 1)\n")
+            io.write(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
             io.flush
             Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
           rescue SystemCallError => error
@@ -346,7 +362,7 @@ module Roupe
           end
           begin
             io = IO.popen(["z3", "-in"], "r+")
-            io.write("(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n")
+            io.write(OPTIONS)
             @io = io
             io
           rescue SystemCallError => error
@@ -379,6 +395,13 @@ module Roupe
           when "unknown" then :unknown
           else :rejected
           end
+        end
+
+        # Gives the commands to Z3 and reads what it answers into `lines`. It is false when Z3 stops before the end.
+        private def ask(io, commands, lines)
+          io.write("#{commands}(echo \"end\")\n")
+          io.flush
+          read_lines(io, lines)
         end
 
         # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.

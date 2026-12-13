@@ -10,6 +10,11 @@ module Roupe
     # that a sequence is written with, as `(seq.len s)` of `x` in `(seq.++ s (seq.unit x))`, and the new names. What
     # is written so has other indexes, so this is repeated, `ROUNDS` times.
     #
+    # `x ∈ s` that is true has a new name for where `x` is in `s`. Where `x` is `(seq.nth r k)`, and `k` is the name for
+    # where an element `(seq.nth s j)` of `s` is in `r`, it is in `s` at `j`, which is an index already: nothing is
+    # written for the new name, which the quantifiers of two sequences that are in each other, as `s` and
+    # `s.select { ... }`, would otherwise make in every round.
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
       ROUNDS = 3
@@ -34,6 +39,10 @@ module Roupe
         @pending = []
         # The new names of the numbers, by their terms
         @indexes = {}
+        # The sequence and the element of `x ∈ s` that each new name is for, as `[s, x]`, by the term of the name
+        @witnesses = {}
+        # The new names that nothing is written for, by their terms
+        @inert = {}
         @origins = []
         @count = 0
       end
@@ -72,7 +81,7 @@ module Roupe
               collect_indexes(high, indexes)
               collect_indexes(quantifier.body, indexes)
             end
-            known = indexes.reject { |_key, index| variable?(index) }
+            known = indexes.reject { |key, index| variable?(index) || @inert.key?(key) }
             @universals.each { |universal| instantiate(universal, known) }
           end
           round += 1
@@ -139,9 +148,44 @@ module Roupe
         integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
         index = SMT.apply("int.of", [SMT.name(@values.fresh("index", integer))])
         @indexes[index.to_s] = index
+        member = holds ? membership(quantifier) : nil
+        if member
+          @witnesses[index.to_s] = member
+          if found?(member.fetch(0), member.fetch(1))
+            @inert[index.to_s] = true
+          end
+        end
         within, matter = instance(quantifier, holds, index)
         guard = holds ? SMT.negation(atom) : atom
         @pending << SMT.disjunction([guard, SMT.conjunction([within, matter])])
+      end
+
+      # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
+      private def membership(quantifier)
+        body = quantifier.body
+        unless quantifier.kind == :exists && body.is_a?(SMT::Apply) && body.function == "=" && body.arguments.size == 2
+          return nil
+        end
+        read = body.arguments.fetch(0)
+        element = body.arguments.fetch(1)
+        unless read.is_a?(SMT::Apply) && read.function == "seq.nth" && read.arguments[1] == quantifier.variable && !variable?(element)
+          return nil
+        end
+        [read.arguments.fetch(0), element]
+      end
+
+      # Whether the element is one of the sequence by what the names say: it is `(seq.nth r k)`, where `k` is the name
+      # for where an element of the sequence is in `r`
+      private def found?(sequence, element)
+        unless element.is_a?(SMT::Apply) && element.function == "seq.nth" && element.arguments.size == 2
+          return false
+        end
+        source = @witnesses[element.arguments.fetch(1).to_s]
+        unless source && source.fetch(0) == element.arguments.fetch(0)
+          return false
+        end
+        origin = source.fetch(1)
+        origin.is_a?(SMT::Apply) && origin.function == "seq.nth" && origin.arguments[0] == sequence
       end
 
       # Writes the quantifier for the indexes that it is not written for yet
