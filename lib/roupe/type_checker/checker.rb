@@ -28,27 +28,42 @@ module Roupe
     end
 
     # The method whose body is checked, with what its contract needs: the state at its entry, the instance variables it
-    # can assign, which `initialize` does not declare, the invariants of its class, and the context of the types in its
+    # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
+    # with the type of `self` that its formula reads, and the context of the types in its
     # contract
-    Frame = Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :type_context, :return_type)
+    Frame = Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :constraints, :type_context, :return_type)
 
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
+    # The states of a call of an inherited method as its callers know them: where it begins, where it returns, and
+    # where it raises each exception
+    InheritedCall = Data.define(:pre, :returned, :raised)
+
     # An instance variable of the objects of a class, with the field of its values
     InstanceField = Data.define(:name, :variable, :family)
 
-    # A checked exception raised at the location
-    Raised = Data.define(:type, :location)
+    # A checked exception raised at the location. `locals` is the state where it is raised, when the code between there
+    # and a `rescue` clause changes nothing: a clause that takes the exception starts with it.
+    Raised = Data.define(:type, :location, :locals) do
+      def initialize(locals: nil, **fields)
+        super
+      end
+    end
 
     # A method found for a call, with the type arguments of its class
     Found = Data.define(:method, :mapping)
 
     # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
-    # arguments chose, and the values of the arguments that the checker knows
-    Called = Data.define(:type, :locals, :inferred, :overload, :values)
+    # arguments chose, and the values of the arguments that the checker knows. `block` is the block that the method
+    # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken) do
+      def initialize(block: nil, broken: false, **fields)
+        super
+      end
+    end
 
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
@@ -70,6 +85,9 @@ module Roupe
         @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
         @represented = {}
+        # Whether each `initialize`, by its node, can give `self` to another object
+        @giving = {}
+        @giving.compare_by_identity
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
         @related = {}
@@ -78,9 +96,18 @@ module Roupe
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
         @copied = {}
         @called = {}
+        # The methods of `extern` that the bodies of the methods call, by their declarations
+        @trusted = {}
+        @trusted.compare_by_identity
       end
 
       attr_reader :diagnostics
+
+      # The methods of `extern` that the bodies of the methods call, in the order of the calls: no proof reads their
+      # bodies, so the proofs of the specifications take their types and their contracts as they are declared
+      def trusted
+        @trusted.values
+      end
 
       # Stops Z3
       def close
@@ -89,6 +116,57 @@ module Roupe
 
       def check_program(program)
         body(program.statements, Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, []))
+      end
+
+      # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
+      # their errors once: no body reads them, and a call reads a formula with an error as one that says nothing
+      def check_declared_contracts
+        @definitions.class_definitions.each do |definition|
+          (definition.methods.values + definition.singleton_methods.values).each do |method|
+            if method.owner == definition.name
+              method.overloads.each_index { |index| check_declared_contract(definition, method.overload(index)) }
+            end
+          end
+        end
+      end
+
+      private def check_declared_contract(definition, method)
+        node = method.node
+        types = method.type_context
+        unless node && types && node.body.nil? && !node.contract.empty?
+          return
+        end
+        method_type = method.overloads.fetch(0)
+        @subtyping.scope(definition.type_parameters, method_type.type_parameters)
+        self_type = method.singleton ? Types::ClassInstance.new(name: method.owner, arguments: []) : definition.self_type
+        pre = Locals.empty(@values)
+        parameters = node.parameters
+        block = parameters ? parameters.block : nil
+        entry = SpecScope.new(
+          variables: parameter_bounds(method, [], pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
+          state: pre, post: nil, result: nil, type_context: types, narrowed: {},
+          # The contract calls the block of the method in the postconditions of a method of `extern` only
+          blocks: block ? { block.name => BlockFunction.new } : nil
+        )
+        return_type = method_type.return_type
+        result = Bound.new(term: @verifier.fresh("result", return_type), type: @subtyping.bounded(return_type))
+        node.contract.each do |clause|
+          case clause
+          when AST::RequiresNode
+            @verifier.check_declared_formula(clause.formula, entry)
+          when AST::EnsuresNode
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
+          when AST::RaisesNode
+            formula = clause.formula
+            if formula
+              @verifier.check_declared_formula(formula, entry.with(post: pre))
+            end
+            condition = clause.condition
+            if condition
+              @verifier.check_declared_formula(condition, entry)
+            end
+          end
+        end
       end
 
       # The context of the code in a file or a class body, outside methods
@@ -159,11 +237,14 @@ module Roupe
           when AST::DefNode
             check_signature(statement, current_context)
             check_override(statement, current_context)
+            check_formula_method(statement, current_context)
             method_body(statement, current_context)
           when AST::ImplementsNode
             check_implements(statement, current_context)
           when AST::InvariantNode
             check_invariant_formula(statement, current_context)
+          when AST::ConstraintNode
+            check_constraint_formula(statement, current_context)
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [], true, true, statement.kind == :var)
             check_inherited_variable(statement, current_context)
@@ -180,7 +261,9 @@ module Roupe
               @verifier.check_measure(measure)
             end
           when AST::CallNode
-            unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
+            if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
+              check_writers(statement, current_context)
+            else
               current_locals = synthesize(statement, current_locals, current_context).locals
             end
           else
@@ -357,6 +440,28 @@ module Roupe
         end
       end
 
+      # A method with a formula, `pure def balance → Integer ≜ signed_sum(entries)`, is one of the objects that
+      # changes nothing, and whose body returns the formula: the formulas that call it read its formula, which is
+      # what every object of the class returns when no class overrides the method.
+      private def check_formula_method(node, context)
+        formula = node.formula
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        found = definition ? (node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]) : nil
+        # The declaration of a specification is checked with its body, where the implementation is
+        unless formula && found && found.node == node
+          return
+        end
+        modifier = node.modifier
+        if node.singleton
+          error("`self.#{node.name}` is a method of the class, which does not have a formula yet", formula.location)
+        elsif !node.pure
+          error("`#{node.name}` is not a `pure def`, and only a `pure def` has a formula", formula.location)
+        elsif modifier == :overridable || modifier == :abstract || modifier == :override
+          error("`#{node.name}` is `#{modifier}`, and a method with a formula is one that no class overrides", formula.location)
+        end
+      end
+
       # The refinements in the type and in its type arguments, but not in the aliases
       private def deep_refinements(subject)
         case subject
@@ -449,6 +554,7 @@ module Roupe
           footprint: declared_modifies(node, definition, locals),
           initializer: node.name == :initialize,
           invariants: node.singleton ? [] : definition.invariants,
+          constraints: constrained?(found) ? class_constraints(definition.self_type) : [],
           type_context: found.type_context || TypeContext.new(scopes: context.scopes, variables: variables),
           return_type: method_type.return_type
         )
@@ -1145,7 +1251,7 @@ module Roupe
           compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
-            error("`check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`", node.location)
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`", node.location)
           end
           @verifier.compared.drop(compared).each do |left, right|
             other = run_equality(left, right)
@@ -2213,6 +2319,7 @@ module Roupe
       private def begin_node(node, locals, context, expected)
         else_clause = node.else_clause
         ensure_clause = node.ensure_clause
+        raised_count = context.raised.size
         # The clauses run in the context of the `ensure` clause, which assigns the instance variables after them
         cleanup = ensure_clause ? assigned_fields(ensure_clause.statements, context) : []
         clause_context = context.with(cleanup: context.cleanup + cleanup)
@@ -2259,9 +2366,10 @@ module Roupe
               end
             end
           end
-          clause_locals = rescue_locals
           exception_type = exceptions.empty? ? class_type(:StandardError) : Types.union(exceptions)
           rescued_types << exception_type
+          # A clause of the exceptions of the program starts where the body raises them
+          clause_locals = raise_locals(exception_type, raised, locals, read) || rescue_locals
           reference = clause.reference
           if reference
             clause_locals = declare_local(reference.name, :let, exception_type, clause_locals, reference.location)
@@ -2275,9 +2383,46 @@ module Roupe
         end
         if ensure_clause
           ensured = statements(ensure_clause.statements, typed.locals, context, nil)
+          # An exception leaves the body and the clauses through the `ensure` clause, which changes the state, and the
+          # clause raises one from any of the states that it runs with
+          forget_states(context.raised, raised_count)
           return typed.with(locals: ensured.locals)
         end
         typed
+      end
+
+      # The state where a `rescue` clause of the exceptions starts: one of the states where the body raises them, with
+      # the variables from before the body. It is known for the checked exceptions of the classes of the program, which
+      # are raised by `raise` and by the calls that declare them only, and when each of those tells its state. A new
+      # object that the body gives is only read in the clause.
+      private def raise_locals(exception_type, raised, locals, read)
+        classes = members(exception_type)
+        own = classes.all? do |member|
+          declaration = member.is_a?(Types::ClassInstance) ? @definitions.environment.declaration(member.name) : nil
+          member.is_a?(Types::ClassInstance) && checked?(member) && !declaration.nil? && !declaration.extern
+        end
+        unless own
+          return nil
+        end
+        joined = nil
+        raised.each do |exception|
+          if classes.any? { |member| subtype?(exception.type, member) || subtype?(member, exception.type) }
+            state = exception.locals
+            unless state
+              return nil
+            end
+            outer = state.with(variables: state.variables.select { |name, _local| locals.variables.key?(name) })
+            joined = joined ? joined.join(outer) : outer
+          end
+        end
+        joined ? release(joined, read, :view) : nil
+      end
+
+      # The exceptions recorded from the index leave through code that changes the state where they were raised
+      private def forget_states(raised, index)
+        (index...raised.size).each do |position|
+          raised[position] = raised.fetch(position).with(locals: nil)
+        end
       end
 
       # A `rescue` clause takes the checked exceptions only: one that is not checked stops the program, so the code
@@ -2897,13 +3042,33 @@ module Roupe
               end
             end)
           end
-        raise_exception(exception, node.location, context)
-        members(exception).each do |member|
-          if member.is_a?(Types::ClassInstance) && checked?(member)
-            exceptional_exit(member, current, node.location, context)
-          end
+        checked_exceptions(exception).each do |member|
+          context.raised << Raised.new(type: member, location: node.location, locals: current)
+          exceptional_exit(member, current, node.location, context)
         end
         Typed.new(type: Types::Bottom.new, locals: current)
+      end
+
+      # The checked exceptions that a raised value of the type can be: those of its classes, and any of them, as
+      # `StandardError`, for a type that has the values of the others too, as `Exception`, `Object`, a module, and a
+      # type parameter
+      private def checked_exceptions(raised)
+        standard = class_type(:StandardError)
+        found = []
+        members(@subtyping.bounded(raised)).each do |member|
+          case member
+          when Types::ClassInstance
+            declaration = @definitions.environment.declaration(member.name)
+            if checked?(member)
+              found << member
+            elsif subtype?(standard, member) || member.name == [:Class] || member.name == [:Module] || (declaration && declaration.kind == :module)
+              found << standard
+            end
+          when Types::Interface, Types::Variable
+            found << standard
+          end
+        end
+        found.uniq
       end
 
       # Calls a method of `receiver_type` with the argument nodes, or with the types of the arguments when
@@ -2963,7 +3128,7 @@ module Roupe
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
-          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context)
+          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context, true, called.block, called.broken)
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
@@ -3339,12 +3504,15 @@ module Roupe
 
         method_block = method_type.block
         breaks = []
+        # The block that the method calls
+        run = nil
         case block
         when AST::BlockNode
           if method_block
             function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
               current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+              run = method_block.escaping ? nil : block
             end
           else
             error("`#{name}` takes no block", block.location)
@@ -3363,6 +3531,7 @@ module Roupe
               else
                 called = symbol_block(expression, function.parameters.size, block.location)
                 current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
+                run = method_block.escaping ? nil : called
               end
             end
           elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
@@ -3423,7 +3592,7 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
-        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?)
       end
 
       # The type arguments of the receiver where a call reads them, in its result and in the parameters of its block. An
@@ -3702,7 +3871,12 @@ module Roupe
               held: context.held + locals.variables.keys, takes: takes
             )
           end
+        raised_count = context.raised.size
         body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
+        unless escapes
+          # An exception leaves the block through the method that calls it, which can have changed what it changes
+          forget_states(context.raised, raised_count)
+        end
         unless body.type.is_a?(Types::Bottom)
           check_round(body.locals, takes, "at the end of the block", node.location)
         end
@@ -3866,7 +4040,7 @@ module Roupe
         overload = found.method.overloads.fetch(0)
         constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
         called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
-        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals)
+        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals, context)
       end
 
       # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
@@ -3884,10 +4058,11 @@ module Roupe
 
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
       # `data` are the values of its keywords.
-      private def new_object(method, definition, arguments, values, created, location, before)
+      private def new_object(method, definition, arguments, values, created, location, before, context)
         # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
         # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
         # new object and what it creates.
+        trust(method, context)
         declaration = @definitions.environment.declaration(method.owner)
         initializer = method.node
         changing = initializer.nil? || initializer.contract.any? { |clause| clause.is_a?(AST::ModifiesNode) }
@@ -3927,6 +4102,9 @@ module Roupe
             end
           end
         end
+        current = initialized(method, bound, parameters, pre, current, location, context)
+        # An exception leaves `initialize` without its postconditions
+        current = call_exits(method, bound, parameters, pre, current, location, context, true)
         node = method.node
         type_context = method.type_context
         if node && type_context
@@ -3943,6 +4121,46 @@ module Roupe
         Typed.new(type: typed.type, locals: current, value: object)
       end
 
+      # The state after `initialize` has changed the objects of its `modifies`, which are those that it is given: the
+      # method that creates the object changes them, as with a call
+      private def initialized(method, created, parameters, pre, locals, location, context)
+        frame = context.frame
+        current = locals
+        changes = footprint(method, created, parameters, pre).reject { |_family, changed| changed == created.term }
+        wholes = changed_objects(method, created, parameters, pre).reject { |whole| whole.term == created.term }
+        outside = (changes.map { |_family, changed| changed } + wholes.map { |whole| whole.term }).reject do |changed|
+          changed.is_a?(SMT::Name) && pre.fresh.include?(changed.name)
+        end
+        node = frame ? frame.node : nil
+        place = context.escaping
+        owner = method.owner.join("::")
+        if place && !outside.empty?
+          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        elsif node && node.pure && !node.trusted && !outside.empty?
+          error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        end
+        checked = frame && place.nil? && !frame.node.pure
+        changes.each do |family, changed|
+          if frame && checked
+            check_covered(frame, current, family, changed, method, location)
+          end
+          found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
+        end
+        wholes.each do |whole|
+          members(whole.type).each do |member|
+            whole_families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
+            unless whole_families.empty?
+              if frame && checked
+                check_object_covered(frame, current, whole.term, method, location)
+              end
+              current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+            end
+          end
+        end
+        current
+      end
+
       private def super_node(node, locals, context)
         class_name = context.class_name
         method_name = context.method_name
@@ -3956,7 +4174,7 @@ module Roupe
         called = call_overloads(context.self_type, found, node.arguments, nil, node.block, node.location, node.location, locals, context, nil)
         # The method of the superclass is called on `self`, with its contract
         chosen = found.method.overload(called.overload)
-        contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context)
+        contracted = call_contract(chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), node.location, locals, context, true, called.block, called.broken)
         unless method_name == :initialize
           return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
         end
@@ -4158,7 +4376,14 @@ module Roupe
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
         check_taken(called.locals, "before `yield`", node.location)
-        Typed.new(type: called.type, locals: called.locals)
+        # What the block changed is not known
+        after = called.locals.with(written: called.locals.written + [["yield", nil]])
+        function.raises.each do |exception|
+          if exception.is_a?(Types::ClassInstance) && checked?(exception)
+            exceptional_exit(exception, after, node.location, context)
+          end
+        end
+        Typed.new(type: called.type, locals: after)
       end
 
       # --- Contracts
@@ -4304,6 +4529,7 @@ module Roupe
         current = locals
         entry_scope = state_scope(locals, frame.type_context)
         returned = Bound.new(term: @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
+        @verifier.check_method_formula(frame.method, entry_scope, returned.type)
         frame.node.contract.each do |clause|
           case clause
           when AST::RequiresNode
@@ -4318,6 +4544,11 @@ module Roupe
             if formula
               translate(formula, exit_scope(frame, locals, nil), {}, true)
             end
+            # The condition of `raises … when` is of the state where the method begins
+            condition = clause.condition
+            if condition
+              translate(condition, entry_scope, {}, true)
+            end
           end
         end
         frame.initializer ? current : assume_invariants(frame, current)
@@ -4328,12 +4559,30 @@ module Roupe
         current = locals.havoc_fields(context.cleanup)
         returned = Bound.new(term: value || @verifier.fresh("result", frame.return_type), type: @subtyping.bounded(frame.return_type))
         scope = exit_scope(frame, current, returned)
+        # The result is what the formula of the method is
+        defined = @verifier.result_formula(frame.node, returned.type)
+        formula = frame.node.formula
+        if defined && formula
+          prove_formula(current, defined, scope, "`#{frame.method.name}` does not return `#{text_of(formula)}`", location)
+        end
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::EnsuresNode)
             prove_formula(current, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
           end
+          # A method raises when the condition of `raises … when` holds where it begins, so it returns without it
+          condition = clause.is_a?(AST::RaisesNode) ? clause.condition : nil
+          if condition
+            labels = {}
+            term = translate(condition, condition_scope(frame), labels, false)
+            if term
+              raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ")
+              message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
+              @verifier.report(@verifier.prove(current.facts, SMT.negation(term), labels), message, location, labels)
+            end
+          end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
         unless current.unassigned.empty?
           error("`initialize` returns before it #{unassigned_text(current.unassigned)}", location)
@@ -4351,13 +4600,56 @@ module Roupe
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::RaisesNode)
             formula = clause.formula
-            if formula && clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
+            declared_here = clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
+            if formula && declared_here
               prove_formula(current, formula, scope, "the postcondition `#{text_of(formula)}` of `#{frame.method.name}` does not hold when it raises `#{exception}`", location)
+            end
+            condition = clause.condition
+            if condition && declared_here
+              prove_formula(current, condition, condition_scope(frame), "`#{frame.method.name}` raises `#{exception}` only when `#{text_of(condition)}`", location)
+              check_unchanged(frame, current, exception, location)
             end
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
+      end
+
+      # A method that raises by `raises … when` has changed nothing that was there where it began: a caller reads the
+      # state before the call after it. The fields that the method changed have the values that they had, and the
+      # objects that it created are its own.
+      private def check_unchanged(frame, locals, exception, location)
+        entry = frame.entry
+        own = locals.receiver
+        (locals.written - entry.written).each do |family, object|
+          if object.is_a?(SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own))
+            next
+          end
+          path, name = family.split("@", 2)
+          changed =
+            if family == "yield"
+              "what its block changes"
+            else
+              name ? "`@#{name}`" : "an object of `#{path.delete_suffix("#")}`"
+            end
+          message = "`#{frame.method.name}` changes #{changed} before it raises `#{exception}`, and `raises … when` is of a method that changes nothing where it raises"
+          if object.nil?
+            error(message, location)
+          else
+            same = SMT.equality(locals.read(family, object), entry.read(family, object))
+            @verifier.report(@verifier.prove(locals.facts, same, {}), message, location, {})
+          end
+        end
+      end
+
+      # The names of the condition of `raises … when`: the parameters and the state at the entry
+      private def condition_scope(frame)
+        SpecScope.new(
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: frame.entry, post: nil, result: nil,
+          type_context: frame.type_context,
+          narrowed: {}
+        )
       end
 
       # The last statement of the body, or the name of the method
@@ -4412,25 +4704,308 @@ module Roupe
           return
         end
         state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
-        translate(node.formula, state_scope(state, type_context(context)), {}, true)
+        types = type_context(context)
+        if translate(node.formula, state_scope(state, types), {}, true)
+          check_inherited_invariant(node, definition, types)
+        end
       end
 
-      # The invariant before a call that is not pure, the precondition, the fields in the `modifies` of the method, and
-      # the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
+      # The methods that the class inherits keep the invariant by their contracts, as they keep a constraint: their bodies
+      # are proved with the invariants of their own classes, and a method of the class or of a class that inherits it
+      # calls them on `self`. The `initialize` that the class inherits gives the object its first state.
+      private def check_inherited_invariant(node, definition, types)
+        seen = []
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && changing?(method)
+              check_invariant_after(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_invariant_after(node, definition, method, ancestor, types)
+        receiver = @values.fresh("self", definition.self_type)
+        bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
+        before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+        created = method.name == :initialize
+        unless created
+          # The invariants of the class hold where the method begins
+          definition.invariants.each do |clause|
+            term = translate(clause.formula, state_scope(before, types), {}, false)
+            if term
+              before = before.assume(term)
+            end
+          end
+        end
+        call = inherited_call(method, ancestor, bound, before)
+        formula = node.formula
+        place = "the invariant `#{text_of(formula)}` does not hold after `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
+        prove_formula(call.returned, formula, state_scope(call.returned, types), place, node.location)
+        unless created
+          call.raised.each do |exception, raising|
+            prove_formula(raising, formula, state_scope(raising, types), "#{place}, where it raises `#{exception}`", node.location)
+          end
+        end
+      end
+
+      # Whether a call of the method can change what an invariant reads: a method of the objects that is not `pure` and
+      # not a reader. The methods of `extern` read and assign no instance variable of the program.
+      private def changing?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=")
+        !method.singleton && !(node && node.pure) && !reader && !extern_method?(method)
+      end
+
+      # A constraint reads the state where a method begins, and with `′` the state where it leaves. It holds of a method
+      # that changes nothing, so the `pure` methods, which it does not bind, keep it.
+      private def check_constraint_formula(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class
+          error("a constraint is in the body of a class", node.location)
+          return
+        end
+        state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
+        scope = SpecScope.new(variables: {}, receiver: receiver_bound(state), state: state, post: state, result: nil, type_context: type_context(context), narrowed: {})
+        labels = {}
+        term = translate(node.formula, scope, labels, true)
+        if term
+          message = "the constraint `#{text_of(node.formula)}` does not hold of a method that changes nothing"
+          @verifier.report(@verifier.prove(state.facts, term, labels), message, node.location, labels)
+          check_inherited(node, definition, type_context(context))
+        end
+      end
+
+      # The methods that the class inherits, from its superclasses and its modules, keep the constraint by their
+      # contracts, which is what a method that calls one knows: the state after a call of it on an object of the class
+      # has what its `modifies` says it changed and what the object owns changed, and what the constraints of its own
+      # class and its postconditions say, where it returns and where it raises
+      private def check_inherited(node, definition, types)
+        seen = []
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && constrained?(method)
+              check_inherited_method(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_inherited_method(node, definition, method, ancestor, types)
+        self_type = definition.self_type
+        object = @verifier.fresh("object", self_type)
+        bound = Bound.new(term: object, type: self_type)
+        call = inherited_call(method, ancestor, bound, Locals.empty(@values))
+        formula = node.formula
+        place = "the constraint `#{text_of(formula)}` does not hold of `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
+        prove_formula(call.returned, formula, SpecScope.new(variables: {}, receiver: bound, state: call.pre, post: call.returned, result: nil, type_context: types, narrowed: {}), place, node.location)
+        call.raised.each do |exception, raising|
+          scope = SpecScope.new(variables: {}, receiver: bound, state: call.pre, post: raising, result: nil, type_context: types, narrowed: {})
+          prove_formula(raising, formula, scope, "#{place}, where it raises `#{exception}`", node.location)
+        end
+      end
+
+      # The states of a call of the method of the ancestor on the object, as a method that calls it knows them: the state
+      # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
+      # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
+      private def inherited_call(method, ancestor, bound, before)
+        object = bound.term
+        pre = before
+        parameters = parameter_bounds(method, [], pre, {})
+        contract = method.node ? method.node.contract : []
+        method_types = method.type_context
+        if method_types
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: nil, result: nil, type_context: method_types, narrowed: {})
+          contract.each do |clause|
+            term = clause.is_a?(AST::RequiresNode) ? translate(clause.formula, scope, {}, false) : nil
+            if term
+              pre = pre.assume(term)
+            end
+          end
+        end
+        current = pre
+        footprint(method, bound, parameters, pre).each do |family, changed|
+          found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
+        end
+        changed_objects(method, bound, parameters, pre).each do |whole|
+          members(whole.type).each do |member|
+            families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
+            current = current.forget_families(families, @verifier.kept(whole.term, false, current))
+          end
+        end
+        current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
+        # The method is proved to keep the constraints of its own class
+        class_constraints(ancestor).each do |constraint, constraint_type|
+          kept_scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          term = translate(constraint.node.formula, kept_scope, {}, false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        returned = current
+        if method_types
+          result = Bound.new(term: @verifier.fresh(method.name.to_s, method.overloads.fetch(0).return_type), type: @subtyping.bounded(method.overloads.fetch(0).return_type))
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result, type_context: method_types, narrowed: {})
+          contract.each do |clause|
+            term = clause.is_a?(AST::EnsuresNode) ? translate(clause.formula, scope, {}, false) : nil
+            if term
+              returned = returned.assume(term)
+            end
+          end
+        end
+        raised = []
+        contract.each do |clause|
+          if clause.is_a?(AST::RaisesNode) && clause.condition.nil? && method_types
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, method_types)
+              if exception.is_a?(Types::ClassInstance) && checked?(exception)
+                raised << [exception, raise_postconditions(method, bound, parameters, pre, current, exception)]
+              end
+            end
+          end
+        end
+        InheritedCall.new(pre: pre, returned: returned, raised: raised)
+      end
+
+      # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
+      # `initialize`, whose object has no state before it
+      private def constrained?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=")
+        !method.singleton && method.name != :initialize && method.visibility != :private && !(node && node.pure) && !reader
+      end
+
+      # The constraints of the class of the type and of its ancestors, each with the type of `self` that its formula
+      # reads
+      private def class_constraints(receiver_type)
+        found = []
+        @subtyping.ancestors(receiver_type).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          if definition
+            definition.constraints.each { |constraint| found << [constraint, ancestor] }
+          end
+        end
+        found
+      end
+
+      # The constraints hold of the state where the method began and the state where it leaves
+      private def check_constraints(frame, locals, place, location)
+        receiver = locals.receiver
+        unless receiver
+          return
+        end
+        frame.constraints.each do |constraint, self_type|
+          scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: frame.entry, post: locals, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          formula = constraint.node.formula
+          prove_formula(locals, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
+        end
+      end
+
+      # The state after a call of a method that the constraints of the class of the object bind, where it returns and
+      # where it raises
+      private def assume_constraints(method, object, object_type, pre, current)
+        unless constrained?(method)
+          return current
+        end
+        after = current
+        class_constraints(object_type).each do |constraint, self_type|
+          scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: object, type: self_type), state: pre, post: current, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          term = keeps?(method, self_type) ? translate(constraint.node.formula, scope, {}, false) : nil
+          if term
+            after = after.assume(term)
+          end
+        end
+        after
+      end
+
+      # Whether the body of the method is proved to keep the constraints that the class declares: a method of the class
+      # or of a class that inherits it. What the class inherits says what it keeps by its contract, and a method of a
+      # module of a class that inherits the class is not proved to keep them.
+      private def keeps?(method, declaring)
+        owner = @definitions.class_definition(method.owner)
+        !owner.nil? && @subtyping.ancestors(owner.self_type).any? { |ancestor| ancestor.name == declaring.name }
+      end
+
+      # An attribute writer that is not private assigns any value of the type of its instance variable where the
+      # invariants hold: the invariants and the constraints of the class hold after it
+      private def check_writers(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class && (node.name == :attr_writer || node.name == :attr_accessor)
+          return
+        end
+        constraints = class_constraints(definition.self_type)
+        if definition.invariants.empty? && constraints.empty?
+          return
+        end
+        types = type_context(context)
+        node.arguments.each do |argument|
+          writer = argument.is_a?(AST::SymbolNode) ? definition.methods[:"#{argument.value}="] : nil
+          if argument.is_a?(AST::SymbolNode) && writer && writer.visibility != :private
+            field = :"@#{argument.value}"
+            receiver = @values.fresh("self", definition.self_type)
+            before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+            definition.invariants.each do |clause|
+              term = translate(clause.formula, state_scope(before, types), {}, false)
+              if term
+                before = before.assume(term)
+              end
+            end
+            after = before.havoc_fields([field])
+            place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
+            definition.invariants.each do |clause|
+              prove_formula(after, clause.formula, state_scope(after, types), "the invariant `#{text_of(clause.formula)}` does not hold #{place}", argument.location)
+            end
+            constraints.each do |constraint, self_type|
+              scope = SpecScope.new(
+                variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: before, post: after, result: nil,
+                type_context: constraint.type_context,
+                narrowed: {}
+              )
+              formula = constraint.node.formula
+              prove_formula(after, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", argument.location)
+            end
+          end
+        end
+      end
+
+      # The invariant before a call that is not pure or that runs a `pure def` of the program, the precondition, the
+      # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
       # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
       # preconditions are proved before, and what each can change is not known after the call.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true)
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, block = nil, broken = false)
         frame = context.frame
+        trust(method, context)
         current = typed.locals
         reads = pure_call?(method, receiver_type)
-        if frame && !reads
+        self_value = current.receiver
+        on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
+        if frame && (!reads || reads_self?(method, on_self || (self_value && receiver_value == SMT.name(self_value)), frame, context))
           check_invariants(frame, current, "before calling `#{method.name}`", location)
         end
         unless reads
           check_taken(current, "before calling `#{method.name}`", location)
         end
-        self_value = current.receiver
-        on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
         unless reads
           check_impure_call(method, receiver_type, receiver_value, current, location, context)
         end
@@ -4458,11 +5033,14 @@ module Roupe
         owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
         # The object of an instance variable of `unique T` is of the representation while it is there
         owned ||= !handing_variable(receiver, context).nil?
+        # What another object owns changes with it, as the object of the model in its `modifies`, which the `modifies`
+        # of the caller says of the object below
+        parts = on_self ? [] : owned_parts(object_type, object, pre)
         unless other_class
           changes.each do |family, changed|
             # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
             # `pure` method, which changes only what it creates, has the errors of its calls
-            if frame && !(owned && changed == object) && !frame.node.pure
+            if frame && !(owned && changed == object) && !parts.include?(changed) && !frame.node.pure
               check_covered(frame, current, family, changed, method, location)
             end
             found = @values.family(family)
@@ -4499,12 +5077,18 @@ module Roupe
           # The method keeps the invariants
           current = assume_invariants(frame, current)
         end
-        method.overloads.fetch(0).raises.each do |exception|
-          if exception.is_a?(Types::ClassInstance) && checked?(exception)
-            exceptional_exit(exception, current, location, context)
-          end
+        # A method raises by `raises … when` with its condition, before it changes anything: the state where the
+        # exception leaves is the state before the call, a call without the condition does not raise, and one that
+        # returns did not have it
+        # A `break` in the block leaves the method where it calls the block: the method has not returned, so what it
+        # says of the state where it returns is not known, as after a method that is not the one that the call runs
+        returns = known && !broken
+        if returns
+          # The method keeps the constraints of its class, where it returns and where it raises
+          current = assume_constraints(method, object, object_type, pre, current)
         end
-        unless known
+        current = call_exits(method, bound, parameters, pre, current, location, context, returns)
+        unless returns
           return typed.with(locals: current)
         end
         read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
@@ -4512,7 +5096,12 @@ module Roupe
           return typed.with(locals: current, value: read.read(current, object))
         end
         node = method.node
-        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause : nil } : []
+        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause.formula : nil } : []
+        # The result of a method with a formula is what its formula is
+        defined = node ? @verifier.result_formula(node, @subtyping.bounded(typed.type)) : nil
+        if defined
+          postconditions = [defined] + postconditions
+        end
         type_context = method.type_context
         if postconditions.empty? || type_context.nil?
           return typed.with(locals: current)
@@ -4521,15 +5110,165 @@ module Roupe
         scope = SpecScope.new(
           variables: parameters, receiver: bound, state: pre, post: current, result: Bound.new(term: returned, type: @subtyping.bounded(typed.type)),
           type_context: type_context,
-          narrowed: {}
+          narrowed: {},
+          blocks: block_functions(method, block, reads, pre, context)
         )
-        postconditions.each do |clause|
-          term = translate(clause.formula, scope, {}, false)
-          if term
+        postconditions.each do |postcondition|
+          compared = @verifier.block_compared.size
+          term = translate(postcondition, scope, {}, false)
+          # The formula of a block says what the block gives where `=` is `==` of what it compares
+          if term && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # A method of `extern` that the body of a method calls is one that its proof trusts. The code at the top of a file
+      # has no specification, and what it calls is not for a proof of one.
+      private def trust(method, context)
+        node = method.node
+        declaration = @definitions.environment.declaration(method.owner)
+        if node && context.frame && declaration && declaration.extern
+          @trusted[node] = method
+        end
+      end
+
+      # The block of a call for the postconditions of a method of `extern`, which call it by the name of the parameter,
+      # `blk(x)`. A block of one expression that a formula says too is that formula, in the state of the call, where a
+      # `pure` method, which changes nothing, calls it. Another block is not known, so what the postconditions say with
+      # it is not either. It is nil for a method that declares no block, or that is not of `extern`.
+      private def block_functions(method, block, pure, locals, context)
+        function = block_declaration(method)
+        unless function
+          return nil
+        end
+        node = method.node
+        parameters = node ? node.parameters : nil
+        declared = parameters ? parameters.block : nil
+        unless declared
+          return nil
+        end
+        names = block && pure ? BlockFormula.parameters(block) : nil
+        body = block && names ? BlockFormula.new(locals.variables.keys + names).term(block.body) : nil
+        unless names && body
+          return { declared.name => BlockFunction.new(type: function) }
+        end
+        { declared.name => BlockFunction.new(type: function, parameters: names, body: body, scope: state_scope(locals, type_context(context))) }
+      end
+
+      # The type of the block of a method of `extern`, as it is declared, whose contract calls the block, or nil
+      private def block_declaration(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        declaration && declaration.extern && function.is_a?(Types::Function) ? function : nil
+      end
+
+      # The exceptions of the method leave the method that calls it, where they are not rescued: one of
+      # `raises … when` with the state before the call and its condition, and another with the state after it. The
+      # state after a call that returns is `current` without the conditions. A `rescue` clause starts with the state
+      # where the exception leaves the method that the call runs, which is `method` when no class overrides it.
+      private def call_exits(method, receiver, parameters, pre, current, location, context, known)
+        conditional = known ? raise_conditions(method, receiver, parameters, pre) : []
+        exact = known && exact?(method)
+        after = current
+        conditional.each do |exception, condition|
+          if @verifier.prove(pre.facts, SMT.negation(condition), {}).status == :unsat
+            recorded = recorded_exception(exception, location, context)
+            if recorded
+              context.raised.delete_at(recorded)
+            end
+          else
+            raising = pre.assume(condition)
+            exceptional_exit(exception, raising, location, context)
+            raise_state(exception, raising, location, context)
+          end
+          after = after.assume(SMT.negation(condition))
+        end
+        method.overloads.fetch(0).raises.each do |exception|
+          if exception.is_a?(Types::ClassInstance) && checked?(exception) && conditional.none? { |raised, _| raised == exception }
+            exceptional_exit(exception, current, location, context)
+            if exact
+              raise_state(exception, raise_postconditions(method, receiver, parameters, pre, current, exception), location, context)
+            end
+          end
+        end
+        after
+      end
+
+      # The exception of the call at the location is raised with the state
+      private def raise_state(exception, locals, location, context)
+        recorded = recorded_exception(exception, location, context)
+        if recorded
+          context.raised[recorded] = context.raised.fetch(recorded).with(locals: locals)
+        end
+      end
+
+      # The index of the exception that the call at the location has recorded last, without its state yet: two calls
+      # have the same location in `a.b += 1`, which reads and writes
+      private def recorded_exception(exception, location, context)
+        context.raised.rindex { |raised| raised.location.equal?(location) && raised.type == exception && raised.locals.nil? }
+      end
+
+      # The state after a call that raises the exception, with what `raises … ensures` of the method says of it
+      private def raise_postconditions(method, receiver, parameters, pre, current, exception)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return current
+        end
+        scope = SpecScope.new(variables: parameters, receiver: receiver, state: pre, post: current, result: nil, type_context: type_context, narrowed: {})
+        raising = current
+        node.contract.each do |clause|
+          if clause.is_a?(AST::RaisesNode)
+            formula = clause.formula
+            if formula && clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, type_context)) }
+              term = translate(formula, scope, {}, false)
+              if term
+                raising = raising.assume(term)
+              end
+            end
+          end
+        end
+        raising
+      end
+
+      # Whether the method is the one that a call of it runs: one of the program or of `extern` that no class overrides
+      private def exact?(method)
+        node = method.node
+        !node.nil? && !method.type_context.nil? && node.modifier != :overridable && node.modifier != :abstract && node.modifier != :override
+      end
+
+      # The checked exceptions that the method raises by `raises … when` only, each with its condition at the call
+      private def raise_conditions(method, receiver, parameters, locals)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return []
+        end
+        # The method that a call runs is the one that it finds when no class overrides it
+        if node.modifier == :overridable || node.modifier == :abstract || node.modifier == :override
+          return []
+        end
+        clauses = node.contract.select { |clause| clause.is_a?(AST::RaisesNode) }
+        # An exception of a `raises` without a condition can be raised anywhere
+        always = clauses.reject { |clause| clause.condition }.flat_map { |clause| clause.types.map { |declared| @definitions.resolve(declared, type_context) } }
+        scope = SpecScope.new(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {})
+        conditions = []
+        clauses.each do |clause|
+          condition = clause.condition
+          term = condition ? translate(condition, scope, {}, false) : nil
+          if term
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, type_context)
+              if exception.is_a?(Types::ClassInstance) && checked?(exception) && always.none? { |other| subtype?(exception, other) || subtype?(other, exception) }
+                conditions << [exception, term]
+              end
+            end
+          end
+        end
+        conditions
       end
 
       # A view is only read, and a `pure` method changes only the objects that it creates
@@ -4675,10 +5414,9 @@ module Roupe
       private def footprint(method, receiver, parameters, locals)
         changes = []
         attribute = method.attribute
-        receiver_type = receiver.type
-        receiver_class = receiver_type.is_a?(Types::ClassInstance) ? receiver_type.name : method.owner
         if attribute && method.name.to_s.end_with?("=")
-          family = @verifier.instance_family(receiver_class, attribute)
+          # The instance variable is of the class that declares the writer, which the class of the receiver can inherit
+          family = @verifier.instance_family(method.owner, attribute)
           if family
             changes << [family, receiver.term]
           end
@@ -4900,6 +5638,23 @@ module Roupe
         end
       end
 
+      # The objects in the instance variables of the object that are of its representation
+      private def owned_parts(subject, object, locals)
+        parts = []
+        related_classes(subject.name).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owns_all?(variable.type)
+                parts << locals.read(family, object)
+              end
+            end
+          end
+        end
+        parts
+      end
+
       # The instance variables of the objects of the class, each with its field: those that the class declares, and those
       # of its superclasses, whose methods the objects have
       private def instance_fields(definition)
@@ -4927,6 +5682,60 @@ module Roupe
       end
 
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
+      # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
+      # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
+      # object that has it. No other object has `self` in an `initialize` that does not give it, where it is a method of
+      # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
+      private def reads_self?(method, on_self, frame, context)
+        called = method.node
+        unless called && called.pure && called.body
+          return false
+        end
+        if frame.initializer
+          return on_self || gives_self?(frame.node, context) ? true : false
+        end
+        !(frame.node.pure && !frame.node.trusted)
+      end
+
+      # Whether `initialize` can give `self` to another object, which is known once for its body
+      private def gives_self?(node, context)
+        unless @giving.key?(node)
+          class_name = context.class_name
+          definition = class_name ? @definitions.class_definition(class_name) : nil
+          @giving[node] = definition ? given?(node.body, definition.self_type) : true
+        end
+        @giving.fetch(node)
+      end
+
+      # Whether the code reads `self` as a value, calls a method of `self` that is of the program or that returns `self`,
+      # calls `super`, or has a block or a lambda, which reads `self` where it runs
+      private def given?(value, self_type)
+        case value
+        when AST::SelfNode, AST::LambdaNode, AST::BlockNode, AST::BlockArgumentNode, AST::SuperNode, AST::YieldNode
+          true
+        when AST::CallNode
+          if value.receiver.nil?
+            found = lookup(self_type, value.name)
+            method = found ? found.method : nil
+            declaration = method ? @definitions.environment.declaration(method.owner) : nil
+            # A reader, a writer, and a method of the core that returns another value, as `puts`, keep `self`
+            kept = method && (method.attribute || (declaration && declaration.extern && method.overloads.none? { |overload| overload.return_type.is_a?(Types::SelfType) }))
+            unless kept
+              return true
+            end
+          end
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        when Array
+          value.any? { |element| given?(element, self_type) }
+        when Location, AST::DefNode
+          false
+        when Data
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        else
+          false
+        end
+      end
+
       private def pure_call?(method, receiver_type)
         node = method.node
         if node && node.pure
@@ -5001,7 +5810,10 @@ module Roupe
       private def receiver_bound(locals)
         receiver = locals.receiver
         owner = locals.owner
-        receiver && owner ? Bound.new(term: SMT.name(receiver), type: Types::ClassInstance.new(name: owner, arguments: [])) : nil
+        definition = owner ? @definitions.class_definition(owner) : nil
+        # `self` of a class with type parameters is of the class with them, so that a model of `T` is read as `T`
+        self_type = definition ? definition.self_type : nil
+        receiver && self_type ? Bound.new(term: SMT.name(receiver), type: self_type) : nil
       end
 
       private def variable_bounds(locals)

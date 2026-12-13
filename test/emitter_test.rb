@@ -315,6 +315,10 @@ class EmitterTest < Minitest::Test
     )
     result = emit("check! Σ x ∈ xs. x\n")
     assert_equal ["test.roupe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    result = emit("check! entry = Entry(:deposit, 1)\n")
+    assert_equal(
+      ["test.roupe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
   end
 
   def test_data
@@ -486,5 +490,121 @@ class EmitterTest < Minitest::Test
     assert_equal [[:Shop], [:Shop, :Item]], result.namespaces
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT]], result.load_references
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
+  end
+
+  def test_raises_when
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def withdraw(amount)
+
+
+
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    RUBY
+      class Account
+        def withdraw(amount :: Integer) → void
+          modifies @balance
+          raises   Overdraft when amount > @balance ∧
+            amount > 0
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    ROUPE
+  end
+
+  def test_methods_with_formulas
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def balance
+          @balance
+        end
+
+        def covers?(amount)
+
+
+          amount <= @balance
+        end
+
+        private def first # the oldest
+          @entries.first
+        end
+      end
+
+      raise "check! failed: account.balance = 70 ∧ account.covers?(70)" unless ((account.balance == 70) && account.covers?(70))
+    RUBY
+      class Account
+        pure def balance → Integer ≜ signed_sum(entries)
+          @balance
+        end
+
+        pure def covers?(amount :: Integer) → bool ≜
+            amount ≤ balance
+          requires amount > 0
+          amount <= @balance
+        end
+
+        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+          @entries.first
+        end
+      end
+
+      check! account.balance = 70 ∧ account.covers?(70)
+    ROUPE
+  end
+
+  def test_constraints
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Journal
+
+        def add(line)
+
+          @lines << line
+        end
+      end
+    RUBY
+      class Journal
+        constraint @lines.elements ⊑ @lines.elements′
+        def add(line :: Integer) → void
+          modifies @lines
+          @lines << line
+        end
+      end
+    ROUPE
+  end
+
+  def test_refinements_of_parameters
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Window
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+
+          left + by + offset
+        end
+
+        def take(count) = count
+      end
+    RUBY
+      class Window
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result ≥ 0
+          left + by + offset
+        end
+
+        pure def take(count :: Integer where count ≥ 0) → Integer = count
+      end
+    ROUPE
   end
 end

@@ -11,11 +11,12 @@ module Roupe
     # - `fresh` are the objects created in the method, which it can change without `modifies`.
     # - `taken` are the instance variables of `unique T` of `self` whose objects local variables took: they have no
     #   object until they are assigned. `lent` are those whose objects a method is changing in place, in its block.
+    # - `written` are the fields that changed, each with the object that it changed for, or nil for any object.
     # - `unassigned` are the instance variables of `self` that `initialize` has not assigned yet, and `:super` until
     #   it calls `super`, which assigns those of the superclasses.
     # - `values` names the new values.
-    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :unassigned) do
-      def initialize(receiver: nil, owner: nil, taken: [], lent: [], unassigned: [], **fields)
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned) do
+      def initialize(receiver: nil, owner: nil, taken: [], lent: [], written: [], unassigned: [], **fields)
         super
       end
 
@@ -113,7 +114,8 @@ module Roupe
         if lacking?(family)
           values.declare_stale(updated)
         end
-        changed = with(heap: heap.merge({ family => updated }))
+        change = [family, object]
+        changed = with(heap: heap.merge({ family => updated }), written: written.include?(change) ? written : written + [change])
         object ? changed.assume(SMT.apply("=frame", [SMT.name(updated), SMT.name(previous), object])) : changed
       end
 
@@ -256,7 +258,8 @@ module Roupe
         fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
         with(
           variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq,
-          taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq, unassigned: (unassigned + other.unassigned).uniq
+          taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq, written: (written + other.written).uniq,
+          unassigned: (unassigned + other.unassigned).uniq
         )
       end
 

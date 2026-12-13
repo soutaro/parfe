@@ -9,9 +9,9 @@ module Ledger
     def initialize → void
       ensures entries′ = []
 
-    pure def balance → Integer = signed_sum(entries)
+    pure def balance → Integer ≜ signed_sum(entries)
 
-    pure def size → Integer = entries.size
+    pure def size → Integer ≜ entries.size
 
     def deposit(amount :: amount, memo :: String) → void
       modifies entries
@@ -24,7 +24,7 @@ module Ledger
       ensures  entries′ = entries + [Entry(:withdrawal, amount, memo)]
 
     # The last `count` entries, oldest first
-    pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ = entries.last(count)
+    pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)
 
     # The largest deposit, or nil when there is none
     pure def largest_deposit → Entry?
@@ -33,6 +33,6 @@ module Ledger
       ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
 
     # One line for each entry
-    pure def statement → fresh Array⟨String⟩ = entries.map(line)
+    pure def statement → fresh Array⟨String⟩ ≜ entries.map(line)
   end
 end

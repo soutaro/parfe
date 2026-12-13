@@ -127,4 +127,212 @@ class CLITest < Minitest::Test
     assert_equal 1, status
     assert_match(/Unknown command: frobnicate/, stderr)
   end
+
+  # The files of a project for `roupe review`: a specification with methods that say nothing, a `trusted` method, a
+  # class that only the implementation has, `extern` declarations, and code at the top of a file
+  def write_review_project(dir)
+    ::File.write(::File.join(dir, "roupe.yml"), <<~ROUPE)
+      source: src
+      output: build
+      extern:
+        - extern
+    ROUPE
+    ::FileUtils.mkdir_p(::File.join(dir, "extern"))
+    ::File.write(::File.join(dir, "extern/clock.roupe"), <<~ROUPE)
+      extern "clock"
+        class Clock
+          pure def self.now → Integer
+            ensures result ≥ 0
+          def self.wait(seconds :: Integer) → void
+            requires seconds ≥ 0
+          pure def self.unused → Integer
+        end
+
+        class Timer
+          def initialize(seconds :: Integer) → void
+        end
+      end
+    ROUPE
+    ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
+    ::File.write(::File.join(dir, "src/shop/cart.roupe"), <<~ROUPE)
+      module Shop
+        class Cart
+          model total :: Integer
+
+          def initialize → void
+            ensures total′ = 0
+
+          # Says what it changes
+          def add(price :: Integer) → void
+            requires price ≥ 0
+            modifies total
+            ensures  total′ = total + price
+
+          # Says nothing of what it changes
+          def clear → void
+            modifies total
+
+          # Says nothing of what it returns
+          pure def stamp → Integer
+            ensures total ≥ 0 ⇒ true
+
+          pure def empty? → bool ≜ total = 0
+
+          # Has nothing to say
+          pure def check → void
+
+          def pause(seconds :: Integer) → void
+            requires seconds ≥ 0
+
+          trusted pure def log(line :: String) → void
+
+          protected def weight → Integer
+        end
+      end
+    ROUPE
+    ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
+    ::File.write(::File.join(dir, "src/shop/cart.roupeb"), <<~ROUPE)
+      import Shop::{Tally}
+
+      module Shop
+        class Cart
+          var @total :: Integer
+          model total = @total
+
+          def initialize
+            @total = 0
+          end
+
+          def add(price)
+            modifies @total
+            let tally = new Tally(@total)
+            @total = tally.plus(price)
+          end
+
+          def clear
+            modifies @total
+            @total = 0
+          end
+
+          def stamp
+            Clock.now
+          end
+
+          def empty?
+            @total == 0
+          end
+
+          def check
+          end
+
+          def pause(seconds)
+            let timer = new Timer(seconds)
+            Clock.wait(seconds)
+          end
+
+          def log(line)
+            puts line
+          end
+
+          def weight
+            1
+          end
+        end
+      end
+    ROUPE
+    ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
+    ::File.write(::File.join(dir, "src/shop/tally.roupeb"), <<~ROUPE)
+      module Shop
+        # Internal to the implementation: no specification names it
+        class Tally
+          let @start :: Integer
+
+          def initialize(start :: Integer) → void
+            ensures @start′ = start
+            @start = start
+          end
+
+          pure def plus(amount :: Integer) → Integer
+            ensures result = @start + amount
+            @start + amount
+          end
+        end
+      end
+    ROUPE
+    ::FileUtils.mkdir_p(::File.join(dir, "src"))
+    ::File.write(::File.join(dir, "src/main.roupeb"), <<~ROUPE)
+      import Shop::{Cart}
+
+      let cart = new Cart()
+      cart.add(3)
+      puts cart.empty?
+      puts [1, 2].first
+    ROUPE
+  end
+
+  def test_review
+    ::Dir.mktmpdir do |dir|
+      write_review_project(dir)
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+
+      assert_equal "", stderr
+      assert_equal 0, status
+      assert_equal <<~TEXT, stdout
+        Specifications (read these):
+          src/shop/cart.roupe
+
+        Trusted, used by the proofs:
+          src/shop/cart.roupe  Shop::Cart#log(line)       trusted pure, which is not checked
+          extern/clock.roupe   Clock.now                  pure → Integer
+                                                          ensures result ≥ 0
+          extern/clock.roupe   Clock.wait(seconds)        → void
+                                                          requires seconds ≥ 0
+          extern/clock.roupe   Timer#initialize(seconds)  → void
+          prelude              Integer#+(other)           pure → Integer
+                                                          ensures result = self + other
+          prelude              Integer#==(other)          pure → bool
+                                                          ensures result ⇔ self = other
+          prelude              Kernel#puts(*objects)      → nil
+
+        Thin specifications:
+          src/shop/cart.roupe:15  Shop::Cart#clear
+          src/shop/cart.roupe:19  Shop::Cart#stamp
+          src/shop/cart.roupe:27  Shop::Cart#pause(seconds)
+
+        Without a specification:
+          src/main.roupeb  top-level code
+      TEXT
+    end
+  end
+
+  # The review of a project that is not proved says so, and fails
+  def test_review_with_errors
+    ::Dir.mktmpdir do |dir|
+      write_review_project(dir)
+      path = ::File.join(dir, "src", "shop", "cart.roupeb")
+      ::File.write(path, ::File.read(path).sub("@total = tally.plus(price)", "@total = tally.plus(price) + 1"))
+      ::File.delete(::File.join(dir, "src", "main.roupeb"))
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+
+      assert_equal 1, status
+      assert_match(/\Asrc\/shop\/cart\.roupeb:15:6: the postcondition `total′ = total \+ price` of `add` does not hold/, stderr)
+      assert_equal "Not proved: 1 error\n\nSpecifications (read these):\n", stdout.lines.first(3).join
+      assert_equal "Without a specification:\n  (none)\n", stdout.lines.last(2).join
+
+      # A file that is not read has nothing to review
+      ::File.write(path, "class")
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+
+      assert_equal 1, status
+      assert_match(/\A\d+ errors\n\z/, stdout)
+      assert_match(/\Asrc\/shop\/cart\.roupeb:1:5: /, stderr)
+    end
+  end
+
+  def test_review_usage
+    status, _, stderr = run_cli("review", "a", "b")
+
+    assert_equal 1, status
+    assert_equal "Usage: roupe review [CONFIG]\n", stderr
+  end
 end

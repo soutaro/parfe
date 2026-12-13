@@ -272,6 +272,62 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `modifies` of a model of a sequence is of the array that the object owns, which a caller says with the object
+  def test_modifies_of_a_sequence_model
+    specification = <<~ROUPE
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures lines′ = lines + [line]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+      end
+    ROUPE
+    writer_specification = <<~ROUPE
+      class Writer
+        def write(log :: Log) → void
+          modifies log
+          ensures log.lines′ = log.lines + [1, 2]
+      end
+    ROUPE
+    writer = <<~ROUPE
+      class Writer
+        def write(log)
+          log.add(1)
+          log.add(2)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      new Writer().write(log)
+      assert log.lines = [1, 2]
+    ROUPE
+    files = { "log.roupe" => specification, "log.roupeb" => implementation, "writer.roupe" => writer_specification, "writer.roupeb" => writer, "main.roupeb" => main }
+    assert_equal [], check(files)
+    assert_equal(
+      ["src/writer.roupeb:3:8: `add` changes what `log` owns, which is not in the `modifies` of `write`", "src/writer.roupeb:4:8: `add` changes what `log` owns, which is not in the `modifies` of `write`"],
+      check(files.merge({ "writer.roupe" => writer_specification.sub("    modifies log\n", "") }))
+    )
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(
@@ -434,5 +490,498 @@ class LinkerTest < Minitest::Test
       end
     ROUPE
     assert_equal [], check({ "item.roupe" => specification, "item.roupeb" => implementation })
+  end
+
+  def test_methods_with_formulas
+    specification = <<~ROUPE
+      measure total(lines :: Seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
+
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        pure def sum → Integer ≜ total(lines)
+
+        pure def empty? → bool ≜ lines.size = 0
+
+        def add(line :: Integer) → void
+          ensures sum′ = sum + line ∧ ¬empty?′
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        var @sum :: Integer
+        model lines = @lines
+        invariant @sum = total(lines)
+
+        def initialize
+          @lines = []
+          @sum = 0
+        end
+
+        def sum
+          @sum
+        end
+
+        def empty?
+          @lines.empty?
+        end
+
+        def add(line)
+          modifies @sum
+          @lines << line
+          @sum = @sum + line
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      assert log.empty?
+      log.add(1)
+      log.add(2)
+      assert log.sum = 3 ∧ ¬log.empty?
+      let sum = log.sum
+      assert sum = 3
+    ROUPE
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main })
+    # The body returns what the formula of the specification is
+    assert_equal(
+      ["src/log.roupeb:13:4: `sum` does not return `total(lines)`"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("  @sum\n", "  @sum + 1\n"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/log.roupeb:17:4: `empty?` does not return `lines.size = 0`, when result = false, lines.size = 0"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("@lines.empty?", "false"), "main.roupeb" => "" })
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `log.sum = 4 ∧ ¬log.empty?`, when log.sum = 3, log.empty? = false"],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("log.sum = 3", "log.sum = 4") })
+    )
+    # The formula is of the specification, over the models
+    assert_equal(
+      [
+        "src/log.roupeb:12:12: the return type of `Log#sum` is written in the specification",
+        "src/log.roupeb:12:22: the formula of `Log#sum` is written in the specification"
+      ],
+      check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("def sum\n", "def sum → Integer ≜ @sum\n"), "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/log.roupe:9:27: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
+      check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ @sum"), "log.roupeb" => implementation, "main.roupeb" => main })
+    )
+    # A method with a formula of the implementation is internal
+    cached = implementation.sub("  def sum\n", "  private pure def cached → Integer ≜ @sum\n    @sum\n  end\n\n  def sum\n    ensures result = cached\n")
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => cached, "main.roupeb" => main })
+    assert_equal(
+      ["src/log.roupe:9:27: `cached` is internal to the implementation, and a specification cannot name it"],
+      check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ cached"), "log.roupeb" => cached, "main.roupeb" => "" })
+    )
+  end
+
+  def test_data_values
+    specification = <<~ROUPE
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+      end
+
+      class Account
+        model entries :: Seq⟨Entry⟩
+
+        def initialize → void
+          ensures entries′ = []
+
+        def deposit(amount :: Integer, memo :: String) → void
+          modifies entries
+          ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
+
+        pure def last → Entry
+          requires entries.size > 0
+          ensures  result = entries[entries.size - 1]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      data Note(text :: Symbol)
+      end
+
+      class Account
+        let @entries :: own Array⟨Entry⟩
+        model entries = @entries
+
+        def initialize
+          @entries = []
+        end
+
+        def deposit(amount, memo)
+          ensures Note(:added).text = :added
+          @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+        end
+
+        def last
+          @entries.fetch(@entries.size - 1)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let account = new Account
+      let memo = "salary"
+      account.deposit(100, memo)
+      let last = account.last
+      assert last = Entry(:deposit, 100, memo)
+      assert last.amount = 100
+    ROUPE
+    assert_equal [], check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation, "main.roupeb" => main })
+    # The body writes the value that the specification says, and the caller reads it
+    assert_equal(
+      ["src/ledger.roupeb:14:4: the postcondition `entries′ = entries + [Entry(:deposit, amount, memo)]` of `deposit` does not hold"],
+      check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation.sub("kind: :deposit", "kind: :withdrawal"), "main.roupeb" => main }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `last = Entry(:deposit, 101, memo)`"],
+      check({ "ledger.roupe" => specification, "ledger.roupeb" => implementation, "main.roupeb" => main.sub("Entry(:deposit, 100", "Entry(:deposit, 101") })
+    )
+    # A value of a specification is written with what the specification reads, and is of a `data` that it declares
+    assert_equal(
+      ["src/ledger.roupe:12:51: a specification does not read `@count`, which is of the implementation: declare a `model`"],
+      check({ "ledger.roupe" => specification.sub("amount, memo)]", "@count, memo)]"), "ledger.roupeb" => implementation, "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/ledger.roupe:16:13: `Note` is internal to the implementation, and a specification cannot name it"],
+      check({
+        "ledger.roupe" => specification.sub("ensures  result = entries[entries.size - 1]", "ensures  Note(:read).text = :read"),
+        "ledger.roupeb" => implementation, "main.roupeb" => ""
+      })
+    )
+  end
+
+  def test_raises_when
+    specification = <<~ROUPE
+      class Overdraft < StandardError
+      end
+
+      class Account
+        model funds :: Integer
+        invariant funds ≥ 0
+
+        def initialize(opening :: Integer) → void
+          requires opening ≥ 0
+          ensures  funds′ = opening
+
+        pure def balance → Integer ≜ funds
+
+        def withdraw(amount :: Integer) → void
+          requires amount > 0
+          modifies funds
+          raises   Overdraft when amount > balance
+          ensures  balance′ = balance - amount
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Account
+        var @funds :: Integer
+        model funds = @funds
+
+        def initialize(opening)
+          @funds = opening
+        end
+
+        def balance
+          @funds
+        end
+
+        def withdraw(amount)
+          raise new Overdraft("the balance is \#{@funds}") if amount > @funds
+          @funds = @funds - amount
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let account = new Account(100)
+      account.withdraw(30)
+      assert account.balance = 70
+      account.withdraw(71)
+      assert false
+    ROUPE
+    assert_equal [], check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main })
+    # The body raises with the condition of the specification, and only with it
+    assert_equal(
+      [
+        "src/account.roupeb:15:4: `withdraw` returns when `amount > balance`, and it raises `Overdraft` then",
+        "src/account.roupeb:15:4: the invariant `funds ≥ 0` does not hold when `withdraw` returns"
+      ],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount > @funds + 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    assert_equal(
+      ["src/account.roupeb:14:4: `withdraw` raises `Overdraft` only when `amount > balance`"],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount >= @funds"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A call that does not have the condition does not raise, and one that can have it is not known to return
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `false`"],
+      check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main.sub("withdraw(71)", "withdraw(70)") })
+    )
+    # The condition is written in the specification
+    assert_equal(
+      ["src/account.roupeb:14:4: `raises` of `Account#withdraw` is written in the specification"],
+      check({
+        "account.roupe" => specification,
+        "account.roupeb" => implementation.sub("def withdraw(amount)\n", "def withdraw(amount)\n    raises Overdraft when amount > @funds\n"),
+        "main.roupeb" => main
+      })
+    )
+    assert_equal(
+      ["src/account.roupe:17:37: a specification does not read `@funds`, which is of the implementation: declare a `model`"],
+      check({ "account.roupe" => specification.sub("when amount > balance", "when amount > @funds"), "account.roupeb" => implementation, "main.roupeb" => main })
+    )
+  end
+
+  def test_constraints
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        constraint lines ⊑ lines′
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # Changes the lines somehow
+        def tidy → void
+          modifies lines
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+        var @count :: Integer
+        model lines = @lines
+        constraint @count′ ≥ @count
+
+        def initialize
+          @lines = []
+          @count = 0
+        end
+
+        def add(line)
+          modifies @count
+          @lines << line
+          @count = @count + 1
+        end
+
+        def tidy
+          @lines << 0
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(5)
+      journal.tidy
+      assert journal.lines[0] = 5
+      assert journal.lines.size = 1
+    ROUPE
+    # A caller knows the constraint of the specification after a method that says nothing else
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.lines.size = 1`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # The bodies keep the constraint of the specification and the one of the implementation
+    assert_equal(
+      ["src/journal.roupeb:19:4: the constraint `lines ⊑ lines′` does not hold when `tidy` returns"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines << 0", "@lines.clear"), "main.roupeb" => "" })
+    )
+    assert_equal(
+      ["src/journal.roupeb:15:4: the constraint `@count′ ≥ @count` does not hold when `add` returns"],
+      check({
+        "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@count = @count + 1", "@count = @count - 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A constraint of a specification reads the models
+    assert_equal(
+      ["src/journal.roupe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({
+        "journal.roupe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines.elements ⊑ lines′"), "journal.roupeb" => implementation, "main.roupeb" => ""
+      })
+    )
+  end
+
+  def test_refinements_of_parameters
+    specification = <<~ROUPE
+      # The entries that a window shows
+      class Window
+        model entries :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures entries′ = []
+
+        def push(value :: Integer where value ≠ 0) → void
+          modifies entries
+          ensures  entries′ = entries + [value]
+
+        # The entry at the index, counted from the first
+        pure def at(index :: Integer where index ≥ 0) → Integer
+          requires index < entries.size
+          ensures  result = entries[index]
+
+        # The sum of the two, each scaled
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result = left + by + offset
+          ensures result ≥ 0
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Window
+        let @entries :: own Array⟨Integer⟩
+
+        model entries = @entries
+
+        def initialize
+          @entries = []
+        end
+
+        def push(value)
+          @entries << value
+        end
+
+        def at(index)
+          @entries.fetch(index)
+        end
+
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+          left + by + offset
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let window = new Window()
+      window.push(3)
+      window.push(-4)
+      let first = window.at(0)
+      assert first = 3
+      let total = window.scaled(first, 2, offset: 0, limit: 9)
+      assert total = 5
+      let more = window.scaled(first, 3, offset: 1, limit: 9)
+      assert more = 7
+      puts first
+      puts total
+      puts more
+    ROUPE
+    assert_equal [], check({ "window.roupe" => specification, "window.roupeb" => implementation, "main.roupeb" => main })
+    # A call proves the refinement of each parameter
+    assert_equal(
+      [
+        "src/main.roupeb:3:12: `0` may not be `{ value :: Integer where value ≠ 0 }`",
+        "src/main.roupeb:4:23: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
+        "src/main.roupeb:9:25: `-4` may not be `{ left :: Integer where left ≥ 0 }`",
+        "src/main.roupeb:9:29: `0` may not be `{ by :: Integer where by > 0 }`",
+        "src/main.roupeb:9:40: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
+        "src/main.roupeb:9:51: `0` may not be `{ limit :: Integer where limit > 0 }`"
+      ],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation,
+        "main.roupeb" => main.sub("window.push(-4)\n", "window.push(0)\nlet second = window.at(-1)\n").sub("(first, 3, offset: 1, limit: 9)", "(-4, 0, offset: -1, limit: 0)")
+      })
+    )
+    # The body has the refinements of the specification
+    assert_equal(
+      ["src/window.roupeb:24:4: the postcondition `result ≥ 0` of `scaled` does not hold"],
+      check({ "window.roupe" => specification.sub("left :: Integer where left ≥ 0,", "left :: Integer,"), "window.roupeb" => implementation, "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/window.roupe:22:36: `offset` is not `limit`, the value of the refinement, which is all that its formula reads"],
+      check({ "window.roupe" => specification.sub("where limit > 0", "where limit > offset"), "window.roupeb" => implementation, "main.roupeb" => "" })
+    )
+    # The implementation writes the names of the parameters only
+    assert_equal(
+      ["src/window.roupeb:14:8: the types of the parameters of `Window#at` are written in the specification"],
+      check({
+        "window.roupe" => specification, "window.roupeb" => implementation.sub("def at(index)", "def at(index :: Integer where index ≥ 0)"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
+  def test_formulas_of_methods_that_return_arrays
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # The last `count` lines, oldest first
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ lines.last(count)
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+
+        def recent(count)
+          @lines.last(count)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(1)
+      journal.add(2)
+      journal.add(3)
+      assert journal.recent(2) = [2, 3]
+      let recent = journal.recent(2)
+      let first = recent.fetch(0)
+      assert first = 2
+      puts first
+    ROUPE
+    assert_equal [], check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/journal.roupeb:15:4: `recent` does not return `lines.last(count)`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines.last(count)", "@lines.first(count)"), "main.roupeb" => "" }).map do |error|
+        error.sub(/, when .*\z/, "")
+      end
+    )
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.recent(2) = [1, 2]`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main.sub("= [2, 3]", "= [1, 2]") })
+    )
   end
 end
