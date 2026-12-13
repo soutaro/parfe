@@ -110,7 +110,7 @@ module Roupe
       ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
       ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
-      ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
+      ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
       ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
     ]
 
@@ -432,6 +432,12 @@ module Roupe
           raise_error("`invariant` must be in a class body or after the condition of `while`", peek)
         end
         return parse_invariant
+      end
+      if peek.type == :constraint
+        unless @declaration_body
+          raise_error("`constraint` must be in a class body", peek)
+        end
+        return parse_constraint
       end
       if peek.type == :model
         unless @declaration_body
@@ -2156,12 +2162,12 @@ module Roupe
           @scope.declare(name)
           if peek.type == :"," || peek.type == closing || peek.type == :annotation || peek.type == :newline
             keywords << ::Roupe::AST::RequiredKeywordParameterNode.new(
-              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+              name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
             )
           else
             value = parse_default_value(closing)
             keywords << ::Roupe::AST::OptionalKeywordParameterNode.new(
-              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              name: name, name_location: token.location, value: value, type: parse_refined_parameter_type(name, closing),
               location: location_from(parameter_start)
             )
           end
@@ -2180,7 +2186,7 @@ module Roupe
           if accept(:"=")
             value = parse_default_value(closing)
             optionals << ::Roupe::AST::OptionalParameterNode.new(
-              name: name, name_location: token.location, value: value, type: parse_parameter_type(closing),
+              name: name, name_location: token.location, value: value, type: parse_refined_parameter_type(name, closing),
               location: location_from(parameter_start)
             )
           else
@@ -2188,7 +2194,7 @@ module Roupe
               raise_error("required parameters after optional ones are not supported", token)
             end
             requireds << ::Roupe::AST::RequiredParameterNode.new(
-              name: name, name_location: token.location, type: parse_parameter_type(closing), location: location_from(parameter_start)
+              name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
             )
           end
         end
@@ -2238,6 +2244,16 @@ module Roupe
       advance(:type)
       type = parse_type(closing != :"|")
       switch_mode(:expr_end)
+      type
+    end
+
+    # `:: T where φ` after the parameter `name` of a method or a lambda, a refinement whose formula is about the
+    # parameter
+    private def parse_refined_parameter_type(name, closing)
+      type = parse_parameter_type(closing)
+      if type && closing != :"|" && peek.type == :where
+        return parse_where(name, type)
+      end
       type
     end
 
@@ -3057,6 +3073,10 @@ module Roupe
           end
           advance(:type)
           type = parse_type
+          switch_mode(:expr_end)
+          if peek.type == :where
+            type = parse_where(parameter.value.to_sym, type)
+          end
           parameters << ::Roupe::AST::MeasureParameterNode.new(
             name: parameter.value.to_sym, type: type, location: location_from(parameter_start)
           )
@@ -3092,6 +3112,15 @@ module Roupe
       formula = parse_formula
       switch_mode(:expr_end)
       ::Roupe::AST::InvariantNode.new(formula: formula, location: location_from(start))
+    end
+
+    # `constraint entries ⊑ entries′`
+    private def parse_constraint
+      start = peek.location.start_pos
+      advance(:spec)
+      formula = parse_formula
+      switch_mode(:expr_end)
+      ::Roupe::AST::ConstraintNode.new(formula: formula, location: location_from(start))
     end
 
     # `assert φ` and `check! φ`
@@ -3184,7 +3213,7 @@ module Roupe
       ::Roupe::AST::Spec::Unary.new(operator: :"¬", operand: operand, location: location_from(start))
     end
 
-    # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, or a term
+    # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, `⊑`, or a term
     private def parse_atom
       start = peek.location.start_pos
       left = parse_term
@@ -3202,7 +3231,7 @@ module Roupe
         type = parse_type_name
         switch_mode(:spec)
         ::Roupe::AST::Spec::Is.new(subject: left, type: type, location: location_from(start))
-      when :"∈", :in, :"∉", :"⊆"
+      when :"∈", :in, :"∉", :"⊆", :"⊑"
         operator = advance_operator.type
         right = parse_term
         ::Roupe::AST::Spec::Binary.new(operator: operator == :in ? :"∈" : operator, left: left, right: right, location: location_from(start))

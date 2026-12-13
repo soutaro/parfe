@@ -32,7 +32,7 @@ module Roupe
       "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
       "frozen", "trusted",
       # Contracts and refinements
-      "requires", "ensures", "modifies", "raises", "decreases", "invariant", "where", "result", "model", "measure",
+      "requires", "ensures", "modifies", "raises", "decreases", "invariant", "constraint", "where", "result", "model", "measure",
       "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
     ]
 
@@ -89,7 +89,7 @@ module Roupe
     PERCENT_START = /%([qQwWiIrsx]?)([^A-Za-z0-9\s])/
     PERCENT_PAIRS = { "(" => ")", "[" => "]", "{" => "}", "<" => ">" }
 
-    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃Σ∧∨¬⇒⇔≤≥≠∈∉⊆∪∩∅]/
+    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃Σ∧∨¬⇒⇔≤≥≠∈∉⊆⊑∪∩∅]/
 
     RUBY_OPERATOR = /\*\*=|<=>|===|\.\.\.|<<=|>>=|&&=|\|\|=|\*\*|==|!=|!~|=~|>=|<=|&&|\|\||<<|>>|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|->|=>|&\.|\.\.|[+\-*\/%=<>!&|^~.,;()\[\]{}?]/
 

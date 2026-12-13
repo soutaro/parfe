@@ -68,6 +68,9 @@ module Roupe
     # Where a type is written: the namespaces for the names, and the type parameters
     TypeContext = Data.define(:scopes, :variables)
 
+    # A constraint of a class, with the context of the types and the measures of its formula
+    Constraint = Data.define(:node, :type_context)
+
     # A field of a `data`, as it is declared
     FieldDefinition = Data.define(:name, :type, :visibility)
 
@@ -88,13 +91,14 @@ module Roupe
         # A data with `private new` is created only in its own methods
         @private_new = false
         @invariants = []
+        @constraints = []
         @models = {}
         # The fields of a data, in the order of its declaration
         @fields = []
       end
 
       attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables, :redefines, :private_new, :invariants, :models, :fields
+      attr_reader :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields
       attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
 
       # A method of `def`, which is an overload of the method before it in `extern`
@@ -120,6 +124,10 @@ module Roupe
 
       def add_invariant(node)
         @invariants << node
+      end
+
+      def add_constraint(constraint)
+        @constraints << constraint
       end
 
       def add_field(field)
@@ -504,6 +512,8 @@ module Roupe
             definition.add_instance_variable(InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
             definition.add_invariant(statement)
+          when AST::ConstraintNode
+            definition.add_constraint(Constraint.new(node: statement, type_context: context))
           when AST::ModelNode
             existing = definition.models[statement.name]
             if existing && existing.type

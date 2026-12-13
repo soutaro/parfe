@@ -368,6 +368,9 @@ module Roupe
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
     InvariantNode = ::Data.define(:formula, :location)
 
+    # `constraint φ` in a class body: what holds of the state where a method begins and the state where it ends
+    ConstraintNode = ::Data.define(:formula, :location)
+
     # `assert x ≠ nil`, which the checker proves
     AssertNode = ::Data.define(:formula, :location)
 
