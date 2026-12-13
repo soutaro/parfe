@@ -4338,6 +4338,116 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The objects in the instance variables of a superclass are those of `self` in the methods of a subclass: one of
+  # the representation changes with `self`, and a shared one is in `modifies`
+  def test_objects_of_superclass_instance_variables
+    assert_errors(
+      [
+        "48:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
+        "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
+        "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
+      ],
+      <<~ROUPE
+        class Journal
+          let @lines :: own Array⟨Integer⟩
+          let @log :: Array⟨Integer⟩
+          model lines :: Seq⟨Integer⟩
+          model lines = @lines
+
+          def initialize(log :: Array⟨Integer⟩) → void
+            ensures lines′ = []
+            @lines = []
+            @log = log
+          end
+
+          def add(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line]
+            @lines << line
+          end
+
+          def note(line :: Integer) → void
+            modifies @log
+            @log << line
+          end
+        end
+
+        class Audited < Journal
+          def twice(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line, line]
+            add(line)
+            add(line)
+          end
+
+          def held(line :: Integer) → void
+            modifies @lines
+            add(line)
+          end
+
+          def plain(line :: Integer) → void
+            add(line)
+          end
+
+          def noted(line :: Integer) → void
+            modifies @log
+            note(line)
+          end
+
+          def unsaid(line :: Integer) → void
+            note(line)
+          end
+
+          def wrong(line :: Integer) → void
+            requires line = 7
+            modifies lines
+            ensures lines′ = lines + [line]
+            add(line)
+            add(line)
+          end
+        end
+
+        class Shop
+          let @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+          end
+        end
+
+        class Keeper
+          let @shop :: Shop
+
+          def initialize(shop :: Shop) → void
+            @shop = shop
+          end
+
+          def restock(item :: Integer) → void
+            modifies @shop
+            @shop.add(item)
+          end
+        end
+
+        # A shared object of the superclass changes with what it owns
+        class Helper < Keeper
+          def again(item :: Integer) → void
+            modifies @shop
+            restock(item)
+            restock(item)
+          end
+
+          def unsaid(item :: Integer) → void
+            restock(item)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_new_objects_of_own_instance_variables
     assert_errors(
       [

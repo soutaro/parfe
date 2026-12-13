@@ -37,6 +37,9 @@ module Roupe
     # (`@cart.@state`)
     Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
 
+    # An instance variable of the objects of a class, with the field of its values
+    InstanceField = Data.define(:name, :variable, :family)
+
     # A checked exception raised at the location
     Raised = Data.define(:type, :location)
 
@@ -4798,13 +4801,12 @@ module Roupe
         self_value = entry.receiver
         definition = @definitions.class_definition(frame.method.owner)
         if self_value && definition
-          definition.instance_variables.each do |holder, variable|
-            holder_family = entry.own_family(holder)
-            if holder_family && variable.kind == :let && object == entry.read(holder_family, SMT.name(self_value))
-              if footprint.held.include?(holder) || owns_all?(variable.type)
+          instance_fields(definition).each do |field|
+            if field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+              if footprint.held.include?(field.name) || owns_all?(field.variable.type)
                 return
               end
-              named = named || holder.to_s
+              named = named || field.name.to_s
             end
           end
         end
@@ -4845,11 +4847,10 @@ module Roupe
         definition = @definitions.class_definition(class_name)
         if self_value && definition
           receiver = SMT.name(self_value)
-          covered = definition.instance_variables.any? do |holder, variable|
-            holder_family = entry.own_family(holder)
-            in_field = holder_family ? object == entry.read(holder_family, receiver) || object == locals.read(holder_family, receiver) : false
+          covered = instance_fields(definition).any? do |field|
+            in_field = object == entry.read(field.family, receiver) || object == locals.read(field.family, receiver)
             # The object in an instance variable of `modifies`, or of the representation of `self`
-            in_field && (footprint.held.include?(holder) || owns_all?(variable.type))
+            in_field && (footprint.held.include?(field.name) || owns_all?(field.variable.type))
           end
           if covered
             return
@@ -4863,10 +4864,9 @@ module Roupe
           end
         end
         if named.nil? && self_value && definition
-          definition.instance_variables.each do |holder, variable|
-            holder_family = entry.own_family(holder)
-            if named.nil? && variable.kind == :let && holder_family && object == entry.read(holder_family, SMT.name(self_value))
-              named = holder.to_s
+          instance_fields(definition).each do |field|
+            if named.nil? && field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+              named = field.name.to_s
             end
           end
         end
@@ -4876,6 +4876,26 @@ module Roupe
         else
           error("`#{method.name}` modifies `#{name}` of an object that is not in the `modifies` of `#{frame.method.name}`", location)
         end
+      end
+
+      # The instance variables of the objects of the class, each with its field: those that the class declares, and those
+      # of its superclasses, whose methods the objects have
+      private def instance_fields(definition)
+        fields = []
+        seen = []
+        current = definition
+        while current && !seen.include?(current.name)
+          seen << current.name
+          current.instance_variables.each do |name, variable|
+            family = @verifier.instance_family(current.name, name)
+            if family
+              fields << InstanceField.new(name: name, variable: variable, family: family)
+            end
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        fields
       end
 
       # Whether the objects of the type are of the representation
