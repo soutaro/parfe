@@ -8897,4 +8897,54 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_attribute_writers_of_superclasses
+    errors = check(<<~ROUPE)
+      class Base
+        var @stamp :: Integer
+        attr_accessor :stamp
+
+        def initialize → void
+          @stamp = 0
+        end
+      end
+
+      class Log < Base
+        def initialize → void
+          super()
+        end
+      end
+
+      class Probe
+        def of_the_class(base :: Base) → void
+          modifies base
+          let before = base.stamp
+          base.stamp = before + 1
+          assert base.stamp = before
+        end
+
+        def inherited(log :: Log) → void
+          modifies log
+          let before = log.stamp
+          log.stamp = before + 1
+          assert log.stamp = before
+        end
+
+        def kept(log :: Log, other :: Log) → void
+          requires log ≠ other
+          modifies log
+          let before = other.stamp
+          log.stamp = before + 1
+          assert other.stamp = before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "21:4: cannot prove `base.stamp = before`",
+        "28:4: cannot prove `log.stamp = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

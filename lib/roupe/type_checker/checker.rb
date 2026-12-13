@@ -4858,10 +4858,9 @@ module Roupe
       private def footprint(method, receiver, parameters, locals)
         changes = []
         attribute = method.attribute
-        receiver_type = receiver.type
-        receiver_class = receiver_type.is_a?(Types::ClassInstance) ? receiver_type.name : method.owner
         if attribute && method.name.to_s.end_with?("=")
-          family = @verifier.instance_family(receiver_class, attribute)
+          # The instance variable is of the class that declares the writer, which the class of the receiver can inherit
+          family = @verifier.instance_family(method.owner, attribute)
           if family
             changes << [family, receiver.term]
           end
