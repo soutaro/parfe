@@ -166,6 +166,7 @@ module Roupe
             check_invariant_formula(statement, current_context)
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [], true, true, statement.kind == :var)
+            check_inherited_variable(statement, current_context)
           when AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
@@ -1771,6 +1772,27 @@ module Roupe
       private def check_initialized(locals, used, location)
         unless locals.unassigned.empty?
           error("#{used} before `initialize` #{unassigned_text(locals.unassigned)}", location)
+        end
+      end
+
+      # An object has one instance variable of a name, which the methods of its class and of the superclasses read and
+      # assign: a class does not declare one that a superclass declares
+      private def check_inherited_variable(node, context)
+        class_name = context.class_name
+        unless class_name
+          return
+        end
+        definition = @definitions.class_definition(class_name)
+        superclass = definition ? definition.superclass : nil
+        seen = []
+        while superclass.is_a?(Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          if parent && parent.instance_variables.key?(node.name)
+            error("`#{node.name}` is an instance variable of `#{parent.name.join("::")}`, which `#{class_name.join("::")}` inherits: its objects have one `#{node.name}`", node.location)
+            return
+          end
+          superclass = parent ? parent.superclass : nil
         end
       end
 

@@ -4338,6 +4338,55 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The objects of a class have one instance variable of a name, with those of its superclasses
+  def test_instance_variables_of_superclasses_declared_again
+    assert_errors(
+      [
+        "21:2: `@level` is an instance variable of `Base`, which `Child` inherits: its objects have one `@level`"
+      ],
+      <<~ROUPE
+        class Base
+          var @level :: Integer
+
+          def initialize → void
+            @level = 0
+          end
+
+          attr_reader :level
+        end
+
+        class Middle < Base
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+            super()
+          end
+        end
+
+        class Child < Middle
+          var @level :: Integer
+          var @steps :: Integer
+
+          def initialize → void
+            @level = 5
+            @steps = 0
+            super()
+            assert @level = 5
+          end
+        end
+
+        class Other
+          var @level :: Integer
+
+          def initialize → void
+            @level = 1
+          end
+        end
+      ROUPE
+    )
+  end
+
   # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
   def test_what_super_changes_in_a_body
     errors = check(<<~ROUPE)
