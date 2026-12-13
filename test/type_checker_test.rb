@@ -3424,7 +3424,7 @@ class TypeCheckerTest < Minitest::Test
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
         "16:13: `thrice` is not a measure",
-        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         module Main
@@ -3461,7 +3461,7 @@ class TypeCheckerTest < Minitest::Test
   # `check!` runs when the program runs, where the models are not
   def test_check_of_model
     assert_errors(
-      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"],
+      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`"],
       <<~ROUPE
         class Door
           model state :: :open | :closed
@@ -3515,7 +3515,7 @@ class TypeCheckerTest < Minitest::Test
         "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
         "4:15: `reverse` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`",
         "5:15: `a` is `Integer`, which is not a sequence",
-        "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
       ],
       <<~ROUPE
@@ -7018,7 +7018,7 @@ class TypeCheckerTest < Minitest::Test
         "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence or a range of integers: write `xs.elements`",
         "98:32: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
         "102:23: `xs` is `Array⟨Integer⟩`, which is not an integer",
-        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
         "112:11: `x` is not a parameter or a variable"
       ],
       <<~ROUPE
@@ -7298,7 +7298,7 @@ class TypeCheckerTest < Minitest::Test
         "21:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "22:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
-        "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`"
+        "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
@@ -8280,7 +8280,7 @@ class TypeCheckerTest < Minitest::Test
         "55:17: `Counter` is not a `data`, and a formula writes only a value of a `data` with its fields",
         "57:17: `amount` is not a measure",
         "58:13: `Entry(:deposit, 1, memo)` is `Entry`, which is not a condition",
-        "59:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "59:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
         "59:4: `check!` runs `=` as `==`, which is not `=` of `Entry`: use `assert`",
         "64:24: `n` is `Integer`, and the field `price` of `Priced` is `amount`",
         "65:24: `0` is `0`, and the field `price` of `Priced` is `amount`",
@@ -10441,7 +10441,7 @@ class TypeCheckerTest < Minitest::Test
         "39:4: `symbols` does not return `lines.first(1)`",
         "42:47: `first` of a sequence takes the number of the elements, as `s.first(2)`",
         "74:4: cannot prove `journal.recent(2) = [1, 2]`",
-        "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
         "85:4: cannot prove `recent.size = count`",
         "99:4: the postcondition `xs.elements.last(n).size = n + 1` of `parts` does not hold",
         "111:4: cannot prove `back.elements = front.elements`"
@@ -10744,7 +10744,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
         "58:6: cannot prove `first.size ≤ 2`",
-        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
         "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
         "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
       ],
@@ -10972,6 +10972,385 @@ class TypeCheckerTest < Minitest::Test
         "27:4: cannot prove `false`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+  def test_texts_in_formulas
+    assert_errors(
+      [
+        "39:4: cannot prove `\"a\" + \"b\" = \"ba\"`",
+        "40:4: cannot prove `\"é\".size = 2`, when \"é\".size = 1",
+        "41:4: cannot prove `n = 8 ⇒ n.to_s = \"7\"`, when n = 8, n.to_s = \"8\"",
+        "42:4: cannot prove `n = -8 ⇒ n.to_s = \"8\"`, when n = -8, n.to_s = \"-8\"",
+        "43:4: cannot prove `entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo.text = \"\" ⇒ line(entry) = \"+5\"`, when entry.kind = :deposit, entry.amount = 5, entry.memo.text = \"\", line(entry) = \"+5 \"",
+        "44:4: cannot prove `wide(\"abc\")`, when wide(\"abc\") = false",
+        "45:4: cannot prove `shout(\"a\\\"\\n\") = \"a\"`, when shout(\"a\\\"\\n\") = \"a\\\"\\n!\""
+      ],
+      <<~'ROUPE'
+        data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+        end
+
+        # A text is a value of the specifications, as a sequence is
+        measure sign(entry :: Entry) → Text ≜ if entry.kind = :deposit then "+" else "-"
+
+        measure line(entry :: Entry) → Text ≜ sign(entry) + entry.amount.to_s + " " + entry.memo.text
+
+        measure shout(text :: Text) → Text ≜ text + "!"
+
+        measure wide(text :: Text) → bool ≜ text.size > 3
+
+        # A text has no owner
+        measure viewed(text :: view Text) → Text ≜ shout(text)
+
+        class Probe
+          pure def texts(entry :: Entry, n :: Integer) → void
+            assert "a" + "b" = "ab"
+            assert "ab" ≠ "ba"
+            assert "ab".size = 2 ∧ "ab".length = 2
+            assert "".size = 0
+            # The characters are those of the string of Ruby
+            assert "a\"b\\c\n".size = 6
+            assert "é√".size = 2
+            assert shout("ab") = "ab!"
+            assert wide(shout("abc")) ∧ ¬wide("abc")
+            # `to_s` of an integer is its digits
+            assert 12.to_s = "12" ∧ (-12).to_s = "-12" ∧ 0.to_s = "0"
+            assert n = 7 ⇒ n.to_s + "!" = "7!"
+            assert n ≥ 0 ⇒ n.to_s.size ≥ 1
+            assert entry.kind = :deposit ∧ entry.amount = 70 ⇒ line(entry) = "+70 " + entry.memo.text
+            assert entry.kind = :withdrawal ⇒ sign(entry) = "-"
+            assert line(entry).size ≥ 3
+            # Two texts with the same characters are the same value
+            assert entry.memo.text.size = 0 ⇒ entry.memo.text = ""
+          end
+
+          pure def wrong(entry :: Entry, n :: Integer) → void
+            assert "a" + "b" = "ba"
+            assert "é".size = 2
+            assert n = 8 ⇒ n.to_s = "7"
+            assert n = -8 ⇒ n.to_s = "8"
+            assert entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo.text = "" ⇒ line(entry) = "+5"
+            assert wide("abc")
+            assert shout("a\"\n") = "a"
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_texts_of_strings
+    assert_errors(
+      [
+        "130:4: cannot prove `false`",
+        "138:4: the postcondition `result.text = \"abc\"` of `literal` does not hold, when result.text = \"abd\"",
+        "144:4: the postcondition `result.text = \"ab\"` of `join` does not hold, when result.text = \"ba\"",
+        "150:4: the postcondition `result.text = \"1\"` of `digits` does not hold, when result.text = \"2\"",
+        "156:4: the postcondition `result.text = a.text` of `copy` does not hold, when result.text = \"a!\", a.text = \"a\"",
+        "164:4: the postcondition `b.text′ = b.text` of `append` does not hold, when b.text′ = \"aa\", b.text = \"a\"",
+        "171:4: the postcondition `result.text = line(entry)` of `show` does not hold, when result.text = \"-5 rent\", line(entry) = \"+5 rent\"",
+        "177:4: the postcondition `result.text = line(entry)` of `spaces` does not hold, when result.text = \"+5  rent\", line(entry) = \"+5 rent\"",
+        "184:4: the postcondition `result.text = a.text + (a.text.size + 1).to_s` of `bumped` does not hold, when result.text = \"ax2\", a.text = \"a\", a.text.size = 1, (a.text.size + 1).to_s = \"2\""
+      ],
+      <<~'ROUPE'
+        type amount = { n :: Integer where n > 0 }
+
+        data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+        end
+
+        measure line(entry :: Entry) → Text ≜
+          (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
+
+        class Printer
+          let @name :: String
+          let @log :: own String
+
+          def initialize(name :: String) → void
+            ensures @log.text′ = ""
+            @name = name
+            @log = "".dup
+          end
+
+          # A literal has its characters
+          pure def literal → String
+            ensures result.text = "abc" ∧ result.size = 3
+            "abc"
+          end
+
+          pure def escaped → String
+            ensures result.text = "a\"b\\c\n" ∧ result.size = 6
+            "a\"b\\c\n"
+          end
+
+          pure def empty → String
+            ensures result.empty?
+            ""
+          end
+
+          pure def frozen → frozen String
+            ensures result.text = "abc"
+            "abc".freeze
+          end
+
+          # The methods of the prelude say what they do to the texts
+          pure def size_of(s :: String) → Integer
+            ensures result = s.text.size
+            s.length
+          end
+
+          pure def join(a :: String, b :: String) → fresh String
+            ensures result.text = a.text + " " + b.text
+            a + " " + b
+          end
+
+          pure def digits(n :: Integer) → String
+            ensures result.text = n.to_s
+            n.to_s
+          end
+
+          pure def copy(a :: String) → fresh String
+            ensures result.text = a.text
+            a.dup
+          end
+
+          pure def same(a :: String) → String
+            ensures result.text = a.text
+            a.to_s
+          end
+
+          pure def thawed(a :: String) → String
+            ensures result.text = a.text
+            +a
+          end
+
+          pure def interned(a :: String) → String
+            ensures result.text = a.text
+            -a
+          end
+
+          def append(a :: String, b :: String) → void
+            requires a ≠ b
+            modifies a
+            ensures  a.text′ = a.text + b.text ∧ b.text′ = b.text
+            a << b
+          end
+
+          def twice(a :: String) → void
+            modifies a
+            ensures  a.text′ = a.text + a.text
+            a << a
+          end
+
+          def log(line :: String) → void
+            ensures @log.text′ = @log.text + line.text + "\n"
+            @log << line
+            @log << "\n"
+          end
+
+          # An interpolation has the characters that are written, the digits of an integer, and the text of a string
+          pure def greeting(count :: amount) → fresh String
+            ensures result.text = "<" + @name.text + "> x" + count.to_s
+            "<#{@name}> x#{count}"
+          end
+
+          pure def show(entry :: Entry) → fresh String
+            ensures result.text = line(entry)
+            let sign = entry.kind == :deposit ? "+" : "-"
+            "#{sign}#{entry.amount} #{entry.memo}"
+          end
+
+          pure def nested(n :: Integer) → fresh String
+            ensures result.text = "[" + n.to_s + "]"
+            let inner = "#{n}"
+            "[#{inner}]" ""
+          end
+
+          pure def nothing → fresh String
+            ensures result.text = "ab"
+            "a#{}b"
+          end
+
+          # The text of a string is read where all the parts have their values
+          def bumped(a :: String) → fresh String
+            modifies a
+            ensures  result.text = a.text + "x" + (a.text.size + 1).to_s
+            "#{a}#{a << "x"; a.size}"
+          end
+
+          # What is known of the texts does not contradict itself
+          def consistent(a :: String, n :: Integer) → fresh String
+            modifies a
+            a << "x#{n}"
+            let made = "#{a}." + n.to_s
+            assert false
+            made
+          end
+        end
+
+        class Wrong
+          pure def literal → String
+            ensures result.text = "abc"
+            "abd"
+          end
+
+          pure def join(a :: String, b :: String) → fresh String
+            requires a.text = "a" ∧ b.text = "b"
+            ensures  result.text = "ab"
+            b + a
+          end
+
+          pure def digits(n :: Integer) → String
+            requires n = 1
+            ensures  result.text = "1"
+            (n + 1).to_s
+          end
+
+          pure def copy(a :: String) → fresh String
+            requires a.text = "a"
+            ensures  result.text = a.text
+            a.dup + "!"
+          end
+
+          # `a` can be `b`
+          def append(a :: String, b :: String) → void
+            requires a.text = "a" ∧ b.text = "a"
+            modifies a
+            ensures  b.text′ = b.text
+            a << b
+          end
+
+          pure def show(entry :: Entry) → fresh String
+            requires entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo.text = "rent"
+            ensures  result.text = line(entry)
+            let sign = entry.kind == :deposit ? "-" : "+"
+            "#{sign}#{entry.amount} #{entry.memo}"
+          end
+
+          pure def spaces(entry :: Entry) → fresh String
+            requires entry.kind = :deposit ∧ entry.amount = 5 ∧ entry.memo.text = "rent"
+            ensures  result.text = line(entry)
+            "+#{entry.amount}  #{entry.memo}"
+          end
+
+          def bumped(a :: String) → fresh String
+            requires a.text = "a"
+            modifies a
+            ensures  result.text = a.text + (a.text.size + 1).to_s
+            "#{a}#{a << "x"; a.size}"
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_texts_that_are_not_known
+    errors = check(<<~'ROUPE')
+      class Probe
+        # `to_s` of an object that is not an integer or a string is not known
+        pure def symbol(kind :: Symbol) → fresh String
+          ensures result.text = "<>"
+          "<#{kind}>"
+        end
+
+        pure def nilable(s :: String?) → fresh String
+          ensures s ≠ nil ⇒ result.text = s.text
+          "#{s}"
+        end
+
+        # The digits of another base are not known
+        pure def based(n :: Integer) → String
+          ensures result.text = n.to_s
+          n.to_s(10)
+        end
+
+        # Z3 has the characters to U+2FFFF
+        pure def plane → String
+          ensures result.size = 1
+          "\u{10FFFF}"
+        end
+
+        # A literal is not a new object, so the string that changes can be it
+        def kept(s :: String) → void
+          modifies s
+          let a = "x"
+          s << "y"
+          assert a.text = "x"
+        end
+
+        def added(s :: String) → void
+          modifies s
+          ensures  s.size′ ≥ s.size
+          ensures  s.text.size′ = s.text.size + 1
+          s << 65
+        end
+
+        # `==` of two strings says nothing of their texts
+        pure def same(a :: String, b :: String) → bool
+          ensures result ⇒ a.text = b.text
+          a == b
+        end
+
+        pure def upcase(s :: String) → fresh String
+          ensures result.text.size = s.text.size
+          s.upcase
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "5:4: the postcondition `result.text = \"<>\"` of `symbol` does not hold",
+        "10:4: the postcondition `s ≠ nil ⇒ result.text = s.text` of `nilable` does not hold",
+        "16:4: the postcondition `result.text = n.to_s` of `based` does not hold",
+        "22:4: the postcondition `result.size = 1` of `plane` does not hold",
+        "30:4: cannot prove `a.text = \"x\"`",
+        "37:4: the postcondition `s.text.size′ = s.text.size + 1` of `added` does not hold",
+        "43:4: the postcondition `result ⇒ a.text = b.text` of `same` does not hold",
+        "48:4: the postcondition `result.text.size = s.text.size` of `upcase` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_texts_that_are_not_written
+    assert_errors(
+      [
+        "4:11: `memo` is `String`, which is not a text: write `memo.text`",
+        "5:20: `memo` is `String`, which is not a text: write `memo.text`",
+        "6:12: `memo` is `String`, which is not a text: write `memo.text`",
+        "7:32: `n` is `Integer`, which is not a text: write `n.to_s`",
+        "8:30: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
+        "9:21: `upcase` is not of a text, which has `size`",
+        "10:21: `size` of a text takes no arguments",
+        "11:11: `memo.text` is `Text`, which is not an integer",
+        "11:23: `\"b\"` is `Text`, which is not an integer",
+        "12:11: `n.to_s(2)` is not supported in contracts yet",
+        "13:11: `\"\\u{10FFFF}\"` has a character that is not supported in contracts yet",
+        "15:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
+        "16:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
+        "18:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`"
+      ],
+      <<~'ROUPE'
+        class Probe
+          pure def errors(memo :: String, other :: String, n :: Integer) → void
+            # A string is not its text
+            assert memo = "rent"
+            assert "rent" ≠ memo
+            assert (memo + other).size > 0
+            assert memo.text = "rent" + n
+            assert memo.text = "a" + (n + 1)
+            assert memo.text.upcase = "RENT"
+            assert memo.text.size(1) = 4
+            assert memo.text < "b"
+            assert n.to_s(2) = "1"
+            assert "\u{10FFFF}".size = 1
+            # The program has no texts
+            check! memo.text = "abc"
+            check! n.to_s = "1"
+            check! "a" = "a"
+            check! n.to_s = n.to_s
+            check! memo.size = 3
+          end
+        end
+      ROUPE
     )
   end
 end

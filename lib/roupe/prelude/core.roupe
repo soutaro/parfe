@@ -138,7 +138,9 @@ extern
     pure def |(other :: Integer) → Integer
     pure def <<(count :: Integer) → Integer
     pure def >>(count :: Integer) → Integer
-    pure def to_s(base = 10 :: Integer) → String
+    pure def to_s → String
+      ensures result.text = self.to_s
+    pure def to_s(base :: Integer) → String
     pure def to_i → Integer
     pure def to_f → Float
     pure def chr → fresh String
@@ -187,12 +189,17 @@ extern
   class Complex < Numeric
   end
   class String
+    # The characters of the string, which the contracts read
+    model text :: Text
+
     pure def ==(other :: unknown) → bool
     pure def +(other :: String) → fresh String
+      ensures result.text = text + other.text
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
     def <<(other :: String | Integer) → String
       ensures size′ ≥ size
+      ensures other is String ⇒ text′ = text + other.text
     pure def <=>(other :: String) → Integer
     pure def <(other :: String) → bool
     pure def >(other :: String) → bool
@@ -201,9 +208,12 @@ extern
     pure def [](range :: Range⟨Integer⟩) → fresh String?
     pure def [](start :: Integer, length :: Integer) → fresh String?
     pure def +@ → String
+      ensures result.text = text
     pure def -@ → String
+      ensures result.text = text
     pure def size → Integer
       ensures result ≥ 0
+      ensures result = text.size
     pure def length → Integer
       ensures result = size
     pure def bytesize → Integer
@@ -217,6 +227,7 @@ extern
     pure def oct → Integer
     pure def b → fresh String
     pure def dup → fresh String
+      ensures result.text = text
     pure def encoding → Encoding
     pure def valid_encoding? → bool
     def force_encoding(encoding :: Encoding) → self
@@ -242,6 +253,7 @@ extern
     pure def count(characters :: String) → Integer
     pure def to_sym → Symbol
     pure def to_s → String
+      ensures result.text = text
     pure def to_i → Integer
     pure def to_f → Float
     pure def inspect → fresh String
@@ -262,6 +274,10 @@ extern
   # A sequence of the specifications: a value that does not change, which the contracts read and the code does not
   # have. `[a, b]` is one, `s + t` has the elements of `s` and then of `t`, and `s.size` and `s[i]` read it.
   class Seq⟨out T⟩
+  end
+  # A text of the specifications: a value that does not change, as a sequence. `"a"` is one, `s + t` has the characters
+  # of `s` and then of `t`, `s.size` reads it, and `n.to_s` is the digits of an integer.
+  class Text
   end
   class Array⟨T⟩
     # The elements in their order
