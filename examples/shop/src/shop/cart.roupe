@@ -1,15 +1,18 @@
 module Shop
   # A cart is open until it is ordered, and has an order number only after it
   class Cart
+    model state :: :open | :ordered
+    model items :: Array⟨item⟩
+
     def initialize → void
-      ensures @state′ = :open
+      ensures state′ = :open
 
     pure def open? → bool
-      ensures result ⇔ @state = :open
+      ensures result ⇔ state = :open
 
     def add(item :: item) → void
-      requires @state = :open
-      ensures  @items.size′ = @items.size + 1
+      requires state = :open
+      ensures  items.size′ = items.size + 1
 
     def total → Integer
 
@@ -17,13 +20,13 @@ module Shop
 
     # Orders the items, and raises without changing the cart
     def order(number :: Integer) → Integer
-      requires @state = :open
-      modifies @state, @order_number
-      raises   EmptyCart ensures @state′ = :open
-      ensures  @state′ = :ordered
+      requires state = :open
+      modifies state
+      raises   EmptyCart ensures state′ = :open
+      ensures  state′ = :ordered
 
     def order_number → Integer
-      requires @state = :ordered
+      requires state = :ordered
 
     def summary → String
   end

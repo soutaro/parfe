@@ -164,20 +164,21 @@ class BuilderTest < Minitest::Test
       "roupe.yml" => CONFIG,
       "src/account.roupe" => <<~ROUPE,
         class Account
-          invariant @balance ≥ 0
+          model funds :: Integer
+          invariant funds ≥ 0
 
           def initialize(balance :: Integer) → void
 
           def withdraw(amount :: Integer) → Integer
             requires amount > 0
-            modifies @balance
-            ensures  @balance′ = @balance - amount
+            modifies funds
+            ensures  funds′ = funds - amount
         end
       ROUPE
       "src/account.roupeb" => <<~ROUPE
         class Account
           var @balance :: Integer
-
+          model funds = @balance
           def initialize(balance)
             @balance = balance
           end

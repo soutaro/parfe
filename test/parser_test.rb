@@ -757,6 +757,25 @@ end")
     )
   end
 
+  def test_model
+    assert_equal(
+      [:ClassNode, { name: :Cart, body: [:StatementsNode, { body: [
+        [:ModelNode, { name: :items, type: named(:Array, arguments: [named(:String)]) }],
+        [:ModelValueNode, { name: :items, variable: :@items }]
+      ] }] }],
+      statement("class Cart
+  model items :: Array⟨String⟩
+  model items = @items
+end")
+    )
+    assert_equal(
+      [:ModifiesNode, { targets: [spec_var(:items), [:Call, { receiver: spec_var(:cart), name: :state }]] }],
+      statement("def move(cart :: Cart) → void
+  modifies items, cart.state
+end")[1][:contract][0]
+    )
+  end
+
   def test_class_invariant
     assert_equal(
       [:ClassNode, { name: :Account, body: [:StatementsNode, { body: [

@@ -21,7 +21,7 @@ module Roupe
     ERASED = [
       ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::ConstantDeclarationNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ExternNode,
-      ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode
+      ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode, ::Roupe::AST::ModelNode, ::Roupe::AST::ModelValueNode
     ]
 
     # The Ruby operators of the logical and arithmetic operators of specifications

@@ -22,18 +22,18 @@ class LinkerTest < Minitest::Test
 
   SPECIFICATION = <<~ROUPE
     class Account
-      invariant @balance ≥ 0
-
+      model funds :: Integer
+      invariant funds ≥ 0
       def initialize → void
-        ensures @balance′ = 0
+        ensures funds′ = 0
 
       pure def balance → Integer
-        ensures result = @balance
+        ensures result = funds
 
       def deposit(amount :: Integer, memo: "" :: String) → void
         requires amount > 0
-        modifies @balance
-        ensures  @balance′ = @balance + amount
+        modifies funds
+        ensures  funds′ = funds + amount
     end
   ROUPE
 
@@ -41,7 +41,7 @@ class LinkerTest < Minitest::Test
     class Account
       var @balance :: Integer
       let @memos :: own Array⟨String⟩
-
+      model funds = @balance
       def initialize
         @balance = 0
         @memos = []
@@ -85,7 +85,7 @@ class LinkerTest < Minitest::Test
     implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")
     errors = check(files(implementation: implementation))
     assert_equal 1, errors.size
-    assert_match(/\Asrc\/account\.roupeb:16:4: the postcondition `@balance′ = @balance \+ amount` of `deposit` does not hold, when /, errors[0])
+    assert_match(/\Asrc\/account\.roupeb:16:4: the postcondition `funds′ = funds \+ amount` of `deposit` does not hold, when /, errors[0])
     implementation = IMPLEMENTATION.sub("    @balance\n", "    \"\"\n")
     assert_equal "src/account.roupeb:11:4: expected `Integer`, but `String`", check(files(implementation: implementation))[0]
   end
@@ -98,15 +98,54 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # A specification reads the models, and the implementation says which instance variable each is
+  def test_models
+    specification = SPECIFICATION.sub("ensures result = funds", "ensures result = @balance")
+    assert_equal(
+      ["src/account.roupe:8:21: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
+      check(files(specification: specification))
+    )
+    specification = SPECIFICATION.sub("modifies funds", "modifies @balance")
+    assert_equal(
+      ["src/account.roupe:12:13: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
+      check(files(specification: specification))
+    )
+    implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "")
+    assert_equal(
+      ["src/account.roupe:2:8: the model `funds` of `Account` has no instance variable: write `model funds = @funds` in the implementation"],
+      check(files(implementation: implementation))
+    )
+    implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model count :: Integer\n")
+    assert_equal(
+      ["src/account.roupeb:5:2: the model `count` is declared in the specification of `Account`"],
+      check(files(implementation: implementation))
+    )
+    implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model balance = @balance\n")
+    assert_equal(
+      ["src/account.roupeb:5:8: `balance` is a method of `Account`, and a model has another name"],
+      check(files(implementation: implementation))
+    )
+  end
+
+  # The callers read the models of the specification, and not the instance variables
+  def test_models_of_callers
+    assert_equal [], check(files(main: "let account = new Account\naccount.deposit(10)\nassert account.funds = 10\n"))
+    errors = check(files(main: "let account = new Account\naccount.deposit(10)\nassert account.funds = 11\n"))
+    assert_equal 1, errors.size
+    assert_match(/\Asrc\/main\.roupeb:3:0: cannot prove `account\.funds = 11`, when account\.funds = 10\z/, errors[0])
+    implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount)\n    puts @memos.size + balance\n")
+    assert_equal [], check(files(implementation: implementation))
+  end
+
   def test_code_in_a_specification
-    specification = SPECIFICATION.sub("    ensures result = @balance\n", "    @balance\n  end\n")
+    specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(
       ["src/account.roupe:8:4: a specification has no code: write it in the implementation, the `.roupeb` file"],
       check(files(specification: specification))
     )
     specification = SPECIFICATION.sub("  invariant", "  var @balance :: Integer\n  invariant")
     assert_equal(
-      ["src/account.roupe:2:2: an instance variable is declared in the implementation, the `.roupeb` file"],
+      ["src/account.roupe:3:2: an instance variable is declared in the implementation, the `.roupeb` file"],
       check(files(specification: specification))
     )
     specification = SPECIFICATION.sub("  pure def balance", "  private def balance")

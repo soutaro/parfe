@@ -327,7 +327,8 @@ module Roupe
     # `ensures result = @balance′`
     EnsuresNode = ::Data.define(:formula, :location)
 
-    # `modifies @balance, from.@balance, xs`. `targets` are `Spec::InstanceVariable`s and `Spec::Variable`s.
+    # `modifies @balance, from.@balance, xs, state, cart.state`. `targets` are `Spec::InstanceVariable`s,
+    # `Spec::Variable`s, and the `Spec::Call`s of the models of parameters.
     ModifiesNode = ::Data.define(:targets, :location)
 
     # `raises InsufficientFunds ensures @balance′ = @balance`. `types` are the `Types::Name`s of the checked exceptions,
@@ -336,6 +337,13 @@ module Roupe
 
     # `decreases n`, `decreases xs.size, i`
     DecreasesNode = ::Data.define(:terms, :location)
+
+    # `model state :: :open | :ordered` in a class body: a part of the state of the objects as the contracts read it,
+    # which the code does not see
+    ModelNode = ::Data.define(:name, :name_location, :type, :location)
+
+    # `model state = @state` in a class body: the instance variable whose value the model is
+    ModelValueNode = ::Data.define(:name, :name_location, :variable, :variable_location, :location)
 
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
     InvariantNode = ::Data.define(:formula, :location)

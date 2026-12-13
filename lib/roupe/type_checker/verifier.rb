@@ -284,6 +284,15 @@ module Roupe
         end
         @subtyping.ancestors(receiver_type).each do |ancestor|
           definition = @definitions.class_definition(ancestor.name)
+          model = definition ? definition.models[name] : nil
+          modeled = model ? model.variable : nil
+          if definition && modeled
+            # A model is read as its instance variable
+            family = instance_family(definition.name, modeled)
+            found = family ? @values.family(family) : nil
+            mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            return family && found ? Accessor.new(family: family, type: Types.substitute(found.type, mapping)) : nil
+          end
           method = definition ? definition.methods[name] : nil
           attribute = method ? method.attribute : nil
           if definition && method

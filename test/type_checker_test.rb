@@ -3124,4 +3124,145 @@ class TypeCheckerTest < Minitest::Test
       end
     ROUPE
   end
+
+  # A model is a name of the contracts for the value of an instance variable
+  def test_model
+    assert_errors([], <<~ROUPE)
+      class Cart
+        model state :: :open | :ordered
+        model items :: Array⟨String⟩
+        var @state :: :open | :ordered
+        let @items :: own Array⟨String⟩
+        model state = @state
+        model items = @items
+
+        def initialize → void
+          ensures state′ = :open
+          @state = :open
+          @items = []
+        end
+
+        pure def open? → bool
+          ensures result ⇔ state = :open
+          @state == :open
+        end
+
+        def add(item :: String) → void
+          requires state = :open
+          ensures  items.size′ = items.size + 1
+          @items << item
+        end
+
+        def order → void
+          requires state = :open
+          modifies state
+          ensures  state′ = :ordered
+          @state = :ordered
+        end
+      end
+
+      let cart = new Cart
+      cart.add("pen")
+      cart.order
+      let open = cart.open?
+      assert ¬open
+    ROUPE
+  end
+
+  # `modifies door.state` of the model of a parameter
+  def test_model_of_parameter
+    assert_errors([], <<~ROUPE)
+      class Door
+        model state :: :open | :closed
+        var @state :: :open | :closed
+        model state = @state
+
+        def initialize → void
+          ensures state′ = :open
+          @state = :open
+        end
+
+        def close → void
+          modifies state
+          ensures  state′ = :closed
+          @state = :closed
+        end
+      end
+
+      class Guard
+        def lock(door :: Door) → void
+          modifies door.state
+          ensures  door.state′ = :closed
+          door.close
+        end
+      end
+
+      let door = new Door
+      new Guard.lock(door)
+      assert door.state = :closed
+    ROUPE
+  end
+
+  def test_model_changes
+    errors = check(<<~ROUPE)
+      class Cart
+        model state :: :open | :ordered
+        var @state :: :open | :ordered
+        model state = @state
+
+        def initialize → void
+          ensures state′ = :open
+          @state = :open
+        end
+
+        def order → void
+          requires state = :open
+          ensures  state′ = :ordered
+          @state = :ordered
+        end
+
+        def keep → void
+          modifies state
+          ensures  state′ = :open
+          @state = :ordered
+        end
+      end
+    ROUPE
+    assert_equal 2, errors.size
+    assert_equal "14:4: `order` assigns `@state`: add `modifies @state`", errors[0]
+    assert_match(/\A20:4: the postcondition `state′ = :open` of `keep` does not hold/, errors[1])
+  end
+
+  def test_model_declarations
+    assert_errors(
+      [
+        "9:8: the model `count` is already declared",
+        "2:8: the model `state` has no instance variable: `model state = @state`",
+        "4:8: the model `count` is `Integer`, and `@count` is `String`",
+        "6:8: the model `size` is not declared: `model size :: T`",
+        "7:8: `@missing` of the model `rest` is not declared in the class",
+        "12:13: `box.weight` is not a model of a parameter"
+      ],
+      <<~ROUPE
+        class Box
+          model state :: Symbol
+          let @count :: String
+          model count :: Integer
+          model count = @count
+          model size = @count
+          model rest :: Integer
+          model rest = @missing
+          model count :: Integer
+
+          def move(box :: Box) → void
+            modifies box.weight
+          end
+
+          def initialize → void
+            @count = ""
+          end
+        end
+      ROUPE
+    )
+  end
 end

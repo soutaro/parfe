@@ -110,6 +110,7 @@ module Roupe
       ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
       ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
+      ::Roupe::AST::ModelNode,
       ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
     ]
 
@@ -325,6 +326,8 @@ module Roupe
       case statement
       when ::Roupe::AST::InstanceVariableDeclarationNode
         raise ::Roupe::SyntaxError.new("an instance variable is declared in the implementation, the `.roupeb` file", statement.location)
+      when ::Roupe::AST::ModelValueNode
+        raise ::Roupe::SyntaxError.new("the instance variable of a model is written in the implementation, the `.roupeb` file", statement.location)
       when ::Roupe::AST::DefNode
         if statement.visibility == :private
           raise ::Roupe::SyntaxError.new("a private method is declared in the implementation, the `.roupeb` file", statement.location)
@@ -429,6 +432,12 @@ module Roupe
           raise_error("`invariant` must be in a class body or after the condition of `while`", peek)
         end
         return parse_invariant
+      end
+      if peek.type == :model
+        unless @declaration_body
+          raise_error("`model` must be in a class body", peek)
+        end
+        return parse_model
       end
       outer = @declaration_body
       @declaration_body = false
@@ -2938,7 +2947,7 @@ module Roupe
       skip_separators
     end
 
-    # `@balance`, `from.@balance`, or `xs`
+    # `@balance`, `from.@balance`, `xs`, or `state` and `cart.state` of a model
     private def parse_modifies_target
       start = peek.location.start_pos
       token = peek
@@ -2956,7 +2965,18 @@ module Roupe
       when :identifier
         advance(:spec)
         variable = ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
-        unless peek.type == :"." && !peek_second(:spec).space_before && peek_second(:spec).type == :ivar
+        unless peek.type == :"." && !peek_second(:spec).space_before
+          return variable
+        end
+        if peek_second(:spec).type == :identifier
+          # `cart.state` of a model
+          advance(:spec)
+          name = advance(:spec)
+          return ::Roupe::AST::Spec::Call.new(
+            receiver: variable, name: name.value.to_sym, name_location: name.location, arguments: [], location: location_from(start)
+          )
+        end
+        unless peek_second(:spec).type == :ivar
           return variable
         end
         advance(:spec)
@@ -2968,6 +2988,31 @@ module Roupe
     end
 
     # `invariant φ` in a class body
+    # `model state :: :open | :ordered` and `model state = @state`
+    private def parse_model
+      start = peek.location.start_pos
+      advance(:expr_end)
+      name = expect(:identifier, :expr_end)
+      if peek.type == :annotation
+        advance(:type)
+        type = parse_type
+        switch_mode(:expr_end)
+        return ::Roupe::AST::ModelNode.new(name: name.value.to_sym, name_location: name.location, type: type, location: location_from(start))
+      end
+      unless peek.type == :"="
+        raise_expected("`::` and the type of the model, or `=` and its instance variable")
+      end
+      advance(:expr_beg)
+      unless peek.type == :ivar
+        raise_expected("the instance variable whose value the model is")
+      end
+      variable = advance(:expr_end)
+      ::Roupe::AST::ModelValueNode.new(
+        name: name.value.to_sym, name_location: name.location, variable: variable.value.to_sym, variable_location: variable.location,
+        location: location_from(start)
+      )
+    end
+
     private def parse_invariant
       start = peek.location.start_pos
       advance(:spec)

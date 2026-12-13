@@ -4,6 +4,9 @@ module Shop
     var @order_number :: Integer?
     let @items :: own Array⟨item⟩
 
+    model state = @state
+    model items = @items
+
     invariant @state = :open ⇔ @order_number = nil
 
     def initialize
@@ -39,6 +42,7 @@ module Shop
     end
 
     def order(number)
+      modifies @order_number
       raise new EmptyCart("the cart is empty") if @items.empty?
       @state = :ordered
       @order_number = number

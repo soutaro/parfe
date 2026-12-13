@@ -31,7 +31,7 @@ module Roupe
       "mix", "overridable", "abstract", "override", "redefine", "final", "pure", "escaping", "private",
       "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "frozen", "trusted",
       # Contracts and refinements
-      "requires", "ensures", "modifies", "raises", "decreases", "invariant", "where", "result", "measure",
+      "requires", "ensures", "modifies", "raises", "decreases", "invariant", "where", "result", "model", "measure",
       "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
     ]
 
