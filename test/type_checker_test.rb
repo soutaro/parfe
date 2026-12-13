@@ -8855,4 +8855,46 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_invariants_after_attribute_writers
+    errors = check(<<~ROUPE)
+      class Gauge
+        var @level :: Integer
+        var @high :: Integer
+        var @limit :: Integer where @limit ≥ 0
+        var @note :: String
+        invariant 0 ≤ @level ≤ @high
+
+        def initialize → void
+          @level = 0
+          @high = 0
+          @limit = 0
+          @note = ""
+        end
+
+        # A writer assigns any value of the type of its instance variable
+        attr_accessor :level, :note
+        attr_writer :high, :limit
+
+        # A method says what it assigns
+        def raise_to(level :: Integer) → void
+          requires level ≥ @level
+          modifies @level, @high
+          @level = level
+          @high = level if level > @high
+        end
+      end
+
+      let gauge = new Gauge()
+      gauge.note = "full"
+      gauge.limit = 5
+    ROUPE
+    assert_equal(
+      [
+        "16:16: the invariant `0 ≤ @level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "17:14: the invariant `0 ≤ @level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

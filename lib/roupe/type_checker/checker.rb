@@ -183,7 +183,9 @@ module Roupe
               @verifier.check_measure(measure)
             end
           when AST::CallNode
-            unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
+            if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
+              check_writers(statement, current_context)
+            else
               current_locals = synthesize(statement, current_locals, current_context).locals
             end
           else
@@ -4450,6 +4452,39 @@ module Roupe
         end
         state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
         translate(node.formula, state_scope(state, type_context(context)), {}, true)
+      end
+
+      # An attribute writer that is not private assigns any value of the type of its instance variable where the
+      # invariants hold: the invariants of the class hold after it
+      private def check_writers(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class && (node.name == :attr_writer || node.name == :attr_accessor)
+          return
+        end
+        if definition.invariants.empty?
+          return
+        end
+        types = type_context(context)
+        node.arguments.each do |argument|
+          writer = argument.is_a?(AST::SymbolNode) ? definition.methods[:"#{argument.value}="] : nil
+          if argument.is_a?(AST::SymbolNode) && writer && writer.visibility != :private
+            field = :"@#{argument.value}"
+            receiver = @values.fresh("self", definition.self_type)
+            before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+            definition.invariants.each do |clause|
+              term = translate(clause.formula, state_scope(before, types), {}, false)
+              if term
+                before = before.assume(term)
+              end
+            end
+            after = before.havoc_fields([field])
+            place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
+            definition.invariants.each do |clause|
+              prove_formula(after, clause.formula, state_scope(after, types), "the invariant `#{text_of(clause.formula)}` does not hold #{place}", argument.location)
+            end
+          end
+        end
       end
 
       # The invariant before a call that is not pure or that runs a `pure def` of the program, the precondition, the
