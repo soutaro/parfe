@@ -8856,6 +8856,164 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_constraints
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+        var @count :: Integer
+        model lines :: Seq⟨Integer⟩
+        model lines = @lines
+        model count :: Integer
+        model count = @count
+        constraint lines ⊑ lines′
+        constraint count′ ≥ count
+
+        def initialize → void
+          ensures lines′ = []
+          @lines = []
+          @count = 0
+        end
+
+        pure def counted → Integer ≜ count
+          @count
+        end
+
+        def add(line :: Integer) → void
+          modifies lines, count
+          ensures lines′ = lines + [line]
+          @lines << line
+          @count = @count + 1
+        end
+
+        overridable def tidy → void
+          modifies lines, count
+          @lines << 0
+          @count = @count + 2
+        end
+
+        # A private method is not bound, and the methods that call it are
+        private def drop → void
+          modifies lines
+          @lines.clear
+        end
+
+        def failing → void
+          modifies lines
+          raises Overdraft
+          drop
+          raise new Overdraft("no")
+        end
+
+        protected def forget → void
+          modifies lines, count
+          @lines.clear
+          @count = 0
+        end
+
+        def attempt(line :: Integer) → void
+          modifies lines, count
+          raises Overdraft
+          @lines << line
+          raise new Overdraft("no") if line > 5
+          @count = @count + 1
+        end
+      end
+
+      # The methods of a subclass keep the constraints of the class
+      class Audited < Journal
+        override def tidy → void
+          add(1)
+          add(2)
+        end
+
+        def twice(line :: Integer) → void
+          add(line)
+          tidy
+        end
+
+        def wipe → void
+          drop
+        end
+      end
+
+      class Strict
+        var @level :: Integer
+        var @high :: Integer
+        var @free :: Integer
+        invariant @level ≤ @high
+        constraint @high′ ≥ @high
+        # A constraint that a method that changes nothing does not keep
+        constraint @level′ > @level
+
+        def initialize → void
+          @level = 0
+          @high = 0
+          @free = 0
+        end
+
+        # The writers assign any value
+        attr_accessor :level, :free
+        attr_writer :high
+      end
+
+      class Reader
+        def read(journal :: Journal) → void
+          requires journal.lines.size = 2
+          modifies journal
+          ensures journal.lines.size′ ≥ 2 ∧ journal.lines[0]′ = journal.lines[0] ∧ journal.lines[1]′ = journal.lines[1]
+          ensures journal.count′ ≥ journal.count
+          journal.tidy
+          journal.add(3)
+        end
+
+        def exact(journal :: Journal) → void
+          requires journal.lines.size = 2
+          modifies journal
+          ensures journal.lines.size′ = 3
+          journal.tidy
+        end
+
+        # The constraints hold where the method raises too
+        def rescued(journal :: Journal) → void
+          modifies journal
+          ensures journal.lines ⊑ journal.lines′ ∧ journal.count′ ≥ journal.count
+          begin
+            journal.attempt(7)
+          rescue Overdraft
+            journal.tidy
+          end
+        end
+
+        def wrong(journal :: Journal, n :: Integer) → void
+          ensures journal.lines ⊑ n
+          ensures n ⊑ journal.lines
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "47:4: the constraint `lines ⊑ lines′` does not hold when `failing` raises `Overdraft`",
+        "53:4: the constraint `lines ⊑ lines′` does not hold when `forget` returns",
+        "53:4: the constraint `count′ ≥ count` does not hold when `forget` returns",
+        "78:4: the constraint `lines ⊑ lines′` does not hold when `wipe` returns",
+        "89:2: the constraint `@level′ > @level` does not hold of a method that changes nothing",
+        "98:16: the invariant `@level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "98:16: the constraint `@level′ > @level` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "98:24: the constraint `@level′ > @level` does not hold after `free=`, which assigns any value of its type to `@free`",
+        "99:14: the invariant `@level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "99:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "99:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "116:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
+        "131:28: `n` is `Integer`, which is not a sequence",
+        "132:12: `n` is `Integer`, which is not a sequence"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_invariants_after_attribute_writers
     errors = check(<<~ROUPE)
       class Gauge
@@ -8943,6 +9101,171 @@ class TypeCheckerTest < Minitest::Test
       [
         "21:4: cannot prove `base.stamp = before`",
         "28:4: cannot prove `log.stamp = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_constraints_of_inherited_methods
+    errors = check(<<~ROUPE)
+      class Refused < StandardError
+      end
+
+      class Gauge
+        var @level :: Integer
+        model level :: Integer
+        model level = @level
+        attr_writer :level
+
+        def initialize → void
+          @level = 0
+        end
+
+        pure def read → Integer ≜ level
+          @level
+        end
+
+        def lift → void
+          modifies level
+          ensures  level′ = level + 1
+          @level = @level + 1
+        end
+
+        def lower → void
+          modifies level
+          ensures  level′ = level - 1
+          @level = @level - 1
+        end
+
+        def touch → void
+          modifies level
+          @level = @level + 1
+        end
+
+        def drop → void
+          modifies level
+          raises   Refused ensures level′ = level - 2
+          ensures  level′ = level
+          @level = @level - 2
+          raise new Refused("dropped")
+        end
+
+        def refuse → void
+          modifies level
+          raises   Refused when level < 0
+          ensures  level′ = level + 1
+          raise new Refused("refused") if @level < 0
+          @level = @level + 1
+        end
+
+        overridable def shake → void
+          modifies level
+          @level = @level - 1
+        end
+
+        def sink(depth :: Integer) → void
+          requires depth ≤ 0
+          modifies level
+          ensures  level′ = level - depth
+          @level = @level - depth
+        end
+      end
+
+      class Ratchet < Gauge
+        var @steps :: Integer
+        let @marks :: own Array⟨Integer⟩
+        model steps :: Integer
+        model steps = @steps
+        model marks :: Seq⟨Integer⟩
+        model marks = @marks
+
+        constraint level ≤ level′
+        constraint steps ≤ steps′
+        constraint marks ⊑ marks′
+
+        def initialize → void
+          super()
+          @steps = 0
+          @marks = []
+        end
+
+        pure def count → Integer ≜ steps
+          @steps
+        end
+
+        def step → void
+          modifies steps, marks
+          @steps = @steps + 1
+          @marks << @steps
+        end
+
+        override def shake → void
+        end
+      end
+
+      extern class Device
+        def initialize → void
+        def poke → void
+      end
+
+      class Meter < Device
+        var @reads :: Integer
+        let @marks :: own Array⟨Integer⟩
+        model reads :: Integer
+        model reads = @reads
+        model marks :: Seq⟨Integer⟩
+        model marks = @marks
+
+        constraint reads ≤ reads′
+        constraint marks ⊑ marks′
+
+        def initialize → void
+          super()
+          @reads = 0
+          @marks = []
+        end
+      end
+
+      class Probe
+        def known(ratchet :: Ratchet) → void
+          modifies ratchet
+          let before = ratchet.count
+          ratchet.step
+          assert ratchet.count ≥ before
+        end
+
+        def inherited(ratchet :: Ratchet) → void
+          modifies ratchet
+          let before = ratchet.read
+          ratchet.lower
+          assert ratchet.read ≥ before
+        end
+
+        def written(ratchet :: Ratchet) → void
+          modifies ratchet
+          let before = ratchet.read
+          ratchet.level = before - 1
+          assert ratchet.read ≥ before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "72:2: the constraint `level ≤ level′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
+        "72:2: the constraint `level ≤ level′` does not hold of `touch`, which `Ratchet` inherits from `Gauge`",
+        "72:2: the constraint `level ≤ level′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`, where it raises `Refused`",
+        "72:2: the constraint `level ≤ level′` does not hold of `level=`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `lift`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `touch`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `drop`, which `Ratchet` inherits from `Gauge`, where it raises `Refused`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `refuse`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `sink`, which `Ratchet` inherits from `Gauge`",
+        "74:2: the constraint `marks ⊑ marks′` does not hold of `level=`, which `Ratchet` inherits from `Gauge`",
+        "110:2: the constraint `marks ⊑ marks′` does not hold of `poke`, which `Meter` inherits from `Device`",
+        "131:4: cannot prove `ratchet.read ≥ before`",
+        "138:4: cannot prove `ratchet.read ≥ before`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

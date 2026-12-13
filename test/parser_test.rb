@@ -1094,4 +1094,19 @@ end"
 end"
     )
   end
+
+  def test_class_constraint
+    assert_equal(
+      [:ClassNode, { name: :Journal, body: [:StatementsNode, { body: [
+        [:ConstraintNode, { formula: binary(:"⊑", spec_var(:lines), [:Post, { subject: spec_var(:lines) }]) }]
+      ] }] }],
+      statement("class Journal
+  constraint lines ⊑ lines′
+end")
+    )
+    assert_equal binary(:"⊑", binary(:+, spec_var(:s), spec_var(:t)), spec_var(:u)), formula("s + t ⊑ u")
+    assert_syntax_error "`constraint` must be in a class body", "def foo → void
+  constraint x ≥ 0
+end"
+  end
 end

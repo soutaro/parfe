@@ -599,6 +599,8 @@ module Roupe
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
       when ::Roupe::AST::InvariantNode
         clause_doc(node, 0)
+      when ::Roupe::AST::ConstraintNode
+        concat("constraint ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
         concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::CheckNode
@@ -1184,7 +1186,7 @@ module Roupe
       end
 
       case operator
-      when :"∈", :"∉", :"⊆"
+      when :"∈", :"∉", :"⊆", :"⊑"
         doc = concat(spec_doc(node.left, ::Roupe::Formatter::SPEC_SUM), " #{operator} ", spec_doc(node.right, ::Roupe::Formatter::SPEC_SUM))
         parenthesize(doc, ::Roupe::Formatter::SPEC_COMPARISON, min)
       when :"⇔"

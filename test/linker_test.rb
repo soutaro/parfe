@@ -743,4 +743,78 @@ class LinkerTest < Minitest::Test
       check({ "account.roupe" => specification.sub("when amount > balance", "when amount > @funds"), "account.roupeb" => implementation, "main.roupeb" => main })
     )
   end
+
+  def test_constraints
+    specification = <<~ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        constraint lines ⊑ lines′
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          modifies lines
+          ensures  lines′ = lines + [line]
+
+        # Changes the lines somehow
+        def tidy → void
+          modifies lines
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Journal
+        let @lines :: own Array⟨Integer⟩
+        var @count :: Integer
+        model lines = @lines
+        constraint @count′ ≥ @count
+
+        def initialize
+          @lines = []
+          @count = 0
+        end
+
+        def add(line)
+          modifies @count
+          @lines << line
+          @count = @count + 1
+        end
+
+        def tidy
+          @lines << 0
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let journal = new Journal()
+      journal.add(5)
+      journal.tidy
+      assert journal.lines[0] = 5
+      assert journal.lines.size = 1
+    ROUPE
+    # A caller knows the constraint of the specification after a method that says nothing else
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `journal.lines.size = 1`"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # The bodies keep the constraint of the specification and the one of the implementation
+    assert_equal(
+      ["src/journal.roupeb:19:4: the constraint `lines ⊑ lines′` does not hold when `tidy` returns"],
+      check({ "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@lines << 0", "@lines.clear"), "main.roupeb" => "" })
+    )
+    assert_equal(
+      ["src/journal.roupeb:15:4: the constraint `@count′ ≥ @count` does not hold when `add` returns"],
+      check({
+        "journal.roupe" => specification, "journal.roupeb" => implementation.sub("@count = @count + 1", "@count = @count - 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A constraint of a specification reads the models
+    assert_equal(
+      ["src/journal.roupe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      check({
+        "journal.roupe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines.elements ⊑ lines′"), "journal.roupeb" => implementation, "main.roupeb" => ""
+      })
+    )
+  end
 end

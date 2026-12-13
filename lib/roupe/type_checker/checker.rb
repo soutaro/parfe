@@ -28,9 +28,10 @@ module Roupe
     end
 
     # The method whose body is checked, with what its contract needs: the state at its entry, the instance variables it
-    # can assign, which `initialize` does not declare, the invariants of its class, and the context of the types in its
+    # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
+    # with the type of `self` that its formula reads, and the context of the types in its
     # contract
-    Frame = Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :type_context, :return_type)
+    Frame = Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :constraints, :type_context, :return_type)
 
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
@@ -168,6 +169,8 @@ module Roupe
             check_implements(statement, current_context)
           when AST::InvariantNode
             check_invariant_formula(statement, current_context)
+          when AST::ConstraintNode
+            check_constraint_formula(statement, current_context)
           when AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [], true, true, statement.kind == :var)
           when AST::TypeAliasNode
@@ -455,6 +458,7 @@ module Roupe
           footprint: declared_modifies(node, definition, locals),
           initializer: node.name == :initialize,
           invariants: node.singleton ? [] : definition.invariants,
+          constraints: constrained?(found) ? class_constraints(definition.self_type) : [],
           type_context: found.type_context || TypeContext.new(scopes: context.scopes, variables: variables),
           return_type: method_type.return_type
         )
@@ -4332,6 +4336,7 @@ module Roupe
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
       end
 
@@ -4358,6 +4363,7 @@ module Roupe
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
       end
 
@@ -4454,15 +4460,191 @@ module Roupe
         translate(node.formula, state_scope(state, type_context(context)), {}, true)
       end
 
+      # A constraint reads the state where a method begins, and with `′` the state where it leaves. It holds of a method
+      # that changes nothing, so the `pure` methods, which it does not bind, keep it.
+      private def check_constraint_formula(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class
+          error("a constraint is in the body of a class", node.location)
+          return
+        end
+        state = Locals.empty(@values).with(receiver: @values.fresh("self", definition.self_type), owner: definition.name)
+        scope = SpecScope.new(variables: {}, receiver: receiver_bound(state), state: state, post: state, result: nil, type_context: type_context(context), narrowed: {})
+        labels = {}
+        term = translate(node.formula, scope, labels, true)
+        if term
+          message = "the constraint `#{text_of(node.formula)}` does not hold of a method that changes nothing"
+          @verifier.report(@verifier.prove(state.facts, term, labels), message, node.location, labels)
+          check_inherited(node, definition, type_context(context))
+        end
+      end
+
+      # The methods that the class inherits, from its superclasses and its modules, keep the constraint by their
+      # contracts, which is what a method that calls one knows: the state after a call of it on an object of the class
+      # has what its `modifies` says it changed and what the object owns changed, and what the constraints of its own
+      # class and its postconditions say, where it returns and where it raises
+      private def check_inherited(node, definition, types)
+        seen = []
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && constrained?(method)
+              check_inherited_method(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_inherited_method(node, definition, method, ancestor, types)
+        self_type = definition.self_type
+        object = @verifier.fresh("object", self_type)
+        bound = Bound.new(term: object, type: self_type)
+        pre = Locals.empty(@values)
+        parameters = parameter_bounds(method, [], pre, {})
+        contract = method.node ? method.node.contract : []
+        method_types = method.type_context
+        if method_types
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: nil, result: nil, type_context: method_types, narrowed: {})
+          contract.each do |clause|
+            term = clause.is_a?(AST::RequiresNode) ? translate(clause.formula, scope, {}, false) : nil
+            if term
+              pre = pre.assume(term)
+            end
+          end
+        end
+        current = pre
+        footprint(method, bound, parameters, pre).each do |family, changed|
+          found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
+        end
+        changed_objects(method, bound, parameters, pre).each do |whole|
+          members(whole.type).each do |member|
+            families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
+            current = current.forget_families(families, @verifier.kept(whole.term, false, current))
+          end
+        end
+        current = current.forget_families(represented(self_type.name), @verifier.kept(object, false, current))
+        # The method is proved to keep the constraints of its own class
+        class_constraints(ancestor).each do |constraint, constraint_type|
+          kept_scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          term = translate(constraint.node.formula, kept_scope, {}, false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        formula = node.formula
+        place = "the constraint `#{text_of(formula)}` does not hold of `#{method.name}`, which `#{definition.name.join("::")}` inherits from `#{ancestor.name.join("::")}`"
+        returned = current
+        if method_types
+          result = Bound.new(term: @verifier.fresh(method.name.to_s, method.overloads.fetch(0).return_type), type: @subtyping.bounded(method.overloads.fetch(0).return_type))
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result, type_context: method_types, narrowed: {})
+          contract.each do |clause|
+            term = clause.is_a?(AST::EnsuresNode) ? translate(clause.formula, scope, {}, false) : nil
+            if term
+              returned = returned.assume(term)
+            end
+          end
+        end
+        prove_formula(returned, formula, SpecScope.new(variables: {}, receiver: bound, state: pre, post: returned, result: nil, type_context: types, narrowed: {}), place, node.location)
+        # A method that raises by `raises … when` has changed nothing
+        contract.each do |clause|
+          if clause.is_a?(AST::RaisesNode) && clause.condition.nil? && method_types
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, method_types)
+              if exception.is_a?(Types::ClassInstance) && checked?(exception)
+                raising = raise_postconditions(method, bound, parameters, pre, current, exception)
+                scope = SpecScope.new(variables: {}, receiver: bound, state: pre, post: raising, result: nil, type_context: types, narrowed: {})
+                prove_formula(raising, formula, scope, "#{place}, where it raises `#{exception}`", node.location)
+              end
+            end
+          end
+        end
+      end
+
+      # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
+      # `initialize`, whose object has no state before it
+      private def constrained?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=")
+        !method.singleton && method.name != :initialize && method.visibility != :private && !(node && node.pure) && !reader
+      end
+
+      # The constraints of the class of the type and of its ancestors, each with the type of `self` that its formula
+      # reads
+      private def class_constraints(receiver_type)
+        found = []
+        @subtyping.ancestors(receiver_type).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          if definition
+            definition.constraints.each { |constraint| found << [constraint, ancestor] }
+          end
+        end
+        found
+      end
+
+      # The constraints hold of the state where the method began and the state where it leaves
+      private def check_constraints(frame, locals, place, location)
+        receiver = locals.receiver
+        unless receiver
+          return
+        end
+        frame.constraints.each do |constraint, self_type|
+          scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: frame.entry, post: locals, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          formula = constraint.node.formula
+          prove_formula(locals, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
+        end
+      end
+
+      # The state after a call of a method that the constraints of the class of the object bind, where it returns and
+      # where it raises
+      private def assume_constraints(method, object, object_type, pre, current)
+        unless constrained?(method)
+          return current
+        end
+        after = current
+        class_constraints(object_type).each do |constraint, self_type|
+          scope = SpecScope.new(
+            variables: {}, receiver: Bound.new(term: object, type: self_type), state: pre, post: current, result: nil,
+            type_context: constraint.type_context,
+            narrowed: {}
+          )
+          term = keeps?(method, self_type) ? translate(constraint.node.formula, scope, {}, false) : nil
+          if term
+            after = after.assume(term)
+          end
+        end
+        after
+      end
+
+      # Whether the body of the method is proved to keep the constraints that the class declares: a method of the class
+      # or of a class that inherits it. What the class inherits says what it keeps by its contract, and a method of a
+      # module of a class that inherits the class is not proved to keep them.
+      private def keeps?(method, declaring)
+        owner = @definitions.class_definition(method.owner)
+        !owner.nil? && @subtyping.ancestors(owner.self_type).any? { |ancestor| ancestor.name == declaring.name }
+      end
+
       # An attribute writer that is not private assigns any value of the type of its instance variable where the
-      # invariants hold: the invariants of the class hold after it
+      # invariants hold: the invariants and the constraints of the class hold after it
       private def check_writers(node, context)
         class_name = context.class_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
         unless definition && definition.kind == :class && (node.name == :attr_writer || node.name == :attr_accessor)
           return
         end
-        if definition.invariants.empty?
+        constraints = class_constraints(definition.self_type)
+        if definition.invariants.empty? && constraints.empty?
           return
         end
         types = type_context(context)
@@ -4482,6 +4664,15 @@ module Roupe
             place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
             definition.invariants.each do |clause|
               prove_formula(after, clause.formula, state_scope(after, types), "the invariant `#{text_of(clause.formula)}` does not hold #{place}", argument.location)
+            end
+            constraints.each do |constraint, self_type|
+              scope = SpecScope.new(
+                variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: before, post: after, result: nil,
+                type_context: constraint.type_context,
+                narrowed: {}
+              )
+              formula = constraint.node.formula
+              prove_formula(after, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", argument.location)
             end
           end
         end
@@ -4575,6 +4766,10 @@ module Roupe
         # A method raises by `raises … when` with its condition, before it changes anything: the state where the
         # exception leaves is the state before the call, a call without the condition does not raise, and one that
         # returns did not have it
+        if known
+          # The method keeps the constraints of its class, where it returns and where it raises
+          current = assume_constraints(method, object, object_type, pre, current)
+        end
         current = call_exits(method, bound, parameters, pre, current, location, context, known)
         unless known
           return typed.with(locals: current)

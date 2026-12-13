@@ -422,6 +422,9 @@ module Roupe
           if operator == :"∈" || operator == :"∉"
             return membership(node, scope, labels)
           end
+          if operator == :"⊑"
+            return prefix(node, scope, labels)
+          end
           unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
             return unsupported(node)
           end
@@ -943,6 +946,23 @@ module Roupe
           return nil
         end
         Bound.new(term: SMT.integer(SMT.apply("+", [left_number, right_number])), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
+      end
+
+      # `s ⊑ t` of two sequences: `t` begins with the elements of `s`
+      private def prefix(node, scope, labels)
+        left = value(node.left, scope, labels)
+        right = left ? value(node.right, scope, labels) : nil
+        unless left && right
+          return nil
+        end
+        [[left, node.left], [right, node.right]].each do |bound, operand|
+          unless element_type(bound.type)
+            error("`#{operand.location.text}` is `#{bound.type}`, which is not a sequence", operand.location)
+            return nil
+          end
+        end
+        @ghost_reads += 1
+        SMT.apply("seq.prefixof", [SMT.sequence_of(left.term), SMT.sequence_of(right.term)])
       end
 
       # `x ∈ s` and `x ∉ s` of a sequence: `x` is an element of `s`, `∃ i ∈ 0...s.size. s[i] = x`

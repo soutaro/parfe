@@ -110,7 +110,7 @@ module Roupe
       ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
       ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
-      ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
+      ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
       ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
     ]
 
@@ -432,6 +432,12 @@ module Roupe
           raise_error("`invariant` must be in a class body or after the condition of `while`", peek)
         end
         return parse_invariant
+      end
+      if peek.type == :constraint
+        unless @declaration_body
+          raise_error("`constraint` must be in a class body", peek)
+        end
+        return parse_constraint
       end
       if peek.type == :model
         unless @declaration_body
@@ -3094,6 +3100,15 @@ module Roupe
       ::Roupe::AST::InvariantNode.new(formula: formula, location: location_from(start))
     end
 
+    # `constraint entries ⊑ entries′`
+    private def parse_constraint
+      start = peek.location.start_pos
+      advance(:spec)
+      formula = parse_formula
+      switch_mode(:expr_end)
+      ::Roupe::AST::ConstraintNode.new(formula: formula, location: location_from(start))
+    end
+
     # `assert φ` and `check! φ`
     private def parse_assertion
       start = peek.location.start_pos
@@ -3184,7 +3199,7 @@ module Roupe
       ::Roupe::AST::Spec::Unary.new(operator: :"¬", operand: operand, location: location_from(start))
     end
 
-    # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, or a term
+    # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, `⊑`, or a term
     private def parse_atom
       start = peek.location.start_pos
       left = parse_term
@@ -3202,7 +3217,7 @@ module Roupe
         type = parse_type_name
         switch_mode(:spec)
         ::Roupe::AST::Spec::Is.new(subject: left, type: type, location: location_from(start))
-      when :"∈", :in, :"∉", :"⊆"
+      when :"∈", :in, :"∉", :"⊆", :"⊑"
         operator = advance_operator.type
         right = parse_term
         ::Roupe::AST::Spec::Binary.new(operator: operator == :in ? :"∈" : operator, left: left, right: right, location: location_from(start))

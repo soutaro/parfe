@@ -470,4 +470,24 @@ class EmitterTest < Minitest::Test
       check! account.balance = 70 ∧ account.covers?(70)
     ROUPE
   end
+
+  def test_constraints
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Journal
+
+        def add(line)
+
+          @lines << line
+        end
+      end
+    RUBY
+      class Journal
+        constraint @lines.elements ⊑ @lines.elements′
+        def add(line :: Integer) → void
+          modifies @lines
+          @lines << line
+        end
+      end
+    ROUPE
+  end
 end

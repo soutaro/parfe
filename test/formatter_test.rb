@@ -762,4 +762,22 @@ class FormatterTest < Minitest::Test
       end
     INPUT
   end
+
+  def test_constraints
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        invariant lines.size ≥ 0
+        constraint lines ⊑ lines′ ∧ (lines + [1] ⊑ lines′ ∨ lines′ = lines)
+      end
+    ROUPE
+      class Journal
+        model lines :: Seq⟨Integer⟩
+
+        invariant   lines.size >= 0
+        constraint  lines ⊑ lines′ && ((lines + [1]) ⊑ lines′ || lines′ == lines)
+      end
+    INPUT
+  end
 end
