@@ -487,17 +487,17 @@ module Roupe
           end
           element = collection_argument(expected, :Array, 0)
           if element
-            return created(array(node, element, locals, context, expected), "array", literal_size(node.elements))
+            return created(array(node, element, locals, context, expected), "array", literal_size(node.elements), literal_elements(node.elements, locals))
           end
         when AST::HashNode
           fields = record_fields(expected)
           if fields
-            return created(record(node, fields, locals, context, expected), "record", nil)
+            return created(record(node, fields, locals, context, expected), "record", nil, nil)
           end
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
           if key && value
-            return created(hash_node(node, key, value, locals, context, expected), "hash", node.elements.empty? ? 0 : nil)
+            return created(hash_node(node, key, value, locals, context, expected), "hash", node.elements.empty? ? 0 : nil, nil)
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           literal = literal_value(node)
@@ -638,8 +638,9 @@ module Roupe
       end
 
       # A new collection, which can become the representation or shared as a new object, and which the method that
-      # creates it can change, even if it is `pure`. `size` is the number of its elements, when the literal tells.
-      private def created(typed, label, size)
+      # creates it can change, even if it is `pure`. `size` is the number of its elements, and `elements` are their
+      # values, when the literal tells.
+      private def created(typed, label, size, elements)
         created_type = typed.type
         fresh_type = created_type.is_a?(Types::ClassInstance) && created_type.ownership.nil? ? created_type.with(ownership: :fresh) : created_type
         name = @values.fresh(label, fresh_type)
@@ -648,7 +649,24 @@ module Roupe
         if size && observed
           current = current.assume(SMT.equality(observed.read(current, SMT.name(name)), @verifier.integer_value(size)))
         end
+        contents = elements && fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
+        if elements && contents
+          current = current.assume(SMT.equality(contents.read(current, SMT.name(name)), @verifier.sequence_value(elements)))
+        end
         typed.with(type: fresh_type, locals: current, value: SMT.name(name))
+      end
+
+      # The values of the elements of an array literal, when all of them are literals and variables
+      private def literal_elements(elements, locals)
+        values = []
+        elements.each do |element|
+          value = element.is_a?(AST::SplatNode) ? nil : simple_value(element, locals)
+          unless value
+            return nil
+          end
+          values << value
+        end
+        values
       end
 
       # The number of the elements of an array literal, without splats
@@ -828,7 +846,7 @@ module Roupe
           Typed.new(type: class_type(:String), locals: locals)
         when AST::InterpolatedStringNode
           # A new string, which a literal without interpolation is not, as it is frozen in the future
-          created(Typed.new(type: class_type(:String), locals: parts(node.parts, locals, context)), "string", nil)
+          created(Typed.new(type: class_type(:String), locals: parts(node.parts, locals, context)), "string", nil, nil)
         when AST::SymbolNode
           Typed.new(type: class_type(:Symbol), locals: locals, value: @verifier.symbol_value(node.value))
         when AST::InterpolatedSymbolNode
@@ -838,9 +856,9 @@ module Roupe
         when AST::InterpolatedRegularExpressionNode
           Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context))
         when AST::ArrayNode
-          created(array(node, nil, locals, context, nil), "array", literal_size(node.elements))
+          created(array(node, nil, locals, context, nil), "array", literal_size(node.elements), literal_elements(node.elements, locals))
         when AST::HashNode
-          created(hash_node(node, nil, nil, locals, context, nil), "hash", node.elements.empty? ? 0 : nil)
+          created(hash_node(node, nil, nil, locals, context, nil), "hash", node.elements.empty? ? 0 : nil, nil)
         when AST::KeywordHashNode
           hash_node(AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
         when AST::RangeNode
@@ -908,10 +926,10 @@ module Roupe
           error("a measure is declared at the top of a file, or in the body of a module or a class", node.location)
           Typed.new(type: nil_type, locals: locals)
         when AST::CheckNode
-          calls = @verifier.measure_calls
+          reads = @verifier.ghost_reads
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
-          if @verifier.measure_calls > calls
-            error("`check!` runs its formula, and a measure is not of the program that runs: use `assert`", node.location)
+          if @verifier.ghost_reads > reads
+            error("`check!` runs its formula, and the program does not have the models, the measures, and the sequences: use `assert`", node.location)
           end
           Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
         when AST::BreakNode

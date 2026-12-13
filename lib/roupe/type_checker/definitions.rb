@@ -553,14 +553,24 @@ module Roupe
             elsif declared.nil?
               error("the model `#{model.name}` is not declared: `model #{model.name} :: T`", model.location)
             elsif name.nil?
-              error("the model `#{model.name}` has no instance variable: `model #{model.name} = @#{model.name}`", model.location)
+              # A model of a class of `extern` is of the state of its objects, as the elements of an `Array`
+              declaration = @environment.declaration(definition.name)
+              unless declaration && declaration.extern
+                error("the model `#{model.name}` has no instance variable: `model #{model.name} = @#{model.name}`", model.location)
+              end
             elsif variable.nil?
               error("`#{name}` of the model `#{model.name}` is not declared in the class", model.location)
-            elsif shared(variable.type) != shared(declared)
+            elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type)
               error("the model `#{model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", model.location)
             end
           end
         end
+      end
+
+      # Whether the sequence is of the elements of the `Array`: `Seq⟨T⟩` of `Array⟨T⟩`
+      private def elements_of?(sequence, array)
+        sequence.is_a?(Types::ClassInstance) && sequence.name == [:Seq] && array.is_a?(Types::ClassInstance) && array.name == [:Array] &&
+          sequence.arguments == array.arguments
       end
 
       # The type without `own`, which a model does not say

@@ -255,10 +255,10 @@ module Roupe
         end
       end
 
-      # The objects of `data` do not change, and have no owners
+      # The objects of `data` and the sequences of the specifications do not change, and have no owners
       def immutable?(name)
         definition = @definitions.class_definition(name)
-        definition ? definition.kind == :data : false
+        definition ? definition.kind == :data || name == [:Seq] : false
       end
 
       # A new object can be any, and any can be read. An object of the representation of `self` and a shared one are

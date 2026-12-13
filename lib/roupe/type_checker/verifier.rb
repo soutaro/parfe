@@ -6,8 +6,11 @@ module Roupe
     # A field that a reader or a field of `data` reads, and the type of its values. An observer of `Array`, `Hash`, or
     # `String` is a function of the state of the object, which is the field `Array#`: `(Array#size (Array#.3 xs))`.
     # The state of a frozen object is of the version `frozen`, which does not change: `(Array#size (Array#frozen xs))`.
-    Accessor = Data.define(:family, :type, :observer, :fixed) do
-      def initialize(observer: nil, fixed: nil, **fields)
+    #
+    # A model is `model`, which the code does not read. `inner` is of a model of a sequence whose instance variable is
+    # an `Array`: it reads the elements of the object of the field.
+    Accessor = Data.define(:family, :type, :observer, :fixed, :model, :inner) do
+      def initialize(observer: nil, fixed: nil, model: false, inner: nil, **fields)
         super
       end
 
@@ -15,7 +18,9 @@ module Roupe
         version = fixed
         state = version ? SMT.apply(version, [object]) : locals.read(family, object)
         function = observer
-        function ? SMT.apply(function, [state]) : state
+        value = function ? SMT.apply(function, [state]) : state
+        following = inner
+        following ? following.read(locals, value) : value
       end
     end
 
@@ -74,8 +79,11 @@ module Roupe
         @ancestors = {}
         # The measures whose terms are being read, which do not call themselves
         @measuring = []
-        # The number of the calls of measures that the formulas had, which `check!` does not have
-        @measure_calls = 0
+        # The number of the models, the measures, and the sequences that the formulas read, which are of the
+        # specifications: `check!` reads none, as the program does not have them when it runs
+        @ghost_reads = 0
+        # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
+        @elements = {}
       end
 
       # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
@@ -290,12 +298,31 @@ module Roupe
           definition = @definitions.class_definition(ancestor.name)
           model = definition ? definition.models[name] : nil
           modeled = model ? model.variable : nil
-          if definition && modeled
+          declared = model ? model.type : nil
+          if definition && model && modeled
             # A model is read as its instance variable
             family = instance_family(definition.name, modeled)
             found = family ? @values.family(family) : nil
+            unless family && found
+              return nil
+            end
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
-            return family && found ? Accessor.new(family: family, type: Types.substitute(found.type, mapping)) : nil
+            field_type = Types.substitute(found.type, mapping)
+            if declared && element_type(declared) && element_type(found.type).nil?
+              # A sequence is the elements of the `Array` of the instance variable
+              inner = accessor(field_type, :elements)
+              return inner ? Accessor.new(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
+            end
+            return Accessor.new(family: family, type: field_type, model: true)
+          end
+          if definition && model && declared && observed?(definition.name)
+            # A model of a class of `extern` is an observer of the states of its objects, as the elements of an `Array`
+            function = "#{definition.name.join("::")}##{name}"
+            @values.declare_observer(function, declared)
+            state = state_family(definition.name)
+            fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
+            mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            return Accessor.new(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
           method = definition ? definition.methods[name] : nil
           attribute = method ? method.attribute : nil
@@ -349,6 +376,9 @@ module Roupe
         case node
         when AST::Spec::Binary
           operator = node.operator
+          if operator == :"∈" || operator == :"∉"
+            return membership(node, scope, labels)
+          end
           unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
             return unsupported(node)
           end
@@ -581,6 +611,9 @@ module Roupe
             # A name that is not a variable is a reader of `self`, as `size` in the contracts of `Array`
             reader = variable.nil? && receiver ? accessor(receiver.type, node.name) : nil
             if receiver && reader
+              if reader.model
+                @ghost_reads += 1
+              end
               Bound.new(term: reader.read(scope.state, receiver.term), type: reader.type)
             else
               measure = variable.nil? ? @definitions.resolve_measure(node.name, scope.type_context.scopes) : nil
@@ -649,9 +682,14 @@ module Roupe
             return Bound.new(
               term: SMT.condition(test, then_branch.term, else_branch.term), type: Types.union([then_branch.type, else_branch.type])
             )
+          when AST::Spec::Sequence
+            sequence_literal(node, scope, labels)
           when AST::Spec::Unary, AST::Spec::Binary
             unless arithmetic?(node)
               return unsupported_value(node)
+            end
+            if node.is_a?(AST::Spec::Binary) && node.operator == :+
+              return sum(node, scope, labels)
             end
             computed = number(node, scope, labels)
             return computed ? Bound.new(term: SMT.integer(computed), type: Types::ClassInstance.new(name: [:Integer], arguments: [])) : nil
@@ -692,19 +730,148 @@ module Roupe
           end
           return measure_value(measure, node.arguments, node, scope, labels)
         end
-        unless node.arguments.empty?
-          return unsupported_value(node)
-        end
         object = value(receiver, scope, labels)
         unless object
           return nil
+        end
+        elements = element_type(object.type)
+        if elements
+          return sequence_call(node, object, elements, scope, labels)
+        end
+        unless node.arguments.empty?
+          return unsupported_value(node)
         end
         found = accessor(object.type, node.name)
         unless found
           error("`#{node.name}` of `#{object.type}` is not a reader or a field of `data`", node.name_location)
           return nil
         end
+        if found.model
+          @ghost_reads += 1
+        end
         Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # --- Sequences
+      #
+      # A sequence of the specifications, `Seq⟨T⟩`, is a value that does not change: `[a, b]`, `s + t`, `s.size`, and
+      # `s[i]`, which is not known when `i` is not within the size. The elements of an `Array` are a sequence, which is
+      # of its state.
+
+      # The type of the elements of a sequence, or nil for another type
+      def element_type(subject)
+        found = members(subject)
+        member = found[0]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Seq]
+          return member.arguments[0] || Types::Unknown.new
+        end
+        nil
+      end
+
+      def sequence_type(elements)
+        Types::ClassInstance.new(name: [:Seq], arguments: [elements])
+      end
+
+      # The sequence of the values, in their order
+      def sequence_value(terms)
+        units = terms.map { |term| SMT.apply("seq.unit", [term]) }
+        first = units[0]
+        elements =
+          if first.nil?
+            SMT.empty_sequence
+          elsif units.size == 1
+            first
+          else
+            SMT.apply("seq.++", units)
+          end
+        SMT.sequence(elements)
+      end
+
+      # `[a, b]`
+      private def sequence_literal(node, scope, labels)
+        @ghost_reads += 1
+        bounds = []
+        node.elements.each do |element|
+          bound = value(element, scope, labels)
+          unless bound
+            return nil
+          end
+          bounds << bound
+        end
+        Bound.new(
+          term: sequence_value(bounds.map { |bound| bound.term }), type: sequence_type(Types.union(bounds.map { |bound| bound.type }))
+        )
+      end
+
+      # `s.size` and `s[i]`
+      private def sequence_call(node, object, elements, scope, labels)
+        @ghost_reads += 1
+        sequence = SMT.sequence_of(object.term)
+        integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
+        case node.name
+        when :size, :length
+          unless node.arguments.empty?
+            error("`#{node.name}` of a sequence takes no arguments", node.name_location)
+            return nil
+          end
+          Bound.new(term: SMT.integer(SMT.apply("seq.len", [sequence])), type: integer)
+        when :[]
+          index = node.arguments[0]
+          position = index ? number(index, scope, labels) : nil
+          unless position
+            return nil
+          end
+          term = SMT.apply("seq.nth", [sequence, position])
+          @elements[term.to_s] = elements
+          Bound.new(term: term, type: elements)
+        else
+          error("`#{node.name}` is not of a sequence, which has `size` and `[i]`", node.name_location)
+          nil
+        end
+      end
+
+      # `a + b` of integers, and `s + t` of sequences, which has the elements of `s` and then of `t`
+      private def sum(node, scope, labels)
+        left = value(node.left, scope, labels)
+        right = left ? value(node.right, scope, labels) : nil
+        unless left && right
+          return nil
+        end
+        left_elements = element_type(left.type)
+        right_elements = element_type(right.type)
+        if left_elements && right_elements
+          @ghost_reads += 1
+          term = SMT.sequence(SMT.apply("seq.++", [SMT.sequence_of(left.term), SMT.sequence_of(right.term)]))
+          return Bound.new(term: term, type: sequence_type(Types.union([left_elements, right_elements])))
+        end
+        if left_elements || right_elements
+          other = left_elements ? node.right : node.left
+          other_type = left_elements ? right.type : left.type
+          error("`#{other.location.text}` is `#{other_type}`, which is not a sequence: write `[#{other.location.text}]`", other.location)
+          return nil
+        end
+        left_number = integer_number(left, node.left)
+        right_number = left_number ? integer_number(right, node.right) : nil
+        unless left_number && right_number
+          return nil
+        end
+        Bound.new(term: SMT.integer(SMT.apply("+", [left_number, right_number])), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
+      end
+
+      # `x ∈ s` and `x ∉ s` of a sequence
+      private def membership(node, scope, labels)
+        element = value(node.left, scope, labels)
+        sequence = element ? value(node.right, scope, labels) : nil
+        unless element && sequence
+          return nil
+        end
+        unless element_type(sequence.type)
+          error("`#{node.right.location.text}` is `#{sequence.type}`, which is not a sequence", node.right.location)
+          return nil
+        end
+        @ghost_reads += 1
+        term = SMT.apply("seq.contains", [SMT.sequence_of(sequence.term), SMT.apply("seq.unit", [element.term])])
+        node.operator == :"∈" ? term : SMT.negation(term)
       end
 
       # --- Measures
@@ -712,7 +879,7 @@ module Roupe
       # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
       # does not call itself.
 
-      attr_reader :measure_calls
+      attr_reader :ghost_reads
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters
       def check_measure(definition)
@@ -733,7 +900,7 @@ module Roupe
         name = definition.node.name
         parameters = definition.node.parameters
         source = node.location.source
-        @measure_calls += 1
+        @ghost_reads += 1
         if @definitions.environment.implementation_source?(definition.node.location.source) &&
             !@definitions.environment.implementation_source?(source)
           error("`#{name}` is internal to the implementation, and a specification cannot name it", node.location)
@@ -925,16 +1092,33 @@ module Roupe
           end
           applications << observation
         end
+        # An element of a sequence is of the type of its elements, when its index is within the size
+        elements = []
+        expanded.each { |assertion| collect_elements(assertion, elements) }
+        elements.uniq.each do |element|
+          element_type = @elements[element.to_s]
+          sequence = element.arguments[0]
+          index = element.arguments[1]
+          if element_type && sequence && index
+            within = SMT.conjunction([SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [sequence])])])
+            type_facts << SMT.implication(within, type_fact(element, element_type))
+          end
+          applications << element
+        end
         integers = []
+        sequences = []
         used = {}
         (expanded + type_facts).each do |assertion|
           collect_integers(assertion, integers)
+          collect_sequences(assertion, sequences)
           SMT.functions(assertion, used)
         end
         # The values shown are asked for their numbers
         shown.each { |term| collect_integers(term, integers) }
         numbered = !integers.empty? || used.key?("int.of")
-        all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : [])
+        sequenced = !sequences.empty? || used.key?("seq.of")
+        all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
+          (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : [])
         names = {}
         functions = {}
         all.each do |assertion|
@@ -960,6 +1144,11 @@ module Roupe
           commands << "(declare-fun int.of (Value) Int)"
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
+        if sequenced || names.key?(SMT.empty_sequence.name)
+          commands << "(declare-fun v.seq ((Seq Value)) Value)"
+          commands << "(declare-fun seq.of (Value) (Seq Value))"
+          commands << "(define-fun #{SMT.empty_sequence} () (Seq Value) (as seq.empty (Seq Value)))"
+        end
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         terms = []
         variables.each { |name| terms << SMT.name(name) }
@@ -1097,6 +1286,45 @@ module Roupe
           end
           subject.arguments.each { |argument| collect_integers(argument, integers) }
         end
+      end
+
+      # The sequences `(v.seq s)` in the term
+      private def collect_sequences(subject, sequences)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "v.seq"
+            sequences << subject
+          end
+          subject.arguments.each { |argument| collect_sequences(argument, sequences) }
+        end
+      end
+
+      # The elements `(seq.nth s i)` in the term
+      private def collect_elements(subject, elements)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "seq.nth"
+            elements << subject
+          end
+          subject.arguments.each { |argument| collect_elements(argument, elements) }
+        end
+      end
+
+      # The elements of a sequence are the elements it is of, and a value of `Seq` is the sequence of its elements, so
+      # that two sequences with the same elements are the same value
+      private def sequence_facts(sequences, variables, applications)
+        facts = []
+        sequences.each do |sequence|
+          elements = sequence.arguments[0]
+          if elements
+            facts << SMT.equality(SMT.apply("seq.of", [sequence]), elements)
+            facts << instance_of([:Seq], sequence)
+          end
+        end
+        values = applications.dup
+        variables.each { |name| values << SMT.name(name) }
+        values.each do |value|
+          facts << SMT.implication(instance_of([:Seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
+        end
+        facts
       end
 
       # The number of an integer is the number it is of, and a value of `Integer` is the integer of its number

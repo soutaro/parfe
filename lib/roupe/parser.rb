@@ -3341,11 +3341,30 @@ module Roupe
         skip_spec_newlines
         expect(:")", :spec)
         formula
+      when :"["
+        parse_spec_sequence
       when :"⟦"
         parse_ruby_expression
       else
         raise_expected("a formula")
       end
+    end
+
+    # `[a, b]` and `[]`, the sequence of the values
+    private def parse_spec_sequence
+      start = peek.location.start_pos
+      advance_operator
+      elements = []
+      until peek.type == :"]"
+        elements << parse_term
+        skip_spec_newlines
+        unless accept(:",", :spec)
+          break
+        end
+        skip_spec_newlines
+      end
+      expect(:"]", :spec)
+      ::Roupe::AST::Spec::Sequence.new(elements: elements, location: location_from(start))
     end
 
     # `∀ i ∈ 0...n, j ∈ 0...m. φ`. The formula after `.` extends as far as it can.

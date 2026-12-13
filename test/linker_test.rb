@@ -157,6 +157,56 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation))
   end
 
+  # A model of a sequence is the elements of an `Array` of the implementation, which the specification does not show
+  def test_sequence_model
+    specification = <<~ROUPE
+      class Log
+        model lines :: Seq⟨Integer⟩
+
+        def initialize → void
+          ensures lines′ = []
+
+        def add(line :: Integer) → void
+          ensures lines′ = lines + [line]
+
+        pure def last → Integer?
+          ensures lines.size > 0 ⇒ result = lines[lines.size - 1]
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Log
+        let @lines :: own Array⟨Integer⟩
+        model lines = @lines
+
+        def initialize
+          @lines = []
+        end
+
+        def add(line)
+          @lines << line
+        end
+
+        def last
+          @lines.last
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let log = new Log
+      log.add(1)
+      log.add(2)
+      assert log.lines = [1, 2]
+      let last = log.last
+      assert last = 2
+    ROUPE
+    assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main })
+    errors = check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("@lines << line", "@lines.unshift(line)"), "main.roupeb" => main })
+    assert_equal 1, errors.size
+    assert_match(/\Asrc\/log\.roupeb:10:4: the postcondition `lines′ = lines \+ \[line\]` of `add` does not hold/, errors[0])
+    errors = check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("[1, 2]", "[2, 1]") })
+    assert_equal ["src/main.roupeb:4:0: cannot prove `log.lines = [2, 1]`"], errors
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(

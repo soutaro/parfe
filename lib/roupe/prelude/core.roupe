@@ -252,35 +252,51 @@ extern
     pure def length → Integer
     pure def inspect → String
   end
+  # A sequence of the specifications: a value that does not change, which the contracts read and the code does not
+  # have. `[a, b]` is one, `s + t` has the elements of `s` and then of `t`, and `s.size` and `s[i]` read it.
+  class Seq⟨out T⟩
+  end
   class Array⟨T⟩
+    # The elements in their order
+    model elements :: Seq⟨T⟩
+
     pure def [](index :: Integer) → T?
+      ensures 0 ≤ index < size ⇒ result = elements[index]
     pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
       ensures size′ ≥ size
     def <<(element :: T) → self
       ensures size′ = size + 1
-    def push(*elements :: Array⟨T⟩) → self
+      ensures elements′ = elements + [element]
+    def push(*added :: Array⟨T⟩) → self
       ensures size′ ≥ size
-    def unshift(*elements :: Array⟨T⟩) → self
+    def unshift(*added :: Array⟨T⟩) → self
       ensures size′ ≥ size
     def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
       ensures size′ ≥ size
     pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
       ensures result.size = size + other.size
+      ensures result.elements = elements + other.elements
     pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
     pure def *(separator :: String) → fresh String
     def pop → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
+      ensures size > 0 ⇒ elements = elements′ + [result]
     def shift → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
+      ensures size > 0 ⇒ elements = [result] + elements′
     pure def first → T?
+      ensures size > 0 ⇒ result = elements[0]
     pure def first(count :: Integer) → fresh Array⟨T⟩
     pure def last → T?
+      ensures size > 0 ⇒ result = elements[size - 1]
     pure def last(count :: Integer) → fresh Array⟨T⟩
     pure def fetch(index :: Integer) → T
+      ensures 0 ≤ index < size ⇒ result = elements[index]
     pure def size → Integer
       ensures result ≥ 0
+      ensures result = elements.size
     pure def length → Integer
       ensures result = size
     pure def empty? → bool
@@ -327,14 +343,16 @@ extern
     pure def drop(count :: Integer) → fresh Array⟨T⟩
     pure def take(count :: Integer) → fresh Array⟨T⟩
     pure def dup → fresh Array⟨T⟩
+      ensures result.elements = elements
     def delete(element :: unknown) → T?
       ensures size′ ≤ size
     def delete_at(index :: Integer) → T?
       ensures size - 1 ≤ size′ ≤ size
-    def insert(index :: Integer, *elements :: Array⟨T⟩) → self
+    def insert(index :: Integer, *added :: Array⟨T⟩) → self
       ensures size′ ≥ size
     def clear → self
       ensures size′ = 0
+      ensures elements′ = []
     def slice!(range :: Range⟨Integer⟩) → Array⟨T⟩?
       ensures size′ ≤ size
     def slice!(start :: Integer, length :: Integer) → fresh Array⟨T⟩?

@@ -2,17 +2,18 @@ module Shop
   # A cart is open until it is ordered, and has an order number only after it
   class Cart
     model state :: :open | :ordered
-    model items :: Array⟨item⟩
+    model items :: Seq⟨item⟩
 
     def initialize → void
       ensures state′ = :open
+      ensures items′ = []
 
     pure def open? → bool
       ensures result ⇔ state = :open
 
     def add(item :: item) → void
       requires state = :open
-      ensures  items.size′ = items.size + 1
+      ensures  items′ = items + [item]
 
     def total → Integer
 
