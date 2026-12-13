@@ -44,6 +44,7 @@ class TypeCheckerTest < Minitest::Test
 
     assert_errors(
       [
+        "2:2: `@name` has no value: `Item` has no `initialize` that assigns it",
         "8:4: `x` is `let`, and cannot be assigned",
         "9:4: `@name` is `let`, and can be assigned only in `initialize`",
         "10:4: declare `z` with `let` or `var`",
@@ -683,6 +684,79 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An exception that is not checked stops the program: `rescue` takes the checked ones only
+  def test_exceptions_that_stop_the_program
+    assert_errors(
+      [
+        "14:11: `IndexError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "16:20: `KeyError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "18:11: `SystemExit` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "44:4: `rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`",
+        # A conversion that does not raise gives nil
+        "49:10: expected `Integer`, but `Integer | nil`"
+      ],
+      <<~ROUPE
+      class Failure < StandardError
+      end
+
+      class Reader
+        pure def parse(text :: String) → Integer
+          raises Failure
+          raise new Failure("bad") if text.empty?
+          text.size
+        end
+
+        def named(xs :: Array⟨Integer⟩, text :: String) → Integer
+          begin
+            parse(text) + xs.fetch(0)
+          rescue IndexError
+            0
+          rescue Failure, KeyError
+            1
+          rescue SystemExit
+            2
+          end
+        end
+
+        def all(text :: String) → Integer
+          begin
+            parse(text)
+          rescue StandardError
+            0
+          rescue Exception
+            1
+          end
+        end
+
+        def bare(text :: String) → Integer
+          begin
+            parse(text)
+          rescue
+            0
+          ensure
+            puts("done")
+          end
+        end
+
+        def modifier(text :: String) → Integer
+          Integer(text) rescue 0
+        end
+
+        def converted(text :: String) → Integer
+          let n = Integer(text, exception: false)
+          count(n)
+          let ratio = Float(text, exception: false) || 0.0
+          n || 0
+        end
+
+        pure def count(n :: Integer) → Integer
+          n
+        end
+      end
+      ROUPE
+    )
+  end
+
   # A private type is seen only in its namespace, and not in public signatures
   def test_visibility
     assert_errors(
@@ -1216,6 +1290,7 @@ class TypeCheckerTest < Minitest::Test
   def test_formulas_in_contracts
     assert_errors(
       [
+        "2:2: `@count` has no value: `Counter` has no `initialize` that assigns it",
         "12:13: `@count` is `let`, which `modifies` does not need",
         "5:13: `amount * amount` is not linear: one side of `*` must be an integer literal",
         "6:13: `result` is only in `ensures`",
@@ -3916,13 +3991,13 @@ class TypeCheckerTest < Minitest::Test
         def initialize(other :: Box?, same :: bool) → void
           @second = []
           @kept = []
+          @first = [1]
           var seen = other
           if same
             seen = self
           end
-          @first = [1]
-          if seen
-            assert @first ≠ seen.kept
+          if seen && other
+            assert @first ≠ other.kept
             assert @first ≠ seen.first
           end
         end
@@ -3995,6 +4070,508 @@ class TypeCheckerTest < Minitest::Test
     assert_equal "66:6: cannot prove `next_one ≠ last`", errors[6]
     assert_equal "76:4: cannot prove `box.kept ≠ xs`", errors[7]
     assert_equal "82:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
+  end
+
+  # `initialize` gives the instance variables whose types do not take nil their values, and `super` those of the
+  # superclasses, before it reads them and before it uses `self`: a method of the class, and an object that is
+  # given `self`, read them
+  def test_values_of_instance_variables_in_initialize
+    assert_errors(
+      [
+        "21:17: `self` is used before `initialize` assigns `@count`, `@total`",
+        "22:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
+        "23:16: `@count` is read before `initialize` assigns it",
+        "24:13: `@total` is read before `initialize` assigns it",
+        "47:6: `initialize` returns before it assigns `@b`",
+        "59:4: `initialize` returns before it assigns `@c`",
+        "83:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "109:4: `initialize` returns before it calls `super`",
+        "114:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "123:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+      ],
+      <<~ROUPE
+        class Registry
+          let @holders :: own Array⟨Holder⟩
+
+          def initialize → void
+            @holders = []
+          end
+
+          def add(holder :: Holder) → void
+            @holders << holder
+          end
+        end
+
+        class Holder
+          let @count :: Integer
+          var @total :: Integer
+          var @note :: String?
+
+          def initialize(registry :: Registry, flag :: bool) → void
+            modifies registry
+            puts "making"
+            registry.add(self)
+            let early = size
+            let first = @count
+            @total = @total + 1
+            @count = 1
+            [1].each { |n| @total = n }
+            if flag
+              return
+            end
+            @total = 0
+            registry.add(self)
+            puts size + @note.to_s.size
+          end
+
+          pure def size → Integer
+            @count
+          end
+        end
+
+        class Early
+          let @a :: Integer
+          let @b :: Integer
+
+          def initialize(flag :: bool) → void
+            @a = 1
+            if flag
+              return
+            end
+            @b = 2
+          end
+        end
+
+        class Looped
+          var @c :: Integer
+
+          def initialize(count :: Integer) → void
+            [1].each { |n| @c = n }
+            var index = 0
+            while index < count
+              @c = index
+              index += 1
+            end
+          end
+        end
+
+        class Base
+          let @x :: Integer
+
+          def initialize(x :: Integer) → void
+            @x = x
+            describe
+          end
+
+          overridable def describe → void
+          end
+        end
+
+        class Child < Base
+          let @y :: Integer
+
+          def initialize(late :: bool) → void
+            if late
+              super(1)
+              @y = 1
+            else
+              @y = 2
+              super(@y)
+            end
+          end
+
+          override def describe → void
+            puts @y
+          end
+        end
+
+        class Plain < Base
+          let @v :: Integer
+
+          def initialize → void
+            super(1)
+            @v = 1
+          end
+        end
+
+        class Orphan < Base
+          let @z :: Integer
+
+          def initialize → void
+            @z = 1
+          end
+        end
+
+        class Bare
+          let @a :: Integer
+          var @b :: String?
+        end
+
+        class Nilable
+          var @b :: String?
+        end
+
+        class Inherited < Base
+          let @w :: Integer
+        end
+
+        class Failure < StandardError
+          let @code :: Integer
+
+          def initialize(code :: Integer) → void
+            super("failure")
+            @code = code
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A method of a superclass that is called on `self`, and `super`, is a call with the contract of the method: the
+  # precondition, what it modifies, which the caller says by the instance variables or the models of the superclass,
+  # and the postconditions
+  def test_methods_of_superclasses_on_self
+    assert_errors(
+      [
+        "50:4: the precondition `start ≥ 0` of `initialize` does not hold, when start = -1",
+        "50:4: `initialize` modifies `@count` of an object that is not in the `modifies` of `initialize`",
+        "56:4: `raise_level` modifies `@level`: add `modifies @level` to `raised`",
+        "57:4: the postcondition `result = 0` of `raised` does not hold, when result = 1",
+        "69:4: `give` modifies `@count` of an object that is not in the `modifies` of `given`",
+        "73:4: the precondition `n > 0` of `step` does not hold, when n = 0",
+        "88:10: `declared` modifies `@level` of an object that is not in the `modifies` of `use`",
+        "89:4: the postcondition `result = 0` of `use` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            ensures @count′ = @count + 1
+            @count = @count + 1
+          end
+        end
+
+        class Base
+          model height :: Integer
+          var @level :: Integer
+          model height = @level
+
+          def initialize(start :: Integer, counter :: Counter) → void
+            requires start ≥ 0
+            modifies counter
+            @level = start
+            counter.increment
+          end
+
+          attr_reader :level
+
+          def raise_level → void
+            modifies height
+            ensures height′ = height + 1
+            @level = @level + 1
+          end
+
+          def give(counter :: Counter) → void
+            modifies counter
+            counter.increment
+          end
+
+          overridable def step(n :: Integer) → Integer
+            requires n > 0
+            n
+          end
+        end
+
+        class Child < Base
+          def initialize(counter :: Counter) → void
+            super(-1, counter)
+          end
+
+          def raised → Integer
+            ensures result = 0
+            let before = level
+            raise_level
+            level == before ? 0 : 1
+          end
+
+          def declared → Integer
+            modifies height
+            ensures result = 1
+            let before = level
+            raise_level
+            level == before + 1 ? 1 : 0
+          end
+
+          def given(counter :: Counter) → void
+            give(counter)
+          end
+
+          override def step(n :: Integer) → Integer
+            super(0)
+          end
+        end
+
+        class Grandchild < Child
+          def initialize(counter :: Counter) → void
+            modifies counter
+            super(counter)
+          end
+        end
+
+        class User
+          def use(child :: Child) → Integer
+            ensures result = 0
+            let before = child.level
+            child.declared
+            child.level == before ? 0 : 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The objects of a class have one instance variable of a name, with those of its superclasses
+  def test_instance_variables_of_superclasses_declared_again
+    assert_errors(
+      [
+        "21:2: `@level` is an instance variable of `Base`, which `Child` inherits: its objects have one `@level`"
+      ],
+      <<~ROUPE
+        class Base
+          var @level :: Integer
+
+          def initialize → void
+            @level = 0
+          end
+
+          attr_reader :level
+        end
+
+        class Middle < Base
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+            super()
+          end
+        end
+
+        class Child < Middle
+          var @level :: Integer
+          var @steps :: Integer
+
+          def initialize → void
+            @level = 5
+            @steps = 0
+            super()
+            assert @level = 5
+          end
+        end
+
+        class Other
+          var @level :: Integer
+
+          def initialize → void
+            @level = 1
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
+  def test_what_super_changes_in_a_body
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          ensures @n′ = 0
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def step(k :: Integer) → void
+          modifies @n
+          raises Overdraft
+          @n = @n + 1
+          raise new Overdraft("no") if k > 3
+        end
+
+        overridable def run(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+
+        overridable def each(k :: Integer) → void
+          modifies @n
+          @n = @n + 1
+        end
+      end
+
+      class Child < Base
+        # What `super` changed is not known in a `rescue` clause
+        override def step(k :: Integer) → void
+          modifies @n
+          let before = n
+          begin
+            super(k)
+          rescue Overdraft
+            assert n = before
+          end
+        end
+
+        # ... after a loop
+        override def run(k :: Integer) → void
+          modifies @n
+          let before = n
+          var i = 0
+          while i < k
+            super(k)
+            i = i + 1
+          end
+          assert n = before
+        end
+
+        # ... and after a block
+        override def each(k :: Integer) → void
+          modifies @n
+          let before = n
+          [1, 2].each { |x| super(x) }
+          assert n = before
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "40:6: cannot prove `n = before`",
+        "53:4: cannot prove `n = before`",
+        "61:4: cannot prove `n = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # The objects in the instance variables of a superclass are those of `self` in the methods of a subclass: one of
+  # the representation changes with `self`, and a shared one is in `modifies`
+  def test_objects_of_superclass_instance_variables
+    assert_errors(
+      [
+        "48:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
+        "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
+        "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
+      ],
+      <<~ROUPE
+        class Journal
+          let @lines :: own Array⟨Integer⟩
+          let @log :: Array⟨Integer⟩
+          model lines :: Seq⟨Integer⟩
+          model lines = @lines
+
+          def initialize(log :: Array⟨Integer⟩) → void
+            ensures lines′ = []
+            @lines = []
+            @log = log
+          end
+
+          def add(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line]
+            @lines << line
+          end
+
+          def note(line :: Integer) → void
+            modifies @log
+            @log << line
+          end
+        end
+
+        class Audited < Journal
+          def twice(line :: Integer) → void
+            modifies lines
+            ensures lines′ = lines + [line, line]
+            add(line)
+            add(line)
+          end
+
+          def held(line :: Integer) → void
+            modifies @lines
+            add(line)
+          end
+
+          def plain(line :: Integer) → void
+            add(line)
+          end
+
+          def noted(line :: Integer) → void
+            modifies @log
+            note(line)
+          end
+
+          def unsaid(line :: Integer) → void
+            note(line)
+          end
+
+          def wrong(line :: Integer) → void
+            requires line = 7
+            modifies lines
+            ensures lines′ = lines + [line]
+            add(line)
+            add(line)
+          end
+        end
+
+        class Shop
+          let @items :: own Array⟨Integer⟩
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            @items << item
+          end
+        end
+
+        class Keeper
+          let @shop :: Shop
+
+          def initialize(shop :: Shop) → void
+            @shop = shop
+          end
+
+          def restock(item :: Integer) → void
+            modifies @shop
+            @shop.add(item)
+          end
+        end
+
+        # A shared object of the superclass changes with what it owns
+        class Helper < Keeper
+          def again(item :: Integer) → void
+            modifies @shop
+            restock(item)
+            restock(item)
+          end
+
+          def unsaid(item :: Integer) → void
+            restock(item)
+          end
+        end
+      ROUPE
+    )
   end
 
   def test_new_objects_of_own_instance_variables
@@ -4717,6 +5294,89 @@ class TypeCheckerTest < Minitest::Test
             if slot
               slot.increment
             end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_own_type_arguments_of_shared_receivers
+    # An object of `own T` in the type arguments of a receiver is of the receiver. It is of the representation of
+    # `self` only where the receiver is, and another object, which a shared receiver or a view is, only reads it.
+    assert_errors(
+      [
+        "34:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "49:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "50:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "51:32: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "52:20: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "53:19: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "63:4: expected `own Counter`, but `view Counter`"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Base⟨T⟩
+          let @value :: T
+
+          def initialize(value :: T) → void
+            @value = value
+          end
+
+          pure def value → T
+            @value
+          end
+        end
+
+        class Board < Base⟨own Counter⟩
+          def bump → void
+            value.increment
+          end
+
+          def bump_other(other :: Board) → void
+            other.value.increment
+          end
+        end
+
+        class User
+          let @list :: Array⟨own Counter⟩
+          let @all :: own Array⟨own Counter⟩
+
+          def initialize → void
+            @list = []
+            @all = []
+          end
+
+          def poke(board :: Board, xs :: Array⟨own Counter⟩, named :: Hash⟨Symbol, own Counter⟩) → void
+            modifies board, xs, named, @list
+            board.value.increment
+            xs.fetch(0).increment
+            xs.each { |counter| counter.increment }
+            named.fetch(:a).increment
+            @list.fetch(0).increment
+            @all.fetch(0).increment
+            @all.each { |counter| counter.increment }
+          end
+
+          def read(board :: Board, xs :: Array⟨own Counter⟩) → Integer
+            board.value.count + xs.fetch(0).count
+          end
+
+          def leak(board :: Board) → own Counter
+            board.value
           end
         end
       ROUPE
@@ -7762,8 +8422,6 @@ class TypeCheckerTest < Minitest::Test
         "72:4: `noted` changes an object of `Array` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
         "77:26: `′` is only in `ensures`",
         "78:26: `result` is only in `ensures`",
-        "93:4: `initialize` changes what `super` changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
-        "93:4: `initialize` returns when `amount > 10`, and it raises `Overdraft` then, when amount = 11",
         "110:4: `pay_wrong` returns when `amount ≥ account.balance`, and it raises `Overdraft` then, when amount = 1, account.balance = 1",
         "123:12: `Overdraft` can be raised: add `raises Overdraft` to `pay_unsure`",
         "138:4: `run` raises `Overdraft` only when `amount > 5`, when amount = 0",
@@ -7934,6 +8592,92 @@ class TypeCheckerTest < Minitest::Test
         assert account.balance = 70
         account.withdraw(100)
         assert false
+      ROUPE
+    )
+  end
+
+  # `super`, and a method of a superclass that is called on `self`, are calls: one raises with the condition of the
+  # method, and what the method modifies is changed where it raises without one
+  def test_raises_when_of_superclass_methods
+    assert_errors(
+      [
+        "40:4: `initialize` raises `Overdraft` only when `level > 20`, when level = 11",
+        "53:4: `raise_by` raises `Overdraft` only when `amount > 5`, when amount = 0",
+        "53:4: `raise_by` changes `@level` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "53:4: `raise_by` returns when `amount > 5`, and it raises `Overdraft` then, when amount = 6",
+        "68:4: `lower_late` changes `@level` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        class Gauge
+          var @level :: Integer
+
+          def initialize(level :: Integer) → void
+            raises Overdraft when level > 10
+            raise new Overdraft("no") if level > 10
+            @level = level
+          end
+
+          overridable def raise_by(amount :: Integer) → void
+            modifies @level
+            raises Overdraft
+            @level = @level + amount
+            raise new Overdraft("no") if amount > 5
+          end
+
+          def lower(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            raise new Overdraft("no") if amount > 3
+            @level = @level - amount
+          end
+        end
+
+        # `super` is a call of the method of the superclass, which raises with its condition
+        class Strict < Gauge
+          def initialize(level :: Integer) → void
+            raises Overdraft when level > 10
+            super(level)
+          end
+        end
+
+        class Loose < Gauge
+          def initialize(level :: Integer) → void
+            requires level = 11
+            raises Overdraft when level > 20
+            super(level)
+          end
+        end
+
+        class Capped < Gauge
+          def initialize → void
+            super(0)
+          end
+
+          # What `super` changes is changed where it raises
+          override def raise_by(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 5
+            super(amount)
+          end
+
+          # A method of the superclass on `self` raises with its condition too
+          def lower_twice(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            lower(amount)
+            lower(amount)
+          end
+
+          def lower_late(amount :: Integer) → void
+            modifies @level
+            raises Overdraft when amount > 3
+            lower(1)
+            lower(amount)
+          end
+        end
       ROUPE
     )
   end
@@ -8848,6 +9592,7 @@ class TypeCheckerTest < Minitest::Test
         "99:6: cannot prove `counter.count = 1`",
         "109:6: cannot prove `false`",
         "121:6: cannot prove `counter.count = 1`",
+        "131:11: `Invalid` is not checked, and stops the program: `rescue` takes the checked exceptions",
         "132:6: cannot prove `counter.count = 1`",
         "145:6: cannot prove `counter.count = 1`",
         "155:6: cannot prove `false`"
@@ -8925,16 +9670,19 @@ class TypeCheckerTest < Minitest::Test
       # The methods of a subclass keep the constraints of the class
       class Audited < Journal
         override def tidy → void
+          modifies lines, count
           add(1)
           add(2)
         end
 
         def twice(line :: Integer) → void
+          modifies lines, count
           add(line)
           tidy
         end
 
         def wipe → void
+          modifies lines
           drop
         end
       end
@@ -8998,17 +9746,17 @@ class TypeCheckerTest < Minitest::Test
         "47:4: the constraint `lines ⊑ lines′` does not hold when `failing` raises `Overdraft`",
         "53:4: the constraint `lines ⊑ lines′` does not hold when `forget` returns",
         "53:4: the constraint `count′ ≥ count` does not hold when `forget` returns",
-        "78:4: the constraint `lines ⊑ lines′` does not hold when `wipe` returns",
-        "89:2: the constraint `@level′ > @level` does not hold of a method that changes nothing",
-        "98:16: the invariant `@level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
-        "98:16: the constraint `@level′ > @level` does not hold after `level=`, which assigns any value of its type to `@level`",
-        "98:24: the constraint `@level′ > @level` does not hold after `free=`, which assigns any value of its type to `@free`",
-        "99:14: the invariant `@level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "99:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "99:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
-        "116:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
-        "131:28: `n` is `Integer`, which is not a sequence",
-        "132:12: `n` is `Integer`, which is not a sequence"
+        "81:4: the constraint `lines ⊑ lines′` does not hold when `wipe` returns",
+        "92:2: the constraint `@level′ > @level` does not hold of a method that changes nothing",
+        "101:16: the invariant `@level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "101:16: the constraint `@level′ > @level` does not hold after `level=`, which assigns any value of its type to `@level`",
+        "101:24: the constraint `@level′ > @level` does not hold after `free=`, which assigns any value of its type to `@free`",
+        "102:14: the invariant `@level ≤ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "102:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "102:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
+        "119:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
+        "134:28: `n` is `Integer`, which is not a sequence",
+        "135:12: `n` is `Integer`, which is not a sequence"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -9184,9 +9932,9 @@ class TypeCheckerTest < Minitest::Test
         constraint marks ⊑ marks′
 
         def initialize → void
-          super()
           @steps = 0
           @marks = []
+          super()
         end
 
         pure def count → Integer ≜ steps
@@ -9266,6 +10014,170 @@ class TypeCheckerTest < Minitest::Test
         "110:2: the constraint `marks ⊑ marks′` does not hold of `poke`, which `Meter` inherits from `Device`",
         "131:4: cannot prove `ratchet.read ≥ before`",
         "138:4: cannot prove `ratchet.read ≥ before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # The invariants of a class hold of the methods that it inherits, by their contracts, as its constraints do
+  def test_invariants_of_inherited_methods
+    errors = check(<<~ROUPE)
+      class Refused < StandardError
+      end
+
+      class Gauge
+        var @level :: Integer
+        model level :: Integer
+        model level = @level
+        attr_writer :level
+
+        def initialize → void
+          ensures level′ = 0
+          @level = 0
+        end
+
+        pure def read → Integer ≜ level
+          @level
+        end
+
+        def lift → void
+          modifies level
+          ensures  level′ = level + 1
+          @level = @level + 1
+        end
+
+        def lower → void
+          modifies level
+          ensures  level′ = level - 1
+          @level = @level - 1
+        end
+
+        def touch → void
+          modifies level
+          @level = @level + 1
+        end
+
+        def drop → void
+          modifies level
+          raises   Refused ensures level′ = level - 2
+          ensures  level′ = level
+          @level = @level - 2
+          raise new Refused("dropped")
+        end
+
+        def refuse → void
+          modifies level
+          raises   Refused when level < 0
+          ensures  level′ = level + 1
+          raise new Refused("refused") if @level < 0
+          @level = @level + 1
+        end
+
+        def sink(depth :: Integer) → void
+          requires depth ≤ 0
+          modifies level
+          ensures  level′ = level - depth
+          @level = @level - depth
+        end
+
+        private def reset → void
+          modifies level
+          ensures  level′ = -1
+          @level = -1
+        end
+      end
+
+      # The methods that a class inherits keep its invariant by their contracts
+      class Floor < Gauge
+        invariant level ≥ 0
+
+        def positive → Integer
+          ensures result ≥ 0
+          read
+        end
+      end
+
+      # The `initialize` that a class inherits gives the object a state with the invariant
+      class High < Gauge
+        invariant level ≥ 1
+      end
+
+      # An invariant of the instance variables of the class, which the methods that it inherits do not change
+      class Counted < Gauge
+        var @steps :: Integer
+        invariant @steps ≥ 0
+
+        def initialize → void
+          @steps = 0
+          super()
+        end
+
+        def step → void
+          modifies @steps
+          @steps = @steps + 1
+        end
+      end
+
+      class Roll
+        let @floor :: Integer
+        let @marks :: own Array⟨Integer⟩
+        var @size :: Integer
+        var @tag :: Integer
+        model floor :: Integer
+        model floor = @floor
+        model marks :: Seq⟨Integer⟩
+        model marks = @marks
+        model size :: Integer
+        model size = @size
+        attr_reader :tag
+
+        def initialize(floor :: Integer) → void
+          raises Refused
+          ensures marks′ = [] ∧ size′ = 0
+          raise new Refused("no") if floor > 100
+          @floor = floor
+          @marks = []
+          @size = 0
+          @tag = 0
+        end
+
+        pure def count → Integer ≜ marks.size
+          @marks.size
+        end
+
+        def mark(value :: Integer) → void
+          requires value > 0
+          modifies marks, size
+          ensures marks′ = marks + [value]
+          ensures size′ = size + 1
+          @marks << value
+          @size = @size + 1
+        end
+      end
+
+      # The invariants hold where an inherited method begins, and not where the inherited `initialize` does. The readers,
+      # the `pure` methods, and the methods of `extern` change nothing that an invariant reads.
+      class Positive < Roll
+        invariant ∀ x ∈ marks. x > 0
+        invariant floor ≥ 0
+        invariant size ≥ 0
+        invariant size ≠ -1
+      end
+    ROUPE
+    assert_equal(
+      [
+        "68:2: the invariant `level ≥ 0` does not hold after `lower`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `touch`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `drop`, which `Floor` inherits from `Gauge`, where it raises `Refused`",
+        "68:2: the invariant `level ≥ 0` does not hold after `reset`, which `Floor` inherits from `Gauge`",
+        "68:2: the invariant `level ≥ 0` does not hold after `level=`, which `Floor` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `initialize`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `lower`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `touch`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `drop`, which `High` inherits from `Gauge`, where it raises `Refused`",
+        "78:2: the invariant `level ≥ 1` does not hold after `reset`, which `High` inherits from `Gauge`",
+        "78:2: the invariant `level ≥ 1` does not hold after `level=`, which `High` inherits from `Gauge`",
+        "138:2: the invariant `floor ≥ 0` does not hold after `initialize`, which `Positive` inherits from `Roll`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -9479,7 +10391,7 @@ class TypeCheckerTest < Minitest::Test
           assert journal.oldest(2) = [1, 2]
           assert 3 ∈ journal.recent(1)
           assert journal.recent(2) = [1, 2]
-          check! journal.recent(2).size = 2
+          check! journal.recent(2) ≠ nil
         end
 
         def lengths(journal :: Journal, count :: Integer where count ≥ 0) → void
@@ -9533,6 +10445,531 @@ class TypeCheckerTest < Minitest::Test
         "85:4: cannot prove `recent.size = count`",
         "99:4: the postcondition `xs.elements.last(n).size = n + 1` of `parts` does not hold",
         "111:4: cannot prove `back.elements = front.elements`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_contracts_of_methods_without_bodies
+    errors = check(<<~ROUPE)
+      # The errors of the contracts of the methods without bodies are reported where they are declared
+      extern class Meter
+        var @level :: Integer
+        attr_reader :level
+
+        pure def read → Integer
+          ensures result = level
+          ensures result ≥ nothing
+        def bump(by :: Integer) → void
+          requires by > nope
+          modifies @level
+          raises   ArgumentError ensures level′ = missing
+          raises   RangeError when by > most
+        # A product of two parameters is read by a call that gives a literal for one
+        pure def scaled(by :: Integer) → Integer
+          ensures result = level * by
+        pure def share(parts :: Integer) → Integer
+          ensures result = level / parts
+        pure def self.zero → Integer
+          ensures result = none
+        # The type parameters of a method are in its contract
+        pure def pick⟨U⟩(value :: U) → U
+          ensures result = value
+          ensures result = other
+      end
+
+      interface Sized
+        abstract def size → Integer
+          ensures result ≥ least
+      end
+
+      class Shape
+        abstract def area → Integer
+          ensures result ≥ floor
+      end
+
+      class Probe
+        def run(meter :: Meter, by :: Integer) → void
+          modifies meter
+          raises ArgumentError, RangeError
+          let double = meter.scaled(2)
+          assert double = meter.level * 2
+          let half = meter.share(2)
+          assert half = meter.level / 2
+          let some = meter.scaled(by)
+          assert some = 0
+          meter.bump(1)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "46:4: cannot prove `some = 0`",
+        "8:21: `nothing` is not a parameter or a variable",
+        "10:18: `nope` is not a parameter or a variable",
+        "12:44: `missing` is not a parameter or a variable",
+        "13:34: `most` is not a parameter or a variable",
+        "24:21: `other` is not a parameter or a variable",
+        "20:21: `none` is not a parameter or a variable",
+        "29:21: `least` is not a parameter or a variable",
+        "34:21: `floor` is not a parameter or a variable"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_in_the_contracts_of_extern
+    errors = check(<<~ROUPE)
+      type amount = { n :: Integer where n > 0 }
+
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+        pure def deposit? → bool ≜ kind = :deposit
+          kind == :deposit
+        end
+      end
+
+      class Probe
+        let @limit :: Integer
+
+        def initialize(limit :: Integer) → void
+          @limit = limit
+        end
+
+        # A block of one expression is a formula of its parameter, which the contracts of the prelude call
+        pure def large(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements ∧ entry.amount ≥ least
+          ensures ∀ entry ∈ entries.elements. entry.amount ≥ least ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.select { |entry| entry.amount >= least }
+        end
+
+        # It reads the instance variables and calls the methods with formulas
+        pure def limited(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit ∧ entry.amount ≤ @limit
+          entries.select { |entry| entry.deposit? && entry.amount <= @limit }
+        end
+
+        pure def small(entries :: Array⟨Entry⟩, least :: Integer) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.amount < least
+          ensures ∀ entry ∈ entries.elements. entry.amount < least ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.reject { |entry| entry.amount >= least }
+        end
+
+        pure def checks(entries :: Array⟨Entry⟩) → void
+          let deposits = entries.all? { |entry| entry.kind == :deposit }
+          let some = entries.any? { |entry| entry.kind == :deposit }
+          let none = entries.none?(&:deposit?)
+          if entries.size > 0
+            let first = entries.fetch(0)
+            assert deposits ⇒ first.kind = :deposit
+            assert none ⇒ first.kind = :withdrawal
+            assert first.kind = :deposit ⇒ some
+            assert deposits ⇒ ¬none
+            assert some ⇒ first.kind = :deposit
+          end
+        end
+
+        pure def found(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ entries.elements ∧ result.kind = :deposit
+          ensures result = nil ⇒ ∀ entry ∈ entries.elements. entry.kind = :withdrawal
+          entries.find { |entry| entry.kind == :deposit }
+        end
+
+        pure def amounts(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures result.size = entries.size
+          ensures ∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount
+          entries.map { |entry| entry.amount }
+        end
+
+        pure def doubled(entries :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures ∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount
+          entries.map { |entry| entry.amount * 2 }
+        end
+
+        pure def smallest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. result.amount ≤ entry.amount
+          ensures entries.size > 0 ⇒ result ≠ nil
+          ensures entries.size = 0 ⇒ result = nil
+          entries.min_by(&:amount)
+        end
+
+        pure def largest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount
+          ensures entries.size > 0 ⇒ result ≠ nil
+          entries.max_by { |entry| entry.amount }
+        end
+
+        pure def not_largest(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount
+          entries.min_by(&:amount)
+        end
+
+        # What a block that is not such an expression gives is not known
+        pure def memos(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+          ensures result.size ≤ entries.size
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit
+          entries.select do |entry|
+            let kind = entry.kind
+            kind == :deposit
+          end
+        end
+
+        pure def every(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.kind = :deposit
+          entries.filter { |entry| entry.kind == :deposit; true }
+        end
+
+        pure def filtered(entries :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry ∈ entries.elements ∧ entry.kind = :deposit
+          ensures ∀ entry ∈ entries.elements. entry.kind = :deposit ⇒ entry ∈ result.elements
+          ensures result.size ≤ entries.size
+          entries.filter { |entry| entry.kind == :deposit }
+        end
+
+        # `==` of strings is not `=`
+        pure def named(entries :: Array⟨Entry⟩, memo :: String) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.memo = memo
+          entries.select { |entry| entry.memo == memo }
+        end
+
+        # A `break` leaves the method, which has not returned
+        pure def broken(entries :: Array⟨Entry⟩) → void
+          let found = entries.select { |entry| break [entry, entry] if entry.amount > 100; entry.kind == :deposit }
+          assert found.size ≤ entries.size
+          let kept = entries.select { |entry| entry.amount > 100 }
+          assert kept.size ≤ entries.size
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "47:6: cannot prove `some ⇒ first.kind = :deposit`",
+        "65:4: the postcondition `∀ i ∈ 0...entries.size. result.elements[i] = entries.elements[i].amount` of `doubled` does not hold",
+        "83:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.amount ≤ result.amount` of `not_largest` does not hold",
+        "91:4: the postcondition `∀ entry ∈ result.elements. entry.kind = :deposit` of `memos` does not hold",
+        "99:4: the postcondition `∀ entry ∈ result.elements. entry.kind = :deposit` of `every` does not hold",
+        "112:4: the postcondition `∀ entry ∈ result.elements. entry.memo = memo` of `named` does not hold",
+        "118:4: cannot prove `found.size ≤ entries.size`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_expressions_of_blocks_in_contracts
+    errors = check(<<~ROUPE)
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String?)
+      end
+
+      class Journal
+        let @entries :: own Array⟨Entry⟩
+        let @floor :: Integer
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize(floor :: Integer) → void
+          ensures entries′ = []
+          @entries = []
+          @floor = floor
+        end
+
+        pure def length → Integer ≜ entries.size
+          @entries.size
+        end
+
+        pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Entry⟩ ≜ entries.last(count)
+          @entries.last(count)
+        end
+
+        pure def above?(amount :: Integer) → bool ≜ amount > @floor
+          amount > @floor
+        end
+
+        # The expression of a block calls the methods with formulas, of `self` too, whatever their formulas read
+        pure def over(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+          ensures ∀ x ∈ result.elements. x > length ∧ x > @floor
+          xs.select { |x| x > length && above?(x) }
+        end
+
+        # `if`, `!`, `||`, `nil?`, `-`, and `%` are of the formulas too
+        pure def marked(xs :: Array⟨Entry⟩) → fresh Array⟨Entry⟩
+          ensures ∀ entry ∈ result.elements. entry.memo ≠ nil ∨ entry.amount % 2 = 0
+          xs.reject { |entry| entry.memo.nil? && !(entry.amount % 2 == 0) }
+        end
+
+        pure def signed(xs :: Array⟨Entry⟩) → fresh Array⟨Integer⟩
+          ensures ∀ i ∈ 0...xs.size. xs.elements[i].kind = :withdrawal ⇒ result.elements[i] = -xs.elements[i].amount
+          ensures ∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1
+          xs.map { |entry| if entry.kind == :deposit then entry.amount else -entry.amount end }
+        end
+
+        # A block holds of a value where what it gives is neither `nil` nor `false`
+        pure def noted(xs :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result.memo ≠ nil
+          ensures result = nil ⇒ ∀ entry ∈ xs.elements. entry.memo = nil
+          xs.find { |entry| entry.memo }
+        end
+
+        # The formula of a method that returns an array is a sequence, which the program does not have
+        pure def lists(xs :: Array⟨Integer⟩) → void
+          let found = xs.map { |x| recent(2) }
+          if found.size > 0
+            let first = found.fetch(0)
+            assert first.size ≤ 2
+          end
+        end
+
+        # `check!` does not run its call either
+        pure def checked → void
+          check! recent(2) ≠ nil
+        end
+
+        # A block that is a value of the method is not known
+        pure def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
+          ensures result.size ≤ xs.size
+          ensures ∀ x ∈ result.elements. x > 0
+          xs.select(&blk)
+        end
+
+        # A method that is not of the integers is not compared
+        pure def longest(xs :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ xs.elements
+          ensures result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount
+          xs.max_by { |entry| entry.amount > 0 }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
+        "58:6: cannot prove `first.size ≤ 2`",
+        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, and the values of `data` written with their fields: use `assert`",
+        "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
+        "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_in_contracts_where_they_are_declared
+    errors = check(<<~ROUPE)
+      # The contract of a method of `extern` calls the block of the method in its postconditions
+      extern class Bag⟨T⟩
+        let @items :: Array⟨T⟩
+        attr_reader :items
+
+        pure def pick(&blk :: λ(T) → unknown) → T?
+          requires ∀ x ∈ items.elements. blk(x)
+          ensures  result ≠ nil ⇒ blk(result)
+          ensures  blk(result, result)
+          ensures  blk(1)
+          ensures  result ≠ nil ⇒ block(result)
+        pure def keep(&blk :: λ(T) → unknown) → Bag⟨T⟩
+          ensures ∀ x ∈ result.items.elements. blk(x)
+        pure def rank(&blk :: λ(T) → Integer) → T?
+          ensures result ≠ nil ⇒ ∀ x ∈ items.elements. blk(x) ≤ blk(result)
+        pure def key⟨U⟩(&blk :: λ(T) → U) → T?
+          ensures result ≠ nil ⇒ ∀ x ∈ items.elements. blk(x) ≤ blk(result)
+        def sift(&blk :: λ(T) → unknown) → Bag⟨T⟩
+          ensures ∀ x ∈ result.items.elements. blk(x)
+      end
+
+      interface Chooser
+        abstract def choose(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → unknown) → Integer?
+          ensures result ≠ nil ⇒ blk(result)
+      end
+
+      class Shelf
+        let @books :: Array⟨Integer⟩
+
+        def initialize(books :: Array⟨Integer⟩) → void
+          @books = books
+        end
+
+        pure def every(&blk :: λ(Integer) → unknown) → bool
+          ensures result ⇒ ∀ x ∈ @books.elements. blk(x)
+          @books.all? { |book| yield book }
+        end
+
+        pure def use(bag :: Bag⟨Integer⟩, least :: Integer) → void
+          let kept = bag.keep { |x| x >= least }
+          assert ∀ x ∈ kept.items.elements. x ≥ least
+          let best = bag.rank { |x| x - least }
+          if bag.items.size > 0 && !best.nil?
+            let first = bag.items.fetch(0)
+            assert best ≥ first
+            assert best > first
+          end
+        end
+
+        # A method that is not `pure` can change what the block reads, so what its block gives is not known
+        def change(bag :: Bag⟨Integer⟩, least :: Integer) → void
+          modifies bag
+          let sifted = bag.sift { |x| x >= least }
+          assert ∀ x ∈ sifted.items.elements. x ≥ least
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "35:44: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "46:6: cannot prove `best > first`",
+        "54:4: cannot prove `∀ x ∈ sifted.items.elements. x ≥ least`",
+        "7:35: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "9:13: the block `blk` takes 1 argument",
+        "10:17: `1` is `1`, and the block `blk` takes `T`",
+        "11:28: `block` is not a measure",
+        "17:49: `blk(x)` is `U`, which is not an integer",
+        "17:58: `blk(result)` is `U`, which is not an integer",
+        "24:27: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_calls_that_a_break_leaves
+    errors = check(<<~ROUPE)
+      class Journal
+        var @count :: Integer
+        attr_reader :count
+
+        constraint count ≤ count′
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def step(&blk :: λ(Integer) → void) → void
+          modifies @count
+          ensures  count′ = count + 2
+          @count = @count - 5
+          yield @count
+          @count = @count + 7
+        end
+      end
+
+      class Probe
+        # A `break` in the block leaves `step` where it calls the block: `step` has not returned, so its postconditions and
+        # the constraints of its class are not known after the call
+        def broken(journal :: Journal) → void
+          modifies journal
+          let before = journal.count
+          journal.step { |count| break }
+          assert journal.count ≥ before
+          assert journal.count = before + 2
+        end
+
+        def whole(journal :: Journal) → void
+          modifies journal
+          let before = journal.count
+          journal.step { |count| count + 1 }
+          assert journal.count ≥ before
+          assert journal.count = before + 2
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "28:4: cannot prove `journal.count ≥ before`",
+        "29:4: cannot prove `journal.count = before + 2`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # `super` is a call too: a `break` in its block leaves the method of the superclass where it calls the block
+  def test_super_that_a_break_leaves
+    errors = check(<<~ROUPE)
+      class Base
+        var @n :: Integer
+
+        def initialize → void
+          @n = 0
+        end
+
+        attr_reader :n
+
+        overridable def each(&blk :: λ(Integer) → void) → Integer
+          modifies @n
+          ensures result = 1
+          ensures @n′ = 5
+          yield 1
+          @n = 5
+          1
+        end
+      end
+
+      class Child < Base
+        override def each(&blk :: λ(Integer) → void) → Integer
+          modifies @n
+          let x = super() { |v| break 2 }
+          assert x = 1
+          assert n = 5
+          x
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "24:4: cannot prove `x = 1`",
+        "25:4: cannot prove `n = 5`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_of_calls_in_a_row
+    errors = check(<<~ROUPE)
+      type amount = { n :: Integer where n > 0 }
+
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, flagged :: bool)
+      end
+
+      class Account
+        let @entries :: own Array⟨Entry⟩
+        model entries :: Seq⟨Entry⟩
+        model entries = @entries
+
+        def initialize → void
+          ensures entries′ = []
+          @entries = []
+        end
+
+        # What `select` keeps and what `max_by` finds are known of the elements of the array
+        pure def largest_deposit → Entry?
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+          ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+          @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
+        end
+
+        # The contracts do not contradict each other
+        pure def consistent → Entry?
+          let found = @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
+          assert false
+          found
+        end
+
+        pure def by_reject → Entry?
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)
+          ensures result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount
+          @entries.reject { |entry| entry.kind != :deposit }.max_by(&:amount)
+        end
+
+        pure def pipeline(entries :: Array⟨Entry⟩) → Entry?
+          ensures result ≠ nil ⇒ result ∈ entries.elements ∧ result.kind = :deposit ∧ result.flagged
+          ensures result ≠ nil ⇒ ∀ entry ∈ entries.elements. entry.kind = :deposit ∧ entry.flagged ⇒ entry.amount ≤ result.amount
+          ensures result = nil ⇔ ¬(∃ entry ∈ entries.elements. entry.kind = :deposit ∧ entry.flagged)
+          entries.select { |entry| entry.kind == :deposit }.select { |entry| entry.flagged }.max_by { |entry| entry.amount }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "27:4: cannot prove `false`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
