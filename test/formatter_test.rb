@@ -621,6 +621,43 @@ class FormatterTest < Minitest::Test
     ROUPE
   end
 
+  def test_raises_when
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Account
+        def withdraw(amount :: Integer, memo :: String) → void
+          modifies entries
+          raises   Overdraft when amount > balance
+          ensures  entries′ = entries + [Entry(:withdrawal, amount, memo)]
+          @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+        end
+
+        def close(amount :: Integer) → void
+          raises Overdraft, Closed when amount > balance ∧ closed
+          raises Other
+          raises Third ensures balance′ = balance
+          @closed = true
+        end
+      end
+    ROUPE
+      class Account
+        def withdraw(amount :: Integer, memo :: String) → void
+          modifies entries
+          raises Overdraft   when   amount>balance
+          ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
+          @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+        end
+
+        def close(amount :: Integer) → void
+          raises Overdraft, Closed when amount > balance ∧
+            closed
+          raises Other
+          raises Third ensures balance′ = balance
+          @closed = true
+        end
+      end
+    INPUT
+  end
+
   def test_data_values
     assert_format(<<~ROUPE, <<~INPUT)
       module Ledger

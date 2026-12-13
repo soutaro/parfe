@@ -3722,7 +3722,7 @@ module Roupe
         overload = found.method.overloads.fetch(0)
         constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
         called = check_arguments(:new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
-        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals)
+        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), type_node.location, locals, context)
       end
 
       # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
@@ -3740,7 +3740,7 @@ module Roupe
 
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
       # `data` are the values of its keywords.
-      private def new_object(method, definition, arguments, values, created, location, before)
+      private def new_object(method, definition, arguments, values, created, location, before, context)
         # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
         # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
         # new object and what it creates.
@@ -3796,6 +3796,7 @@ module Roupe
             end
           end
         end
+        current = call_exits(method, bound, parameters, pre, current, location, context, true)
         Typed.new(type: typed.type, locals: current, value: object)
       end
 
@@ -3815,6 +3816,13 @@ module Roupe
           check_invariants(frame, called.locals, "before calling `super`", node.location)
         end
         check_taken(called.locals, "before calling `super`", node.location)
+        # What the method of the superclass changed before it raises is not known
+        changed = pure_call?(found.method, context.self_type) ? called.locals : called.locals.with(written: called.locals.written + [["super", nil]])
+        found.method.overloads.fetch(0).raises.each do |exception|
+          if exception.is_a?(Types::ClassInstance) && checked?(exception)
+            exceptional_exit(exception, changed, node.location, context)
+          end
+        end
         Typed.new(type: called.type, locals: called.locals)
       end
 
@@ -4006,7 +4014,14 @@ module Roupe
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
         check_taken(called.locals, "before `yield`", node.location)
-        Typed.new(type: called.type, locals: called.locals)
+        # What the block changed is not known
+        after = called.locals.with(written: called.locals.written + [["yield", nil]])
+        function.raises.each do |exception|
+          if exception.is_a?(Types::ClassInstance) && checked?(exception)
+            exceptional_exit(exception, after, node.location, context)
+          end
+        end
+        Typed.new(type: called.type, locals: after)
       end
 
       # --- Contracts
@@ -4166,6 +4181,11 @@ module Roupe
             if formula
               translate(formula, exit_scope(frame, locals, nil), {}, true)
             end
+            # The condition of `raises … when` is of the state where the method begins
+            condition = clause.condition
+            if condition
+              translate(condition, entry_scope, {}, true)
+            end
           end
         end
         frame.initializer ? current : assume_invariants(frame, current)
@@ -4186,6 +4206,17 @@ module Roupe
           if clause.is_a?(AST::EnsuresNode)
             prove_formula(current, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
           end
+          # A method raises when the condition of `raises … when` holds where it begins, so it returns without it
+          condition = clause.is_a?(AST::RaisesNode) ? clause.condition : nil
+          if condition
+            labels = {}
+            term = translate(condition, condition_scope(frame), labels, false)
+            if term
+              raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ")
+              message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
+              @verifier.report(@verifier.prove(current.facts, SMT.negation(term), labels), message, location, labels)
+            end
+          end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
@@ -4202,13 +4233,57 @@ module Roupe
         frame.node.contract.each do |clause|
           if clause.is_a?(AST::RaisesNode)
             formula = clause.formula
-            if formula && clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
+            declared_here = clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
+            if formula && declared_here
               prove_formula(current, formula, scope, "the postcondition `#{text_of(formula)}` of `#{frame.method.name}` does not hold when it raises `#{exception}`", location)
+            end
+            condition = clause.condition
+            if condition && declared_here
+              prove_formula(current, condition, condition_scope(frame), "`#{frame.method.name}` raises `#{exception}` only when `#{text_of(condition)}`", location)
+              check_unchanged(frame, current, exception, location)
             end
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
+      end
+
+      # A method that raises by `raises … when` has changed nothing that was there where it began: a caller reads the
+      # state before the call after it. The fields that the method changed have the values that they had, and the
+      # objects that it created are its own.
+      private def check_unchanged(frame, locals, exception, location)
+        entry = frame.entry
+        own = locals.receiver
+        (locals.written - entry.written).each do |family, object|
+          if object.is_a?(SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own))
+            next
+          end
+          path, name = family.split("@", 2)
+          changed =
+            if family == "super"
+              "what `super` changes"
+            elsif family == "yield"
+              "what its block changes"
+            else
+              name ? "`@#{name}`" : "an object of `#{path.delete_suffix("#")}`"
+            end
+          message = "`#{frame.method.name}` changes #{changed} before it raises `#{exception}`, and `raises … when` is of a method that changes nothing where it raises"
+          if object.nil?
+            error(message, location)
+          else
+            same = SMT.equality(locals.read(family, object), entry.read(family, object))
+            @verifier.report(@verifier.prove(locals.facts, same, {}), message, location, {})
+          end
+        end
+      end
+
+      # The names of the condition of `raises … when`: the parameters and the state at the entry
+      private def condition_scope(frame)
+        SpecScope.new(
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: frame.entry, post: nil, result: nil,
+          type_context: frame.type_context,
+          narrowed: {}
+        )
       end
 
       # The last statement of the body, or the name of the method
@@ -4351,11 +4426,10 @@ module Roupe
           # The method keeps the invariants
           current = assume_invariants(frame, current)
         end
-        method.overloads.fetch(0).raises.each do |exception|
-          if exception.is_a?(Types::ClassInstance) && checked?(exception)
-            exceptional_exit(exception, current, location, context)
-          end
-        end
+        # A method raises by `raises … when` with its condition, before it changes anything: the state where the
+        # exception leaves is the state before the call, a call without the condition does not raise, and one that
+        # returns did not have it
+        current = call_exits(method, bound, parameters, pre, current, location, context, known)
         unless known
           return typed.with(locals: current)
         end
@@ -4387,6 +4461,59 @@ module Roupe
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # The exceptions of the method leave the method that calls it, where they are not rescued: one of
+      # `raises … when` with the state before the call and its condition, and another with the state after it. The
+      # state after a call that returns is `current` without the conditions.
+      private def call_exits(method, receiver, parameters, pre, current, location, context, known)
+        conditional = known ? raise_conditions(method, receiver, parameters, pre) : []
+        after = current
+        conditional.each do |exception, condition|
+          if @verifier.prove(pre.facts, SMT.negation(condition), {}).status == :unsat
+            context.raised.delete_if { |raised| raised.location.equal?(location) && raised.type == exception }
+          else
+            exceptional_exit(exception, pre.assume(condition), location, context)
+          end
+          after = after.assume(SMT.negation(condition))
+        end
+        method.overloads.fetch(0).raises.each do |exception|
+          if exception.is_a?(Types::ClassInstance) && checked?(exception) && conditional.none? { |raised, _| raised == exception }
+            exceptional_exit(exception, current, location, context)
+          end
+        end
+        after
+      end
+
+      # The checked exceptions that the method raises by `raises … when` only, each with its condition at the call
+      private def raise_conditions(method, receiver, parameters, locals)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return []
+        end
+        # The method that a call runs is the one that it finds when no class overrides it
+        if node.modifier == :overridable || node.modifier == :abstract || node.modifier == :override
+          return []
+        end
+        clauses = node.contract.select { |clause| clause.is_a?(AST::RaisesNode) }
+        # An exception of a `raises` without a condition can be raised anywhere
+        always = clauses.reject { |clause| clause.condition }.flat_map { |clause| clause.types.map { |declared| @definitions.resolve(declared, type_context) } }
+        scope = SpecScope.new(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {})
+        conditions = []
+        clauses.each do |clause|
+          condition = clause.condition
+          term = condition ? translate(condition, scope, {}, false) : nil
+          if term
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, type_context)
+              if exception.is_a?(Types::ClassInstance) && checked?(exception) && always.none? { |other| subtype?(exception, other) || subtype?(other, exception) }
+                conditions << [exception, term]
+              end
+            end
+          end
+        end
+        conditions
       end
 
       # A view is only read, and a `pure` method changes only the objects that it creates

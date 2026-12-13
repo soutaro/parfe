@@ -339,7 +339,13 @@ module Roupe
 
     # `raises InsufficientFunds ensures @balance′ = @balance`. `types` are the `Types::Name`s of the checked exceptions,
     # and `formula` is the condition after `ensures`, which holds when the method raises one of them.
-    RaisesNode = ::Data.define(:types, :formula, :location)
+    # `raises Overdraft when amount > balance` has `condition` instead, the condition at the entry of the method with
+    # which it raises one of them, before it changes anything, and without which it does not.
+    RaisesNode = ::Data.define(:types, :formula, :condition, :location) do
+      def initialize(condition: nil, **fields)
+        super
+      end
+    end
 
     # `decreases n`, `decreases xs.size, i`
     DecreasesNode = ::Data.define(:terms, :location)

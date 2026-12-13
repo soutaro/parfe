@@ -1064,8 +1064,11 @@ module Roupe
       when ::Roupe::AST::RaisesNode
         types = join(node.types.map { |type| type_doc(type, false) }, ", ")
         formula = node.formula
+        condition = node.condition
         if formula
           concat(keyword, types, " ensures ", spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        elsif condition
+          concat(keyword, types, " when ", spec_doc(condition, ::Roupe::Formatter::SPEC_QUANTIFIER))
         else
           concat(keyword, types)
         end

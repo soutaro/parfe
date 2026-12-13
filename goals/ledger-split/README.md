@@ -1,6 +1,6 @@
 # Ledger, with the specification in its own files: a draft
 
-`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, `∀` and `∃` over them, `Σ`, the methods with formulas, as `pure def balance → Integer ≜ signed_sum(entries)`, and the values of `data` in formulas, as `Entry(:deposit, amount, memo)`, are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it: `constraint` and `⊑`, and after them `raises … when`, `last(count)` and `map` of a sequence, a formula of a sequence for a method that returns an `Array`, as `recent` and `statement`, and the contracts of the methods that take blocks, as `select` and `max_by`.
+`goals/ledger` rewritten with the specification and the implementation in separate files. The two kinds of files, the models, the measures that do not call themselves, the sequences, `∀` and `∃` over them, `Σ`, the methods with formulas, as `pure def balance → Integer ≜ signed_sum(entries)`, the values of `data` in formulas, as `Entry(:deposit, amount, memo)`, and `raises … when` are in Roupe now. The rest is a draft of a design, and `roupe check` stops at the first of it: `constraint` and `⊑`, and after them `last(count)` and `map` of a sequence, a formula of a sequence for a method that returns an `Array`, as `recent` and `statement`, and the contracts of the methods that take blocks, as `select` and `max_by`.
 
 | File | Read by | What it has |
 | --- | --- | --- |

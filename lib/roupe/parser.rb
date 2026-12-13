@@ -2927,11 +2927,18 @@ module Roupe
         advance(:type)
         types = parse_type_list
         formula = nil
+        condition = nil
         if peek.type == :ensures
           advance(:spec)
           formula = parse_formula
+        elsif peek.type == :when
+          advance(:spec)
+          condition = parse_formula
+          if peek.type == :ensures
+            raise_error("a method changes nothing where it raises by `raises … when`: write what it changes as `raises … ensures`", peek)
+          end
         end
-        ::Roupe::AST::RaisesNode.new(types: types, formula: formula, location: location_from(start))
+        ::Roupe::AST::RaisesNode.new(types: types, formula: formula, condition: condition, location: location_from(start))
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
       end

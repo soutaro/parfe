@@ -128,6 +128,10 @@ module Roupe
         if formula
           check_formula(formula)
         end
+        condition = clause.condition
+        if condition
+          check_formula(condition)
+        end
       when AST::ModifiesNode
         clause.targets.each { |target| check_formula(target) }
       when AST::DecreasesNode

@@ -407,6 +407,30 @@ class EmitterTest < Minitest::Test
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
   end
 
+  def test_raises_when
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def withdraw(amount)
+
+
+
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    RUBY
+      class Account
+        def withdraw(amount :: Integer) → void
+          modifies @balance
+          raises   Overdraft when amount > @balance ∧
+            amount > 0
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    ROUPE
+  end
+
   def test_methods_with_formulas
     assert_emit(<<~RUBY, <<~ROUPE)
       class Account

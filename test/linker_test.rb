@@ -658,4 +658,89 @@ class LinkerTest < Minitest::Test
       })
     )
   end
+
+  def test_raises_when
+    specification = <<~ROUPE
+      class Overdraft < StandardError
+      end
+
+      class Account
+        model funds :: Integer
+        invariant funds ≥ 0
+
+        def initialize(opening :: Integer) → void
+          requires opening ≥ 0
+          ensures  funds′ = opening
+
+        pure def balance → Integer ≜ funds
+
+        def withdraw(amount :: Integer) → void
+          requires amount > 0
+          modifies funds
+          raises   Overdraft when amount > balance
+          ensures  balance′ = balance - amount
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Account
+        var @funds :: Integer
+        model funds = @funds
+
+        def initialize(opening)
+          @funds = opening
+        end
+
+        def balance
+          @funds
+        end
+
+        def withdraw(amount)
+          raise new Overdraft("the balance is \#{@funds}") if amount > @funds
+          @funds = @funds - amount
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let account = new Account(100)
+      account.withdraw(30)
+      assert account.balance = 70
+      account.withdraw(71)
+      assert false
+    ROUPE
+    assert_equal [], check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main })
+    # The body raises with the condition of the specification, and only with it
+    assert_equal(
+      [
+        "src/account.roupeb:15:4: `withdraw` returns when `amount > balance`, and it raises `Overdraft` then",
+        "src/account.roupeb:15:4: the invariant `funds ≥ 0` does not hold when `withdraw` returns"
+      ],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount > @funds + 1"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    assert_equal(
+      ["src/account.roupeb:14:4: `withdraw` raises `Overdraft` only when `amount > balance`"],
+      check({
+        "account.roupe" => specification, "account.roupeb" => implementation.sub("if amount > @funds", "if amount >= @funds"), "main.roupeb" => ""
+      }).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    # A call that does not have the condition does not raise, and one that can have it is not known to return
+    assert_equal(
+      ["src/main.roupeb:5:0: cannot prove `false`"],
+      check({ "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main.sub("withdraw(71)", "withdraw(70)") })
+    )
+    # The condition is written in the specification
+    assert_equal(
+      ["src/account.roupeb:14:4: `raises` of `Account#withdraw` is written in the specification"],
+      check({
+        "account.roupe" => specification,
+        "account.roupeb" => implementation.sub("def withdraw(amount)\n", "def withdraw(amount)\n    raises Overdraft when amount > @funds\n"),
+        "main.roupeb" => main
+      })
+    )
+    assert_equal(
+      ["src/account.roupe:17:37: a specification does not read `@funds`, which is of the implementation: declare a `model`"],
+      check({ "account.roupe" => specification.sub("when amount > balance", "when amount > @funds"), "account.roupeb" => implementation, "main.roupeb" => main })
+    )
+  end
 end

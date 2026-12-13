@@ -808,6 +808,46 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
+  def test_raises_when
+    assert_equal(
+      [
+        [:ModifiesNode, { targets: [spec_var(:entries)] }],
+        [:RaisesNode, { types: [named(:Overdraft)], condition: compare(spec_var(:amount), :>, spec_var(:balance)) }],
+        [:EnsuresNode, { formula: compare([:Post, { subject: spec_var(:entries) }], :"=", spec_var(:entries)) }]
+      ],
+      statement("def withdraw(amount :: Integer) → void
+  modifies entries
+  raises   Overdraft when amount > balance
+  ensures  entries′ = entries
+end")[1][:contract]
+    )
+    assert_equal(
+      [
+        [:RaisesNode, {
+          types: [named(:Overdraft), named(:Closed)],
+          condition: [:Binary, { operator: :"∧", left: compare(spec_var(:amount), :>, spec_var(:balance)), right: spec_var(:closed) }]
+        }],
+        [:RaisesNode, { types: [named(:Other)] }],
+        [:RaisesNode, { types: [named(:Third)], formula: compare([:Post, { subject: spec_var(:balance) }], :"=", spec_var(:balance)) }]
+      ],
+      statement("def withdraw(amount :: Integer) → void
+  raises Overdraft, Closed when amount > balance ∧
+    closed
+  raises Other
+  raises Third ensures balance′ = balance
+end")[1][:contract]
+    )
+    assert_syntax_error(
+      "a method changes nothing where it raises by `raises … when`: write what it changes as `raises … ensures`",
+      "def withdraw(amount :: Integer) → void
+  raises Overdraft when amount > balance ensures balance′ = balance
+end"
+    )
+    assert_syntax_error "expected a formula, but found newline", "def withdraw(amount :: Integer) → void
+  raises Overdraft when
+end"
+  end
+
   def test_data_value
     assert_equal(
       [:EnsuresNode, { formula: compare(

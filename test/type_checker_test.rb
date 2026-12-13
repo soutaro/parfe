@@ -7751,4 +7751,262 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_raises_when
+    assert_errors(
+      [
+        "47:6: `never` returns when `amount > @balance`, and it raises `Overdraft` then, when amount = 1, @balance = 0",
+        "55:4: `always` raises `Overdraft` only when `amount > @balance`, when amount = 1, @balance = 1",
+        "63:4: `late` changes `@tries` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "72:4: `noted` changes an object of `Array` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "77:26: `′` is only in `ensures`",
+        "78:26: `result` is only in `ensures`",
+        "93:4: `initialize` changes what `super` changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "93:4: `initialize` returns when `amount > 10`, and it raises `Overdraft` then, when amount = 11",
+        "110:4: `pay_wrong` returns when `amount ≥ account.balance`, and it raises `Overdraft` then, when amount = 1, account.balance = 1",
+        "123:12: `Overdraft` can be raised: add `raises Overdraft` to `pay_unsure`",
+        "138:4: `run` raises `Overdraft` only when `amount > 5`, when amount = 0",
+        "138:4: `run` changes what its block changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "149:4: `guard_early` returns when `amount > 5`, and it raises `Overdraft` then, when amount = 6"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        class Account
+          var @balance :: Integer
+          var @tries :: Integer
+          let @notes :: own Array⟨Integer⟩
+          invariant @balance ≥ 0
+
+          def initialize → void
+            ensures @balance′ = 0
+            @balance = 0
+            @tries = 0
+            @notes = []
+          end
+
+          attr_reader :balance
+
+          def deposit(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            ensures @balance′ = @balance + amount
+            @balance = @balance + amount
+          end
+
+          def withdraw(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            raises Overdraft when amount > @balance
+            ensures @balance′ = @balance - amount
+            raise new Overdraft("the balance is #{@balance}") if amount > @balance
+            @balance = @balance - amount
+          end
+
+          def restored(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance, @tries
+            raises Overdraft when amount > @balance
+            @tries = @tries + 1
+            if amount > @balance
+              @tries = @tries - 1
+              raise new Overdraft("no")
+            end
+            @balance = @balance - amount
+          end
+
+          def never(amount :: Integer) → void
+            requires amount = 1 ∧ @balance = 0
+            raises Overdraft when amount > @balance
+          end
+
+          def always(amount :: Integer) → void
+            requires amount = 1 ∧ @balance = 1
+            raises Overdraft when amount > @balance
+            raise new Overdraft("no")
+          end
+
+          def late(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance, @tries
+            raises Overdraft when amount > @balance
+            @tries = @tries + 1
+            raise new Overdraft("no") if amount > @balance
+            @balance = @balance - amount
+          end
+
+          def noted(amount :: Integer) → void
+            requires amount > 0
+            modifies @balance
+            raises Overdraft when amount > @balance
+            @notes << amount
+            raise new Overdraft("no") if amount > @balance
+            @balance = @balance - amount
+          end
+
+          def after(amount :: Integer) → void
+            raises Overdraft when @balance′ > amount
+            raises Overdraft when result
+          end
+        end
+
+        class Guard
+          def initialize(amount :: Integer) → void
+            raises Overdraft when amount > 10
+            raise new Overdraft("no") if amount > 10
+          end
+        end
+
+        class Strict < Guard
+          def initialize(amount :: Integer) → void
+            requires amount = 11
+            raises Overdraft when amount > 10
+            super(amount)
+          end
+        end
+
+        class Teller
+          def pay(account :: Account, amount :: Integer) → void
+            requires amount > 0
+            modifies account
+            raises Overdraft when amount > account.balance
+            ensures account.balance′ = account.balance - amount
+            account.withdraw(amount)
+          end
+
+          def pay_wrong(account :: Account, amount :: Integer) → void
+            requires amount = 1 ∧ account.balance = 1
+            modifies account
+            raises Overdraft when amount ≥ account.balance
+            account.withdraw(amount)
+          end
+
+          def pay_sure(account :: Account, amount :: Integer) → void
+            requires 0 < amount ≤ account.balance
+            modifies account
+            ensures account.balance′ = account.balance - amount
+            account.withdraw(amount)
+          end
+
+          def pay_unsure(account :: Account, amount :: Integer) → void
+            requires amount > 0
+            modifies account
+            account.withdraw(amount)
+          end
+
+          def paid(account :: Account, amount :: Integer) → void
+            requires amount > 0
+            modifies account
+            raises Overdraft
+            let before = account.balance
+            account.withdraw(amount)
+            assert amount ≤ before
+          end
+
+          def run(amount :: Integer, &blk :: λ() → void raises Overdraft) → void
+            requires amount = 0
+            raises Overdraft when amount > 5
+            yield
+          end
+
+          def guard(amount :: Integer) → Guard
+            raises Overdraft when amount > 10
+            new Guard(amount)
+          end
+
+          def guard_early(amount :: Integer) → Guard
+            requires amount = 6
+            raises Overdraft when amount > 5
+            new Guard(amount)
+          end
+
+          def guarded(amount :: Integer) → Guard
+            requires amount ≤ 10
+            new Guard(amount)
+          end
+        end
+
+        let account = new Account
+        account.deposit(100)
+        account.withdraw(30)
+        assert account.balance = 70
+        account.withdraw(100)
+        assert false
+      ROUPE
+    )
+  end
+
+  def test_raises_when_with_blocks_and_overrides
+    assert_errors(
+      [
+        "27:4: `late` changes what its block changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
+        "46:9: `Overdraft` can be raised: add `raises Overdraft` to `overridden`",
+        "52:11: `counted` changes `@count` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises"
+      ],
+      <<~ROUPE
+        class Overdraft < StandardError
+        end
+
+        class Base
+          overridable def pay(amount :: Integer) → void
+            raises Overdraft when amount > 5
+            raise new Overdraft("no") if amount > 5
+          end
+
+          def check(amount :: Integer) → void
+            raises Overdraft when amount > 5
+            raise new Overdraft("no") if amount > 5
+          end
+        end
+
+        class Child < Base
+          override def pay(amount :: Integer) → void
+            raises Overdraft
+            raise new Overdraft("no")
+          end
+        end
+
+        class Runner
+          def late(amount :: Integer, &blk :: λ() → void) → void
+            raises Overdraft when amount > 5
+            yield
+            raise new Overdraft("no") if amount > 5
+          end
+
+          def early(amount :: Integer, &blk :: λ() → void) → void
+            raises Overdraft when amount > 5
+            raise new Overdraft("no") if amount > 5
+            yield
+          end
+        end
+
+        class User
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def overridden(base :: Base) → void
+            base.check(1)
+            base.pay(1)
+          end
+
+          def counted(runner :: Runner, amount :: Integer) → void
+            modifies @count
+            raises Overdraft when amount > 5
+            runner.early(amount) { @count = @count + 1 }
+          end
+
+          def run(runner :: Runner, amount :: Integer) → Integer
+            raises Overdraft when amount > 5
+            var count = 0
+            runner.early(amount) { count = count + 1 }
+            count
+          end
+        end
+      ROUPE
+    )
+  end
 end
