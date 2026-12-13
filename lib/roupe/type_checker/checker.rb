@@ -4263,22 +4263,22 @@ module Roupe
         translate(node.formula, state_scope(state, type_context(context)), {}, true)
       end
 
-      # The invariant before a call that is not pure, the precondition, the fields in the `modifies` of the method, and
-      # the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
+      # The invariant before a call that is not pure or that runs a `pure def` of the program, the precondition, the
+      # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
       # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
       # preconditions are proved before, and what each can change is not known after the call.
       private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true)
         frame = context.frame
         current = typed.locals
         reads = pure_call?(method, receiver_type)
-        if frame && !reads
+        self_value = current.receiver
+        on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
+        if frame && (!reads || reads_self?(method, on_self || (self_value && receiver_value == SMT.name(self_value)), frame))
           check_invariants(frame, current, "before calling `#{method.name}`", location)
         end
         unless reads
           check_taken(current, "before calling `#{method.name}`", location)
         end
-        self_value = current.receiver
-        on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
         unless reads
           check_impure_call(method, receiver_type, receiver_value, current, location, context)
         end
@@ -4771,6 +4771,21 @@ module Roupe
       end
 
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
+      # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
+      # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
+      # object that has it. In `initialize`, no other object has `self`, and it is a method of `self` only. The
+      # invariants hold all through a `pure def` that is checked, which changes nothing.
+      private def reads_self?(method, on_self, frame)
+        called = method.node
+        unless called && called.pure && called.body
+          return false
+        end
+        if frame.initializer
+          return on_self ? true : false
+        end
+        !(frame.node.pure && !frame.node.trusted)
+      end
+
       private def pure_call?(method, receiver_type)
         node = method.node
         if node && node.pure

@@ -7314,4 +7314,124 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_invariants_before_pure_methods
+    assert_errors(
+      [
+        "29:16: the invariant `@twice = 2 * @count` does not hold before calling `twice`, when @twice = 0, @count = 1",
+        "39:23: the invariant `@twice = 2 * @count` does not hold before calling `read`, when @twice = 0, @count = 1",
+        "100:15: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+          var @twice :: Integer
+          invariant @twice = 2 * @count
+
+          def initialize → void
+            @count = 0
+            @twice = 0
+          end
+
+          attr_reader :count
+
+          pure def twice → Integer
+            ensures result = 2 * @count
+            @twice
+          end
+
+          private pure def next_count → Integer
+            ensures result = @count + 1
+            @count + 1
+          end
+
+          # `twice` returns the old `@twice`, which is not two times the new `@count`
+          def bump → Integer
+            requires @count = 0
+            modifies @count, @twice
+            ensures result = 2 * @count′
+            @count = @count + 1
+            let stale = twice
+            @twice = @twice + 2
+            stale
+          end
+
+          def bump_with(reader :: Reader) → Integer
+            requires @count = 0
+            modifies @count, @twice
+            ensures result = 2 * @count′
+            @count = @count + 1
+            let stale = reader.read(self)
+            @twice = @twice + 2
+            stale
+          end
+
+          # The fields are read, and the methods are called where the invariant holds
+          def bump_later → Integer
+            modifies @count, @twice
+            ensures result = 2 * @count′
+            let count = next_count
+            @count = count
+            @twice = 2 * @count
+            twice
+          end
+        end
+
+        class Reader
+          pure def read(counter :: Counter) → Integer
+            ensures result = 2 * counter.count
+            counter.twice
+          end
+        end
+
+        class Limit
+          pure def most → Integer
+            ensures result = 10
+            10
+          end
+        end
+
+        class Meter
+          var @count :: Integer
+          let @most :: Integer
+          invariant 0 ≤ @count ≤ @most
+
+          # No other object has `self` yet, so a `pure def` of another object is called before the fields have their values
+          def initialize(limit :: Limit) → void
+            @most = limit.most
+            @count = 0
+          end
+
+          pure def room → Integer
+            ensures result ≥ 0
+            @most - @count
+          end
+
+          pure def half → Integer
+            ensures result ≥ 0
+            room / 2
+          end
+        end
+
+        class Gauge
+          var @count :: Integer
+          let @most :: Integer
+          invariant 0 ≤ @count ≤ @most
+
+          # A `pure def` of `self` reads the fields
+          def initialize → void
+            @most = 10
+            @count = 11
+            let left = room
+            @count = 0
+          end
+
+          pure def room → Integer
+            ensures result ≥ 0
+            @most - @count
+          end
+        end
+      ROUPE
+    )
+  end
 end
