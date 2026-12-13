@@ -58,6 +58,10 @@ module Roupe
       # `[a, b]` and `[]`: the sequence of the values
       Sequence = ::Data.define(:elements, :location)
 
+      # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
+      # is the `Types::Name` of the `data`.
+      Data = ::Data.define(:type, :arguments, :location)
+
       Nil = ::Data.define(:location)
       Self = ::Data.define(:location)
 

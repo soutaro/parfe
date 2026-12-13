@@ -101,8 +101,12 @@ module Roupe
               else
                 specified.methods[key] = member
               end
+              formula = member.formula
+              if formula
+                check_formula(formula)
+              end
               member.contract.each { |clause| check_clause(clause) }
-            when AST::InvariantNode
+            when AST::InvariantNode, AST::ConstraintNode
               check_formula(member.formula)
             when AST::ModelNode
               specified.models[member.name] ||= member
@@ -123,6 +127,10 @@ module Roupe
         formula = clause.formula
         if formula
           check_formula(formula)
+        end
+        condition = clause.condition
+        if condition
+          check_formula(condition)
         end
       when AST::ModifiesNode
         clause.targets.each { |target| check_formula(target) }
@@ -176,6 +184,8 @@ module Roupe
         check_formula(node.subject)
       when AST::Spec::Sequence
         node.elements.each { |element| check_formula(element) }
+      when AST::Spec::Data
+        node.arguments.each { |argument| check_formula(argument) }
       end
     end
 
@@ -324,6 +334,10 @@ module Roupe
       if return_type
         error("the return type of `#{name}` is written in the specification", return_type.location)
       end
+      formula = node.formula
+      if formula
+        error("the formula of `#{name}` is written in the specification", formula.location)
+      end
       node.contract.each do |clause|
         case clause
         when AST::RequiresNode
@@ -346,6 +360,7 @@ module Roupe
         type_parameters_location: declaration.type_parameters_location,
         parameters: parameters,
         return_type: declaration.return_type,
+        formula: declaration.formula,
         contract: declaration.contract + node.contract
       )
       @linkage.link(declaration, linked)

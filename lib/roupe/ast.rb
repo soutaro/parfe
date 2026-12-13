@@ -270,10 +270,16 @@ module Roupe
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
     #   `RaisesNode`s, and `DecreasesNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
+    # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
+    #   returns, which the contracts read where they call it. It is nil for the other methods.
     DefNode = ::Data.define(
       :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters,
-      :type_parameters_location, :parameters, :return_type, :contract, :contract_location, :body, :location
-    )
+      :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location
+    ) do
+      def initialize(formula: nil, **fields)
+        super
+      end
+    end
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
     ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location)
@@ -333,7 +339,13 @@ module Roupe
 
     # `raises InsufficientFunds ensures @balance′ = @balance`. `types` are the `Types::Name`s of the checked exceptions,
     # and `formula` is the condition after `ensures`, which holds when the method raises one of them.
-    RaisesNode = ::Data.define(:types, :formula, :location)
+    # `raises Overdraft when amount > balance` has `condition` instead, the condition at the entry of the method with
+    # which it raises one of them, before it changes anything, and without which it does not.
+    RaisesNode = ::Data.define(:types, :formula, :condition, :location) do
+      def initialize(condition: nil, **fields)
+        super
+      end
+    end
 
     # `decreases n`, `decreases xs.size, i`
     DecreasesNode = ::Data.define(:terms, :location)
@@ -355,6 +367,9 @@ module Roupe
 
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
     InvariantNode = ::Data.define(:formula, :location)
+
+    # `constraint φ` in a class body: what holds of the state where a method begins and the state where it ends
+    ConstraintNode = ::Data.define(:formula, :location)
 
     # `assert x ≠ nil`, which the checker proves
     AssertNode = ::Data.define(:formula, :location)

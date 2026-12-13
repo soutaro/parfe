@@ -1,5 +1,7 @@
 require_relative "test_helper"
 require "prism"
+require "open3"
+require "rbconfig"
 
 class EmitterTest < Minitest::Test
   def parse(text, name)
@@ -313,6 +315,10 @@ class EmitterTest < Minitest::Test
     )
     result = emit("check! Σ x ∈ xs. x\n")
     assert_equal ["test.roupe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    result = emit("check! entry = Entry(:deposit, 1)\n")
+    assert_equal(
+      ["test.roupe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    )
   end
 
   def test_data
@@ -384,6 +390,89 @@ class EmitterTest < Minitest::Test
     assert_emit("x = begin obj.send(:foo)  end\ny = begin\n  1\nend\nz = begin end\n", "let x = dynamic { obj.send(:foo) }\nlet y = dynamic do\n  1\nend\nlet z = dynamic {}\n")
   end
 
+  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it
+  def test_exceptions_that_stop_the_program
+    unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::FrozenError"
+    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+    stopping = "#{unchecked}, ::NoMemoryError, ::ScriptError, ::SecurityError, ::SignalException, ::SystemExit, ::SystemStackError"
+    result = emit(<<~ROUPE)
+      class Failure < StandardError
+      end
+
+      class Reader
+        def read(xs :: Array⟨Integer⟩) → Integer
+          begin
+            raise new Failure("empty") if xs.empty?
+            count(xs)
+          rescue StandardError
+            puts("rescued")
+            0
+          ensure
+            puts("ensured")
+          end
+        end
+
+        def count(xs :: Array⟨Integer⟩) → Integer
+          xs.fetch(1)
+        ensure
+          puts("not printed")
+        end
+
+        def size(xs :: Array⟨Integer⟩) → Integer
+          xs.fetch(1)
+        rescue
+          0
+        end
+      end
+
+      let reader = new Reader()
+      puts(reader.read([]))
+      puts(reader.read([1]))
+    ROUPE
+    assert_equal(<<~RUBY, result.ruby)
+      class Failure < ::StandardError
+      end
+
+      class Reader
+        def read(xs)
+          begin
+            raise ::Failure.new("empty") if xs.empty?
+            count(xs)
+          rescue #{stopping}; #{stop}; rescue ::StandardError
+            puts("rescued")
+            0
+          ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+            puts("ensured")
+          end
+        end
+
+        def count(xs)
+          xs.fetch(1)
+        ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+          puts("not printed")
+        end
+
+        def size(xs)
+          xs.fetch(1)
+        rescue #{stopping}; #{stop}; rescue
+          0
+        end
+      end
+
+      reader = ::Reader.new()
+      puts(reader.read([]))
+      puts(reader.read([1]))
+    RUBY
+    ::Dir.mktmpdir do |dir|
+      path = ::File.join(dir, "reader.rb")
+      ::File.write(path, result.ruby)
+      stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
+      assert_equal "rescued\nensured\n0\n", stdout
+      assert_equal 1, status.exitstatus
+      assert_match "(IndexError)", stderr
+    end
+  end
+
   # What a file needs when it is loaded: the namespaces it opens, the superclasses, the mixins, and the constants in
   # the bodies outside methods
   def test_references
@@ -401,5 +490,121 @@ class EmitterTest < Minitest::Test
     assert_equal [[:Shop], [:Shop, :Item]], result.namespaces
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT]], result.load_references
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
+  end
+
+  def test_raises_when
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def withdraw(amount)
+
+
+
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    RUBY
+      class Account
+        def withdraw(amount :: Integer) → void
+          modifies @balance
+          raises   Overdraft when amount > @balance ∧
+            amount > 0
+          raise "no" if amount > @balance
+          @balance = @balance - amount
+        end
+      end
+    ROUPE
+  end
+
+  def test_methods_with_formulas
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Account
+        def balance
+          @balance
+        end
+
+        def covers?(amount)
+
+
+          amount <= @balance
+        end
+
+        private def first # the oldest
+          @entries.first
+        end
+      end
+
+      raise "check! failed: account.balance = 70 ∧ account.covers?(70)" unless ((account.balance == 70) && account.covers?(70))
+    RUBY
+      class Account
+        pure def balance → Integer ≜ signed_sum(entries)
+          @balance
+        end
+
+        pure def covers?(amount :: Integer) → bool ≜
+            amount ≤ balance
+          requires amount > 0
+          amount <= @balance
+        end
+
+        private pure def first → Entry? ≜ if entries.size > 0 then entries[0] else nil # the oldest
+          @entries.first
+        end
+      end
+
+      check! account.balance = 70 ∧ account.covers?(70)
+    ROUPE
+  end
+
+  def test_constraints
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Journal
+
+        def add(line)
+
+          @lines << line
+        end
+      end
+    RUBY
+      class Journal
+        constraint @lines.elements ⊑ @lines.elements′
+        def add(line :: Integer) → void
+          modifies @lines
+          @lines << line
+        end
+      end
+    ROUPE
+  end
+
+  def test_refinements_of_parameters
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Window
+        def scaled(
+          left,
+          by = 2,
+          offset: 0,
+          limit:
+        )
+
+          left + by + offset
+        end
+
+        def take(count) = count
+      end
+    RUBY
+      class Window
+        pure def scaled(
+          left :: Integer where left ≥ 0,
+          by = 2 :: Integer where by > 0,
+          offset: 0 :: Integer where offset ≥ 0,
+          limit: :: Integer where limit > 0
+        ) → Integer
+          ensures result ≥ 0
+          left + by + offset
+        end
+
+        pure def take(count :: Integer where count ≥ 0) → Integer = count
+      end
+    ROUPE
   end
 end

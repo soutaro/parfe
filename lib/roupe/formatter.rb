@@ -539,7 +539,7 @@ module Roupe
       when ::Roupe::AST::ModelValueNode
         text("model #{node.name} = #{node.variable}")
       when ::Roupe::AST::MeasureNode
-        parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", type_doc(parameter.type, false)) }
+        parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
         header = concat(
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
@@ -599,6 +599,8 @@ module Roupe
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
       when ::Roupe::AST::InvariantNode
         clause_doc(node, 0)
+      when ::Roupe::AST::ConstraintNode
+        concat("constraint ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
         concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::CheckNode
@@ -1064,8 +1066,11 @@ module Roupe
       when ::Roupe::AST::RaisesNode
         types = join(node.types.map { |type| type_doc(type, false) }, ", ")
         formula = node.formula
+        condition = node.condition
         if formula
           concat(keyword, types, " ensures ", spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        elsif condition
+          concat(keyword, types, " when ", spec_doc(condition, ::Roupe::Formatter::SPEC_QUANTIFIER))
         else
           concat(keyword, types)
         end
@@ -1132,6 +1137,9 @@ module Roupe
       when ::Roupe::AST::Spec::Sequence
         elements = node.elements.map { |element| spec_doc(element, ::Roupe::Formatter::SPEC_SUM) }
         concat("[", join(elements, ", "), "]")
+      when ::Roupe::AST::Spec::Data
+        arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
+        concat(type_doc(node.type, false), list("(", arguments, ")"))
       when ::Roupe::AST::Spec::RubyExpression
         concat("⟦", expression(node.expression, ::Roupe::Formatter::STATEMENT), "⟧")
       when ::Roupe::AST::Spec::Variable
@@ -1178,7 +1186,7 @@ module Roupe
       end
 
       case operator
-      when :"∈", :"∉", :"⊆"
+      when :"∈", :"∉", :"⊆", :"⊑"
         doc = concat(spec_doc(node.left, ::Roupe::Formatter::SPEC_SUM), " #{operator} ", spec_doc(node.right, ::Roupe::Formatter::SPEC_SUM))
         parenthesize(doc, ::Roupe::Formatter::SPEC_COMPARISON, min)
       when :"⇔"
@@ -1255,8 +1263,13 @@ module Roupe
         header << type_doc(node.return_type, false)
       end
       header_doc = group(*header)
+      formula = node.formula
+      if formula
+        # A formula in its own line is further in than the body
+        header_doc = group(header_doc, " ≜", nest(nest(line, spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))))
+      end
       # The parameters can break into lines, and a comment after the header is on its last line
-      header_end = node.return_type || node.parameters
+      header_end = formula || node.return_type || node.parameters
       header_line = header_end ? header_end.location.end_line : node.location.start_line
 
       contract = node.contract
@@ -1310,15 +1323,15 @@ module Roupe
       when ::Roupe::AST::MultiTargetNode
         target_doc(parameter)
       when ::Roupe::AST::RequiredParameterNode
-        concat(parameter.name.to_s, parameter_type_doc(parameter.type, block))
+        concat(parameter.name.to_s, refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::OptionalParameterNode
-        concat(parameter.name.to_s, " = ", default_value_doc(parameter.value, block), parameter_type_doc(parameter.type, block))
+        concat(parameter.name.to_s, " = ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::RestParameterNode
         concat("*", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       when ::Roupe::AST::RequiredKeywordParameterNode
-        concat("#{parameter.name}:", parameter_type_doc(parameter.type, block))
+        concat("#{parameter.name}:", refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::OptionalKeywordParameterNode
-        concat("#{parameter.name}: ", default_value_doc(parameter.value, block), parameter_type_doc(parameter.type, block))
+        concat("#{parameter.name}: ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
       when ::Roupe::AST::KeywordRestParameterNode
         concat("**", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       when ::Roupe::AST::BlockParameterNode
@@ -1331,6 +1344,11 @@ module Roupe
 
     private def parameter_type_doc(type, block)
       type ? concat(" :: ", type_doc(type, block)) : text("")
+    end
+
+    # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
+    private def refined_parameter_type_doc(name, type, block)
+      type && !block ? concat(" :: ", declared_type_doc(name, type)) : parameter_type_doc(type, block)
     end
 
     # A default value of a block parameter must not have `|`

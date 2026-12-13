@@ -808,6 +808,92 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
+  def test_raises_when
+    assert_equal(
+      [
+        [:ModifiesNode, { targets: [spec_var(:entries)] }],
+        [:RaisesNode, { types: [named(:Overdraft)], condition: compare(spec_var(:amount), :>, spec_var(:balance)) }],
+        [:EnsuresNode, { formula: compare([:Post, { subject: spec_var(:entries) }], :"=", spec_var(:entries)) }]
+      ],
+      statement("def withdraw(amount :: Integer) → void
+  modifies entries
+  raises   Overdraft when amount > balance
+  ensures  entries′ = entries
+end")[1][:contract]
+    )
+    assert_equal(
+      [
+        [:RaisesNode, {
+          types: [named(:Overdraft), named(:Closed)],
+          condition: [:Binary, { operator: :"∧", left: compare(spec_var(:amount), :>, spec_var(:balance)), right: spec_var(:closed) }]
+        }],
+        [:RaisesNode, { types: [named(:Other)] }],
+        [:RaisesNode, { types: [named(:Third)], formula: compare([:Post, { subject: spec_var(:balance) }], :"=", spec_var(:balance)) }]
+      ],
+      statement("def withdraw(amount :: Integer) → void
+  raises Overdraft, Closed when amount > balance ∧
+    closed
+  raises Other
+  raises Third ensures balance′ = balance
+end")[1][:contract]
+    )
+    assert_syntax_error(
+      "a method changes nothing where it raises by `raises … when`: write what it changes as `raises … ensures`",
+      "def withdraw(amount :: Integer) → void
+  raises Overdraft when amount > balance ensures balance′ = balance
+end"
+    )
+    assert_syntax_error "expected a formula, but found newline", "def withdraw(amount :: Integer) → void
+  raises Overdraft when
+end"
+  end
+
+  def test_data_value
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Post, { subject: spec_var(:entries) }],
+        :"=",
+        [:Binary, { operator: :+, left: spec_var(:entries), right: [:Sequence, { elements: [
+          [:Data, { type: named(:Entry), arguments: [[:Literal, { value: :deposit }], spec_var(:amount)] }]
+        ] }] }]
+      ) }],
+      statement("def deposit(amount :: Integer) → void
+  ensures entries′ = entries + [Entry(:deposit, amount)]
+end")[1][:contract][0]
+    )
+    # The name is written as a type is, and a value is read as any other
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Result],
+        :"=",
+        [:Call, {
+          receiver: [:Data, {
+            type: named(:Ledger, :Pair, arguments: [named(:Integer), named(:Symbol)]), arguments: [spec_int(1), [:Literal, { value: :x }]]
+          }],
+          name: :left
+        }]
+      ) }],
+      statement("def left → Integer
+  ensures result = Ledger::Pair⟨Integer, Symbol⟩(
+    1,
+    :x
+  ).left
+end")[1][:contract][0]
+    )
+    assert_equal(
+      [:RequiresNode, { formula: compare(spec_var(:unit), :"=", [:Data, { type: [:Name, { path: [:Unit], absolute: true }] }]) }],
+      statement("def take(unit :: Unit) → void
+  requires unit = ::Unit()
+end")[1][:contract][0]
+    )
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `LIMIT(…)`", "def add(a :: Integer) → void
+  requires a < LIMIT
+end"
+    assert_syntax_error "a constant in a formula is a `data` with its fields, as `Ledger::Entry(…)`", "def add(a :: Entry) → void
+  requires a = Ledger::Entry (1)
+end"
+  end
+
   def test_sequence
     assert_equal(
       [:EnsuresNode, { formula: compare(
@@ -962,5 +1048,96 @@ end"
     assert_syntax_error "unexpected `)`", "foo )"
     assert_syntax_error "expected a name, but found `1`", "let 1 = 2"
     assert_syntax_error "the name of a type alias must start with a lowercase letter: `type shape = ...`", "type Shape = Circle | Rect"
+  end
+
+  def test_method_with_formula
+    assert_equal(
+      [:DefNode, {
+        name: :balance,
+        pure: true,
+        return_type: named(:Integer),
+        formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }],
+        body: [:StatementsNode, { body: [[:InstanceVariableReadNode, { name: :@balance }]] }]
+      }],
+      statement("pure def balance → Integer ≜ signed_sum(entries)
+  @balance
+end")
+    )
+    covers = statement("pure def covers?(amount :: Integer) → bool ≜
+    amount ≤ balance
+  requires amount > 0
+  amount <= @balance
+end")
+    assert_equal compare(spec_var(:amount), :"≤", spec_var(:balance)), covers[1][:formula]
+    assert_equal [[:RequiresNode, { formula: compare(spec_var(:amount), :>, spec_int(0)) }]], covers[1][:contract]
+    # A specification has the formula, and the implementation the body
+    declared = ::Roupe::Parser.parse(::Roupe::Source.from_string("class Account
+  pure def balance → Integer ≜ signed_sum(entries)
+
+  pure def size → Integer
+end", name: "account.roupe"), specification: true).program.statements.body.map { |node| dump(node) }
+    assert_equal(
+      [
+        [:DefNode, {
+          name: :balance, pure: true, return_type: named(:Integer), formula: [:Call, { name: :signed_sum, arguments: [spec_var(:entries)] }]
+        }],
+        [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
+      ],
+      declared[0][1][:body][1][:body]
+    )
+    assert_syntax_error "expected a formula, but found `end`", "pure def balance → Integer ≜
+end"
+    assert_syntax_error(
+      "a method of `extern` has no body, and a method with a formula has one, which returns it",
+      "extern class Array⟨T⟩
+  pure def empty? → bool ≜ size = 0
+end"
+    )
+  end
+
+  def test_class_constraint
+    assert_equal(
+      [:ClassNode, { name: :Journal, body: [:StatementsNode, { body: [
+        [:ConstraintNode, { formula: binary(:"⊑", spec_var(:lines), [:Post, { subject: spec_var(:lines) }]) }]
+      ] }] }],
+      statement("class Journal
+  constraint lines ⊑ lines′
+end")
+    )
+    assert_equal binary(:"⊑", binary(:+, spec_var(:s), spec_var(:t)), spec_var(:u)), formula("s + t ⊑ u")
+    assert_syntax_error "`constraint` must be in a class body", "def foo → void
+  constraint x ≥ 0
+end"
+  end
+
+  def test_refinements_of_parameters
+    refinement = ->(name, operator) do
+      [:Refinement, { name: name, type: named(:Integer), formula: compare(spec_var(name), operator, spec_int(0)) }]
+    end
+    assert_equal(
+      [:ParametersNode, {
+        requireds: [[:RequiredParameterNode, { name: :count, type: refinement.(:count, :"≥") }]],
+        optionals: [[:OptionalParameterNode, { name: :by, value: int(1), type: refinement.(:by, :>) }]],
+        keywords: [
+          [:OptionalKeywordParameterNode, { name: :offset, value: int(0), type: refinement.(:offset, :"≥") }],
+          [:RequiredKeywordParameterNode, { name: :limit, type: refinement.(:limit, :>) }]
+        ]
+      }],
+      statement(
+        "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0, offset: 0 :: Integer where offset ≥ 0, " \
+        "limit: :: Integer where limit > 0) → Integer\n  count\nend"
+      )[1][:parameters]
+    )
+    assert_equal(
+      [[:MeasureParameterNode, { name: :n, type: refinement.(:n, :"≥") }]],
+      statement("measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n")[1][:parameters]
+    )
+    assert_equal(
+      [:ParametersNode, { requireds: [[:RequiredParameterNode, { name: :index, type: refinement.(:index, :"≥") }]] }],
+      statement("f = ->(index :: Integer where index ≥ 0) { index }")[1][:value][1][:parameters]
+    )
+    # The parameters of a block are between `|`, which a formula has too
+    assert_syntax_error "expected `|`, but found `where`", "xs.each { |x :: Integer where x > 0| x }"
+    assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
   end
 end

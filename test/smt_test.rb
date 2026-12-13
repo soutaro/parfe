@@ -67,4 +67,28 @@ class SMTTest < Minitest::Test
       solver.close
     end
   end
+
+  # A query that Z3 does not answer with the limit of its resources is given to it again after `(reset)`
+  def test_solver_asks_again
+    solver = ::Roupe::TypeChecker::SMT::Solver.new(limit: 1)
+    begin
+      product = ["(declare-const x Int)", "(declare-const y Int)", "(assert (= (* x y) 91))"]
+      answer = solver.check(product + ["(assert (< 1 x y))"], ["x", "y"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "x" => "7", "y" => "13" }, answer.values)
+
+      # The queries after it do not see it
+      answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "x" => "2" }, answer.values)
+      answer = solver.check(product + ["(assert (< 13 x y))"], [])
+      assert_equal :unsat, answer.status, answer.message
+
+      # An error of a command is of its query
+      answer = solver.check(["(declare-const x Int)", "(assert (< y 1))", "(assert (< x x))"], [])
+      assert_equal :rejected, answer.status
+    ensure
+      solver.close
+    end
+  end
 end

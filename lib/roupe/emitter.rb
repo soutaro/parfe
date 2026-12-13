@@ -21,9 +21,12 @@ module Roupe
     ERASED = [
       ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::ConstantDeclarationNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ExternNode,
-      ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode, ::Roupe::AST::ModelNode, ::Roupe::AST::ModelValueNode,
-      ::Roupe::AST::MeasureNode
+      ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode, ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode,
+      ::Roupe::AST::ModelValueNode, ::Roupe::AST::MeasureNode
     ]
+
+    # The exceptions of the core that are not `StandardError`s, which stop the program
+    STOPPING = ["::NoMemoryError", "::ScriptError", "::SecurityError", "::SignalException", "::SystemExit", "::SystemStackError"]
 
     # The Ruby operators of the logical and arithmetic operators of specifications
     SPEC_OPERATORS = {
@@ -118,6 +121,9 @@ module Roupe
         erase_location_lines(node.contract_location)
         visit(node.predicate, context)
         visit(node.statements, context)
+      when ::Roupe::AST::BeginNode
+        stop_unchecked(node)
+        node.to_h.each_value { |value| visit(value, context) }
       when ::Roupe::AST::AssertNode
         # Where a statement is needed, as in `assert x if c`
         replace(node.location.start_pos, node.location.end_pos, "nil")
@@ -133,6 +139,26 @@ module Roupe
         else
           node.to_h.each_value { |value| visit(value, context) }
         end
+      end
+    end
+
+    # An exception that is not checked, or that is not a `StandardError`, stops the program where a `rescue` or an
+    # `ensure` clause would take it: they would see the objects that the body left midway. A clause before the first
+    # `rescue` takes it, so that `rescue StandardError` takes the checked exceptions only, and an `ensure` clause runs
+    # where the body ends, jumps out, or raises a checked exception.
+    private def stop_unchecked(node)
+      unchecked = ::Roupe::TypeChecker::Checker::UNCHECKED.map { |name| "::#{name}" }
+      stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+      first = node.rescue_clauses.first
+      if first
+        start = first.location.start_pos
+        replace(start, start + "rescue".bytesize, "rescue #{(unchecked + ::Roupe::Emitter::STOPPING).join(", ")}; #{stop}; rescue")
+      end
+      ensure_clause = node.ensure_clause
+      if ensure_clause
+        start = ensure_clause.location.start_pos
+        stopping = "$! && !($!.is_a?(::StandardError) && [#{unchecked.join(", ")}].none? { |unchecked| $!.is_a?(unchecked) })"
+        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if #{stopping};")
       end
     end
 
@@ -202,11 +228,11 @@ module Roupe
       if parameters
         visit_parameters(parameters, inner)
       end
-      return_type = node.return_type
-      if return_type
-        # From the end of the signature before `→`
+      # The return type and the formula, from the end of the signature before `→`
+      erased = node.formula || node.return_type
+      if erased
         signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
-        erase(signature_end, return_type.location.end_pos)
+        erase(signature_end, erased.location.end_pos)
       end
       erase_location_lines(node.contract_location)
       visit(node.body, inner)
