@@ -12,8 +12,17 @@ module Roupe
     #   `loop_invariants` the invariants of the enclosing loop.
     # - `held` are the variables from before the enclosing loops, blocks, and bodies with `rescue`, where the code runs
     #   again or stops midway: the result of a method that returns `self` of a new object of them is only read there.
-    Context = Data.define(:class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping, :outer, :frame, :rescues, :cleanup, :loop_invariants, :held) do
-      def initialize(class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, frame: nil, loop_invariants: nil, held: [], **fields)
+    # - `takes` are the instance variables of `unique T` whose objects the enclosing loop or block takes: they are
+    #   assigned again where a round ends. `in_use` is the instance variable of `unique T` whose object the call that
+    #   is checked changes in place, for its block.
+    Context = Data.define(
+      :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
+      :outer, :frame, :rescues, :cleanup, :loop_invariants, :held, :takes, :in_use
+    ) do
+      def initialize(
+        class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
+        frame: nil, loop_invariants: nil, held: [], takes: [], in_use: nil, **fields
+      )
         super
       end
     end
@@ -87,8 +96,12 @@ module Roupe
         )
       end
 
+      # An error is reported once, also where the code is checked for each member of a union
       private def error(message, location)
-        @diagnostics << Diagnostic.new(message: message, location: location)
+        diagnostic = Diagnostic.new(message: message, location: location)
+        unless @diagnostics.include?(diagnostic)
+          @diagnostics << diagnostic
+        end
       end
 
       private def class_type(name)
@@ -147,7 +160,7 @@ module Roupe
           when AST::InvariantNode
             check_invariant_formula(statement, current_context)
           when AST::InstanceVariableDeclarationNode
-            check_refinements(statement.type, current_context, [], true, true)
+            check_refinements(statement.type, current_context, [], true, true, statement.kind == :var)
           when AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
@@ -180,22 +193,23 @@ module Roupe
       end
 
       # Reports the errors of the formulas of the refinements in a declared type, and of its type arguments
-      private def check_refinements(node, context, parameters, defined = true, kept = false)
-        resolved = check_declared(node, TypeContext.new(scopes: context.scopes, variables: context.variables + parameters), defined, kept)
+      private def check_refinements(node, context, parameters, defined = true, kept = false, handing = false)
+        resolved = check_declared(node, TypeContext.new(scopes: context.scopes, variables: context.variables + parameters), defined, kept, handing)
         deep_refinements(resolved).each { |refinement| @verifier.check_refinement(refinement) }
       end
 
       # A type in a declaration, whose type arguments are subtypes of the upper bounds of the type parameters. The
       # definitions have reported the errors of the type that they read, which is `defined`. `kept` is of the type of
-      # what keeps its objects, as an instance variable, which is not `fresh T`.
-      private def check_declared(node, type_context, defined = true, kept = false)
+      # what keeps its objects, as an instance variable, which is not `fresh T`, and `handing` of a `var` instance
+      # variable, which can be `unique T`.
+      private def check_declared(node, type_context, defined = true, kept = false, handing = false)
         count = @definitions.diagnostics.size
         resolved = @definitions.resolve(node, type_context)
         if defined
           @definitions.diagnostics.slice!(count..)
         end
         check_type_arguments(resolved, node.location)
-        check_new_types(resolved, node.location, !kept)
+        check_new_types(resolved, node.location, !kept, handing)
         resolved
       end
 
@@ -210,23 +224,31 @@ module Roupe
       # `fresh T` is the type of a new object where it is given: a parameter, a result, and the value of an annotation,
       # which `given` is. What keeps its objects has no new one, as what is read from it twice is the same object: an
       # instance variable, a constant, a field of a `data`, and the elements of a type argument, a tuple, or a record.
-      private def check_new_types(subject, location, given)
+      # `unique T` is the same, and it is also the type of a `var` instance variable, `handing`, which hands its
+      # object over: what its object owns goes with it, so its type arguments have no `own`, whose objects the
+      # variables of the methods can have.
+      private def check_new_types(subject, location, given, handing = false)
         case subject
         when Types::ClassInstance
-          if subject.ownership == :fresh && !given
-            error("`#{subject}` is the type of a parameter, of a result, or of the value of an annotation only", location)
+          held = handing && subject.ownership == :unique
+          if sole?(subject.ownership) && !given && !held
+            places = subject.ownership == :unique ? ", of the value of an annotation, or of a `var` instance variable" : ", or of the value of an annotation"
+            error("`#{subject}` is the type of a parameter, of a result#{places} only", location)
+          end
+          if held && represented?(subject)
+            error("an instance variable of `unique T` has no `own` in its type arguments: `#{subject}`", location)
           end
           subject.arguments.each { |argument| check_new_types(argument, location, false) }
         when Types::Interface, Types::Alias
           subject.arguments.each { |argument| check_new_types(argument, location, false) }
         when Types::Union
-          subject.types.each { |member| check_new_types(member, location, given) }
+          subject.types.each { |member| check_new_types(member, location, given, handing) }
         when Types::Tuple
           subject.types.each { |member| check_new_types(member, location, false) }
         when Types::Record
           subject.fields.each_value { |field| check_new_types(field, location, false) }
         when Types::Refinement
-          check_new_types(subject.base, location, given)
+          check_new_types(subject.base, location, given, handing)
         when Types::Function
           # Each call gives and returns its objects
           subject.parameters.each { |parameter| check_new_types(parameter, location, true) }
@@ -385,6 +407,7 @@ module Roupe
         self_type = node.singleton ? Types::ClassSingleton.new(name: definition.name) : definition.self_type
         raised = []
         variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
+        @values.enter
         locals = parameter_locals(node.parameters, method_type, entry_fields(definition, node, self_type))
         made = locals.receiver
         if made && node.name == :initialize
@@ -453,11 +476,11 @@ module Roupe
         parameters = method_type.parameters
         node.requireds.each_with_index do |parameter, index|
           if parameter.is_a?(AST::RequiredParameterNode)
-            current = current.declare(parameter.name, :let, parameters.requireds[index] || unknown_type)
+            current = entry_value(current.declare(parameter.name, :let, handed(parameters.requireds[index] || unknown_type)), parameter.name)
           end
         end
         node.optionals.each_with_index do |parameter, index|
-          current = current.declare(parameter.name, :let, parameters.optionals[index] || unknown_type)
+          current = current.declare(parameter.name, :let, handed(parameters.optionals[index] || unknown_type))
         end
         rest = node.rest
         rest_type = parameters.rest
@@ -466,7 +489,8 @@ module Roupe
         end
         node.keywords.each do |parameter|
           keyword_type = parameters.required_keywords[parameter.name] || parameters.optional_keywords[parameter.name] || unknown_type
-          current = current.declare(parameter.name, :let, keyword_type)
+          declared = current.declare(parameter.name, :let, handed(keyword_type))
+          current = parameter.is_a?(AST::OptionalKeywordParameterNode) ? declared : entry_value(declared, parameter.name)
         end
         keyword_rest = node.keyword_rest
         keyword_rest_type = parameters.keyword_rest
@@ -481,6 +505,29 @@ module Roupe
           current = block_type.escaping ? current.declare(block.name, :let, declared) : current.declare_block(block.name, declared)
         end
         current
+      end
+
+      # The value of a parameter that the caller gives is there at the entry of the method. A default value can be an
+      # object that the method creates.
+      private def entry_value(locals, name)
+        local = locals.get(name)
+        value = local ? local.value : nil
+        if value.is_a?(SMT::Name)
+          @values.declare_entry(value.name)
+        end
+        locals
+      end
+
+      # The object of a parameter of `fresh T` is one that the caller created, and that nothing else changes: in the
+      # method, the lambda, or the block, it is handed over, `unique T`, and not a new object of its own, which the
+      # result of `fresh T` is.
+      private def handed(subject)
+        unless members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+          return subject
+        end
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: :unique) : member
+        end)
       end
 
       # The default values of the parameters are of their types. A default value reads the parameters before its own,
@@ -531,7 +578,7 @@ module Roupe
             end
           end
           before = current.with(variables: visible)
-          typed = declared ? check(parameter.value, declared, before, context) : synthesize(parameter.value, before, context)
+          typed = declared ? check(parameter.value, handed(declared), before, context) : synthesize(parameter.value, before, context)
           visible.each do |name, local|
             after = typed.locals.get(name)
             if after && after.current != local.current
@@ -665,15 +712,21 @@ module Roupe
         Typed.new(type: local.current, locals: locals, value: local.value)
       end
 
-      # Whether the type is of a new object
+      # Whether the type is of an object that nothing else changes: a new one, `fresh T`, or one that is handed over,
+      # `unique T`. Its variable is the only reference that changes it, until it is given.
       private def new?(subject)
-        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && sole?(member.ownership) }
+      end
+
+      # Whether the ownership is of an object that nothing else changes
+      private def sole?(ownership)
+        ownership == :fresh || ownership == :unique
       end
 
       # The type of a new object after it is given: of the representation, shared, which is nil, or only read
       private def given(subject, ownership)
         Types.union(members(subject).map do |member|
-          member.is_a?(Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: ownership) : member
+          member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? member.with(ownership: ownership) : member
         end)
       end
 
@@ -688,7 +741,7 @@ module Roupe
         case target.ownership
         when :view
           subject
-        when :fresh
+        when :fresh, :unique
           given(subject, :view)
         else
           given(subject, target.ownership)
@@ -791,9 +844,11 @@ module Roupe
 
       # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates.
       # `declared` is the type that the method declares: the proofs know the object from the values before it when the
-      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver.
+      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver. The
+      # result of a method that returns `unique T` is handed over: the caller changes it too, and it can be an object
+      # that was there before.
       private def fresh_result(typed, declared)
-        unless members(typed.type).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh }
+        unless new?(typed.type)
           return typed
         end
         made = declared.is_a?(Types::ClassInstance) && declared.ownership == :fresh
@@ -1004,8 +1059,7 @@ module Roupe
         when AST::LocalVariableDeclarationNode
           local_declaration(node, locals, context)
         when AST::InstanceVariableReadNode
-          variable = instance_variable(node.name, node.location, context)
-          Typed.new(type: variable ? variable.type : invalid, locals: locals, value: simple_value(node, locals))
+          instance_variable_read(node, locals, context)
         when AST::InstanceVariableWriteNode
           instance_variable_write(node, locals, context)
         when AST::ConstantReadNode, AST::ConstantPathNode
@@ -1140,7 +1194,7 @@ module Roupe
         when Types::Union
           Types.union(subject.types.map { |member| widen(member) })
         when Types::ClassInstance
-          subject.ownership == :fresh ? subject.with(ownership: nil) : subject
+          sole?(subject.ownership) ? subject.with(ownership: nil) : subject
         else
           subject
         end
@@ -1302,7 +1356,7 @@ module Roupe
                   unknown_type
                 end
               parameters << parameter_type
-              inner = inner.declare(parameter.name, :let, parameter_type)
+              inner = inner.declare(parameter.name, :let, handed(parameter_type))
             end
           end
         end
@@ -1311,7 +1365,7 @@ module Roupe
         raised = []
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
-          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil, takes: []
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -1341,13 +1395,21 @@ module Roupe
           error("`#{node.name}` is `let`, and cannot be assigned", node.location)
         end
         check_outer_assignment(node.name, node.location, context)
-        typed = check(node.value, local.declared, locals, context)
+        # A variable that only reads does not take the object of an instance variable of `unique T`
+        taken = only_read?(local.declared) ? nil : taken_value(node.value, locals, context)
+        typed = taken ? check_typed(taken, local.declared, node.location) : check(node.value, local.declared, locals, context)
         value = value_term(typed, node.name.to_s)
         Typed.new(type: typed.type, locals: typed.locals.assign(node.name, typed.type, value), value: value)
       end
 
+      # Whether the objects of the type are only read
+      private def only_read?(subject)
+        classes = members(subject).select { |member| member.is_a?(Types::ClassInstance) }
+        !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :view }
+      end
+
       private def local_declaration(node, locals, context)
-        typed = synthesize(node.value, locals, context)
+        typed = taken_value(node.value, locals, context) || synthesize(node.value, locals, context)
         target = node.target
         case target
         when AST::LocalVariableTargetNode
@@ -1439,13 +1501,18 @@ module Roupe
           end
           check_instance_variable_kind(variable, target.location, context)
           check_field_assignment(variable, target.location, context)
+          if handing?(variable.type)
+            check_not_taken(target.name, locals, target.location)
+          end
           # An instance variable of `own T` takes a new object only, and keeps the one it has
           taken = @definitions.taking(variable.type)
           kept = node.operator == :"||" || node.operator == :"&&"
-          assigned = operator_value(variable.type, node, locals, context, locals.field(target.name), taken == variable.type ? nil : taken)
+          expected = taken == variable.type && !handing?(variable.type) ? nil : taken
+          assigned = operator_value(variable.type, node, locals, context, locals.field(target.name), expected)
           checked = check_typed(assigned, kept ? variable.type : taken, target.location)
           assigned_value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
-          Typed.new(type: checked.type, locals: checked.locals.assign_field(target.name, assigned_value, checked.type), value: assigned_value)
+          assigned_locals = checked.locals.give_back(target.name).assign_field(target.name, assigned_value, checked.type)
+          Typed.new(type: stored(checked.type, variable), locals: assigned_locals, value: assigned_value)
         else
           member_write(node, target, locals, context)
         end
@@ -1525,8 +1592,7 @@ module Roupe
 
       # The value at the right of `x ||= v` and `x &&= v`, which is of `taken` when the variable takes only such values
       private def operand(node, taken, locals, context)
-        value = synthesize(node, locals, context)
-        taken ? check_typed(value, taken, node.location) : value
+        taken ? check(node, taken, locals, context) : synthesize(node, locals, context)
       end
 
       # The value of `x += v`, `x ||= v`, and `x &&= v`
@@ -1576,13 +1642,133 @@ module Roupe
 
       # The instance variables of a class are seen only in its own body
       private def instance_variable(name, location, context)
-        class_name = context.class_name
-        definition = class_name ? @definitions.class_definition(class_name) : nil
-        variable = definition && !context.self_type.is_a?(Types::ClassSingleton) ? definition.instance_variables[name] : nil
+        variable = declared_instance_variable(name, context)
         unless variable
           error("`#{name}` is not declared in the class", location)
         end
         variable
+      end
+
+      # The instance variable of the class of the code, or nil
+      private def declared_instance_variable(name, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        definition && !context.self_type.is_a?(Types::ClassSingleton) ? definition.instance_variables[name] : nil
+      end
+
+      # Whether the type is of an instance variable that hands its object over: `unique T`
+      private def handing?(subject)
+        members(subject).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :unique }
+      end
+
+      # The instance variable of `unique T` that the node reads where its object can be taken or changed in place: in a
+      # method that is not `pure`, and not in a lambda or an escaping block, which only read it
+      private def handing_variable(node, context)
+        unless node.is_a?(AST::InstanceVariableReadNode)
+          return nil
+        end
+        variable = declared_instance_variable(node.name, context)
+        frame = context.frame
+        reading = context.escaping || (frame && frame.node.pure && !frame.node.trusted)
+        variable && handing?(variable.type) && !reading ? variable : nil
+      end
+
+      # The value of an instance variable. One of `unique T` is only read as a value: its object stays where it is,
+      # until a local variable takes it.
+      private def instance_variable_read(node, locals, context)
+        variable = instance_variable(node.name, node.location, context)
+        unless variable
+          return Typed.new(type: invalid, locals: locals)
+        end
+        unless handing?(variable.type)
+          return Typed.new(type: variable.type, locals: locals, value: simple_value(node, locals))
+        end
+        check_not_taken(node.name, locals, node.location)
+        Typed.new(type: given(variable.type, :view), locals: locals, value: simple_value(node, locals))
+      end
+
+      # An instance variable of `unique T` whose object a local variable took has no object until it is assigned, and
+      # one whose object a method is changing in place is not read in the block of the method
+      private def check_not_taken(name, locals, location)
+        if locals.taken.include?(name)
+          error("`#{name}` has no object: a variable took it, and `#{name}` is not assigned since", location)
+        elsif locals.lent.include?(name)
+          error("`#{name}` is not read in the block of a method that is changing its object", location)
+        end
+      end
+
+      # `let tokens = @tokens` takes the object of an instance variable of `unique T`: the variable is the only one
+      # that changes it from then on, as the variable of the result of `unique T`, and the instance variable has no
+      # object until it is assigned. It is nil for another value.
+      private def taken_value(node, locals, context)
+        variable = handing_variable(node, context)
+        unless variable && node.is_a?(AST::InstanceVariableReadNode)
+          return nil
+        end
+        value = locals.field(node.name)
+        if locals.taken.include?(node.name) || locals.lent.include?(node.name)
+          check_not_taken(node.name, locals, node.location)
+          return Typed.new(type: given(variable.type, :view), locals: locals, value: value)
+        end
+        name = @values.fresh(node.name.to_s.delete_prefix("@"), variable.type)
+        family = locals.own_family(node.name)
+        if family
+          @values.declare_taken(name, family)
+        end
+        current = value ? locals.assume(SMT.equality(SMT.name(name), value)) : locals
+        Typed.new(type: variable.type, locals: current.created(name).take(node.name), value: SMT.name(name))
+      end
+
+      # The instance variables of `unique T` whose objects the code takes, by the nodes that read them
+      private def take_sites(value, sites, context)
+        case value
+        when AST::LocalVariableDeclarationNode, AST::LocalVariableWriteNode
+          taken = value.value
+          if taken.is_a?(AST::InstanceVariableReadNode) && handing_variable(taken, context)
+            sites << taken
+          end
+          take_sites(taken, sites, context)
+        when Array
+          value.each { |element| take_sites(element, sites, context) }
+        when Location, AST::DefNode, AST::LambdaNode
+          nil
+        when Data
+          value.to_h.each_value { |field| take_sites(field, sites, context) }
+        end
+      end
+
+      # The names of the instance variables of `unique T` whose objects the code takes
+      private def taken_names(value, context)
+        sites = []
+        take_sites(value, sites, context)
+        sites.map { |site| site.name }.uniq
+      end
+
+      # A round of a loop or of a block ends with the objects of the instance variables that it took: the next round
+      # reads them, and so does the code after it
+      private def check_round(locals, takes, place, location)
+        locals.taken.each do |name|
+          if takes.include?(name)
+            error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
+          end
+        end
+      end
+
+      # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
+      # objects: a call that is not `pure` can read them, change their objects, and hand them over
+      private def check_taken(locals, place, location)
+        locals.taken.each do |name|
+          error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
+        end
+        locals.lent.each do |name|
+          error("`#{name}` is in use #{place}: this is the block of a method that is changing its object", location)
+        end
+      end
+
+      # The value of an assignment to an instance variable is the object that the instance variable has from then on,
+      # as the instance variable says it: a new object is of the representation, shared, or only read
+      private def stored(subject, variable)
+        new?(subject) ? transfer(subject, variable.type) : subject
       end
 
       private def instance_variable_write(node, locals, context)
@@ -1602,7 +1788,7 @@ module Roupe
           current = current.narrow(taken, transfer(before.current, variable.type))
         end
         value = value_term(typed, node.name.to_s)
-        Typed.new(type: typed.type, locals: current.assign_field(node.name, value, typed.type), value: value)
+        Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assign_field(node.name, value, typed.type), value: value)
       end
 
       # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
@@ -1799,10 +1985,14 @@ module Roupe
         end
         condition = condition(condition_node, entry, context)
         breaks = []
-        loop_context = context.with(breaks: breaks, nexts: nil, next_type: nil, loop_invariants: invariants, held: context.held + locals.variables.keys)
+        takes = taken_names([condition_node, body], context)
+        loop_context = context.with(
+          breaks: breaks, nexts: nil, next_type: nil, loop_invariants: invariants, held: context.held + locals.variables.keys, takes: takes
+        )
         body_typed = statements(body, until_loop ? condition.falsy : condition.truthy, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
+          check_round(body_typed.locals, takes, "at the end of the loop", body ? body.location : condition_node.location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round
         finished = until_loop ? condition.truthy : condition.falsy
@@ -1817,6 +2007,7 @@ module Roupe
           return to_bottom(jump_value(value, context.return_type, node.location, locals, context))
         end
         typed = value ? synthesize(value, locals, context) : Typed.new(type: nil_type, locals: locals)
+        check_round(typed.locals, context.takes, "at `break`", node.location)
         if breaks
           breaks << typed.type
         elsif context.escaping == :block
@@ -1845,6 +2036,7 @@ module Roupe
         if invariants && nexts.nil?
           check_loop_invariants(invariants, typed.locals, "at `next`", context)
         end
+        check_round(typed.locals, context.takes, "at `next`", node.location)
         to_bottom(typed)
       end
 
@@ -1895,7 +2087,15 @@ module Roupe
         # The exceptions of the body that no clause rescues go out of the `begin`
         raised = []
         rescues = node.rescue_clauses.flat_map { |clause| rescued_classes(clause, context) }
-        # The body can stop midway where a clause rescues or runs after it
+        # The body can stop midway where a clause rescues or runs after it, with the instance variable of `unique T`
+        # and the variable that took its object
+        unless node.rescue_clauses.empty? && ensure_clause.nil?
+          sites = []
+          take_sites(node.statements, sites, context)
+          sites.each do |site|
+            error("`#{site.name}` is taken in a body with `rescue` or `ensure`, which can stop before `#{site.name}` is assigned", site.location)
+          end
+        end
         stopping = node.rescue_clauses.empty? && ensure_clause.nil? ? context.held : context.held + locals.variables.keys
         body_context = clause_context.with(raised: raised, rescues: context.rescues + rescues, held: stopping)
         body = statements(node.statements, locals, body_context, else_clause ? nil : expected)
@@ -2201,6 +2401,8 @@ module Roupe
         block_called = false
         # The local variable of a new object that the receiver is
         origin = nil
+        # The instance variable of `unique T` that the receiver is: the method is called on its object in place
+        in_place = receiver ? handing_variable(receiver, context) : nil
         if receiver.is_a?(AST::LocalVariableReadNode) && noescape_local?(receiver, current)
           # A block that does not escape can be called
           check_captured(receiver, current, context)
@@ -2216,6 +2418,10 @@ module Roupe
             elsif receiver.is_a?(AST::CallNode)
               # Nor the object of the variable that the receiver is, as `xs` of `xs.push(1).push(2)`
               call(receiver, current, context, nil)
+            elsif in_place && receiver.is_a?(AST::InstanceVariableReadNode)
+              # Nor the object of an instance variable of `unique T`, which nothing else changes
+              check_not_taken(receiver.name, current, receiver.location)
+              Typed.new(type: in_place.type, locals: current, value: current.field(receiver.name))
             elsif literal_type
               check(receiver, literal_type, current, context)
             else
@@ -2241,19 +2447,34 @@ module Roupe
           receiver_type = refine(receiver_type, known_receiver, current)
         end
         block = node.block
+        # A method that changes the object of an instance variable of `unique T` in place has it until it returns:
+        # its block does not read the instance variable, and the instance variable is not assigned meanwhile
+        changing = !in_place.nil? && members(receiver_type).any? do |member|
+          found = lookup(member, node.name)
+          !found.nil? && !pure_call?(found.method, receiver_type)
+        end
         returned = call_method(
-          receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current, context, expected,
-          known_receiver
+          receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current,
+          changing && in_place ? context.with(in_use: in_place.name) : context, expected, known_receiver
         )
+        family = in_place ? current.own_family(in_place.name) : nil
+        if changing && in_place && family && returned.locals.version(family) != current.version(family)
+          error("`#{in_place.name}` can be assigned while `#{node.name}` changes its object", node.location)
+        end
         # A block that does not escape is the code of the caller, which changes what the caller can: any field
         called = block_called ? returned.with(locals: returned.locals.havoc_families(@values.mutable_families)) : returned
         if receiver && node.name == :freeze && node.arguments.empty? && block.nil? && !optional
-          frozen_object = freeze_call(receiver, receiver_type, known_receiver, called, node.location, origin)
+          # The object of an instance variable stays where it is, and is not frozen there
+          frozen_object = freeze_call(receiver, in_place ? given(receiver_type, :view) : receiver_type, known_receiver, called, node.location, origin)
           if frozen_object
             return frozen_object
           end
         end
         result_type = optional ? Types.optional(called.type) : called.type
+        if in_place && new?(result_type) && returns_self?(receiver_type, node.name)
+          # The result of a method that returns `self` is the object of the instance variable, which is only read
+          result_type = given(result_type, :view)
+        end
         defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
         if defining
           value = @verifier.fresh(node.name.to_s, Types::Bool.new)
@@ -2305,7 +2526,7 @@ module Roupe
         end
         frozen_type = Types.union(classes.map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: :frozen) : member })
         # A string literal without interpolation is an object that nothing else has
-        unless new?(receiver_type) && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :fresh } || receiver.is_a?(AST::StringNode)
+        unless new?(receiver_type) && classes.all? { |member| member.is_a?(Types::ClassInstance) && sole?(member.ownership) } || receiver.is_a?(AST::StringNode)
           error("only a new object can be frozen, and `#{receiver.location.text.gsub(/\s+/, " ")}` is `#{receiver_type}`", location)
           return called.with(type: frozen_type, value: receiver_value)
         end
@@ -2584,23 +2805,30 @@ module Roupe
         end
         typed = Typed.new(type: Types.union(types), locals: called.locals)
         values = called.values.merge(argument_values)
-        if found.size == 1
+        # The members of a union that differ in their ownership only, as a new object that one branch gave, call one
+        # method
+        if found.all? { |_, member_found| member_found.method.owner == method.owner && member_found.method.singleton == method.singleton }
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
           contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context)
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
-        # A receiver of a union calls one of the methods, whose postconditions are not known
+        # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
+        # of them changes is not known after it, as their postconditions are not
         found.each do |member_receiver, member_found|
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), typed.locals, name_location)
         end
-        typed
+        changed = typed
+        found.each do |member_receiver, member_found|
+          changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, name_location, locals, context, false)
+        end
+        typed.with(locals: changed.locals)
       end
 
-      # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` is of
-      # one object only. The receiver can be of a class that inherits its class.
+      # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
+      # `unique T` is of one object only. The receiver can be of a class that inherits its class.
       private def check_copy(receiver, method, location)
         unless method.name == :dup && method.owner == [:Object]
           return
@@ -2610,12 +2838,12 @@ module Roupe
           @copied[path] = related_classes(path).filter_map do |related|
             definition = @definitions.class_definition(related)
             owned = definition ? definition.instance_variables.values.find { |variable| owned?(variable.type) } : nil
-            owned ? "`#{owned.name}` of `#{related.join("::")}`" : nil
+            owned ? "`#{owned.name}` of `#{related.join("::")}`, which is `#{handing?(owned.type) ? "unique" : "own"}`" : nil
           end.first
         end
         owned = @copied[path]
         if owned
-          error("`dup` gives the copy the object of #{owned}, which is `own`", location)
+          error("`dup` gives the copy the object of #{owned}", location)
         end
       end
 
@@ -2747,7 +2975,11 @@ module Roupe
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
       # and the block. `changing` says that the method can change its receiver: it is not `pure`.
-      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false, changing = false)
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false)
+        # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
+        # of the calls in its arguments: it has no object in the block, which runs while the method has it
+        in_use = outer.in_use
+        context = in_use ? outer.with(in_use: nil) : outer
         renaming = mapping.dup
         method_type.type_parameters.each { |parameter| renaming[parameter.name] = fresh_variable(parameter.name) }
         free = method_type.type_parameters.map { |parameter| renaming.fetch(parameter.name) }.filter_map { |variable| variable.is_a?(Types::Variable) ? variable.name : nil }
@@ -2759,7 +2991,7 @@ module Roupe
         # gives its parameters of the representation new objects. The `own` in the type arguments of the receiver is
         # of the object whose field it is.
         prepare = ->(subject) do
-          declared = foreign ? Types.adapt(subject, :own, :fresh) : subject
+          declared = foreign ? Types.adapt(subject, :own, :unique) : subject
           bind_receiver(Types.substitute(declared, kept), keeper)
         end
         prepare_result = ->(subject) do
@@ -2772,7 +3004,7 @@ module Roupe
             if foreign && function.is_a?(Types::Function)
               function.with(
                 parameters: function.parameters.map { |parameter| Types.read(parameter) },
-                return_type: Types.adapt(function.return_type, :own, :fresh)
+                return_type: Types.adapt(function.return_type, :own, :unique)
               )
             else
               function
@@ -2799,7 +3031,7 @@ module Roupe
           unless changing && variable && local && new?(local.current)
             return checked.locals
           end
-          declared = foreign ? Types.adapt(parameter, :own, :fresh) : parameter
+          declared = foreign ? Types.adapt(parameter, :own, :unique) : parameter
           plain = bind_receiver(Types.substitute(declared, renaming), receiver_type)
           plain == prepare.call(parameter) ? checked.locals : checked.locals.narrow(variable, transfer(local.current, Types.substitute(plain, inferred)))
         end
@@ -2957,7 +3189,7 @@ module Roupe
           if method_block
             function = block_type(prepare_block.call(method_block.function), inferred, taken)
             if function.is_a?(Types::Function)
-              current = block_node(block, function, method_block.escaping, free, inferred, breaks, current, context)
+              current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
             end
           else
             error("`#{name}` takes no block", block.location)
@@ -2975,7 +3207,7 @@ module Roupe
                 error("`&:#{expression.value}` calls `#{expression.value}` of what the block is given, and the block of `#{name}` is given nothing", block.location)
               else
                 called = symbol_block(expression, function.parameters.size, block.location)
-                current = block_node(called, function, method_block.escaping, free, inferred, breaks, current, context)
+                current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use)
               end
             end
           elsif expression.is_a?(AST::LocalVariableReadNode) && noescape_local?(expression, current)
@@ -2983,6 +3215,11 @@ module Roupe
             if method_block.escaping
               error("`#{expression.name}` does not escape, and cannot be passed to an escaping block", expression.location)
             end
+            if in_use
+              error("`#{name}` changes the object of `#{in_use}`, and `#{expression.name}` can assign `#{in_use}` meanwhile: write the block here", expression.location)
+            end
+            # The block is the code of the caller, which the method calls
+            check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
           else
             current = check_argument(expression, nil, Types.optional(block_type(prepare_block.call(method_block.function), inferred, taken)), free, inferred, current, context).locals
@@ -3234,6 +3471,15 @@ module Roupe
       # The parameters of a block come from the function of the method, and its value decides the free type variables
       # of the return type. The variables the block assigns have their declared types after it.
       #
+      # The block of a call. `in_use` is the instance variable of `unique T` whose object the method changes in place:
+      # the method has the object while the block runs, so the instance variable has none in the block.
+      private def used_block(node, function, escapes, free, inferred, breaks, locals, context, in_use)
+        unless in_use && !escapes
+          return block_node(node, function, escapes, free, inferred, breaks, locals, context)
+        end
+        block_node(node, function, escapes, free, inferred, breaks, locals.lend(in_use), context).return_lent(in_use)
+      end
+
       # A block that does not escape raises its exceptions in the method, and collects the values of `break` in `breaks`.
       # An escaping block raises only the exceptions of its function, and cannot assign the variables outside it.
       private def block_node(node, function, escapes, free, inferred, breaks, locals, context)
@@ -3248,6 +3494,7 @@ module Roupe
         collect_read(node.body, escapes, read)
         released = release(locals, read, nil)
         inner = escapes ? escaped(released) : released.havoc(assigned).havoc_fields(fields).havoc_families(families)
+        takes = escapes ? [] : taken_names(node.body, context)
         parameters = node.parameters
         if parameters
           requireds = parameters.requireds
@@ -3261,7 +3508,7 @@ module Roupe
             when AST::RequiredParameterNode
               annotation = parameter.type
               declared = annotation ? resolve(annotation, context) : parameter_type
-              inner = declare_local(parameter.name, :let, declared, inner, parameter.name_location)
+              inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
             end
@@ -3277,15 +3524,18 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], loop_invariants: nil,
-              held: context.held + locals.variables.keys
+              held: context.held + locals.variables.keys, takes: []
             )
           else
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, loop_invariants: nil,
-              held: context.held + locals.variables.keys
+              held: context.held + locals.variables.keys, takes: takes
             )
           end
         body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
+        unless body.type.is_a?(Types::Bottom)
+          check_round(body.locals, takes, "at the end of the block", node.location)
+        end
         if open
           infer(return_type, widen(Types.union([body.type] + nexts)), free, inferred)
         end
@@ -3465,6 +3715,18 @@ module Roupe
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
       # `data` are the values of its keywords.
       private def new_object(method, definition, arguments, values, created, location, before)
+        # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
+        # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
+        # new object and what it creates.
+        declaration = @definitions.environment.declaration(method.owner)
+        initializer = method.node
+        changing = initializer.nil? || initializer.contract.any? { |clause| clause.is_a?(AST::ModifiesNode) }
+        parameters = method.overloads.fetch(0).parameters
+        declared = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
+        declared += [parameters.rest, parameters.keyword_rest].compact
+        if (changing || declared.any? { |parameter| takes?(parameter) }) && definition.kind != :data && !(declaration && declaration.extern)
+          check_taken(created.locals, "before `new` of `#{definition.name.join("::")}`, whose `initialize` has `modifies` or takes an object", location)
+        end
         created_type = created.type
         typed = created_type.is_a?(Types::ClassInstance) ? created.with(type: created_type.with(ownership: :fresh)) : created
         name = @values.fresh("new", typed.type)
@@ -3526,6 +3788,7 @@ module Roupe
         if frame
           check_invariants(frame, called.locals, "before calling `super`", node.location)
         end
+        check_taken(called.locals, "before calling `super`", node.location)
         Typed.new(type: called.type, locals: called.locals)
       end
 
@@ -3716,6 +3979,7 @@ module Roupe
         if frame
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
+        check_taken(called.locals, "before `yield`", node.location)
         Typed.new(type: called.type, locals: called.locals)
       end
 
@@ -3732,7 +3996,9 @@ module Roupe
         if node.singleton
           return empty
         end
-        current = empty.with(receiver: @values.fresh("self", self_type), owner: definition.name)
+        receiver = @values.fresh("self", self_type)
+        @values.declare_entry(receiver)
+        current = empty.with(receiver: receiver, owner: definition.name)
         definition.instance_variables.each do |name, variable|
           family = @verifier.instance_family(definition.name, name)
           if family && node.name == :initialize && variable.kind == :var
@@ -3889,6 +4155,7 @@ module Roupe
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_taken(current, "when `#{frame.method.name}` returns", location)
       end
 
       # A checked exception that leaves the method keeps the postconditions of its `raises` and the invariants
@@ -3908,6 +4175,7 @@ module Roupe
           end
         end
         check_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
       end
 
       # The last statement of the body, or the name of the method
@@ -3966,13 +4234,18 @@ module Roupe
       end
 
       # The invariant before a call that is not pure, the precondition, the fields in the `modifies` of the method, and
-      # the postconditions, whose `result` is the value of the call. The value of a reader is its field.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context)
+      # the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
+      # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
+      # preconditions are proved before, and what each can change is not known after the call.
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true)
         frame = context.frame
         current = typed.locals
         reads = pure_call?(method, receiver_type)
         if frame && !reads
           check_invariants(frame, current, "before calling `#{method.name}`", location)
+        end
+        unless reads
+          check_taken(current, "before calling `#{method.name}`", location)
         end
         self_value = current.receiver
         on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
@@ -3987,16 +4260,20 @@ module Roupe
           end
         # The class of the receiver, also of a refinement, with its ownership
         receiver_classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-        only_class = receiver_classes.size == 1 ? receiver_classes[0] : nil
+        only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
         object_type = only_class.is_a?(Types::ClassInstance) ? only_class : Types::ClassInstance.new(name: method.owner, arguments: [])
         bound = Bound.new(term: object, type: object_type)
         parameters = parameter_bounds(method, arguments, before, values)
-        check_requires(method, bound, parameters, current, location)
+        if known
+          check_requires(method, bound, parameters, current, location)
+        end
         pre = current
         changes = footprint(method, bound, parameters, current)
         # The methods of other classes on `self` do not change its instance variables
         other_class = on_self && method.owner != context.class_name
         owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
+        # The object of an instance variable of `unique T` is of the representation while it is there
+        owned ||= !handing_variable(receiver, context).nil?
         unless other_class
           changes.each do |family, changed|
             # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
@@ -4025,7 +4302,7 @@ module Roupe
           # The method can change the representation of its receiver, and not the objects that the receiver does not
           # own. A receiver that is `self`, of its representation, or new does not own `self`.
           classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :fresh) })
+          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) })
           # A method of a class itself changes no object of the class
           receiver_families = method.singleton ? [] : represented(object_type.name)
           # A shared receiver changes with what it owns, which the `modifies` of the caller says
@@ -4042,6 +4319,9 @@ module Roupe
           if exception.is_a?(Types::ClassInstance) && checked?(exception)
             exceptional_exit(exception, current, location, context)
           end
+        end
+        unless known
+          return typed.with(locals: current)
         end
         read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
         if read
@@ -4151,11 +4431,30 @@ module Roupe
         related
       end
 
-      # Whether a value of the type can be an object of the representation: of `own T`, and not of a `data`, whose
-      # objects have no owners
+      # Whether a value of the type can be an object of the representation: of `own T` or `unique T`, and not of a
+      # `data`, whose objects have no owners
       private def owned?(subject)
         members(subject).any? do |member|
-          member.is_a?(Types::ClassInstance) && member.ownership == :own && !@subtyping.immutable?(member.name)
+          member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :unique) && !@subtyping.immutable?(member.name)
+        end
+      end
+
+      # Whether a parameter of the type can take an object that its method changes without `modifies`: one of
+      # `fresh T`, `unique T`, or `own T`, or of a type parameter, which can be one of them
+      private def takes?(subject)
+        case subject
+        when Types::ClassInstance
+          [:fresh, :unique, :own].include?(subject.ownership) || subject.arguments.any? { |argument| takes?(argument) }
+        when Types::Union, Types::Tuple
+          subject.types.any? { |member| takes?(member) }
+        when Types::Record
+          subject.fields.values.any? { |field| takes?(field) }
+        when Types::Refinement
+          takes?(subject.base)
+        when Types::Variable
+          true
+        else
+          false
         end
       end
 
@@ -4163,7 +4462,7 @@ module Roupe
       private def owns?(subject, path)
         case subject
         when Types::ClassInstance
-          (subject.name == path && subject.ownership == :own) || subject.arguments.any? { |argument| owns?(argument, path) }
+          (subject.name == path && (subject.ownership == :own || subject.ownership == :unique)) || subject.arguments.any? { |argument| owns?(argument, path) }
         when Types::Union
           subject.types.any? { |member| owns?(member, path) }
         when Types::Tuple
@@ -4683,7 +4982,7 @@ module Roupe
             changed << name
           end
         end
-        locals.with(facts: [], heap: {}, fresh: []).havoc(changed)
+        locals.with(facts: [], heap: {}, fresh: [], taken: [], lent: []).havoc(changed)
       end
     end
   end

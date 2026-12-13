@@ -2662,8 +2662,8 @@ module Roupe
       case token.type
       when :constant, :"::", :identifier
         parse_type_name
-      when :own, :view, :fresh, :frozen
-        # `own Counter`, `view ClassDefinition`, `fresh Definitions`, `frozen Array⟨Symbol⟩`
+      when :own, :view, :fresh, :unique, :frozen
+        # `own Counter`, `view ClassDefinition`, `fresh Definitions`, `unique Buffer`, `frozen Array⟨Symbol⟩`
         advance(:type)
         name = parse_type_name
         name.with(ownership: token.type, location: location_from(start))

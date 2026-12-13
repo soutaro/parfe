@@ -9,9 +9,11 @@ module Roupe
     # - `heap` has the current versions of the fields that changed: the others are at their `base` versions.
     # - `receiver` is the SMT name of `self`, whose instance variables are those of `owner`.
     # - `fresh` are the objects created in the method, which it can change without `modifies`.
+    # - `taken` are the instance variables of `unique T` of `self` whose objects local variables took: they have no
+    #   object until they are assigned. `lent` are those whose objects a method is changing in place, in its block.
     # - `values` names the new values.
-    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh) do
-      def initialize(receiver: nil, owner: nil, **fields)
+    Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent) do
+      def initialize(receiver: nil, owner: nil, taken: [], lent: [], **fields)
         super
       end
 
@@ -106,8 +108,17 @@ module Roupe
         found = values.version(previous)
         version_type = found ? Types.union([found.type, subject]) : subject
         updated = values.fresh_version(family, version_type)
+        if lacking?(family)
+          values.declare_stale(updated)
+        end
         changed = with(heap: heap.merge({ family => updated }))
         object ? changed.assume(SMT.apply("=frame", [SMT.name(updated), SMT.name(previous), object])) : changed
+      end
+
+      # Whether the field is of an instance variable of `self` whose object a local variable took: what the versions
+      # of the field that are made meanwhile have for `self` is not an object of the instance variable
+      def lacking?(family)
+        taken.any? { |name| own_family(name) == family }
       end
 
       # The instance variable of `self` is assigned the value
@@ -172,9 +183,30 @@ module Roupe
         with(fresh: fresh + [object])
       end
 
+      # A local variable takes the object of the instance variable
+      def take(name)
+        taken.include?(name) ? self : with(taken: taken + [name])
+      end
+
+      # The instance variable is assigned, and has an object again
+      def give_back(name)
+        taken.include?(name) ? with(taken: taken - [name]) : self
+      end
+
+      # A method changes the object of the instance variable in place, and has it until it returns
+      def lend(name)
+        lent.include?(name) ? self : with(lent: lent + [name])
+      end
+
+      # The method that changes the object of the instance variable has returned
+      def return_lent(name)
+        lent.include?(name) ? with(lent: lent - [name]) : self
+      end
+
       # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable or a field
       # with a different value in each branch has a new value, which is the value of the branch: the facts after the
-      # branches are the facts before them, and the facts of one branch or the other.
+      # branches are the facts before them, and the facts of one branch or the other. An instance variable whose object
+      # one branch took has no object.
       def join(other)
         common = common_facts(other)
         mine = facts.drop(common)
@@ -206,13 +238,19 @@ module Roupe
             other_found = other.values.version(other_version)
             merged_type = Types.union([found ? found.type : Types::Unknown.new, other_found ? other_found.type : Types::Unknown.new])
             merged = values.fresh_version(family, merged_type)
+            if lacking?(family) || other.lacking?(family)
+              values.declare_stale(merged)
+            end
             mine << SMT.apply("=same", [SMT.name(merged), SMT.name(version)])
             theirs << SMT.apply("=same", [SMT.name(merged), SMT.name(other_version)])
             joined_heap[family] = merged
           end
         end
         fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
-        with(variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq)
+        with(
+          variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh).uniq,
+          taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq
+        )
       end
 
       # The number of the facts that both have from before the branches

@@ -573,9 +573,9 @@ module Roupe
           sequence.arguments == array.arguments
       end
 
-      # The type without `own`, which a model does not say
+      # The type without `own` and `unique`, which a model does not say
       private def shared(subject)
-        subject.is_a?(Types::ClassInstance) && subject.ownership == :own ? subject.with(ownership: nil) : subject
+        subject.is_a?(Types::ClassInstance) && (subject.ownership == :own || subject.ownership == :unique) ? subject.with(ownership: nil) : subject
       end
 
       # The instance variable of the model of the class, or nil when the class has no model of the name
@@ -605,16 +605,29 @@ module Roupe
             next
           end
           if call.name == :attr_reader || call.name == :attr_accessor
-            reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], variable.type))
+            reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], reading(variable.type)))
             check_declared_attribute(definition, reader, argument)
             definition.define_method(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
             # The writer stores its argument, which is a new object for an instance variable of `own T`
-            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)], variable.type))
+            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)], reading(variable.type)))
             check_declared_attribute(definition, writer, argument)
             definition.define_method(writer.with(attribute: variable.name))
           end
+        end
+      end
+
+      # The type of an instance variable as its reader gives it: the object of one of `unique T` stays where it is, and
+      # is only read
+      private def reading(subject)
+        case subject
+        when Types::Union
+          Types.union(subject.types.map { |member| reading(member) })
+        when Types::ClassInstance
+          subject.ownership == :unique ? subject.with(ownership: :view) : subject
+        else
+          subject
         end
       end
 
@@ -952,7 +965,7 @@ module Roupe
           subject.fields.each { |name, field| fields[name] = taking(field) }
           subject.with(fields: fields)
         when Types::ClassInstance
-          subject.ownership == :own ? subject.with(ownership: :fresh) : subject
+          subject.ownership == :own ? subject.with(ownership: :unique) : subject
         else
           subject
         end

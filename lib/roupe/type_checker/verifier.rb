@@ -1068,8 +1068,14 @@ module Roupe
       # names, the facts of their types, and the facts of the classes
       private def query(assertions, shown)
         objects = {}
-        assertions.each { |assertion| collect_objects(assertion, objects) }
-        expanded_assertions = assertions.map { |assertion| expand(assertion, objects) }
+        named = {}
+        assertions.each do |assertion|
+          collect_objects(assertion, objects)
+          SMT.names(assertion, named)
+        end
+        # Whether the facts are of `initialize`, which is making its `self`
+        making = named.keys.any? { |name| @values.initializing?(name) }
+        expanded_assertions = assertions.map { |assertion| expand(assertion, objects, making) }
         state_applications = []
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         expanded = expanded_assertions + observer_facts(state_applications.uniq)
@@ -1500,8 +1506,8 @@ module Roupe
         subject.arguments.each { |argument| collect_objects(argument, objects) }
       end
 
-      # `=frame`, `=same`, and `=kept` for the objects
-      private def expand(subject, objects)
+      # `=frame`, `=same`, and `=kept` for the objects. `making` is whether the facts are of `initialize`.
+      private def expand(subject, objects, making)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
@@ -1512,9 +1518,11 @@ module Roupe
           version = @values.version(first.name)
           applied = version ? objects[version.family] || [] : []
           changed = arguments[2]
+          time = @values.stamp(first.name)
           return SMT.conjunction(applied.map do |object|
             equal = SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object]))
-            changed && !separate?(object, changed) ? SMT.implication(SMT.negation(SMT.equality(object, changed)), equal) : equal
+            different = changed.nil? || separate?(object, changed) || apart?(object, changed, time, making)
+            different ? equal : SMT.implication(SMT.negation(SMT.equality(object, changed)), equal)
           end)
         end
         if subject.function == "=kept" && first.is_a?(SMT::Name) && second.is_a?(SMT::Name)
@@ -1530,8 +1538,9 @@ module Roupe
             )
             version = @values.version(first.name)
             applied = version ? objects[version.family] || [] : []
+            time = @values.stamp(first.name)
             applied.each do |object|
-              outside = not_owned_by(object, kept)
+              outside = not_owned_by(object, kept, time, making)
               if outside
                 facts << SMT.implication(outside, SMT.equality(SMT.apply(first.name, [object]), SMT.apply(second.name, [object])))
               end
@@ -1539,7 +1548,7 @@ module Roupe
           end
           return SMT.conjunction(facts)
         end
-        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects) })
+        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects, making) })
       end
 
       # Whether the objects are different by their ownership: an object of the representation of `self` is not shared
@@ -1547,6 +1556,90 @@ module Roupe
         first_ownership = ownership_of(first)
         second_ownership = ownership_of(second)
         (first_ownership == :own && second_ownership == :shared) || (first_ownership == :shared && second_ownership == :own)
+      end
+
+      # Whether the object is not the one that changes, because one of them was an object that nothing else changes,
+      # of `unique T`, when the other was shared or of a representation, which it is from then on. An object of
+      # `unique T` is handed over, so it can be shared or of a representation later: the types tell the two apart only
+      # with the order of the names and the versions. `time` is the number of the version of the change.
+      private def apart?(object, changed, time, making)
+        sole = sole_at(changed, time)
+        known = settled(object, making)
+        if sole && known && known <= sole
+          return true
+        end
+        sole = sole_at(object, nil)
+        known = settled(changed, making)
+        if sole && known && known <= sole
+          return true
+        end
+        elsewhere?(object, changed, time)
+      end
+
+      # Whether the object is not the one that changes, because each is in its own place at the change, whose number
+      # is `time`: an instance variable of `unique T` has an object that no other one has and that no variable changes,
+      # where no variable has taken it, and a method changes nothing while one has. So the objects of two of them are
+      # different, and the object of one is not the object of a variable of `unique T`, which changes only before it
+      # is given. A variable that took its object from the instance variable can still have it. The object of a
+      # variable that is read is not the one of the instance variable when the variable is named before the change,
+      # and the instance variable is not assigned after it is.
+      private def elsewhere?(object, changed, time)
+        if time.nil?
+          return false
+        end
+        kept_field = held(object, time)
+        changed_field = held(changed, time)
+        if kept_field && changed_field
+          return kept_field != changed_field
+        end
+        if kept_field && changed.is_a?(SMT::Name)
+          return !sole_at(changed, nil).nil? && @values.taken_from(changed.name) != kept_field
+        end
+        if changed_field && object.is_a?(SMT::Name) && changed.is_a?(SMT::Apply)
+          named = sole_at(object, nil)
+          assigned = @values.stamp(changed.function)
+          return !named.nil? && !assigned.nil? && assigned <= named && named < time && @values.taken_from(object.name) != changed_field
+        end
+        false
+      end
+
+      # The field of the instance variable of `unique T` that the term reads, when it is read as it is at the number:
+      # no version of the field is made between
+      private def held(term, time)
+        unless term.is_a?(SMT::Apply) && handed?(term) && !@values.stale?(term.function) && @values.current?(term.function, time)
+          return nil
+        end
+        version = @values.version(term.function)
+        version ? version.family : nil
+      end
+
+      # A number at which the object of the term is one that nothing else changes, or nil: where a value of `unique T`
+      # is named, and where the version of the instance variable of `unique T` that has it is made, but while a local
+      # variable has taken the object. What changes is read where it changes, so the object of an instance variable is
+      # in it at `changing`, the number of the change.
+      private def sole_at(term, changing)
+        case term
+        when SMT::Name
+          declared = @values.type_of(term.name)
+          declared && type_ownership(declared) == :unique ? @values.stamp(term.name) : nil
+        when SMT::Apply
+          handed?(term) && !@values.stale?(term.function) ? changing || @values.stamp(term.function) : nil
+        else
+          nil
+        end
+      end
+
+      # Whether the term reads an instance variable of `unique T`
+      private def handed?(term)
+        version = term.is_a?(SMT::Apply) ? @values.version(term.function) : nil
+        family = version ? @values.family(version.family) : nil
+        !family.nil? && term.arguments.size == 1 && family.name.include?("@") && type_ownership(family.type) == :unique
+      end
+
+      # The number from which the object of the term is known to be shared or of a representation, by its type, or nil
+      private def settled(term, making)
+        ownership = ownership_of(term)
+        ownership == :shared || ownership == :own ? age(term, making) : nil
       end
 
       # The ownership of the objects of the type of the term, when its members agree
@@ -1577,6 +1670,8 @@ module Roupe
               found << :view
             when :fresh
               found << :fresh
+            when :unique
+              found << :unique
             when :frozen
               found << :frozen
             else
@@ -1691,7 +1786,7 @@ module Roupe
           if value.is_a?(SMT::Name)
             case type_ownership(local.current)
             when :own then owned << value
-            when :shared, :fresh, :frozen then unowned << value
+            when :shared, :fresh, :unique, :frozen then unowned << value
             end
           end
         end
@@ -1703,25 +1798,28 @@ module Roupe
       # The condition that the receiver of the call is not an owner of the object, directly or through its owners, so
       # that the call does not change the object when it changes its representation. It is nil when the owners of the
       # object are not known.
-      private def not_owned_by(object, kept)
+      # `time` is the number of the version that the call makes: the type of a value or of a field tells what its
+      # object was before the call only when it is older, as the object of an instance variable of `unique T` of the
+      # receiver, which the call can change, can be shared or of another representation after the call.
+      private def not_owned_by(object, kept, time, making)
         if object == kept.self_term
           # An owner of `self` is not known, but it is not `self`, of its representation, or new
           return kept.inside ? SMT.truth : nil
         end
-        if unowned?(object, kept)
+        if unowned?(object, kept, time, making)
           return SMT.truth
         end
-        owner = owner_of(object, kept)
+        owner = owner_of(object, kept, time, making)
         unless owner
           return nil
         end
-        above = not_owned_by(owner, kept)
+        above = not_owned_by(owner, kept, time, making)
         above ? SMT.conjunction([SMT.negation(SMT.equality(kept.receiver, owner)), above]) : nil
       end
 
-      # Whether the object has no owner: it is shared, or new, by the type of its variable at the call, of its value, or
-      # of the field that has it
-      private def unowned?(object, kept)
+      # Whether the object has no owner: it is shared, or new, by the type of its variable at the call, or of its value
+      # or of the field that has it when they are from before the call
+      private def unowned?(object, kept, time, making)
         if kept.owned.include?(object)
           return false
         end
@@ -1732,20 +1830,20 @@ module Roupe
         when SMT::Name
           declared = @values.type_of(object.name)
           ownership = declared ? type_ownership(declared) : nil
-          ownership == :shared || ownership == :frozen
+          (ownership == :shared || ownership == :frozen) && older?(object, time, making)
         when SMT::Apply
           version = @values.version(object.function)
           family = version ? @values.family(version.family) : nil
           ownership = family && state_class(family.name).nil? ? type_ownership(family.type) : nil
-          ownership == :shared || ownership == :frozen
+          (ownership == :shared || ownership == :frozen) && older?(object, time, making)
         else
           false
         end
       end
 
       # The owner of the object: `self` for the object of a variable of the representation, and the object that has
-      # the instance variable of type `own T` that the object is read from
-      private def owner_of(object, kept)
+      # the instance variable of type `own T` that the object is read from, when it is from before the call
+      private def owner_of(object, kept, time, making)
         if kept.owned.include?(object)
           return kept.self_term
         end
@@ -1753,11 +1851,17 @@ module Roupe
           version = @values.version(object.function)
           family = version ? @values.family(version.family) : nil
           holder = object.arguments[0]
-          if family && holder && family.name.include?("@") && type_ownership(family.type) == :own
+          if family && holder && family.name.include?("@") && type_ownership(family.type) == :own && older?(object, time, making)
             return holder
           end
         end
         nil
+      end
+
+      # Whether the value of the term was there before the version of the number was made
+      private def older?(term, time, making)
+        known = age(term, making)
+        !time.nil? && !known.nil? && known < time
       end
 
       # The terms that apply the versions of fields

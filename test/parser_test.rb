@@ -730,6 +730,7 @@ end")[1][:contract]
       statement("let @classes :: Hash⟨Symbol, own ClassDefinition⟩")
     )
     assert_equal [:Optional, { type: [:Name, { path: [:Counter], ownership: :view }] }], statement("def first → view Counter?\nend")[1][:return_type]
+    assert_equal [:Name, { path: [:Counter], ownership: :unique }], statement("def take → unique Counter\nend")[1][:return_type]
     assert_equal({ name: :count, pure: true, trusted: true }, statement("trusted pure def count → Integer\n  1\nend")[1].slice(:name, :pure, :trusted))
     assert_equal(
       [[:ModifiesNode, { targets: [[:InstanceVariable, { receiver: spec_ivar(:@cart), name: :@state }]] }]],
