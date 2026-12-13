@@ -1,0 +1,264 @@
+require_relative "test_helper"
+
+# The specifications (`.roupe`) and the implementations (`.roupeb`) of a project, linked and checked
+class LinkerTest < Minitest::Test
+  # The errors of the project of `files`, of the build and then of the type checker
+  def check(files)
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      files.each do |path, content|
+        full_path = ::File.join(dir, "src", path)
+        ::FileUtils.mkdir_p(::File.dirname(full_path))
+        ::File.write(full_path, content)
+      end
+      loaded = ::Roupe::Builder.new(::Roupe::Project.load(::File.join(dir, "roupe.yml"))).load
+      diagnostics = loaded.diagnostics
+      if diagnostics.empty?
+        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      end
+      diagnostics.map { |diagnostic| diagnostic.to_s }
+    end
+  end
+
+  SPECIFICATION = <<~ROUPE
+    class Account
+      invariant @balance ≥ 0
+
+      def initialize → void
+        ensures @balance′ = 0
+
+      pure def balance → Integer
+        ensures result = @balance
+
+      def deposit(amount :: Integer, memo: "" :: String) → void
+        requires amount > 0
+        modifies @balance
+        ensures  @balance′ = @balance + amount
+    end
+  ROUPE
+
+  IMPLEMENTATION = <<~ROUPE
+    class Account
+      var @balance :: Integer
+      let @memos :: own Array⟨String⟩
+
+      def initialize
+        @balance = 0
+        @memos = []
+      end
+
+      def balance
+        @balance
+      end
+
+      def deposit(amount, memo: "")
+        add(amount)
+        @memos << memo
+      end
+
+      private def add(amount :: Integer) → void
+        requires amount > 0
+        modifies @balance
+        ensures  @balance′ = @balance + amount
+        @balance = @balance + amount
+      end
+    end
+  ROUPE
+
+  MAIN = <<~ROUPE
+    let account = new Account
+    account.deposit(10)
+    let balance = account.balance
+    assert balance = 10
+  ROUPE
+
+  def files(specification: SPECIFICATION, implementation: IMPLEMENTATION, main: MAIN)
+    { "account.roupe" => specification, "account.roupeb" => implementation, "main.roupeb" => main }
+  end
+
+  def test_linked
+    assert_equal [], check(files)
+  end
+
+  # The body is checked against the contract of the specification
+  def test_contract_of_the_specification
+    implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")
+    errors = check(files(implementation: implementation))
+    assert_equal 1, errors.size
+    assert_match(/\Asrc\/account\.roupeb:16:4: the postcondition `@balance′ = @balance \+ amount` of `deposit` does not hold, when /, errors[0])
+    implementation = IMPLEMENTATION.sub("    @balance\n", "    \"\"\n")
+    assert_equal "src/account.roupeb:11:4: expected `Integer`, but `String`", check(files(implementation: implementation))[0]
+  end
+
+  # The callers read the specification
+  def test_callers
+    assert_equal(
+      ["src/main.roupeb:2:8: the precondition `amount > 0` of `deposit` does not hold, when amount = 0"],
+      check(files(main: "let account = new Account\naccount.deposit(0)\n"))
+    )
+  end
+
+  def test_code_in_a_specification
+    specification = SPECIFICATION.sub("    ensures result = @balance\n", "    @balance\n  end\n")
+    assert_equal(
+      ["src/account.roupe:8:4: a specification has no code: write it in the implementation, the `.roupeb` file"],
+      check(files(specification: specification))
+    )
+    specification = SPECIFICATION.sub("  invariant", "  var @balance :: Integer\n  invariant")
+    assert_equal(
+      ["src/account.roupe:2:2: an instance variable is declared in the implementation, the `.roupeb` file"],
+      check(files(specification: specification))
+    )
+    specification = SPECIFICATION.sub("  pure def balance", "  private def balance")
+    assert_equal(
+      ["src/account.roupe:7:2: a private method is declared in the implementation, the `.roupeb` file"],
+      check(files(specification: specification))
+    )
+  end
+
+  def test_method_without_implementation
+    implementation = IMPLEMENTATION.sub("  def balance\n    @balance\n  end\n", "")
+    assert_equal ["src/account.roupe:7:11: `Account#balance` has no implementation"], check(files(implementation: implementation, main: ""))
+  end
+
+  def test_public_method_without_specification
+    implementation = IMPLEMENTATION.sub("private def add", "def add")
+    assert_equal(
+      ["src/account.roupeb:19:6: `Account#add` is not in the specification of `Account`: declare it there, or make it `private`"],
+      check(files(implementation: implementation))
+    )
+    implementation = IMPLEMENTATION.sub("  def initialize\n", "  attr_reader :memos\n  def initialize\n")
+    assert_equal(
+      ["src/account.roupeb:5:14: `Account#memos` is not in the specification of `Account`: declare it there, or do not define it"],
+      check(files(implementation: implementation))
+    )
+  end
+
+  # The types, the modifiers, and what the callers prove are written once, in the specification
+  def test_written_in_the_specification
+    implementation = IMPLEMENTATION.sub("def balance\n", "pure def balance → Integer\n")
+    assert_equal(
+      [
+        "src/account.roupeb:10:11: the modifiers of `Account#balance` are written in the specification",
+        "src/account.roupeb:10:21: the return type of `Account#balance` is written in the specification"
+      ],
+      check(files(implementation: implementation, main: ""))
+    )
+    implementation = IMPLEMENTATION.sub("def deposit(amount, memo: \"\")\n", "def deposit(amount :: Integer, memo: \"\")\n    requires amount > 1\n")
+    assert_equal(
+      [
+        "src/account.roupeb:15:4: `requires` of `Account#deposit` is written in the specification: an implementation cannot ask for more",
+        "src/account.roupeb:14:13: the types of the parameters of `Account#deposit` are written in the specification"
+      ],
+      check(files(implementation: implementation, main: ""))
+    )
+    implementation = IMPLEMENTATION.sub("class Account\n", "class Account < Object\n  mix Comparable\n")
+    assert_equal(
+      [
+        "src/account.roupeb:1:16: the superclass of `Account` is written in its specification",
+        "src/account.roupeb:2:2: `mix Comparable` is written in the specification of `Account`"
+      ],
+      check(files(implementation: implementation))
+    )
+  end
+
+  # The contract reads the names of the parameters, and the callers the default values
+  def test_parameters
+    implementation = IMPLEMENTATION.sub("def deposit(amount, memo: \"\")", "def deposit(value, memo: \"\")").sub("add(amount)", "add(value)")
+    assert_equal(
+      ["src/account.roupeb:14:13: the parameters of `Account#deposit` are (amount, memo: …) in the specification"],
+      check(files(implementation: implementation, main: ""))
+    )
+    implementation = IMPLEMENTATION.sub("memo: \"\")", "memo: \"none\")")
+    assert_equal(
+      ["src/account.roupeb:14:28: the default value of `memo` of `Account#deposit` is `\"\"` in the specification"],
+      check(files(implementation: implementation, main: ""))
+    )
+  end
+
+  def test_trusted
+    implementation = IMPLEMENTATION.sub("private def add(amount :: Integer) → void", "private trusted pure def add(amount :: Integer) → void")
+    assert_equal(
+      ["src/account.roupeb:19:27: `trusted` is written in a specification, a `.roupe` file"],
+      check(files(implementation: implementation))
+    )
+    assert_equal(
+      ["src/main.roupeb:1:0: `extern` is written in a specification, a `.roupe` file"],
+      check(files(main: "extern\n  class Other\n  end\nend\n"))
+    )
+  end
+
+  # A reader of the implementation has the type that the specification declares
+  def test_attributes
+    specification = "class Point\n  def initialize(x :: Integer) → void\n  def x → Integer\nend\n"
+    implementation = "class Point\n  let @x :: Integer\n  attr_reader :x\n  def initialize(x)\n    @x = x\n  end\nend\n"
+    main = "let point = new Point(1)\nlet x = point.x :: Integer\n"
+    assert_equal [], check({ "point.roupe" => specification, "point.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/point.roupeb:3:14: `x` is `def x → String` in the specification, and `:x` is not of this type"],
+      check({ "point.roupe" => specification.sub("def x → Integer", "def x → String"), "point.roupeb" => implementation })
+    )
+  end
+
+  # A class of an implementation alone is internal: the implementations use it, and the specifications do not see it
+  def test_internal_class
+    helper = <<~ROUPE
+      class Doubler
+        def double(value :: Integer) → Integer
+          ensures result = value * 2
+          value * 2
+        end
+      end
+    ROUPE
+    implementation = IMPLEMENTATION.sub("add(amount)\n", "let doubler = new Doubler\n    add(doubler.double(amount) - amount)\n")
+    assert_equal [], check(files(implementation: implementation).merge("doubler.roupeb" => helper))
+    specification = SPECIFICATION.sub("pure def balance → Integer", "pure def balance → Integer | Doubler")
+    assert_equal(
+      ["src/account.roupe:7:31: `Doubler` is internal to the implementation, and a specification cannot name it"],
+      check(files(specification: specification).merge("doubler.roupeb" => helper))
+    )
+  end
+
+  # The methods of a `data` are implemented in a class of its name
+  def test_data
+    specification = "data Money(cents :: Integer)\n  pure def double → Money\nend\n"
+    implementation = "class Money\n  def double\n    new Money(cents: cents * 2)\n  end\nend\n"
+    main = "let money = new Money(cents: 2).double\nputs money.cents\n"
+    assert_equal [], check({ "money.roupe" => specification, "money.roupeb" => implementation, "main.roupeb" => main })
+  end
+
+  # The types of a specification are read where it is written, and the body where it is written
+  def test_imports
+    specification = <<~ROUPE
+      module Shop
+        module Prices
+          data Price(cents :: Integer)
+          end
+        end
+
+        class Item
+          import Prices::{Price}
+
+          def initialize(price :: Price) → void
+          def price → Price
+        end
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      module Shop
+        class Item
+          let @price :: Prices::Price
+
+          def initialize(price)
+            @price = price
+          end
+
+          def price
+            @price
+          end
+        end
+      end
+    ROUPE
+    assert_equal [], check({ "item.roupe" => specification, "item.roupeb" => implementation })
+  end
+end

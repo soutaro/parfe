@@ -1,0 +1,19 @@
+module Ledger
+  # An amount of money that moves in one entry
+  type amount = { n :: Integer where n > 0 }
+
+  # One line of the history of an account
+  data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+  end
+
+  class Overdraft < StandardError
+  end
+
+  # What the entries add up to: deposits count up and withdrawals down
+  measure signed_sum(entries :: Seq⟨Entry⟩) → Integer =
+    Σ entry ∈ entries. (if entry.kind = :deposit then entry.amount else -entry.amount)
+
+  # How an entry is printed in a statement
+  measure line(entry :: Entry) → String =
+    (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo
+end

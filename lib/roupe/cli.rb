@@ -6,7 +6,7 @@ module Roupe
       Commands:
         build [CONFIG]  Compile the project of CONFIG (roupe.yml) into Ruby, without type checking
         check [CONFIG]  Check the types of the project of CONFIG (roupe.yml)
-        format FILE     Print the formatted source of FILE
+        format FILE     Print the formatted source of FILE, a specification (.roupe) or an implementation (.roupeb)
         version         Print the version
         help            Print this message
     TEXT
@@ -65,7 +65,7 @@ module Roupe
       loaded = ::Roupe::Builder.new(project).load
       diagnostics = loaded.diagnostics
       if diagnostics.empty?
-        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.units.map { |unit| unit.program })
+        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
       end
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       if diagnostics.empty?
@@ -87,7 +87,7 @@ module Roupe
       end
       path = paths[0]
       content = ::File.read(path, encoding: "UTF-8")
-      result = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path))
+      result = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path), specification: path.end_with?(".roupe"))
       @stdout.print ::Roupe::Formatter.format(result)
       0
     rescue ::SystemCallError => error

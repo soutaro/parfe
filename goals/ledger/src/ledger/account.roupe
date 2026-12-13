@@ -1,0 +1,82 @@
+module Ledger
+  # An account keeps every entry, and its balance is what the entries add up to
+  class Account
+    var @balance :: Integer where @balance ≥ 0
+    let @entries :: own Array⟨Entry⟩
+
+    invariant @balance = signed_sum(@entries)
+
+    def initialize → void
+      ensures @balance′ = 0
+      ensures @entries.size′ = 0
+      @entries = []
+      @balance = 0
+    end
+
+    pure def balance → Integer
+      ensures result = @balance
+      @balance
+    end
+
+    pure def size → Integer
+      ensures result = @entries.size
+      @entries.size
+    end
+
+    # Adds an entry at the end, and keeps the entries before it
+    def deposit(amount :: amount, memo :: String) → void
+      modifies @balance
+      ensures  @balance′ = @balance + amount
+      ensures  @entries.size′ = @entries.size + 1
+      ensures  ∀ i ∈ 0...@entries.size. @entries[i]′ = @entries[i]
+      ensures  @entries[@entries.size].kind′ = :deposit
+      ensures  @entries[@entries.size].amount′ = amount
+      ensures  @entries[@entries.size].memo′ = memo
+      @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
+      @balance = @balance + amount
+    end
+
+    # Takes money out, or raises without changing the account
+    def withdraw(amount :: amount, memo :: String) → void
+      modifies @balance
+      raises   Overdraft ensures @balance′ = @balance ∧ @entries.size′ = @entries.size
+      ensures  amount ≤ @balance
+      ensures  @balance′ = @balance - amount
+      ensures  @entries.size′ = @entries.size + 1
+      ensures  ∀ i ∈ 0...@entries.size. @entries[i]′ = @entries[i]
+      ensures  @entries[@entries.size].kind′ = :withdrawal
+      ensures  @entries[@entries.size].amount′ = amount
+      ensures  @entries[@entries.size].memo′ = memo
+      raise new Overdraft("the balance is #{@balance}") if amount > @balance
+      @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
+      @balance = @balance - amount
+    end
+
+    # The last `count` entries, oldest first
+    pure def recent(count :: Integer) → Array⟨Entry⟩
+      requires count ≥ 0
+      ensures  result.size = (if count < @entries.size then count else @entries.size)
+      ensures  ∀ i ∈ 0...result.size. result[i] = @entries[@entries.size - result.size + i]
+      @entries.last(count)
+    end
+
+    # The largest deposit, or nil when there is none
+    pure def largest_deposit → Entry?
+      ensures result = nil ⇔ ¬(∃ i ∈ 0...@entries.size. @entries[i].kind = :deposit)
+      ensures result ≠ nil ⇒ result.kind = :deposit
+      ensures result ≠ nil ⇒ (∃ i ∈ 0...@entries.size. @entries[i] = result)
+      ensures result ≠ nil ⇒
+        (∀ i ∈ 0...@entries.size. @entries[i].kind = :deposit ⇒ @entries[i].amount ≤ result.amount)
+      @entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }
+    end
+
+    # One line for each entry, which a person reads: the formatting is not specified
+    pure def statement → Array⟨String⟩
+      ensures result.size = @entries.size
+      @entries.map do |entry|
+        let sign = entry.kind == :deposit ? "+" : "-"
+        "#{sign}#{entry.amount} #{entry.memo}"
+      end
+    end
+  end
+end

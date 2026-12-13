@@ -1,47 +1,19 @@
 module Shop
   # A cart is open until it is ordered, and has an order number only after it
   class Cart
-    var @state :: :open | :ordered
-    var @order_number :: Integer?
-    let @items :: own Array⟨item⟩
-
-    invariant @state = :open ⇔ @order_number = nil
-
     def initialize → void
       ensures @state′ = :open
-      @items = []
-      @state = :open
-    end
 
     pure def open? → bool
       ensures result ⇔ @state = :open
-      @state == :open
-    end
 
     def add(item :: item) → void
       requires @state = :open
       ensures  @items.size′ = @items.size + 1
-      @items << item
-    end
 
     def total → Integer
-      @items.sum { |item| price(item) }
-    end
 
     def labels → Array⟨String⟩
-      @items.map do |item|
-        case item
-        when Book then "#{item.title} (book)"
-        when Food
-          let date = item.best_before
-          if date
-            "#{item.name} (best before #{date})"
-          else
-            item.name
-          end
-        end
-      end
-    end
 
     # Orders the items, and raises without changing the cart
     def order(number :: Integer) → Integer
@@ -50,31 +22,9 @@ module Shop
       raises   EmptyCart ensures @state′ = :open
       ensures  @state′ = :ordered
 
-      raise new EmptyCart("the cart is empty") if @items.empty?
-      @state = :ordered
-      @order_number = number
-      number
-    end
-
-    # The invariant says that an ordered cart has its number
     def order_number → Integer
       requires @state = :ordered
-      @order_number
-    end
 
     def summary → String
-      if open?
-        "open: #{total}"
-      else
-        "order ##{order_number}: #{total}"
-      end
-    end
-
-    private def price(item :: item) → cents
-      case item
-      when Book then item.price
-      when Food then item.price
-      end
-    end
   end
 end

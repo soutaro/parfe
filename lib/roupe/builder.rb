@@ -2,6 +2,11 @@ module Roupe
   # Compiles the Roupe files of a project into Ruby files, and writes `loader.rb`, which requires the features of the
   # `extern` declarations they use and then the files, each after the ones it needs when it is loaded.
   #
+  # The files are the specifications (`.roupe`), which have the declarations, and the implementations (`.roupeb`),
+  # which have the code. Both are compiled: the Ruby of a specification creates its classes, and the Ruby of an
+  # implementation opens them with the methods. `shop/cart.roupe` is compiled to `shop/cart.roupe.rb`, and
+  # `shop/cart.roupeb` to `shop/cart.roupeb.rb`.
+  #
   # The files are compiled without type checking, which `roupe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
   class Builder
@@ -17,37 +22,59 @@ module Roupe
       @project = project
     end
 
-    # The files of the project parsed, with the constants they declare. `programs` are the `extern` declarations and
-    # the files, and `units` the files.
-    Loaded = ::Data.define(:environment, :programs, :units, :diagnostics)
+    # The files of the project parsed, with the constants they declare. `units` are the files as they are written,
+    # which are compiled. `programs` are the `extern` declarations, the specifications, and then the implementations
+    # with their methods linked to the specifications by `linkage`, which the type checker reads, and `sources` are
+    # the ones of the files of the project.
+    Loaded = ::Data.define(:environment, :programs, :sources, :linkage, :units, :diagnostics)
+
+    SPECIFICATION = ".roupe"
+    IMPLEMENTATION = ".roupeb"
 
     def load
       diagnostics = []
       environment = ::Roupe::Environment.new
       programs = []
-      externs = [::Roupe::Project::CORE] + @project.extern.flat_map { |directory| roupe_files(directory) }
+      externs = [::Roupe::Project::CORE] + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
       externs.each do |path|
-        program = parse(path, diagnostics)
+        program = parse(path, true, diagnostics)
         if program
           environment.add(program)
           programs << program
         end
       end
       units = []
-      roupe_files(@project.source).each do |path|
-        program = parse(path, diagnostics)
+      specifications = []
+      files(@project.source, ::Roupe::Builder::SPECIFICATION).each do |path|
+        program = parse(path, true, diagnostics)
         if program
           environment.add(program)
-          programs << program
-          output = path.delete_prefix(@project.source + "/").delete_suffix(".roupe") + ".rb"
-          units << ::Roupe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
-          if output == ::Roupe::Builder::LOADER
-            diagnostics << ::Roupe::Diagnostic.new(message: "the output would overwrite the loader", location: program.location)
-          end
+          specifications << program
+          units << unit(path, program)
+        end
+      end
+      implementations = []
+      files(@project.source, ::Roupe::Builder::IMPLEMENTATION).each do |path|
+        program = parse(path, false, diagnostics)
+        if program
+          environment.add_implementation(program)
+          implementations << program
+          units << unit(path, program)
         end
       end
       diagnostics.concat(environment.diagnostics)
-      ::Roupe::Builder::Loaded.new(environment: environment, programs: programs, units: units, diagnostics: diagnostics)
+      linked = ::Roupe::Linker.link(specifications, implementations)
+      diagnostics.concat(linked.diagnostics)
+      sources = specifications + linked.implementations
+      ::Roupe::Builder::Loaded.new(
+        environment: environment, programs: programs + sources, sources: sources, linkage: linked.linkage, units: units,
+        diagnostics: diagnostics
+      )
+    end
+
+    private def unit(path, program)
+      output = path.delete_prefix(@project.source + "/") + ".rb"
+      ::Roupe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
     end
 
     def build
@@ -84,13 +111,13 @@ module Roupe
       ::Roupe::Builder::Result.new(files: files + [loader], diagnostics: [])
     end
 
-    private def roupe_files(directory)
-      ::Dir.glob("**/*.roupe", base: directory).sort.map { |path| ::File.join(directory, path) }
+    private def files(directory, extension)
+      ::Dir.glob("**/*#{extension}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
-    private def parse(path, diagnostics)
+    private def parse(path, specification, diagnostics)
       source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8"), name: @project.relative(path))
-      ::Roupe::Parser.parse(source).program
+      ::Roupe::Parser.parse(source, specification: specification).program
     rescue ::Roupe::SyntaxError => error
       diagnostics << ::Roupe::Diagnostic.new(message: error.message, location: error.location)
       nil
@@ -99,7 +126,8 @@ module Roupe
     # The indexes of the units, each after the ones it needs when it is loaded.
     #
     # A constant it uses needs the file of its definition, or the first file that declares it when it has none, which
-    # creates it. A namespace it opens needs only its definition: opening creates the namespace too.
+    # creates it, and the files that implement it, which have its methods. A namespace it opens needs only its
+    # definition: opening creates the namespace too.
     private def load_order(units, results, environment, diagnostics)
       indexes = {}
       units.each_with_index { |unit, index| indexes[unit.name] = index }
@@ -107,7 +135,7 @@ module Roupe
         used = result.load_references.filter_map do |path|
           declaration = environment.declaration(path)
           if declaration && !declaration.extern
-            indexes[declaration.location.source.name]
+            [indexes[declaration.location.source.name]] + environment.implementations(path).map { |name| indexes[name] }
           end
         end
         opened = result.namespaces.filter_map do |path|
@@ -116,7 +144,7 @@ module Roupe
             indexes[declaration.location.source.name]
           end
         end
-        (used + opened).uniq - [index]
+        (used.flatten + opened).compact.uniq - [index]
       end
 
       order = []
@@ -149,7 +177,7 @@ module Roupe
         features.each { |feature| lines << "require #{feature.inspect}" }
       end
       lines << ""
-      outputs.each { |output| lines << "require_relative #{output.delete_suffix(".rb").inspect}" }
+      outputs.each { |output| lines << "require_relative #{output.inspect}" }
       lines.join("\n") + "\n"
     end
   end
