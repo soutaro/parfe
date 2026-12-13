@@ -50,8 +50,13 @@ module Roupe
     Found = Data.define(:method, :mapping)
 
     # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
-    # arguments chose, and the values of the arguments that the checker knows
-    Called = Data.define(:type, :locals, :inferred, :overload, :values)
+    # arguments chose, and the values of the arguments that the checker knows. `broken` is whether a `break` in the block
+    # of the call leaves the method.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :broken) do
+      def initialize(broken: false, **fields)
+        super
+      end
+    end
 
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
@@ -2954,7 +2959,7 @@ module Roupe
           chosen = method.overload(called.overload)
           element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
           narrowed = element ? typed.with(type: element) : typed
-          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context)
+          contracted = call_contract(chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, name_location, locals, context, true, called.broken)
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
@@ -3411,7 +3416,7 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
-        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values)
+        Called.new(type: return_type, locals: current, inferred: inferred, overload: 0, values: values, broken: !breaks.empty?)
       end
 
       # The type arguments as a method that changes its receiver takes them: a new object for `own T`
@@ -4729,7 +4734,7 @@ module Roupe
       # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
       # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
       # preconditions are proved before, and what each can change is not known after the call.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true)
+      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, broken = false)
         frame = context.frame
         current = typed.locals
         reads = pure_call?(method, receiver_type)
@@ -4813,12 +4818,15 @@ module Roupe
         # A method raises by `raises … when` with its condition, before it changes anything: the state where the
         # exception leaves is the state before the call, a call without the condition does not raise, and one that
         # returns did not have it
-        if known
+        # A `break` in the block leaves the method where it calls the block: the method has not returned, so what it
+        # says of the state where it returns is not known, as after a method that is not the one that the call runs
+        returns = known && !broken
+        if returns
           # The method keeps the constraints of its class, where it returns and where it raises
           current = assume_constraints(method, object, object_type, pre, current)
         end
-        current = call_exits(method, bound, parameters, pre, current, location, context, known)
-        unless known
+        current = call_exits(method, bound, parameters, pre, current, location, context, returns)
+        unless returns
           return typed.with(locals: current)
         end
         read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil

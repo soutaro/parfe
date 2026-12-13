@@ -9605,4 +9605,55 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_calls_that_a_break_leaves
+    errors = check(<<~ROUPE)
+      class Journal
+        var @count :: Integer
+        attr_reader :count
+
+        constraint count ≤ count′
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def step(&blk :: λ(Integer) → void) → void
+          modifies @count
+          ensures  count′ = count + 2
+          @count = @count - 5
+          yield @count
+          @count = @count + 7
+        end
+      end
+
+      class Probe
+        # A `break` in the block leaves `step` where it calls the block: `step` has not returned, so its postconditions and
+        # the constraints of its class are not known after the call
+        def broken(journal :: Journal) → void
+          modifies journal
+          let before = journal.count
+          journal.step { |count| break }
+          assert journal.count ≥ before
+          assert journal.count = before + 2
+        end
+
+        def whole(journal :: Journal) → void
+          modifies journal
+          let before = journal.count
+          journal.step { |count| count + 1 }
+          assert journal.count ≥ before
+          assert journal.count = before + 2
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "28:4: cannot prove `journal.count ≥ before`",
+        "29:4: cannot prove `journal.count = before + 2`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end
