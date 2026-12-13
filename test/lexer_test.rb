@@ -134,6 +134,10 @@ class LexerTest < Minitest::Test
       [[:identifier, "capacity"], [:"→", "→"], [:constant, "Integer"], [:"≜", "≜"], [:ivar, "@items"], [:".", "."], [:identifier, "size"]],
       lex("capacity → Integer ≜ @items.size", :spec)
     )
+    assert_equal(
+      [[:"Σ", "Σ"], [:identifier, "x"], [:"∈", "∈"], [:identifier, "s"], [:".", "."], [:identifier, "x"]],
+      lex("Σ x ∈ s. x", :spec)
+    )
   end
 
   def test_prime
@@ -314,6 +318,9 @@ class LexerTest < Minitest::Test
 
     error = assert_raises(::Roupe::SyntaxError) { lex("@balance’", :spec) }
     assert_equal "`’` (U+2019 RIGHT SINGLE QUOTATION MARK) is not allowed; use `′`", error.message
+
+    error = assert_raises(::Roupe::SyntaxError) { lex("∑ x ∈ s. x", :spec) }
+    assert_equal "`∑` (U+2211 N-ARY SUMMATION) is not allowed; use `Σ`", error.message
 
     # Strings and comments may contain any character
     assert_equal(

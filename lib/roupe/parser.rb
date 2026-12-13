@@ -3331,6 +3331,8 @@ module Roupe
         ::Roupe::AST::Spec::EmptySet.new(location: token.location)
       when :"∀", :"∃"
         parse_quantifier
+      when :"Σ"
+        parse_sum
       when :if
         parse_spec_if
       when :let
@@ -3371,35 +3373,52 @@ module Roupe
     private def parse_quantifier
       start = peek.location.start_pos
       kind = advance(:spec).type == :"∀" ? :forall : :exists
-      binders = []
       with_scope(::Roupe::Parser::Scope.new(@scope)) do
-        while true
-          binder_start = peek.location.start_pos
-          name = expect(:identifier, :spec)
-          unless peek.type == :"∈" || peek.type == :in
-            raise_expected("`∈`")
-          end
-          advance(:spec)
-          domain_start = peek.location.start_pos
-          domain = parse_term
-          if peek.type == :"..." || peek.type == :".."
-            operator = advance(:spec)
-            right = parse_term
-            domain = ::Roupe::AST::Spec::Range.new(left: domain, right: right, exclude_end: operator.type == :"...", location: location_from(domain_start))
-          end
-          @scope.declare(name.value.to_sym)
-          binders << ::Roupe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(binder_start))
-          unless accept(:",", :spec)
-            break
-          end
-        end
-        unless peek.type == :"." && binder_end?
-          raise_expected("`.` and a space after the binders")
-        end
-        advance_operator
+        binders = parse_binders
         body = parse_formula
         ::Roupe::AST::Spec::Quantifier.new(kind: kind, binders: binders, body: body, location: location_from(start))
       end
+    end
+
+    # `Σ x ∈ s. t` and `Σ x ∈ s, y ∈ t. u`. The term after `.` extends as far as it can.
+    private def parse_sum
+      start = peek.location.start_pos
+      advance(:spec)
+      with_scope(::Roupe::Parser::Scope.new(@scope)) do
+        binders = parse_binders
+        body = parse_formula
+        ::Roupe::AST::Spec::Sum.new(binders: binders, body: body, location: location_from(start))
+      end
+    end
+
+    # `i ∈ 0...n, x ∈ s. `, whose names are declared in the scope
+    private def parse_binders
+      binders = []
+      while true
+        start = peek.location.start_pos
+        name = expect(:identifier, :spec)
+        unless peek.type == :"∈" || peek.type == :in
+          raise_expected("`∈`")
+        end
+        advance(:spec)
+        domain_start = peek.location.start_pos
+        domain = parse_term
+        if peek.type == :"..." || peek.type == :".."
+          operator = advance(:spec)
+          right = parse_term
+          domain = ::Roupe::AST::Spec::Range.new(left: domain, right: right, exclude_end: operator.type == :"...", location: location_from(domain_start))
+        end
+        @scope.declare(name.value.to_sym)
+        binders << ::Roupe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(start))
+        unless accept(:",", :spec)
+          break
+        end
+      end
+      unless peek.type == :"." && binder_end?
+        raise_expected("`.` and a space after the binders")
+      end
+      advance_operator
+      binders
     end
 
     # `if φ then a else b`. The branch after `else` extends as far as it can.

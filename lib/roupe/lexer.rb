@@ -64,6 +64,7 @@ module Roupe
       "（" => ["U+FF08 FULLWIDTH LEFT PARENTHESIS", "("],
       "）" => ["U+FF09 FULLWIDTH RIGHT PARENTHESIS", ")"],
       "：" => ["U+FF1A FULLWIDTH COLON", ":"],
+      "∑" => ["U+2211 N-ARY SUMMATION", "Σ"],
       "ᴧ" => ["U+1D27 GREEK LETTER SMALL CAPITAL LAMDA", "λ"],
       "ƛ" => ["U+019B LATIN SMALL LETTER LAMBDA WITH STROKE", "λ"],
       "\u{1D6CC}" => ["U+1D6CC MATHEMATICAL BOLD SMALL LAMDA", "λ"],
@@ -88,7 +89,7 @@ module Roupe
     PERCENT_START = /%([qQwWiIrsx]?)([^A-Za-z0-9\s])/
     PERCENT_PAIRS = { "(" => ")", "[" => "]", "{" => "}", "<" => ">" }
 
-    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃∧∨¬⇒⇔≤≥≠∈∉⊆∪∩∅]/
+    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃Σ∧∨¬⇒⇔≤≥≠∈∉⊆∪∩∅]/
 
     RUBY_OPERATOR = /\*\*=|<=>|===|\.\.\.|<<=|>>=|&&=|\|\|=|\*\*|==|!=|!~|=~|>=|<=|&&|\|\||<<|>>|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|->|=>|&\.|\.\.|[+\-*\/%=<>!&|^~.,;()\[\]{}?]/
 
