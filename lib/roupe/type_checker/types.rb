@@ -226,8 +226,8 @@ module Roupe
         end
       end
 
-      # The type with the ownership `from` replaced with `to`, as another object sees it: the representation of the
-      # receiver is a view from outside, and a parameter of the representation takes a new object
+      # The type with the ownership `from` replaced with `to`, as another object sees it: a parameter of the
+      # representation of the receiver takes a new object. `read` is what it sees of a result.
       def self.adapt(subject, from, to)
         case subject
         when ClassInstance
@@ -241,12 +241,94 @@ module Roupe
           union(subject.types.map { |member| adapt(member, from, to) })
         when Tuple
           subject.with(types: subject.types.map { |member| adapt(member, from, to) })
+        when Record
+          fields = {}
+          subject.fields.each { |name, field| fields[name] = adapt(field, from, to) }
+          subject.with(fields: fields)
         when Refinement
           subject.with(base: adapt(subject.base, from, to))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
             return_type: adapt(subject.return_type, from, to)
+          )
+        else
+          subject
+        end
+      end
+
+      # The type as one that only reads the representation sees it: an object of the representation is a view. So is
+      # a shared object with one in a type argument, as `Array⟨own T⟩`: it would take a view as an element, which
+      # the object that has it reads as one of its own.
+      def self.read(subject)
+        case subject
+        when ClassInstance
+          arguments = subject.arguments.map { |argument| read(argument) }
+          ownership = subject.ownership
+          if ownership == :own || (ownership.nil? && arguments != subject.arguments)
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when Union
+          union(subject.types.map { |member| read(member) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| read(member) })
+        when Record
+          fields = {}
+          subject.fields.each { |name, field| fields[name] = read(field) }
+          subject.with(fields: fields)
+        when Refinement
+          subject.with(base: read(subject.base))
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| read(parameter) },
+            return_type: read(subject.return_type)
+          )
+        else
+          subject
+        end
+      end
+
+      # Replaces the type variables in the type arguments of a type that is read, where an object of the
+      # representation is in an object that does not have it: `Array⟨T⟩` of `own T` is `Array⟨view T⟩`, and an object
+      # whose type arguments change so is a view, unless it is new. `kept` are the variables whose objects are new.
+      def self.substitute_read(subject, mapping, kept)
+        case subject
+        when Variable
+          argument = mapping.fetch(subject.name, subject)
+          kept.include?(subject.name) ? argument : read(argument)
+        when ClassInstance
+          arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
+          ownership = subject.ownership
+          if (ownership.nil? || ownership == :own) && arguments != subject.arguments.map { |argument| substitute(argument, mapping) }
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when Union
+          union(subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when Record
+          fields = {}
+          subject.fields.each { |name, field| fields[name] = substitute_read(field, mapping, kept) }
+          subject.with(fields: fields)
+        when Refinement
+          subject.with(base: substitute_read(subject.base, mapping, kept))
+        when Function
+          binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute_read(parameter, mapping, kept) },
+            self_type: binding ? substitute_read(binding, mapping, kept) : nil,
+            return_type: substitute_read(subject.return_type, mapping, kept),
+            raises: subject.raises.map { |exception| substitute_read(exception, mapping, kept) }
           )
         else
           subject

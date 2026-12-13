@@ -1343,7 +1343,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "30:4: expected `Counter`, but `own Counter`",
-        "34:17: expected `own Counter`, but `Counter`",
+        "34:17: expected `fresh Counter`, but `Counter`",
         "40:9: expected `Counter`, but `own Counter`",
         "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
         "52:4: `peek` is `pure`, and cannot assign `@total`",
@@ -1989,7 +1989,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def adopt(counter :: own Counter) → void
-            @all << counter
+            counter.increment
           end
 
           def keep(counters :: Array⟨Counter⟩) → void
@@ -4190,14 +4190,6 @@ class TypeCheckerTest < Minitest::Test
           @first << n
         end
 
-        def adopt(counter :: own Counter) → void
-          @all << counter
-        end
-
-        def adopted → void
-          adopt(@left)
-        end
-
         def element → void
           requires @all.size > 0
           let counter = @all.fetch(0)
@@ -4215,8 +4207,8 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal 3, errors.size
     assert_match(/\A76:4: the postcondition `box.first.size′ = box.first.size` of `same` does not hold/, errors[0])
-    assert_match(/\A92:4: cannot prove `counter.count = before`/, errors[1])
-    assert_match(/\A98:4: cannot prove `counter.count = before`/, errors[2])
+    assert_match(/\A84:4: cannot prove `counter.count = before`/, errors[1])
+    assert_match(/\A90:4: cannot prove `counter.count = before`/, errors[2])
   end
 
   def test_default_values_of_parameters
@@ -4483,6 +4475,305 @@ class TypeCheckerTest < Minitest::Test
             let sum = numbers.reduce(0, &:+)
             let keys = counts.map(&:first)
             strings.fetch(0).size + zeros.size + totals.fetch(0) + sum + keys.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_new_objects_of_own_elements
+    assert_errors(
+      [
+        "81:12: expected `fresh Counter`, but `own Counter`",
+        "82:14: expected `fresh Counter`, but `own Counter`",
+        "82:21: expected `fresh Counter`, but `own Counter`",
+        "83:17: expected `fresh Counter`, but `own Counter`",
+        "84:19: expected `fresh Counter`, but `own Counter`",
+        "85:14: expected `fresh Counter`, but `own Counter`",
+        "86:16: expected `fresh Counter`, but `own Counter`",
+        "87:20: expected `fresh Counter`, but `own Counter`",
+        "88:12: expected `fresh Counter`, but `own Counter`",
+        "93:12: expected `fresh Counter`, but `own Counter`",
+        "94:16: expected `Array⟨fresh Counter⟩`, but `own Array⟨own Counter⟩`",
+        "95:14: expected `fresh Counter`, but `own Counter`",
+        "96:35: expected `fresh Counter`, but `own Counter`",
+        "97:59: expected `fresh Counter`, but `own Counter`",
+        "98:13: expected `fresh Counter`, but `own Counter`",
+        "103:12: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "104:12: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "105:33: expected `fresh Counter`, but `own Counter`",
+        "107:22: expected `(λ(own Counter) → fresh Counter) | nil`, but `λ(view Counter) → own Counter`",
+        "108:11: expected `fresh Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "109:13: expected `fresh Counter`, but `own Counter`",
+        "114:12: expected `fresh Counter`, but `own Counter`",
+        "115:21: expected `fresh Counter`, but `own Counter`",
+        "116:13: expected `fresh Counter`, but `own Counter`",
+        "116:20: expected `fresh Counter`, but `own Counter`",
+        "118:12: expected `[fresh Counter, fresh Counter]`, but `[own Counter, own Counter]`",
+        "120:13: expected `{ left: fresh Counter }`, but `{ left: own Counter }`",
+        "125:32: expected `fresh Counter`, but `own Counter`",
+        "126:13: expected `fresh Counter`, but `own Counter`",
+        "127:17: expected `fresh Counter`, but `own Counter`",
+        "128:14: expected `Box⟨fresh Counter⟩`, but `own Box⟨own Counter⟩`",
+        "129:13: expected `fresh Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
+        "134:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "135:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "136:12: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "152:22: expected `fresh Counter`, but `own Counter`",
+        "187:15: `<<` is not pure, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
+        "188:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "191:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Box⟨T⟩
+          var @value :: T
+          attr_accessor :value
+
+          def initialize(value :: T) → void
+            @value = value
+          end
+
+          def put(value :: T) → void
+            modifies @value
+            @value = value
+          end
+
+          def give(other :: Box⟨T⟩) → void
+            modifies other
+            other.put(@value)
+          end
+
+          pure def wrap → fresh Box⟨T⟩
+            new Box⟨T⟩(@value)
+          end
+        end
+
+        class Helper
+          def initialize → void
+          end
+
+          def keep⟨T⟩(xs :: Array⟨T⟩, x :: T) → void
+            modifies xs
+            xs << x
+          end
+        end
+
+        class Board
+          var @left :: own Counter
+          var @all :: own Array⟨own Counter⟩
+          var @more :: own Array⟨own Counter⟩
+          var @named :: own Hash⟨Symbol, own Counter⟩
+          var @pair :: [own Counter, own Counter]
+          var @slots :: { left: own Counter }
+          var @box :: own Box⟨own Counter⟩
+          var @other :: own Box⟨own Counter⟩
+          let @list :: Array⟨own Counter⟩
+          let @helper :: Helper
+
+          def initialize(helper :: Helper) → void
+            @left = new Counter()
+            @all = [new Counter()]
+            @more = []
+            @named = { first: new Counter() }
+            @pair = [new Counter(), new Counter()]
+            @slots = { left: new Counter() }
+            @box = new Box⟨own Counter⟩(new Counter())
+            @other = new Box⟨own Counter⟩(new Counter())
+            @list = []
+            @helper = helper
+          end
+
+          pure def list → Array⟨own Counter⟩
+            @list
+          end
+
+          pure def slots → { left: own Counter }
+            @slots
+          end
+
+          def stored(counter :: own Counter) → void
+            @all << @left
+            @all.push(@left, counter)
+            @all.unshift(@left)
+            @all.insert(0, @left)
+            @all[0] = @left
+            @all[0] ||= @left
+            @named[:left] = @left
+            @all << first
+          end
+
+          def moved → void
+            modifies @list
+            @all << @more.fetch(0)
+            @all.concat(@more)
+            @all.push(*@more)
+            @all.each { |counter| @more << counter }
+            @all.each_with_object(@more) { |counter, more| more << counter }
+            @list << @left
+          end
+
+          def copied → void
+            modifies @more, @all
+            @more = @all.dup
+            @more = @all.select { |counter| true }
+            @more = @all.map { |counter| counter }
+            let left = -> (counter :: view Counter) { @left }
+            @more = @all.map(&left)
+            @all = @named.values
+            @more = [*@all]
+          end
+
+          def written → void
+            modifies @all, @named, @pair, @slots
+            @all = [@left]
+            @named = { left: @left }
+            @pair = [@left, @left]
+            let pair = @pair
+            @pair = pair
+            let slots = @slots
+            @slots = slots
+          end
+
+          def boxed → void
+            modifies @box, @other
+            @box = new Box⟨own Counter⟩(@left)
+            @box.put(@left)
+            @box.value = @left
+            @box.give(@other)
+            @other = @box.wrap
+          end
+
+          def generic → void
+            modifies @list
+            keep(@all, @left)
+            keep(@all, new Counter())
+            @helper.keep(@list, @left)
+          end
+
+          def accepted(names :: Array⟨Symbol⟩) → Integer
+            modifies @more, @list
+            @all << new Counter()
+            let made = new Counter()
+            @all << made
+            made.increment
+            @all[0] = new Counter()
+            @all[1] ||= new Counter()
+            @all.push(new Counter(), new Counter())
+            @all.concat([new Counter()])
+            @named[:left] = new Counter()
+            @list << new Counter()
+            @more = names.map { |name| new Counter() }
+            @more = @all.map(&:dup)
+            @box.put(new Counter())
+            @box.value = new Counter()
+            @box.value.increment
+            @all.each { |counter| counter.increment }
+            @named.each { |name, counter| counter.increment }
+            let found = @all.find { |counter| true }
+            if found
+              found.increment
+            end
+            last(@all).increment
+            let copy = @all.dup
+            let chosen = @all.select { |counter| true }
+            let wrapped = @box.wrap
+            copy.size + chosen.size + @named.values.size
+          end
+
+          private def first → own Counter
+            @left
+          end
+
+          private def keep⟨T⟩(xs :: own Array⟨T⟩, x :: T) → void
+            xs << x
+          end
+
+          private pure def last⟨T⟩(xs :: view Array⟨T⟩) → T
+            xs.fetch(-1)
+          end
+        end
+
+        class Reader
+          def initialize → void
+          end
+
+          def run(board :: Board, counter :: Counter) → void
+            board.list << counter
+            board.list.fetch(0).increment
+            let slot = board.slots[:left]
+            if slot
+              slot.increment
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_representation_of_union_receivers
+    assert_errors(
+      [
+        "43:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "44:15: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+      ],
+      <<~ROUPE
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def increment → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Left
+          var @item :: own Counter
+
+          def initialize → void
+            @item = new Counter()
+          end
+
+          pure def item → own Counter
+            @item
+          end
+        end
+
+        class Right
+          var @item :: own Counter
+
+          def initialize → void
+            @item = new Counter()
+          end
+
+          pure def item → own Counter
+            @item
+          end
+        end
+
+        class Reader
+          def initialize → void
+          end
+
+          def run(side :: Left | Right, right :: Right | Left) → void
+            side.item.increment
+            right.item.increment
           end
         end
       ROUPE
