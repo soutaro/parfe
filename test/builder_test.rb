@@ -208,6 +208,40 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # A measure is of the specifications, and the Ruby does not have it
+  def test_measure
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/doubler.roupe" => <<~ROUPE,
+        # Twice the number
+        measure twice(x :: Integer) → Integer ≜
+          x + x
+
+        class Doubler
+          def double(x :: Integer) → Integer
+            ensures result = twice(x)
+        end
+      ROUPE
+      "src/doubler.roupeb" => <<~ROUPE
+        measure same(x :: Integer) → Integer ≜ x
+
+        class Doubler
+          def double(x)
+            let y = x + x
+            assert y = twice(same(x))
+            y
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_equal "8\n", run_ruby(project, "puts Doubler.new.double(4)")
+      refute_match(/twice|same/, ::File.read(::File.join(project.output, "doubler.roupe.rb")).delete_prefix("# Twice the number"))
+      refute_match(/twice|same/, ::File.read(::File.join(project.output, "doubler.roupeb.rb")))
+    end
+  end
+
   # A private method of a class is loaded, and is called only in the class
   def test_private_class_method
     files = {

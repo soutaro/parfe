@@ -87,7 +87,7 @@ module Roupe
     METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases]
 
     # The keywords of specifications that are not supported yet
-    SPECIFICATION_KEYWORDS = [:measure, :predicate, :opaque, :lemma, :axiom, :ghost, :proof, :where]
+    SPECIFICATION_KEYWORDS = [:predicate, :opaque, :lemma, :axiom, :ghost, :proof, :where]
 
     UNSUPPORTED_KEYWORDS = {
       alias: "`alias` is not supported",
@@ -110,7 +110,7 @@ module Roupe
       ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
       ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
-      ::Roupe::AST::ModelNode,
+      ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
       ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
     ]
 
@@ -438,6 +438,9 @@ module Roupe
           raise_error("`model` must be in a class body", peek)
         end
         return parse_model
+      end
+      if peek.type == :measure
+        return parse_measure
       end
       outer = @declaration_body
       @declaration_body = false
@@ -2521,6 +2524,11 @@ module Roupe
       names = []
       path_start = peek.location.start_pos
       while true
+        if namespace && peek.type == :identifier
+          # A type alias or a measure
+          names << parse_imported_name_rest(advance)
+          break
+        end
         token = expect(:constant)
         name = token.value.to_sym
         if peek.type == :"::"
@@ -2552,14 +2560,15 @@ module Roupe
       ::Roupe::AST::ImportNode.new(namespace: namespace, names: names, location: location_from(start))
     end
 
+    # `Cart`, `Cart as Basket`, and `cents` or `signed as amount_of` of a type alias or a measure
     private def parse_imported_name
-      parse_imported_name_rest(expect(:constant))
+      parse_imported_name_rest(peek.type == :identifier ? advance : expect(:constant))
     end
 
     private def parse_imported_name_rest(token)
       alias_name = nil
       if accept(:as)
-        alias_name = expect(:constant).value.to_sym
+        alias_name = expect(token.type).value.to_sym
       end
       ::Roupe::AST::ImportedNameNode.new(name: token.value.to_sym, alias_name: alias_name, location: location_from(token.location.start_pos))
     end
@@ -3009,6 +3018,51 @@ module Roupe
       variable = advance(:expr_end)
       ::Roupe::AST::ModelValueNode.new(
         name: name.value.to_sym, name_location: name.location, variable: variable.value.to_sym, variable_location: variable.location,
+        location: location_from(start)
+      )
+    end
+
+    # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`
+    private def parse_measure
+      start = peek.location.start_pos
+      advance(:expr_end)
+      name = expect(:identifier, :expr_end)
+      parameters = []
+      if peek.type == :"("
+        advance(:expr_end)
+        until peek.type == :")"
+          parameter_start = peek.location.start_pos
+          parameter = expect(:identifier, :expr_end)
+          unless peek.type == :annotation
+            raise_expected("`::` and the type of the parameter")
+          end
+          advance(:type)
+          type = parse_type
+          parameters << ::Roupe::AST::MeasureParameterNode.new(
+            name: parameter.value.to_sym, type: type, location: location_from(parameter_start)
+          )
+          unless accept(:",", :expr_end)
+            break
+          end
+        end
+        expect(:")", :type)
+      else
+        switch_mode(:type)
+      end
+      unless peek.type == :"→"
+        raise_expected("`→` and the type of the measure")
+      end
+      advance(:type)
+      return_type = parse_type
+      unless peek.type == :"≜"
+        raise_expected("`≜` and the term of the measure")
+      end
+      advance(:spec)
+      skip_spec_newlines
+      body = parse_formula
+      switch_mode(:expr_end)
+      ::Roupe::AST::MeasureNode.new(
+        name: name.value.to_sym, name_location: name.location, parameters: parameters, return_type: return_type, body: body,
         location: location_from(start)
       )
     end

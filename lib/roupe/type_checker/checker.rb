@@ -149,6 +149,11 @@ module Roupe
             check_declared(statement.type, type_context(current_context))
           when AST::SelfTypeNode, AST::ExternNode, AST::ModelNode, AST::ModelValueNode
             nil
+          when AST::MeasureNode
+            measure = @definitions.resolve_measure(statement.name, current_context.scopes)
+            if measure && measure.node.equal?(statement)
+              @verifier.check_measure(measure)
+            end
           when AST::CallNode
             unless statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
               current_locals = synthesize(statement, current_locals, current_context).locals
@@ -899,8 +904,15 @@ module Roupe
             @verifier.report(@verifier.prove(locals.facts, term, labels), "cannot prove `#{text_of(node.formula)}`", node.location, labels)
           end
           Typed.new(type: nil_type, locals: locals)
+        when AST::MeasureNode
+          error("a measure is declared at the top of a file, or in the body of a module or a class", node.location)
+          Typed.new(type: nil_type, locals: locals)
         when AST::CheckNode
+          calls = @verifier.measure_calls
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
+          if @verifier.measure_calls > calls
+            error("`check!` runs its formula, and a measure is not of the program that runs: use `assert`", node.location)
+          end
           Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
         when AST::BreakNode
           break_node(node, locals, context)
