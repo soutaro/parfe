@@ -4179,6 +4179,11 @@ module Roupe
           @values.declare_created(name)
         end
         object = SMT.name(name)
+        # The code of `initialize` can read `self` with the invariants of its class, as that of a call does
+        frame = context.frame
+        if frame && creation_reads_self?(method, context)
+          check_invariants(frame, typed.locals, "before `new` of `#{definition.name.join("::")}`", location)
+        end
         pre = typed.locals.created(name)
         bound = Bound.new(term: object, type: typed.type.is_a?(Types::ClassInstance) ? typed.type : definition.self_type)
         parameters = parameter_bounds(method, arguments, before, values)
@@ -4218,6 +4223,20 @@ module Roupe
           end
         end
         Typed.new(type: typed.type, locals: current, value: object)
+      end
+
+      # Whether `new` runs code that can read `self` with the invariants of its class: an `initialize` of the program,
+      # which calls the `pure def` methods of the objects that it reaches, as a `pure def` of the program does. No other
+      # object has `self` in an `initialize` that does not give it, and the invariants hold all through a `pure def`.
+      private def creation_reads_self?(method, context)
+        frame = context.frame
+        unless frame && method.node && !extern_method?(method)
+          return false
+        end
+        if frame.initializer
+          return gives_self?(frame.node, context)
+        end
+        !(frame.node.pure && !frame.node.trusted)
       end
 
       # The state after `initialize` has changed the objects of its `modifies`, which are those that it is given: the

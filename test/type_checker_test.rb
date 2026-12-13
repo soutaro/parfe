@@ -12652,4 +12652,108 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  def test_invariants_before_new
+    errors = check(<<~'ROUPE')
+      data Entry(amount :: Integer)
+      end
+
+      class Probe
+        let @seen :: Integer
+        attr_reader :seen
+
+        def initialize(counter :: Counter) → void
+          ensures seen′ ≥ 0
+          @seen = counter.value
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        var @last :: Entry?
+        invariant @count ≥ 0
+
+        def initialize → void
+          @count = 0
+          @last = nil
+        end
+
+        pure def value → Integer
+          ensures result ≥ 0
+          @count
+        end
+
+        # `initialize` of a class of the program can call a `pure def` of `self`, which reads the fields with the invariants
+        def broken → Integer
+          modifies @count
+          ensures result ≥ 0
+          @count = -1
+          let probe = new Probe(self)
+          @count = 0
+          probe.seen
+        end
+
+        def kept → Integer
+          modifies @count
+          ensures result ≥ 0
+          @count = 1
+          let probe = new Probe(self)
+          probe.seen
+        end
+
+        # A value of a `data` and an object of a class of `extern` are created by no code of the program
+        def created → void
+          modifies @count, @last
+          @count = -1
+          @last = new Entry(amount: 1)
+          let error = new StandardError("no")
+          @count = 0
+        end
+
+        # The invariants hold all through a `pure def`
+        pure def looked → Integer
+          ensures result ≥ 0
+          new Probe(self).seen
+        end
+      end
+
+      class Early
+        var @count :: Integer
+        let @probe :: Probe
+        invariant @count ≥ 0
+
+        # No other object has `self` in an `initialize` that does not give it
+        def initialize(counter :: Counter) → void
+          @count = -1
+          @probe = new Probe(counter)
+          @count = 0
+        end
+      end
+
+      class Late
+        var @count :: Integer
+        let @probe :: Probe
+        let @counter :: Counter
+        invariant @count ≥ 0
+
+        def initialize(counter :: Counter, late :: Late?) → void
+          @count = -1
+          @counter = counter
+          @probe = new Probe(counter)
+          @count = 0
+          use(self)
+        end
+
+        def use(late :: Late) → void
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "34:20: the invariant `@count ≥ 0` does not hold before `new` of `Probe`",
+        "85:17: the invariant `@count ≥ 0` does not hold before `new` of `Probe`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end
