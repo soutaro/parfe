@@ -8688,8 +8688,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "27:4: `late` changes what its block changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
-        "46:9: `Overdraft` can be raised: add `raises Overdraft` to `overridden`",
-        "52:11: `counted` changes `@count` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises"
+        "46:9: `Overdraft` can be raised: add `raises Overdraft` to `overridden`"
       ],
       <<~ROUPE
         class Overdraft < StandardError
@@ -8740,6 +8739,7 @@ class TypeCheckerTest < Minitest::Test
             base.pay(1)
           end
 
+          # A method that raises so raises before it calls its block, which has changed nothing then
           def counted(runner :: Runner, amount :: Integer) → void
             modifies @count
             raises Overdraft when amount > 5
@@ -12752,6 +12752,700 @@ class TypeCheckerTest < Minitest::Test
       [
         "34:20: the invariant `@count ≥ 0` does not hold before `new` of `Probe`",
         "85:17: the invariant `@count ≥ 0` does not hold before `new` of `Probe`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_of_methods_that_change_fields
+    errors = check(<<~'ROUPE')
+      class Wallet
+        var @total :: Integer
+        attr_reader :total
+
+        def initialize → void
+          ensures total′ = 5
+          @total = 5
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        var @spare :: Integer
+        attr_reader :count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+          @spare = 0
+        end
+
+        def bump(&blk :: λ() → void) → void
+          modifies @count
+          @count = @count + 1
+          yield
+        end
+
+        pure def peek(&blk :: λ() → void) → void
+          yield
+        end
+
+        def fill(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          modifies log
+          log << 1
+          yield
+        end
+
+        # The block of a call on `self` runs where the method has assigned its fields
+        def own → void
+          modifies @count
+          @count = 0
+          bump { assert @count = 0 }
+        end
+
+        # What the method does not change is known in the block
+        def other → void
+          modifies @count, @spare
+          @spare = 4
+          bump { assert @spare = 4 }
+        end
+      end
+
+      class Gauge
+        def initialize → void
+        end
+
+        def peek(&blk :: λ() → void) → void
+          yield
+        end
+
+        def fill(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          yield
+        end
+      end
+
+      class Base
+        var @n :: Integer
+        attr_reader :n
+
+        def initialize → void
+          @n = 0
+        end
+
+        overridable def run(&blk :: λ() → void) → void
+          modifies @n
+          @n = @n + 1
+          yield
+        end
+      end
+
+      class Sub < Base
+        override def run(&blk :: λ() → void) → void
+          modifies @n
+          let before = n
+          super() { assert n = before }
+        end
+      end
+
+      class Holder
+        let @log :: Array⟨Integer⟩
+
+        def initialize(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          modifies log
+          @log = log
+          log << 1
+          yield
+        end
+      end
+
+      class Owner
+        let @parts :: own Array⟨Integer⟩
+
+        def initialize → void
+          @parts = []
+        end
+      end
+
+      class User
+        # A method of `extern` on `self` changes what `self` owns, which is no array here
+        def looped(xs :: Array⟨Integer⟩) → void
+          requires xs.size = 0
+          loop {
+            assert xs.size = 0
+            break
+          }
+        end
+
+        # The block runs where the method has changed what it changes
+        def changed(counter :: Counter) → void
+          modifies counter
+          requires counter.count = 0
+          counter.bump { assert counter.count = 0 }
+        end
+
+        def filled(counter :: Counter, log :: Array⟨Integer⟩) → void
+          modifies log
+          requires log.size = 0
+          counter.fill(log) { assert log.size = 0 }
+        end
+
+        # A `pure` method changes nothing, and neither does a method that changes another object
+        def read(counter :: Counter, wallet :: Wallet) → void
+          modifies counter
+          requires counter.count = 0
+          requires wallet.total = 5
+          counter.peek { assert counter.count = 0 }
+          counter.bump { assert wallet.total = 5 }
+        end
+
+        # A receiver of a union runs one of the methods
+        def either(flag :: bool, log :: Array⟨Integer⟩) → void
+          modifies log
+          requires log.size = 0
+          let meter = flag ? new Gauge() : new Counter()
+          meter.peek { assert log.size = 0 }
+          meter.fill(log) { assert log.size = 0 }
+        end
+
+        # `initialize` runs the block of `new`
+        def created(log :: Array⟨Integer⟩) → void
+          modifies log
+          requires log.size = 0
+          new Holder(log) { assert log.size = 0 }
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "42:11: cannot prove `@count = 0`",
+        "85:14: cannot prove `n = before`",
+        "122:19: cannot prove `counter.count = 0`",
+        "128:24: cannot prove `log.size = 0`",
+        "146:22: cannot prove `log.size = 0`",
+        "153:22: cannot prove `log.size = 0`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_states_where_methods_with_blocks_begin
+    errors = check(<<~'ROUPE')
+      class Overdraft < StandardError
+      end
+
+      class Reader
+        def read(log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
+          ensures result = log.size
+          let n = log.size
+          yield
+          n
+        end
+
+        pure def peek(log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
+          ensures result = log.size
+          let n = log.size
+          yield
+          n
+        end
+
+        def early(amount :: Integer, &blk :: λ() → void) → void
+          raises Overdraft when amount > 5
+          raise new Overdraft("no") if amount > 5
+          yield
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize → void
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def reset → void
+          modifies @count
+          ensures count′ = 0
+          @count = 0
+        end
+
+        def strict(&blk :: λ() → void) → void
+          requires count = 0
+          yield
+        end
+
+        def empty(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          requires log.size = 0
+          yield
+        end
+
+        def step(&blk :: λ() → void) → Integer
+          modifies @count
+          ensures result = count
+          ensures count′ = 7
+          let before = @count
+          yield
+          @count = 7
+          before
+        end
+
+        # The precondition is of the state where the method begins, before its block
+        def begins → void
+          modifies @count
+          @count = 0
+          strict { @count = 3 }
+          strict { @count = 0 }
+        end
+      end
+
+      class Gauge
+        def empty(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          requires log.size = 0
+          yield
+        end
+      end
+
+      class Snapshot
+        let @size :: Integer
+        attr_reader :size
+
+        def initialize(log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          requires log.size = 0
+          ensures size′ = log.size
+          @size = log.size
+          yield
+        end
+      end
+
+      class User
+        # What a postcondition reads without `′` is of the state where the method begins
+        def reads(reader :: Reader, log :: Array⟨Integer⟩) → void
+          modifies log
+          let size = log.size
+          let n = reader.read(log) { log << 1 }
+          assert n = size
+          assert n = log.size
+        end
+
+        def peeks(reader :: Reader, log :: Array⟨Integer⟩) → void
+          modifies log
+          let size = log.size
+          let n = reader.peek(log) { log << 1 }
+          assert n = size
+          assert n = log.size
+        end
+
+        def steps(counter :: Counter) → void
+          modifies counter
+          requires counter.count = 2
+          let n = counter.step { counter.reset }
+          assert n = 2
+          assert counter.count = 7
+          assert n = 0
+        end
+
+        # The preconditions of the methods of a union are of the state where they begin too
+        def either(flag :: bool, log :: Array⟨Integer⟩) → void
+          modifies log
+          requires log.size = 0
+          let meter = flag ? new Gauge() : new Counter()
+          meter.empty(log) { log << 1 }
+          meter.empty(log) { log << 1 }
+        end
+
+        # `initialize` begins before the block of `new`
+        def snapshots(log :: Array⟨Integer⟩) → void
+          modifies log
+          requires log.size = 0
+          let shot = new Snapshot(log) { log << 1 }
+          assert shot.size = 0
+          assert shot.size = log.size
+        end
+
+        # A block that the method is given is called where the method that takes it calls it
+        def relays(reader :: Reader, log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
+          ensures result = log.size
+          reader.read(log, &blk)
+        end
+
+        # A method that raises by `raises … when` raises before it calls its block
+        def rescues(reader :: Reader, counter :: Counter, amount :: Integer) → void
+          modifies counter
+          counter.reset
+          begin
+            reader.early(amount) { counter.reset }
+            assert amount ≤ 5
+          rescue Overdraft
+            assert counter.count = 0
+            assert amount > 5
+            assert amount > 6
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "66:4: the precondition `count = 0` of `strict` does not hold",
+        "96:4: cannot prove `n = log.size`",
+        "104:4: cannot prove `n = log.size`",
+        "113:4: cannot prove `n = 0`",
+        "122:10: the precondition `log.size = 0` of `empty` does not hold",
+        "131:4: cannot prove `shot.size = log.size`",
+        "150:6: cannot prove `amount > 6`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_invariants_in_blocks_of_calls
+    errors = check(<<~'ROUPE')
+      class Helper
+        def run(&blk :: λ() → void) → void
+          yield
+        end
+
+        pure def look(&blk :: λ() → void) → void
+          yield
+        end
+      end
+
+      extern class Clock
+        def initialize(&blk :: λ() → void) → void
+      end
+
+      class Other
+        def run(&blk :: λ() → void) → void
+          yield
+        end
+      end
+
+      class Watcher
+        def initialize(&blk :: λ() → void) → void
+          yield
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        attr_reader :count
+        invariant @count ≥ 0
+
+        def initialize → void
+          @count = 0
+        end
+
+        def bump(&blk :: λ() → void) → void
+          modifies @count
+          @count = @count + 1
+          yield
+        end
+
+        pure def positive? → bool
+          @count > 0
+        end
+
+        # The invariants hold where the method begins, and where each round of its block ends: a round can break them
+        def restores(helper :: Helper) → void
+          modifies @count
+          helper.run {
+            @count = -1
+            @count = 2
+          }
+          assert @count ≥ 0
+        end
+
+        def breaks(helper :: Helper) → void
+          modifies @count
+          helper.run { @count = -1 }
+        end
+
+        def skips(helper :: Helper, flag :: bool) → void
+          modifies @count
+          helper.run {
+            @count = -1
+            next if flag
+            @count = 2
+          }
+        end
+
+        def leaves(helper :: Helper, flag :: bool) → void
+          modifies @count
+          helper.run {
+            @count = -1
+            break if flag
+            @count = 2
+          }
+          @count = 0
+        end
+
+        def before(helper :: Helper) → void
+          modifies @count
+          @count = -1
+          helper.run { @count = 0 }
+        end
+
+        def either(flag :: bool) → void
+          modifies @count
+          let helper = flag ? new Other() : new Helper()
+          @count = -1
+          helper.run { @count = 0 }
+        end
+
+        # `new` runs `initialize`, which calls the block
+        def watched → void
+          modifies @count
+          new Watcher() { @count = -1 }
+          @count = 0
+        end
+
+        # `initialize` of a class of `extern` reads no field of the program
+        def clocked → void
+          modifies @count
+          new Clock() { @count = -1 }
+          @count = 0
+        end
+
+        # They hold where the block begins, of the fields that the method has assigned
+        def own → void
+          modifies @count
+          bump { assert @count ≥ 0 }
+          bump { assert @count ≥ 1 }
+        end
+
+        # A method of `extern`, which reads no field of the program, does not need them
+        def counts(xs :: Array⟨Integer⟩) → void
+          modifies @count
+          @count = 0
+          xs.each { |x| @count = @count - 1 }
+          @count = 0
+        end
+
+        # A `pure def` of the program can run a `pure def` of `self`
+        def looks(helper :: Helper) → void
+          modifies @count
+          helper.look { @count = -1 }
+          @count = 0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "58:15: the invariant `@count ≥ 0` does not hold at the end of the block",
+        "65:6: the invariant `@count ≥ 0` does not hold at `next`",
+        "74:6: the invariant `@count ≥ 0` does not hold at `break`",
+        "83:11: the invariant `@count ≥ 0` does not hold before calling `run`",
+        "90:11: the invariant `@count ≥ 0` does not hold before calling `run`",
+        "96:18: the invariant `@count ≥ 0` does not hold at the end of the block",
+        "111:11: cannot prove `@count ≥ 1`",
+        "125:16: the invariant `@count ≥ 0` does not hold at the end of the block"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_blocks_that_change_objects_in_methods_of_extern
+    errors = check(<<~'ROUPE')
+      extern class Timer
+        def initialize → void
+        pure def later(escaping &blk :: λ() → void) → Integer
+          ensures result = 1
+      end
+
+      extern class Source
+        def initialize → void
+        overridable pure def scan(&blk :: λ(Integer) → void) → Integer
+          ensures result = 1
+      end
+
+      class Logged < Source
+        def initialize → void
+          super()
+        end
+
+        # `super` gives the block of the method, which changes anything
+        override pure def scan(&blk :: λ(Integer) → void) → Integer
+          ensures result = 1
+          super()
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize → void
+          @count = 0
+        end
+
+        def bump(&blk :: λ() → void) → void
+          modifies @count
+          ensures count′ = 1
+          yield
+          @count = 1
+        end
+
+        def touch → Integer
+          modifies @count
+          @count = 1
+          1
+        end
+
+        # A block that assigns a field changes an object
+        def counted(xs :: Array⟨Integer⟩) → void
+          modifies @count
+          let ys = xs.map { |x|
+            @count = @count + 1
+            x
+          }
+          assert ys.size = xs.size
+        end
+      end
+
+      class Lists
+        # The contract of a method of `extern` is of a block that changes nothing: what the method reads while it runs
+        # is not known with another block, and neither is what it returns
+        def cleared(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          let size = xs.size
+          let ys = xs.select { |x|
+            xs.clear
+            true
+          }
+          assert ys.size ≤ size
+        end
+
+        def grown(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          let size = xs.size
+          let ys = xs.map { |x|
+            xs << 9 if xs.size < 4
+            x
+          }
+          assert ys.size = size
+        end
+
+        def logged(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+          modifies log
+          let ys = xs.map { |x|
+            log << x
+            x
+          }
+          assert ys.size = xs.size
+        end
+
+        def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          let size = xs.size
+          let ys = xs.map { |x|
+            yield x
+            x
+          }
+          assert ys.size = size
+        end
+
+        def least(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+          modifies log
+          requires xs.size = 0
+          let m = xs.min_by { |x|
+            log << x
+            x
+          }
+          assert m = nil
+        end
+
+        # An escaping block changes only the objects that it creates
+        def timed(timer :: Timer) → void
+          let n = timer.later {
+            let ys = [1]
+            ys << 2
+          }
+          assert n = 1
+        end
+
+        # A block that reads, and assigns the variables, changes no object
+        def read(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+          var count = 0
+          let ys = xs.map { |x|
+            count += log.size
+            x + count
+          }
+          assert ys.size = xs.size
+        end
+
+        # The contract of a method of the program is proved of any block
+        def bumped(counter :: Counter, log :: Array⟨Integer⟩) → void
+          modifies counter, log
+          counter.bump { log << 1 }
+          assert counter.count = 1
+        end
+      end
+
+      # `&:name` is the block that calls the method
+      let counters = [new Counter(), new Counter()]
+      let ns = counters.map(&:touch)
+      assert ns.size = counters.size
+      let ms = counters.map(&:count)
+      assert ms.size = counters.size
+    ROUPE
+    assert_equal(
+      [
+        "21:4: the postcondition `result = 1` of `scan` does not hold",
+        "53:4: cannot prove `ys.size = xs.size`",
+        "67:4: cannot prove `ys.size ≤ size`",
+        "77:4: cannot prove `ys.size = size`",
+        "86:4: cannot prove `ys.size = xs.size`",
+        "95:4: cannot prove `ys.size = size`",
+        "105:4: cannot prove `m = nil`",
+        "138:0: cannot prove `ns.size = counters.size`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_fields_first_read_after_the_block_of_the_method
+    errors = check(<<~'ROUPE')
+      class User
+        # The block of the method changes the fields that are first read after it too
+        def relays(reader :: Reader, log :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          let n = reader.read(log) { yield }
+          assert n = log.size
+        end
+
+        def counts(reader :: Reader, counter :: Counter, &blk :: λ() → void) → void
+          let n = reader.count(counter) { yield }
+          assert n = counter.count
+        end
+      end
+
+      class Reader
+        def read(log :: Array⟨Integer⟩, &blk :: λ() → void) → Integer
+          ensures result = log.size
+          let n = log.size
+          yield
+          n
+        end
+
+        def count(counter :: Counter, &blk :: λ() → void) → Integer
+          ensures result = counter.count
+          let n = counter.count
+          yield
+          n
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize → void
+          @count = 0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "5:4: cannot prove `n = log.size`",
+        "10:4: cannot prove `n = counter.count`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
