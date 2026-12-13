@@ -6014,7 +6014,9 @@ class TypeCheckerTest < Minitest::Test
         "84:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
         "85:25: `@buffer` is not read in the block of a method that is changing its object",
         "86:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
+        "86:4: `@buffer` can be assigned while `update` changes its object",
         "87:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "87:4: `@buffer` can be assigned while `update` changes its object",
         "95:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
         "97:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
         "98:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
@@ -10725,7 +10727,7 @@ class TypeCheckerTest < Minitest::Test
           check! recent(2) ≠ nil
         end
 
-        # A block that is a value of the method is not known
+        # A block that is a value of the method is not known, and it can change the array
         pure def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
           ensures result.size ≤ xs.size
           ensures ∀ x ∈ result.elements. x > 0
@@ -10745,6 +10747,7 @@ class TypeCheckerTest < Minitest::Test
         "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
         "58:6: cannot prove `first.size ≤ 2`",
         "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`",
+        "71:4: the postcondition `result.size ≤ xs.size` of `given` does not hold",
         "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
         "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
       ],
@@ -10834,19 +10837,20 @@ class TypeCheckerTest < Minitest::Test
         var @count :: Integer
         attr_reader :count
 
-        constraint count ≤ count′
+        constraint count′ = count ∨ count′ ≥ 100
 
         def initialize → void
           ensures count′ = 0
           @count = 0
         end
 
+        # The block can call the methods of the journal, so what `step` says is of the state after it only
         def step(&blk :: λ(Integer) → void) → void
           modifies @count
-          ensures  count′ = count + 2
+          ensures  count′ ≥ 200
           @count = @count - 5
           yield @count
-          @count = @count + 7
+          @count = 200
         end
       end
 
@@ -10857,23 +10861,23 @@ class TypeCheckerTest < Minitest::Test
           modifies journal
           let before = journal.count
           journal.step { |count| break }
-          assert journal.count ≥ before
-          assert journal.count = before + 2
+          assert journal.count = before ∨ journal.count ≥ 100
+          assert journal.count ≥ 200
         end
 
         def whole(journal :: Journal) → void
           modifies journal
           let before = journal.count
           journal.step { |count| count + 1 }
-          assert journal.count ≥ before
-          assert journal.count = before + 2
+          assert journal.count = before ∨ journal.count ≥ 100
+          assert journal.count ≥ 200
         end
       end
     ROUPE
     assert_equal(
       [
-        "28:4: cannot prove `journal.count ≥ before`",
-        "29:4: cannot prove `journal.count = before + 2`"
+        "29:4: cannot prove `journal.count = before ∨ journal.count ≥ 100`",
+        "30:4: cannot prove `journal.count ≥ 200`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -12309,6 +12313,341 @@ class TypeCheckerTest < Minitest::Test
       [
         "30:12: the invariant `@x ≥ 0` does not hold before calling `area`",
         "47:21: the invariant `@x ≥ 0` does not hold before calling `size`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_methods_that_call_their_blocks
+    errors = check(<<~'ROUPE')
+      class Log
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize → void
+          @size = 0
+        end
+
+        def add → void
+          modifies @size
+          @size += 1
+        end
+      end
+
+      class Ticker
+        var @count :: Integer
+        let @own :: own Log
+        let @shared :: Log
+        let @limit :: Integer
+
+        invariant @count ≥ 0
+
+        def initialize(shared :: Log, limit :: Integer) → void
+          @count = 0
+          @own = new Log
+          @shared = shared
+          @limit = limit
+        end
+
+        # The block is the code of the caller, which can call the methods of the ticker and of the log
+        def yielded(&blk :: λ() → void) → void
+          requires @count = 0 ∧ @own.size = 0 ∧ @shared.size = 0 ∧ @limit = 0
+          yield
+          assert @count = 0
+          assert @own.size = 0
+          assert @shared.size = 0
+          assert @limit = 0
+          assert @count ≥ 0
+        end
+
+        def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          requires @count = 0 ∧ @own.size = 0 ∧ @shared.size = 0 ∧ xs.size = 2
+          xs.each(&blk)
+          assert @count = 0
+          assert @own.size = 0
+          assert @shared.size = 0
+          assert xs.size = 2
+          assert @count ≥ 0
+        end
+
+        def passed(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          requires @count = 0 ∧ @own.size = 0 ∧ @shared.size = 0
+          xs.each { |x| yield }
+          assert @count = 0
+          assert @own.size = 0
+          assert @shared.size = 0
+        end
+
+        def looped(&blk :: λ() → void) → void
+          requires @count = 0
+          var i = 0
+          while i < 3
+            assert @count = 0
+            yield
+            i += 1
+          end
+        end
+
+        def called_in_loop(&blk :: λ() → void) → void
+          requires @shared.size = 0
+          var i = 0
+          while i < 3
+            assert @shared.size = 0
+            blk.call
+            i += 1
+          end
+        end
+
+        # What a method says of the state after its block is of what it does after the block
+        def before(&blk :: λ() → void) → void
+          modifies @count
+          ensures  @count′ = 5
+          @count = 5
+          yield
+        end
+
+        def after(&blk :: λ() → void) → void
+          modifies @count
+          ensures  @count′ = 5
+          yield
+          @count = 5
+        end
+
+        def since(&blk :: λ() → void) → void
+          modifies @count
+          ensures  @count′ = @count + 1
+          yield
+          @count = @count + 1
+        end
+
+        # The invariants hold where the block is called
+        def broken(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          modifies @count
+          @count = -1
+          xs.each(&blk)
+          @count = 0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "34:4: cannot prove `@count = 0`",
+        "35:4: cannot prove `@own.size = 0`",
+        "36:4: cannot prove `@shared.size = 0`",
+        "44:4: cannot prove `@count = 0`",
+        "45:4: cannot prove `@own.size = 0`",
+        "46:4: cannot prove `@shared.size = 0`",
+        "47:4: cannot prove `xs.size = 2`",
+        "54:4: cannot prove `@count = 0`",
+        "55:4: cannot prove `@own.size = 0`",
+        "56:4: cannot prove `@shared.size = 0`",
+        "63:6: cannot prove `@count = 0`",
+        "73:6: cannot prove `@shared.size = 0`",
+        "84:4: the postcondition `@count′ = 5` of `before` does not hold",
+        "98:4: the postcondition `@count′ = @count + 1` of `since` does not hold",
+        "105:13: the invariant `@count ≥ 0` does not hold where `blk` is called"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_rounds_that_call_the_block_of_the_method
+    errors = check(<<~'ROUPE')
+      class Counter
+        var @count :: Integer
+
+        invariant @count ≥ 0
+
+        def initialize → void
+          @count = 0
+        end
+
+        # The invariant holds in each round, as the block of the method changes the count only by the methods
+        def each(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          xs.each do |x|
+            assert @count ≥ 0
+            yield x
+          end
+          assert @count ≥ 0
+        end
+
+        def restored(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          modifies @count
+          xs.each do |x|
+            @count = -1
+            @count = 1
+            yield
+          end
+        end
+
+        def rounds(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          modifies @count
+          xs.each do |x|
+            yield
+            @count = -1
+          end
+          @count = 0
+        end
+
+        def skipped(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          modifies @count
+          xs.each do |x|
+            yield
+            @count = -1
+            next if x > 0
+            @count = 0
+          end
+        end
+
+        def left(&blk :: λ() → void) → void
+          modifies @count
+          var i = 0
+          while i < 3
+            blk.call
+            @count = -1
+            break if i == 1
+            @count = 0
+            i += 1
+          end
+          @count = 0
+        end
+
+        def unready(&blk :: λ() → void) → void
+          modifies @count
+          @count = -1
+          var i = 0
+          while i < 3
+            @count = 0
+            yield
+            i += 1
+          end
+        end
+
+        # A loop that does not call the block assigns the fields in any order
+        def free(xs :: Array⟨Integer⟩) → void
+          modifies @count
+          xs.each do |x|
+            @count = -1
+          end
+          @count = 0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "30:12: the invariant `@count ≥ 0` does not hold at the end of the block",
+        "42:6: the invariant `@count ≥ 0` does not hold at `next`",
+        "53:6: the invariant `@count ≥ 0` does not hold at `break`",
+        "64:10: the invariant `@count ≥ 0` does not hold before the loop, which calls the block of the method"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_super_with_the_block_of_the_method
+    errors = check(<<~'ROUPE')
+      class Base
+        var @n :: Integer
+        var @job :: (λ() → void)?
+
+        def initialize → void
+          @n = 0
+          @job = nil
+        end
+
+        overridable def walk(&blk :: (λ() → void)?) → void
+          if blk
+            blk.call
+          end
+        end
+
+        overridable def run(&blk :: λ() → void) → void
+          yield
+        end
+
+        overridable def plain → void
+        end
+
+        overridable pure def peek(&blk :: (λ() → void)?) → void
+        end
+
+        overridable pure def keep(escaping &blk :: (λ() → void)?) → void
+        end
+
+        def store(escaping &blk :: λ() → void) → void
+          modifies @job
+          @job = blk
+        end
+      end
+
+      class Sub < Base
+        var @m :: Integer
+
+        invariant @m ≥ 0
+
+        def initialize → void
+          @m = 0
+          super()
+        end
+
+        # `super` gives the block of the method to the method of the superclass
+        override def walk(&blk :: (λ() → void)?) → void
+          modifies @m
+          @m = 0
+          super()
+          assert @m = 0
+        end
+
+        override def run(&blk :: λ() → void) → void
+          modifies @m
+          @m = 0
+          var i = 0
+          while i < 2
+            assert @m = 0
+            super()
+            i += 1
+          end
+        end
+
+        # A method without a block parameter is given none
+        override def plain(&blk :: (λ() → void)?) → void
+          modifies @m
+          @m = 0
+          super()
+          assert @m = 0
+        end
+
+        # A block that does not escape is not called after the method
+        def later(&blk :: λ() → void) → void
+          modifies @job
+          store { yield }
+        end
+
+        override pure def peek(&blk :: (λ() → void)?) → void
+          let job = -> { super() }
+        end
+
+        # An escaping block is called after the method, with `yield` in an escaping block too
+        override pure def keep(escaping &blk :: (λ() → void)?) → void
+          let job = -> { super() }
+        end
+
+        def kept(escaping &blk :: λ() → void) → void
+          modifies @job, @m
+          store { yield }
+          @m = -1
+          store { yield }
+          @m = 0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "50:4: cannot prove `@m = 0`",
+        "58:6: cannot prove `@m = 0`",
+        "75:12: `yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "79:19: `super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "91:4: the invariant `@m ≥ 0` does not hold before calling `store`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
