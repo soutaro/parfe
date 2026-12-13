@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Overview
 
 Roupe is a typed language that compiles to plain Ruby.
-Agents write the code; humans review the specifications (types, refinements, contracts, lemma statements) and the trusted assumptions.
+Agents write the code; humans review the `.roupe` files: the specifications (types, refinements, contracts, lemma statements) and the trusted assumptions, which `roupe review` lists.
+To change the specification of a public method is a person's decision: an agent that needs another contract asks for it.
 Verification conditions are discharged by an SMT solver (Z3).
 
 The design memo is kept outside this repository.
@@ -29,6 +30,7 @@ bundle exec exe/roupe                    # run the CLI
 bundle exec exe/roupe format FILE        # print the formatted source
 bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into Ruby, without type checking
 bundle exec exe/roupe check [CONFIG]     # check the types of the project
+bundle exec exe/roupe review [CONFIG]    # check the project, and print what a person reads to review it
 ```
 
 ## Code layout
@@ -41,6 +43,7 @@ bundle exec exe/roupe check [CONFIG]     # check the types of the project
 - `lib/roupe/linker.rb`: links the methods of the specifications (`.roupe`) to their bodies in the implementations (`.roupeb`), and reports what does not match.
 - `lib/roupe/emitter.rb`: writes the Ruby of a file by edits on the locations of the nodes, so that each line of the output is the line of the source with the same number. An edit must keep the line breaks of what it replaces.
 - `lib/roupe/builder.rb`, `lib/roupe/project.rb`: `roupe build` reads `roupe.yml`, compiles the files, and writes `loader.rb`, which requires them in the order they need each other when they are loaded. `cart.roupe` is compiled to `cart.roupe.rb`, which creates the classes, and `cart.roupeb` to `cart.roupeb.rb`, which opens them with the methods.
+- `lib/roupe/review.rb`: what `roupe review` prints: the specifications, the methods of `extern` that the bodies of the methods call, with their contracts, which the proofs trust, and the `trusted` methods; the public methods of the specifications that say nothing of what they return or change; and the files with code at the top, which has no specification.
 - `lib/roupe/prelude/core.roupe`: the `extern` declarations of Ruby's core, which every project reads.
 - `lib/roupe/type_checker.rb`, `lib/roupe/type_checker/`: the type checker. `types.rb` has the types, `definitions.rb` the classes and methods from the declarations, `subtyping.rb` the subtyping, and `checker.rb` checks the code, with bidirectional checking and the narrowing of local variables.
 - `lib/roupe/type_checker/locals.rb` keeps the facts at each point of a method, `verifier.rb` translates the formulas of contracts and proves them, `quantifiers.rb` writes `∀` and `∃` for the indexes of a query, `sums.rb` writes `Σ` as a function of the sequences, with what it is of the sequences of a query, `values.rb` names the values and the fields in SMT-LIB, `block_formula.rb` reads the expression of a block as a formula, for the contracts that call the block, and `smt.rb` writes SMT-LIB and runs `z3 -in`, which starts at the first query, and which is given a query that it does not answer with a limit of its resources again after `(reset)`.

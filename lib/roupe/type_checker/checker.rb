@@ -88,9 +88,18 @@ module Roupe
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
         @copied = {}
         @called = {}
+        # The methods of `extern` that the bodies of the methods call, by their declarations
+        @trusted = {}
+        @trusted.compare_by_identity
       end
 
       attr_reader :diagnostics
+
+      # The methods of `extern` that the bodies of the methods call, in the order of the calls: no proof reads their
+      # bodies, so the proofs of the specifications take their types and their contracts as they are declared
+      def trusted
+        @trusted.values
+      end
 
       # Stops Z3
       def close
@@ -3879,6 +3888,7 @@ module Roupe
         # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
         # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
         # new object and what it creates.
+        trust(method, context)
         declaration = @definitions.environment.declaration(method.owner)
         initializer = method.node
         changing = initializer.nil? || initializer.contract.any? { |clause| clause.is_a?(AST::ModifiesNode) }
@@ -4744,6 +4754,7 @@ module Roupe
       # preconditions are proved before, and what each can change is not known after the call.
       private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, location, before, context, known = true, block = nil, broken = false)
         frame = context.frame
+        trust(method, context)
         current = typed.locals
         reads = pure_call?(method, receiver_type)
         self_value = current.receiver
@@ -4868,6 +4879,16 @@ module Roupe
           end
         end
         typed.with(locals: current, value: returned)
+      end
+
+      # A method of `extern` that the body of a method calls is one that its proof trusts. The code at the top of a file
+      # has no specification, and what it calls is not for a proof of one.
+      private def trust(method, context)
+        node = method.node
+        declaration = @definitions.environment.declaration(method.owner)
+        if node && context.frame && declaration && declaration.extern
+          @trusted[node] = method
+        end
       end
 
       # The block of a call for the postconditions of a method of `extern`, which call it by the name of the parameter,

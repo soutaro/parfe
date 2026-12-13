@@ -9,6 +9,8 @@
 | `src/ledger/account.roupeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, and the bodies |
 | `src/main.roupeb` | the checker only | the program, unchanged: top-level code has no specification |
 
+`roupe review goals/ledger-split/roupe.yml` prints what a reviewer reads: the two specifications; what their proofs trust, the methods of the prelude that the bodies call, with their contracts, as `ensures elements′ = elements + [element]` of `Array#<<`; the public methods that say nothing of what they return or change, of which the goal has none; and `src/main.roupeb`, whose code has no specification.
+
 The rules the draft follows:
 
 - A reviewer reads the `.roupe` files, and only them. A `.roupeb` file is what only the checker reads, and it can hold nothing that is not proved: `trusted`, `axiom`, and `extern` are written only in `.roupe` files.
