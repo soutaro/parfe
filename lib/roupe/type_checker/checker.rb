@@ -2112,6 +2112,7 @@ module Roupe
       private def begin_node(node, locals, context, expected)
         else_clause = node.else_clause
         ensure_clause = node.ensure_clause
+        raised_count = context.raised.size
         # The clauses run in the context of the `ensure` clause, which assigns the instance variables after them
         cleanup = ensure_clause ? assigned_fields(ensure_clause.statements, context) : []
         clause_context = context.with(cleanup: context.cleanup + cleanup)
@@ -2154,9 +2155,10 @@ module Roupe
               end
             end
           end
-          clause_locals = rescue_locals
           exception_type = exceptions.empty? ? class_type(:StandardError) : Types.union(exceptions)
           rescued_types << exception_type
+          # A clause of the exceptions of the program starts where the body raises them
+          clause_locals = raise_locals(exception_type, raised, locals, read) || rescue_locals
           reference = clause.reference
           if reference
             clause_locals = declare_local(reference.name, :let, exception_type, clause_locals, reference.location)
@@ -2170,9 +2172,46 @@ module Roupe
         end
         if ensure_clause
           ensured = statements(ensure_clause.statements, typed.locals, context, nil)
+          # An exception leaves the body and the clauses through the `ensure` clause, which changes the state, and the
+          # clause raises one from any of the states that it runs with
+          forget_states(context.raised, raised_count)
           return typed.with(locals: ensured.locals)
         end
         typed
+      end
+
+      # The state where a `rescue` clause of the exceptions starts: one of the states where the body raises them, with
+      # the variables from before the body. It is known for the checked exceptions of the classes of the program, which
+      # are raised by `raise` and by the calls that declare them only, and when each of those tells its state. A new
+      # object that the body gives is only read in the clause.
+      private def raise_locals(exception_type, raised, locals, read)
+        classes = members(exception_type)
+        own = classes.all? do |member|
+          declaration = member.is_a?(Types::ClassInstance) ? @definitions.environment.declaration(member.name) : nil
+          member.is_a?(Types::ClassInstance) && checked?(member) && !declaration.nil? && !declaration.extern
+        end
+        unless own
+          return nil
+        end
+        joined = nil
+        raised.each do |exception|
+          if classes.any? { |member| subtype?(exception.type, member) || subtype?(member, exception.type) }
+            state = exception.locals
+            unless state
+              return nil
+            end
+            outer = state.with(variables: state.variables.select { |name, _local| locals.variables.key?(name) })
+            joined = joined ? joined.join(outer) : outer
+          end
+        end
+        joined ? release(joined, read, :view) : nil
+      end
+
+      # The exceptions recorded from the index leave through code that changes the state where they were raised
+      private def forget_states(raised, index)
+        (index...raised.size).each do |position|
+          raised[position] = raised.fetch(position).with(locals: nil)
+        end
       end
 
       # The classes of the exceptions that a `rescue` clause takes, read without errors: a clause without them takes
@@ -3583,7 +3622,12 @@ module Roupe
               held: context.held + locals.variables.keys, takes: takes
             )
           end
+        raised_count = context.raised.size
         body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
+        unless escapes
+          # An exception leaves the block through the method that calls it, which can have changed what it changes
+          forget_states(context.raised, raised_count)
+        end
         unless body.type.is_a?(Types::Bottom)
           check_round(body.locals, takes, "at the end of the block", node.location)
         end
@@ -3809,6 +3853,8 @@ module Roupe
           end
         end
         current = initialized(method, bound, parameters, pre, current, location, context)
+        # An exception leaves `initialize` without its postconditions
+        current = call_exits(method, bound, parameters, pre, current, location, context, true)
         node = method.node
         type_context = method.type_context
         if node && type_context
@@ -3822,7 +3868,6 @@ module Roupe
             end
           end
         end
-        current = call_exits(method, bound, parameters, pre, current, location, context, true)
         Typed.new(type: typed.type, locals: current, value: object)
       end
 
@@ -4531,9 +4576,11 @@ module Roupe
 
       # The exceptions of the method leave the method that calls it, where they are not rescued: one of
       # `raises … when` with the state before the call and its condition, and another with the state after it. The
-      # state after a call that returns is `current` without the conditions.
+      # state after a call that returns is `current` without the conditions. A `rescue` clause starts with the state
+      # where the exception leaves the method that the call runs, which is `method` when no class overrides it.
       private def call_exits(method, receiver, parameters, pre, current, location, context, known)
         conditional = known ? raise_conditions(method, receiver, parameters, pre) : []
+        exact = known && exact?(method)
         after = current
         conditional.each do |exception, condition|
           if @verifier.prove(pre.facts, SMT.negation(condition), {}).status == :unsat
@@ -4542,22 +4589,64 @@ module Roupe
               context.raised.delete_at(recorded)
             end
           else
-            exceptional_exit(exception, pre.assume(condition), location, context)
+            raising = pre.assume(condition)
+            exceptional_exit(exception, raising, location, context)
+            raise_state(exception, raising, location, context)
           end
           after = after.assume(SMT.negation(condition))
         end
         method.overloads.fetch(0).raises.each do |exception|
           if exception.is_a?(Types::ClassInstance) && checked?(exception) && conditional.none? { |raised, _| raised == exception }
             exceptional_exit(exception, current, location, context)
+            if exact
+              raise_state(exception, raise_postconditions(method, receiver, parameters, pre, current, exception), location, context)
+            end
           end
         end
         after
+      end
+
+      # The exception of the call at the location is raised with the state
+      private def raise_state(exception, locals, location, context)
+        recorded = recorded_exception(exception, location, context)
+        if recorded
+          context.raised[recorded] = context.raised.fetch(recorded).with(locals: locals)
+        end
       end
 
       # The index of the exception that the call at the location has recorded last, without its state yet: two calls
       # have the same location in `a.b += 1`, which reads and writes
       private def recorded_exception(exception, location, context)
         context.raised.rindex { |raised| raised.location.equal?(location) && raised.type == exception && raised.locals.nil? }
+      end
+
+      # The state after a call that raises the exception, with what `raises … ensures` of the method says of it
+      private def raise_postconditions(method, receiver, parameters, pre, current, exception)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return current
+        end
+        scope = SpecScope.new(variables: parameters, receiver: receiver, state: pre, post: current, result: nil, type_context: type_context, narrowed: {})
+        raising = current
+        node.contract.each do |clause|
+          if clause.is_a?(AST::RaisesNode)
+            formula = clause.formula
+            if formula && clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, type_context)) }
+              term = translate(formula, scope, {}, false)
+              if term
+                raising = raising.assume(term)
+              end
+            end
+          end
+        end
+        raising
+      end
+
+      # Whether the method is the one that a call of it runs: one of the program or of `extern` that no class overrides
+      private def exact?(method)
+        node = method.node
+        !node.nil? && !method.type_context.nil? && node.modifier != :overridable && node.modifier != :abstract && node.modifier != :override
       end
 
       # The checked exceptions that the method raises by `raises … when` only, each with its condition at the call

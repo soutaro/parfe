@@ -8280,4 +8280,579 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  def test_rescue_clauses_with_the_state_of_the_exception
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Closed < StandardError
+      end
+
+      class Account
+        var @balance :: Integer
+        var @tries :: Integer
+        invariant @balance ≥ 0
+
+        def initialize(balance :: Integer) → void
+          raises Overdraft when balance < 0
+          ensures @balance′ = balance
+          @balance = 0
+          @tries = 0
+          raise new Overdraft("no") if balance < 0
+          @balance = balance
+        end
+
+        attr_reader :balance, :tries
+
+        def withdraw(amount :: Integer) → void
+          requires amount > 0
+          modifies @balance
+          raises Overdraft when amount > @balance
+          ensures @balance′ = @balance - amount
+          raise new Overdraft("no") if amount > @balance
+          @balance = @balance - amount
+        end
+
+        # A method that changes the object before it raises says what holds then
+        def attempt(amount :: Integer) → void
+          requires amount > 0
+          modifies @balance, @tries
+          raises Overdraft ensures @balance′ = @balance ∧ @tries′ = @tries + 1
+          ensures @balance′ = @balance - amount
+          @tries = @tries + 1
+          raise new Overdraft("no") if amount > @balance
+          @balance = @balance - amount
+        end
+
+        def close → void
+          modifies @balance
+          raises Closed
+          @balance = 0
+          raise new Closed("closed")
+        end
+      end
+
+      class Teller
+        # The clause has the condition of `raises … when` and the state before the call
+        def pay(account :: Account, amount :: Integer) → bool
+          requires amount > 0
+          modifies account
+          ensures result ⇒ account.balance′ = account.balance - amount
+          ensures ¬result ⇒ account.balance′ = account.balance ∧ amount > account.balance
+          begin
+            account.withdraw(amount)
+            true
+          rescue Overdraft
+            false
+          end
+        end
+
+        # The second call raises after the first one has changed the account
+        def pay_twice(account :: Account, amount :: Integer) → bool
+          requires amount > 0
+          modifies account
+          ensures ¬result ⇒ account.balance′ = account.balance
+          begin
+            account.withdraw(amount)
+            account.withdraw(amount)
+            true
+          rescue Overdraft
+            false
+          end
+        end
+
+        # What `raises … ensures` of the method says
+        def tried(account :: Account, amount :: Integer) → bool
+          requires amount > 0
+          modifies account
+          ensures ¬result ⇒ account.balance′ = account.balance ∧ account.tries′ = account.tries + 1
+          begin
+            account.attempt(amount)
+            true
+          rescue Overdraft
+            false
+          end
+        end
+
+        # A method without them has changed what its `modifies` says
+        def closed(account :: Account) → bool
+          modifies account
+          ensures ¬result ⇒ account.balance′ = account.balance
+          begin
+            account.close
+            true
+          rescue Closed
+            false
+          end
+        end
+
+        def opened(balance :: Integer) → bool
+          ensures ¬result ⇒ balance < 0
+          begin
+            new Account(balance)
+            true
+          rescue Overdraft
+            false
+          end
+        end
+
+        # Each clause starts where its exceptions are raised
+        def raised(amount :: Integer) → Integer
+          ensures result = 1 ⇒ amount > 10
+          ensures result = 2 ⇒ 5 < amount ≤ 10
+          begin
+            raise new Overdraft("no") if amount > 10
+            raise new Closed("no") if amount > 5
+            0
+          rescue Overdraft
+            1
+          rescue Closed
+            2
+          end
+        end
+
+        def counted(amount :: Integer) → Integer
+          ensures result = 3
+          var step = 0
+          begin
+            step = 1
+            raise new Overdraft("no") if amount > 10
+            step = 2
+            raise new Overdraft("no") if amount > 5
+            step = 3
+          rescue Overdraft
+            assert step = 1 ∨ step = 2
+            assert step = 1 ∨ step = 3
+            step = 3
+          end
+          step
+        end
+
+        def looped(account :: Account) → void
+          requires account.balance = 3
+          modifies account
+          var i = 0
+          begin
+            while i < 5
+              invariant 0 ≤ i ≤ 3
+              invariant account.balance = 3 - i
+              account.withdraw(1)
+              i += 1
+            end
+          rescue Overdraft
+            assert i = 3 ∧ account.balance = 0
+          end
+        end
+
+        # An exception passes a clause of another class, and leaves a clause
+        def passes(account :: Account) → void
+          requires account.balance = 3
+          modifies account
+          raises Closed
+          begin
+            begin
+              account.withdraw(1)
+              account.withdraw(5)
+            rescue Closed
+              account.close
+            end
+          rescue Overdraft
+            assert account.balance = 2
+          end
+        end
+
+        def from_clause(account :: Account) → void
+          requires account.balance = 3 ∧ account.tries = 0
+          modifies account
+          begin
+            begin
+              account.attempt(5)
+            rescue Overdraft
+              raise new Closed("no")
+            end
+          rescue Closed
+            assert account.balance = 3 ∧ account.tries = 1
+            assert account.tries = 0
+          end
+        end
+
+        # A value of a class above the one of the clause can be its exception
+        def general(account :: Account, error :: StandardError, amount :: Integer) → void
+          requires account.balance = 3
+          modifies account
+          raises StandardError
+          begin
+            raise new Closed("no") if amount > 3
+            account.withdraw(1)
+            raise error
+          rescue Closed
+            assert account.balance = 3 ∨ account.balance = 2
+            assert account.balance = 3
+          end
+        end
+
+        def whole(account :: Account) → Integer
+          requires account.balance = 3
+          modifies account
+          ensures result = 2
+          account.withdraw(1)
+          account.withdraw(5)
+          0
+        rescue Overdraft
+          account.balance
+        end
+      end
+
+      let account = new Account(3)
+      begin
+        account.withdraw(2)
+        account.withdraw(2)
+      rescue Overdraft
+        assert account.balance = 1
+        assert account.balance = 3
+      end
+    ROUPE
+    assert_equal(
+      [
+        "71:4: the postcondition `¬result ⇒ account.balance′ = account.balance` of `pay_twice` does not hold",
+        "97:4: the postcondition `¬result ⇒ account.balance′ = account.balance` of `closed` does not hold",
+        "141:6: cannot prove `step = 1 ∨ step = 3`",
+        "191:6: cannot prove `account.tries = 0`",
+        "206:6: cannot prove `account.balance = 3`",
+        "228:2: cannot prove `account.balance = 3`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_variables_of_rescue_clauses
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Box
+        var @items :: own Array⟨Integer⟩
+        let @log :: Array⟨Integer⟩
+
+        def initialize(log :: Array⟨Integer⟩) → void
+          @items = []
+          @log = log
+        end
+
+        pure def size → Integer
+          @items.size
+        end
+
+        # The new array is given to `self` before the exception
+        def keep(n :: Integer) → void
+          modifies @items
+          let items = [n]
+          begin
+            @items = items
+            raise new Overdraft("no") if n > 3
+          rescue Overdraft
+            items << 5
+          end
+        end
+
+        # The new array is not given yet where the exception is raised
+        def later(n :: Integer) → void
+          modifies @items
+          let items = [n]
+          begin
+            raise new Overdraft("no") if n > 3
+            @items = items
+          rescue Overdraft
+            items << 5
+          end
+        end
+
+        # A variable of the body is not one of the clause
+        def scoped(n :: Integer) → Integer
+          begin
+            let made = n + 1
+            raise new Overdraft("no") if n > 3
+            made
+          rescue Overdraft
+            made
+          end
+        end
+
+        # A new object of the body in a variable from before it
+        def assigned(n :: Integer) → void
+          modifies @items
+          var items = [n]
+          begin
+            items = [n, n]
+            raise new Overdraft("no") if n > 3
+          rescue Overdraft
+            assert items.size = 2
+            items << 5
+            @items = items
+          end
+        end
+
+        def narrowed(n :: Integer?) → Integer
+          ensures result ≥ 0
+          begin
+            if n == nil
+              raise new Overdraft("no")
+            end
+            raise new Overdraft("no") if n < 0
+            n
+          rescue Overdraft
+            n
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "37:12: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read",
+        "48:6: `made` is not declared",
+        "75:6: expected `Integer`, but `Integer | nil`",
+        "68:4: the postcondition `result ≥ 0` of `narrowed` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_exceptions_of_initialize
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Registry
+        var @count :: Integer
+
+        def initialize → void
+          ensures @count′ = 0
+          @count = 0
+        end
+
+        attr_reader :count
+
+        def add → void
+          modifies @count
+          ensures @count′ = @count + 1
+          @count = @count + 1
+        end
+      end
+
+      # The postcondition is of an `initialize` that returns
+      class Failing
+        def initialize(registry :: Registry) → void
+          modifies registry
+          raises Overdraft
+          ensures registry.count′ = registry.count
+          registry.add
+          raise new Overdraft("no")
+        end
+      end
+
+      class Probe
+        def fail(registry :: Registry) → void
+          modifies registry
+          raises Overdraft ensures registry.count′ = registry.count
+          new Failing(registry)
+        end
+
+        def rescued(registry :: Registry) → void
+          requires registry.count = 0
+          modifies registry
+          begin
+            new Failing(registry)
+          rescue Overdraft
+            assert registry.count = 0
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "36:8: the postcondition `registry.count′ = registry.count` of `fail` does not hold when it raises `Overdraft`",
+        "45:6: cannot prove `registry.count = 0`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_rescue_clauses_without_the_state_of_the_exception
+    errors = check(<<~ROUPE)
+      class Overdraft < StandardError
+      end
+
+      class Invalid < ArgumentError
+      end
+
+      class Counter
+        var @count :: Integer
+
+        def initialize → void
+          ensures @count′ = 0
+          @count = 0
+        end
+
+        attr_reader :count
+
+        def bump → void
+          modifies @count
+          ensures @count′ = @count + 1
+          @count = @count + 1
+        end
+
+        def check(limit :: Integer) → void
+          raises Overdraft when @count > limit
+          raise new Overdraft("no") if @count > limit
+        end
+
+        overridable def audit(limit :: Integer) → void
+          raises Overdraft when @count > limit
+          raise new Overdraft("no") if @count > limit
+        end
+
+        def each_step(&blk :: λ(Integer) → void) → void
+          modifies @count
+          @count = @count + 1
+          yield 1
+        end
+      end
+
+      class Strict < Counter
+        # The method of the superclass
+        override def audit(limit :: Integer) → void
+          begin
+            super(limit)
+          rescue Overdraft
+            assert count > limit
+          end
+        end
+      end
+
+      class Probe
+        # An exception of a block leaves through the method that calls the block
+        def in_block(counter :: Counter) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            counter.each_step { |step| raise new Overdraft("no") }
+          rescue Overdraft
+            assert counter.count = 0
+          end
+        end
+
+        def in_own_block(counter :: Counter, &blk :: λ() → void raises Overdraft) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            counter.bump
+            yield
+          rescue Overdraft
+            assert counter.count = 1
+          end
+        end
+
+        # An exception leaves through an `ensure` clause
+        def through_ensure(counter :: Counter) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            begin
+              raise new Overdraft("no")
+            ensure
+              counter.bump
+            end
+          rescue Overdraft
+            assert counter.count = 0
+          end
+        end
+
+        def from_ensure(counter :: Counter, n :: Integer) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            begin
+              counter.bump if n > 3
+            ensure
+              raise new Overdraft("no") if n > 5
+            end
+          rescue Overdraft
+            assert counter.count = 1
+          end
+        end
+
+        # A method that a class overrides
+        def overridden(counter :: Counter) → void
+          requires counter.count = 0
+          begin
+            counter.audit(5)
+          rescue Overdraft
+            assert false
+          end
+        end
+
+        # A clause that takes the exceptions of the core too, and one of exceptions that are not checked
+        def standard(counter :: Counter) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            counter.bump
+            raise new Overdraft("no")
+          rescue StandardError
+            assert counter.count = 1
+          end
+        end
+
+        def unchecked(counter :: Counter) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            counter.bump
+            raise new Invalid("no")
+          rescue Invalid
+            assert counter.count = 1
+          end
+        end
+
+        # One exception without its state
+        def mixed(counter :: Counter, n :: Integer) → void
+          requires counter.count = 0
+          modifies counter
+          begin
+            counter.bump
+            raise new Overdraft("no") if n > 3
+            counter.audit(5)
+          rescue Overdraft
+            assert counter.count = 1
+          end
+        end
+
+        # A call that does not raise
+        def never(counter :: Counter) → void
+          requires counter.count = 0
+          begin
+            counter.check(5)
+          rescue Overdraft
+            assert false
+          end
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "46:6: cannot prove `count > limit`",
+        "59:6: cannot prove `counter.count = 0`",
+        "70:6: cannot prove `counter.count = 1`",
+        "85:6: cannot prove `counter.count = 0`",
+        "99:6: cannot prove `counter.count = 1`",
+        "109:6: cannot prove `false`",
+        "121:6: cannot prove `counter.count = 1`",
+        "132:6: cannot prove `counter.count = 1`",
+        "145:6: cannot prove `counter.count = 1`",
+        "155:6: cannot prove `false`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end
