@@ -3622,7 +3622,7 @@ module Roupe
               current = given ? current : synthesize(argument, current, context).locals
             else
               checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
-              current = settle.call(checked, current, parameter)
+              current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
               value = checked.value
               if value
                 values[argument] = value
@@ -3651,7 +3651,7 @@ module Roupe
               parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
               if parameter
                 checked = check_argument(element.value, nil, prepare.call(parameter), free, inferred, current, context)
-                current = settle.call(checked, current, parameter)
+                current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
                 value = checked.value
                 if value
                   values[element.value] = value
@@ -3952,6 +3952,21 @@ module Roupe
           error("expected `#{bound}`, but `#{typed.type}`", argument.location)
         end
         typed
+      end
+
+      # A frozen object has the state of its version `frozen` in every state. The contract of a method whose parameter
+      # is not `frozen`, as a `view`, reads the state of the argument where the method is called, which is so the state
+      # that the caller reads.
+      private def frozen_state(locals, type, value)
+        classes = members(type)
+        unless value && !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen && @verifier.observed?(member.name) }
+          return locals
+        end
+        current = locals
+        classes.map { |member| @verifier.state_family(member.name) }.uniq.each do |family|
+          current = current.assume(SMT.equality(SMT.apply(@values.frozen_version(family), [value]), current.read(family, value)))
+        end
+        current
       end
 
       # Binds the free variables in `parameter` to make `argument` its subtype

@@ -2412,6 +2412,52 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The expected type of `[a, b].freeze` and `{ a => b }.freeze` tells the types of the elements
+  def test_frozen_arguments_of_views
+    assert_errors(
+      [
+        "28:4: the postcondition `result ⇔ xs.size = ys.size` of `differ?` does not hold, when result = false, xs.size = 1, ys.size = 1",
+        "33:4: the precondition `a.size > 1` of `second` does not hold, when a.size = 1"
+      ],
+      <<~ROUPE
+        class Paths
+          pure def same?(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+            ensures result ⇔ a.size = b.size
+            a.size == b.size
+          end
+
+          pure def second(a :: view Array⟨Integer⟩) → Integer
+            requires a.size > 1
+            ensures result = a.elements[1]
+            a.fetch(1)
+          end
+
+          pure def compared?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+            ensures result ⇔ xs.size = ys.size
+            same?(xs, ys)
+          end
+
+          pure def taken(xs :: frozen Array⟨Integer⟩) → Integer
+            requires xs.size = 2
+            ensures result = xs.elements[1]
+            second(xs)
+          end
+
+          pure def differ?(xs :: frozen Array⟨Symbol⟩, ys :: frozen Array⟨Symbol⟩) → bool
+            requires xs.size = 1
+            requires ys.size = 1
+            ensures result ⇔ xs.size = ys.size
+            !same?(xs, ys)
+          end
+
+          pure def short(xs :: frozen Array⟨Integer⟩) → Integer
+            requires xs.size = 1
+            second(xs)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_frozen_literals
     assert_errors(
       [
