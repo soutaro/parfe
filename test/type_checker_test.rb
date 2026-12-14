@@ -8379,6 +8379,54 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_values_of_expressions_in_new_data_and_array_literals
+    assert_errors(
+      [
+        "29:4: the postcondition `result.left = 2` of `wrong_pair` does not hold, when result.left = 3",
+        "35:4: the postcondition `result.elements = [1, 3]` of `wrong_list` does not hold"
+      ],
+      <<~ROUPE
+        data Pair(left :: Integer, right :: Integer)
+        end
+
+        class Maker
+          pure def swapped(a :: Pair) → Pair
+            ensures result = Pair(a.right, a.left + 1)
+            new Pair(left: a.right, right: a.left + 1)
+          end
+
+          pure def listed(a :: Pair) → fresh Array⟨Integer⟩
+            ensures result.elements = [a.right, a.left + 1]
+            [a.right, a.left + 1]
+          end
+
+          pure def made(count :: Integer) → fresh Array⟨Pair⟩
+            ensures result.elements = [Pair(count * 2, 0)]
+            [new Pair(left: count * 2, right: 0)]
+          end
+
+          pure def literal → fresh Array⟨Integer⟩
+            ensures result.elements = [3, 1]
+            let pair = new Pair(left: 1, right: 2)
+            [pair.right + 1, pair.left]
+          end
+
+          pure def wrong_pair → Pair
+            ensures result.left = 2
+            let pair = new Pair(left: 1, right: 2)
+            new Pair(left: pair.left + 2, right: 0)
+          end
+
+          pure def wrong_list → fresh Array⟨Integer⟩
+            ensures result.elements = [1, 3]
+            let pair = new Pair(left: 1, right: 2)
+            [pair.right + 1, pair.left]
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_classes_that_inherit_from_data
     assert_errors(
       [
