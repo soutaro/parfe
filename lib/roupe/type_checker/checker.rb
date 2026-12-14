@@ -800,7 +800,8 @@ module Roupe
           end
           element = collection_argument(expected, :Array, 0)
           if element
-            return created(array(node, element, locals, context, expected), "array", literal_size(node.elements), literal_elements(node.elements, locals))
+            typed, elements = array(node, element, locals, context, expected)
+            return created(typed, "array", literal_size(node.elements), elements)
           end
         when AST::HashNode
           fields = record_fields(expected)
@@ -987,19 +988,6 @@ module Roupe
           current = current.assume(SMT.equality(contents.read(current, SMT.name(name)), @verifier.sequence_value(elements)))
         end
         typed.with(type: fresh_type, locals: current, value: SMT.name(name))
-      end
-
-      # The values of the elements of an array literal, when all of them are literals and variables
-      private def literal_elements(elements, locals)
-        values = []
-        elements.each do |element|
-          value = element.is_a?(AST::SplatNode) ? nil : simple_value(element, locals)
-          unless value
-            return nil
-          end
-          values << value
-        end
-        values
       end
 
       # The number of the elements of an array literal, without splats
@@ -1206,7 +1194,8 @@ module Roupe
         when AST::InterpolatedRegularExpressionNode
           Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context).locals)
         when AST::ArrayNode
-          created(array(node, nil, locals, context, nil), "array", literal_size(node.elements), literal_elements(node.elements, locals))
+          typed, elements = array(node, nil, locals, context, nil)
+          created(typed, "array", literal_size(node.elements), elements)
         when AST::HashNode
           created(hash_node(node, nil, nil, locals, context, nil), "hash", node.elements.empty? ? 0 : nil, nil)
         when AST::KeywordHashNode
@@ -1451,9 +1440,12 @@ module Roupe
 
       # An element of `own T` is a new object, which is then an element of the array only. Without an expected type,
       # the array only reads an object of the representation that it is given.
+      # The array of a literal, and the values of its elements, which are nil where one of them has no value or is a
+      # splat
       private def array(node, element, locals, context, expected)
         current = locals
         types = []
+        elements = []
         taken = element ? @definitions.taking(element) : nil
         node.elements.each do |element_node|
           if element_node.is_a?(AST::SplatNode)
@@ -1464,24 +1456,23 @@ module Roupe
               error("expected `#{taken}`, but `#{splatted_element}`", element_node.location)
             end
             types << read_element(splatted_element)
-          elsif taken
-            typed = check(element_node, taken, current, context)
-            current = typed.locals
-            types << typed.type
+            elements = nil
           else
-            typed = synthesize(element_node, current, context)
+            typed = taken ? check(element_node, taken, current, context) : synthesize(element_node, current, context)
             current = typed.locals
-            types << read_element(widen(typed.type))
+            types << (taken ? typed.type : read_element(widen(typed.type)))
+            value = typed.value
+            elements = elements && value ? elements + [value] : nil
           end
         end
         if expected && element
-          return check_type(Types::ClassInstance.new(name: [:Array], arguments: [element], ownership: :fresh), expected, current, node.location)
+          return [check_type(Types::ClassInstance.new(name: [:Array], arguments: [element], ownership: :fresh), expected, current, node.location), elements]
         end
         if types.empty?
           error("the type of an empty array needs an annotation: `[] :: Array⟨T⟩`", node.location)
-          return Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [unknown_type]), locals: current)
+          return [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [unknown_type]), locals: current), elements]
         end
-        Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [Types.union(types)]), locals: current)
+        [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [Types.union(types)]), locals: current), elements]
       end
 
       private def hash_node(node, key, value, locals, context, expected)
@@ -4357,7 +4348,7 @@ module Roupe
         if definition.kind == :data && last.is_a?(AST::KeywordHashNode)
           last.elements.each do |element|
             key = element.is_a?(AST::AssocNode) ? element.key : nil
-            value = element.is_a?(AST::AssocNode) ? simple_value(element.value, before) : nil
+            value = element.is_a?(AST::AssocNode) ? values[element.value] || simple_value(element.value, before) : nil
             field = key.is_a?(AST::SymbolNode) ? @verifier.accessor(bound.type, key.value) : nil
             if field && value
               current = current.assume(SMT.equality(current.read(field.family, object), value))
