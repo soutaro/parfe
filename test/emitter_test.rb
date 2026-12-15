@@ -150,6 +150,19 @@ class EmitterTest < Minitest::Test
       result.diagnostics.map { |diagnostic| diagnostic.to_s }
     )
 
+    # A type alias, a measure, and a lemma are imported, and the Ruby does not have them
+    result = emit(<<~ROUPE)
+      module Shop
+        type cents = Integer
+        measure double(n :: Integer) → Integer ≜ n + n
+        lemma positive(n :: Integer)
+          ensures n = n
+        end
+      end
+      import Shop::{cents, double, positive, missing}
+    ROUPE
+    assert_equal ["test.roupe:8:39: cannot find `Shop::missing`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+
     # The superclass is outside the class, and does not see the class
     result = emit("class Item < Base\n  class Base\n  end\nend\n")
     assert_equal ["test.roupe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
