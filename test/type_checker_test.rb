@@ -4209,6 +4209,69 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A17:4: the postcondition `xs.size > 0 ⇒ result = xs.elements\[0\]` of `head` does not hold/, errors[2])
   end
 
+  # What the methods of the core give where Ruby gives it: `2 ** -1` is a `Rational`, `1 <=> f` is nil where `f` is NaN,
+  # `each_slice` returns the array, and `sum` of no elements is 0, which is not a `Float` or a `String`
+  def test_results_that_the_core_gives
+    assert_errors(
+      [
+        "3:6: the precondition `other ≥ 0` of `**` does not hold, when other = -1",
+        "15:6: the postcondition `result ≥ 0` of `compare` does not hold, when result = -1",
+        "21:17: expected `Integer`, but `Integer | nil`",
+        "30:4: the postcondition `result ≥ 0` of `slices` does not hold, when result = -1",
+        "34:17: expected `Integer`, but `String`",
+        "34:4: expected `String`, but `Integer`",
+        "42:17: expected `Integer`, but `Float`",
+        "42:4: expected `Float`, but `Integer`"
+      ],
+      <<~ROUPE
+      module Probe
+        def self.power(n :: Integer) → Integer
+          2 ** n
+        end
+
+        def self.square(n :: Integer) → Integer
+          requires n ≥ 0
+          2 ** n
+        end
+
+        def self.compare(f :: Float) → Integer
+          ensures result ≥ 0
+          let r = 1 <=> f
+          if r.nil?
+            return -1
+          end
+          0
+        end
+
+        def self.ordered(n :: Integer, f :: Float) → Integer
+          (1 <=> n) + (f <=> n)
+        end
+
+        def self.slices(xs :: Array⟨Integer⟩) → Integer
+          ensures result ≥ 0
+          let r = xs.each_slice(2) { |slice| puts(slice.size) }
+          if r.nil?
+            return 0
+          end
+          -1
+        end
+
+        def self.summed(xs :: Array⟨Integer⟩) → String
+          xs.sum { |x| "a" }
+        end
+
+        def self.total(xs :: Array⟨Integer⟩) → Integer
+          xs.sum { |x| x * 2 }
+        end
+
+        def self.average(xs :: Array⟨Float⟩) → Float
+          xs.sum { |x| x }
+        end
+      end
+      ROUPE
+    )
+  end
+
   # A model of a sequence is the elements of the `Array` of its instance variable
   # `xs[i] = v` and `xs.insert(i, v)` past the end of an array fill it with nil, which is not an element of
   # `Array⟨Integer⟩`: the index is at most the size. `xs[i] ||= v` knows that the element is there after it.

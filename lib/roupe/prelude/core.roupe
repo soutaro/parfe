@@ -118,10 +118,14 @@ extern
     pure def /(other :: Float) → Float
     pure def %(other :: Integer) → Integer
       ensures result = self % other
+    # A negative exponent gives a `Rational`
     pure def **(other :: Integer) → Integer
+      requires other ≥ 0
     pure def -@ → Integer
       ensures result = -self
-    pure def <=>(other :: Integer | Float) → Integer
+    pure def <=>(other :: Integer) → Integer
+    # nil of NaN
+    pure def <=>(other :: Float) → Integer?
     pure def <(other :: Integer) → bool
       ensures result ⇔ self < other
     pure def <(other :: Float) → bool
@@ -171,7 +175,8 @@ extern
     pure def *(other :: Integer | Float) → Float
     pure def /(other :: Integer | Float) → Float
     pure def -@ → Float
-    pure def <=>(other :: Integer | Float) → Integer
+    # nil of NaN
+    pure def <=>(other :: Integer | Float) → Integer?
     pure def <(other :: Integer | Float) → bool
     pure def <=(other :: Integer | Float) → bool
     pure def >(other :: Integer | Float) → bool
@@ -409,9 +414,10 @@ extern
     pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
-    pure def sum⟨U⟩(&blk :: λ(T) → U) → U
+    # Of integers: the sum of no elements is 0, which is not a `Float` or a `String`
+    pure def sum(&blk :: λ(T) → Integer) → Integer
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
-    pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → nil
+    pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → self
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
     pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
     pure def join(separator = "" :: String) → fresh String
