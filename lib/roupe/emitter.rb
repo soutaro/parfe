@@ -536,7 +536,8 @@ module Roupe
         path = base + [imported.name]
         if @environment.declaration(path)
           imports[imported.alias_name || imported.name] = path
-        else
+        elsif !@environment.erased?(path)
+          # A type alias, a measure, or a lemma is not in the Ruby
           error("cannot find `#{path.join("::")}`", imported.location)
         end
       end

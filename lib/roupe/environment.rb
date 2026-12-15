@@ -33,6 +33,8 @@ module Roupe
       @implementations = {}
       # The classes and the constants that only the implementations declare
       @internal = {}
+      # The type aliases, the measures, and the lemmas, which an `import` names and the Ruby does not have
+      @erased = {}
       @implementation = false
       # The names of the files of the implementations
       @implementation_sources = {}
@@ -70,6 +72,11 @@ module Roupe
     # The declaration at the absolute path, or nil
     def declaration(path)
       @declarations[path]
+    end
+
+    # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
+    def erased?(path)
+      @erased.key?(path)
     end
 
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first
@@ -125,6 +132,8 @@ module Roupe
           declare(namespace + [statement.name], :constant, extern, feature, true, statement.location)
         when ::Roupe::AST::ExternNode
           collect(statement.statements, namespace, true, statement.feature)
+        when ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
+          @erased[namespace + [statement.name]] = true
         end
       end
     end

@@ -1,4 +1,4 @@
-import RBS::TypeName
+import RBS::{TypeName, name_kind}
 import RBS::Resolver::{TypeNameResolver, Context, Alias}
 
 module Names
@@ -14,51 +14,56 @@ module Names
       name.name.to_s
     end
   end
+
+  def self.absolute(namespace :: TypeName?, name :: Symbol, kind :: name_kind) → TypeName
+    ensures result = TypeName(namespace, name, true, kind)
+    new TypeName(namespace: namespace, name: name, absolute: true, kind: kind)
+  end
+
+  def self.relative(namespace :: TypeName?, name :: Symbol, kind :: name_kind) → TypeName
+    ensures result = TypeName(namespace, name, false, kind)
+    new TypeName(namespace: namespace, name: name, absolute: false, kind: kind)
+  end
 end
 
-let foo = new TypeName(namespace: nil, name: :Foo, absolute: true)
+let foo = Names.absolute(nil, :Foo, :class)
+let bar = Names.absolute(foo, :Bar, :class)
 let names = new Set⟨TypeName⟩
 names << foo
-names << new TypeName(namespace: foo, name: :Bar, absolute: true)
+names << bar
+names << Names.absolute(foo, :_Each, :interface)
+names << Names.absolute(bar, :size, :alias)
 # `module Qux = Foo`, and two aliases of each other
 let aliases = {
-  new TypeName(namespace: nil, name: :Qux, absolute: true) => new Alias(
-    old_name: new TypeName(namespace: nil, name: :Foo, absolute: false),
+  Names.absolute(nil, :Qux, :class) => new Alias(
+    old_name: Names.relative(nil, :Foo, :class),
     context: nil
   ),
-  new TypeName(namespace: nil, name: :Loop, absolute: true) => new Alias(
-    old_name: new TypeName(namespace: nil, name: :Spin, absolute: false),
+  Names.absolute(nil, :Loop, :class) => new Alias(
+    old_name: Names.relative(nil, :Spin, :class),
     context: nil
   ),
-  new TypeName(namespace: nil, name: :Spin, absolute: true) => new Alias(
-    old_name: new TypeName(namespace: nil, name: :Loop, absolute: false),
+  Names.absolute(nil, :Spin, :class) => new Alias(
+    old_name: Names.relative(nil, :Loop, :class),
     context: nil
   )
 }
 let resolver = new TypeNameResolver(names, aliases)
-let qux = new TypeName(namespace: nil, name: :Qux, absolute: false)
+let qux = Names.relative(nil, :Qux, :class)
 let in_foo = new Context(outer: nil, module_name: foo)
+# A module that RBS does not declare, in `Foo`
+let in_unknown = new Context(outer: in_foo, module_name: nil)
+let in_bar = new Context(outer: in_foo, module_name: bar)
+puts Names.show(resolver.resolve_namespace(Names.relative(qux, :Bar, :class), context: nil))
+puts Names.show(resolver.resolve(Names.relative(nil, :Bar, :class), context: in_foo))
+puts Names.show(resolver.resolve(Names.relative(nil, :_Each, :interface), context: in_bar))
+puts Names.show(resolver.resolve(Names.relative(nil, :_Each, :interface), context: in_unknown))
+puts Names.show(resolver.resolve(Names.relative(qux, :_Each, :interface), context: nil))
 puts Names.show(
-    resolver.resolve_namespace(
-      new TypeName(namespace: qux, name: :Bar, absolute: false),
-      context: nil
-    )
-  )
-puts Names.show(
-    resolver.resolve_namespace(
-      new TypeName(namespace: nil, name: :Bar, absolute: false),
+    resolver.resolve(
+      Names.relative(Names.relative(nil, :Bar, :class), :size, :alias),
       context: in_foo
     )
   )
-puts Names.show(
-    resolver.resolve_namespace(
-      new TypeName(namespace: nil, name: :Bar, absolute: false),
-      context: nil
-    )
-  )
-puts Names.show(
-    resolver.resolve_namespace(
-      new TypeName(namespace: nil, name: :Loop, absolute: false),
-      context: nil
-    )
-  )
+puts Names.show(resolver.resolve(Names.relative(nil, :_Each, :interface), context: nil))
+puts Names.show(resolver.resolve(Names.relative(nil, :Loop, :class), context: nil))
