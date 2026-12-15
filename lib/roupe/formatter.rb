@@ -1369,6 +1369,9 @@ module Roupe
       if node.is_a?(::Roupe::AST::ProofIfNode)
         return concat(proof_branches_doc(node, "if"), hardline, "end")
       end
+      if node.is_a?(::Roupe::AST::ProofLetNode)
+        return concat("let #{node.name} = ", spec_doc(node.value, ::Roupe::Formatter::SPEC_SUM))
+      end
       statement_doc(node)
     end
 

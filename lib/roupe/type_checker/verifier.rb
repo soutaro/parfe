@@ -2886,7 +2886,8 @@ module Roupe
         end
       end
 
-      # The facts after the statements of a proof, which are proved from the facts before them
+      # The facts after the statements of a proof, which are proved from the facts before them. A name of `let` is its
+      # term in the statements after it, so the facts are written with the term, and hold after its case of `if` too.
       private def proof(statements, scope, facts, labels, proving)
         statements.each do |statement|
           case statement
@@ -2895,6 +2896,17 @@ module Roupe
             if term
               facts += [term]
             end
+          when AST::ProofLetNode
+            name = statement.name
+            if scope.variables.key?(name)
+              error("`#{name}` is already a parameter or a name of the proof", statement.name_location)
+            end
+            bound = value(statement.value, scope, labels)
+            unless bound
+              # The statements after it, which can read the name, are not checked
+              return facts
+            end
+            scope = scope.with(variables: scope.variables.merge({ name => bound }))
           when AST::ProofIfNode
             condition = formula(statement.condition, scope, labels)
             unless condition
@@ -2908,7 +2920,7 @@ module Roupe
             else_facts = proof(statement.else_body, else_scope, facts + [negation], labels, proving).drop(facts.size + 1)
             facts += [SMT.disjunction([SMT.conjunction([condition] + then_facts), SMT.conjunction([negation] + else_facts)])]
           else
-            error("the proof of a lemma is written with `assert` and `if`", statement.location)
+            error("the proof of a lemma is written with `assert`, `let`, and `if`", statement.location)
           end
         end
         facts

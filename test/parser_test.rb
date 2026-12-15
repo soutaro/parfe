@@ -981,7 +981,15 @@ lemma other
       "a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`",
       "lemma total(n :: Integer)\n  modifies n\nend"
     )
-    assert_syntax_error "the proof of a lemma is written with `assert` and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
+    # `let` names a term in a proof
+    assert_equal(
+      [
+        [:ProofLetNode, { name: :m, value: binary(:-, spec_var(:n), spec_int(1)) }],
+        [:AssertNode, { formula: compare(spec_var(:m), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:m)] }] }]
+      ],
+      statement("lemma other(n :: Integer)\n  let m =\n    n - 1\n  assert m ≥ 0 by total(m)\nend")[1][:body]
+    )
+    assert_syntax_error "the proof of a lemma is written with `assert`, `let`, and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
     assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "lemma total(n :: Integer)\n  assert n = n by foo(1).bar\nend"
     assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total(n :: Integer) ensures n > 0\nend"
   end

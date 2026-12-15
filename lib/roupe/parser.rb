@@ -3298,7 +3298,7 @@ module Roupe
       )
     end
 
-    # The statements of the proof of a lemma: `assert`, with `by` or without, and `if`
+    # The statements of the proof of a lemma: `assert`, with `by` or without, `let`, and `if`
     private def parse_proof_statements(terminators)
       skip_separators
       body = []
@@ -3319,6 +3319,9 @@ module Roupe
       if peek.type == :assert
         return parse_assertion
       end
+      if peek.type == :let
+        return parse_proof_let
+      end
       if peek.type == :if
         start = peek.location.start_pos
         node = parse_proof_branches
@@ -3328,7 +3331,19 @@ module Roupe
       if by_statement?
         raise_bare_by
       end
-      raise_error("the proof of a lemma is written with `assert` and `if`", peek)
+      raise_error("the proof of a lemma is written with `assert`, `let`, and `if`", peek)
+    end
+
+    # `let full = placed(d, a, n)`, a name of a term for the statements after it
+    private def parse_proof_let
+      start = peek.location.start_pos
+      advance(:expr_end)
+      name = expect(:identifier, :spec)
+      expect(:"=", :spec)
+      skip_spec_newlines
+      value = parse_term
+      switch_mode(:expr_end)
+      ::Roupe::AST::ProofLetNode.new(name: name.value.to_sym, name_location: name.location, value: value, location: location_from(start))
     end
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
