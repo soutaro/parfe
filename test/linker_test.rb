@@ -389,6 +389,70 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `modifies self` of a specification is of the object as a whole, which a caller says of the object too
+  def test_modifies_self_of_a_specification
+    specification = <<~ROUPE
+      interface Shape
+        abstract def scale(factor :: Integer) → void
+          modifies self
+      end
+
+      class Square
+        implements Shape
+
+        model side :: Integer
+
+        def initialize(length :: Integer) → void
+          ensures side′ = length
+
+        def scale(factor :: Integer) → void
+          modifies self
+          ensures  side′ = side + factor
+      end
+
+      class Tools
+        def double(shape :: Shape) → void
+          modifies shape
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Square
+        var @side :: Integer
+        model side = @side
+
+        def initialize(length)
+          @side = length
+        end
+
+        def scale(factor)
+          @side = @side + factor
+        end
+      end
+
+      class Tools
+        def double(shape)
+          shape.scale(2)
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let square = new Square(2)
+      square.scale(1)
+      assert square.side = 3
+      new Tools().double(square)
+    ROUPE
+    files = { "shapes.roupe" => specification, "shapes.roupeb" => implementation, "main.roupeb" => main }
+    assert_equal [], check(files)
+    assert_equal(
+      ["src/shapes.roupeb:10:4: `scale` assigns `@side`: add `modifies @side`"],
+      check(files.merge({ "shapes.roupe" => specification.sub("    modifies self\n    ensures  side′", "    ensures  side′") }))
+    )
+    assert_equal(
+      ["src/shapes.roupeb:16:10: `scale` changes `shape`, which is not in the `modifies` of `double`"],
+      check(files.merge({ "shapes.roupe" => specification.sub("    modifies shape\n", "") }))
+    )
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(
