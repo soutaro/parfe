@@ -2548,7 +2548,7 @@ class TypeCheckerTest < Minitest::Test
   def test_is_a_of_type_parameters_and_modules
     assert_errors(
       [
-        "30:13: expected `Integer`, but `String`",
+        "30:13: expected `Integer`, but `view String`",
         "46:13: expected `Integer`, but `Named`",
         "57:13: expected `Integer`, but `Animal`"
       ],
@@ -2579,7 +2579,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Zoo
-          # A value of a type parameter that is a string is a string, and not an integer
+          # A value of a type parameter that is a string is a string, which is only read, and not an integer
           def self.variable⟨T⟩(value :: T) → Integer
             if value.is_a?(String)
               return value
@@ -2620,6 +2620,378 @@ class TypeCheckerTest < Minitest::Test
               return animal
             end
             0
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A test of the class of an object, by `is_a?` or by `when`, says its class, and not who changes it: the object is
+  # only read, of the representation, one that nothing else changes, or frozen as it was
+  def test_tests_of_classes_keep_who_changes_the_objects
+    assert_errors(
+      [
+        "60:13: expected `Integer`, but `own Base`",
+        "80:14: expected `Base | nil`, but `view Base`",
+        "89:14: expected `Base | nil`, but `view Sub`",
+        "98:11: `setup` is not pure, and cannot be called on `view Base`, which is only read",
+        "109:6: cannot prove `inner.count = before`",
+        "123:14: expected `String`, but `unique Sub`",
+        "137:13: expected `String`, but `view Sub`",
+        "145:13: expected `String`, but `frozen Array⟨Integer⟩`",
+        "161:13: expected `Named | nil`, but `view Named`"
+      ],
+      <<~ROUPE
+        class Base
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def setup → void
+            modifies @count
+            ensures count′ = 1
+            @count = 1
+          end
+        end
+
+        module Named
+          pure def name → String
+            "named"
+          end
+        end
+
+        class Sub < Base
+          mix Named
+
+          def initialize → void
+            super()
+          end
+
+          pure def label → String
+            "sub"
+          end
+        end
+
+        class Holder
+          let @inner :: own Base
+
+          def initialize(inner :: unique Base) → void
+            @inner = inner
+          end
+
+          pure def inner → view Base
+            @inner
+          end
+
+          def poke → void
+            @inner.setup
+          end
+
+          # An object of the representation that is a `Sub` is of the representation
+          def poke_sub → void
+            let inner = @inner
+            if inner.is_a?(Sub)
+              inner.setup
+            end
+          end
+
+          def own_as_another → Integer
+            let inner = @inner
+            if inner.is_a?(Base)
+              return inner
+            end
+            0
+          end
+        end
+
+        class Keeper
+          var @kept :: Base?
+          var @name :: String
+
+          def initialize → void
+            @kept = nil
+            @name = ""
+          end
+
+          # An object that is only read is only read after the test of its class
+          def keep(holder :: Holder) → void
+            modifies @kept
+            let inner = holder.inner
+            if inner.is_a?(Base)
+              @kept = inner
+            end
+          end
+
+          def keep_case(holder :: Holder) → void
+            modifies @kept
+            let inner = holder.inner
+            case inner
+            when Sub
+              @kept = inner
+            else
+              @kept = nil
+            end
+          end
+
+          def change(base :: view Base) → void
+            modifies base
+            if base.is_a?(Base)
+              base.setup
+            end
+          end
+
+          # What its owner changes is not known after a call of the owner
+          def narrowed(holder :: Holder) → void
+            modifies holder
+            let inner = holder.inner
+            if inner.is_a?(Sub)
+              let before = inner.count
+              holder.poke
+              assert inner.count = before
+            end
+          end
+
+          # The methods of `Sub` are called on it
+          def label(holder :: Holder) → String
+            let inner = holder.inner
+            inner.is_a?(Sub) ? inner.label : "base"
+          end
+
+          # An object that is not of the class of the test is not of every type
+          def unique_as_another(base :: unique Base) → void
+            modifies @name
+            if base.is_a?(Sub)
+              @name = base
+            end
+          end
+
+          def unique_label(base :: unique Base) → String
+            if base.is_a?(Sub)
+              return base.label
+            end
+            "base"
+          end
+
+          # A test of a superclass holds, and the object is what it was
+          def view_as_another(sub :: view Sub) → String
+            if sub.is_a?(Base)
+              return sub
+            end
+            ""
+          end
+
+          def frozen_as_another(xs :: frozen Array⟨Integer⟩) → String
+            case xs
+            when Array
+              return xs
+            end
+            ""
+          end
+
+          def frozen_size(xs :: (frozen Array⟨Integer⟩)?) → Integer
+            case xs
+            when Array then xs.size
+            else 0
+            end
+          end
+
+          # An object of a module that is only read is only read
+          def named(holder :: Holder) → Named?
+            let inner = holder.inner
+            if inner.is_a?(Named)
+              return inner
+            end
+            nil
+          end
+
+          # A value that is not of the class of the test is of the other types
+          def rest(sub :: (view Sub)?) → nil
+            case sub
+            when Sub then nil
+            else sub
+            end
+          end
+
+          def frozen_rest(xs :: (frozen Array⟨Integer⟩)?) → nil
+            case xs
+            when Array then nil
+            else xs
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A value of a type parameter without a bound, and one of `unknown`, can be an object that is only read, so it is
+  # only read as an object of a class; and an object of an interface or an `Object` is shared, which an object that is
+  # only read or of the representation is not
+  def test_values_that_can_be_only_read
+    assert_errors(
+      [
+        "53:4: expected `Shape`, but `own Square`",
+        "65:13: expected `Square | nil`, but `view Square`",
+        "89:13: expected `Integer`, but `Point`",
+        "107:4: expected `Object`, but `T`",
+        "118:13: expected `Square | nil`, but `view Square`",
+        "132:4: expected `Shape`, but `view Square`",
+        "151:4: the type parameter `S` of `same` is `view Square`, which is not `Shape`"
+      ],
+      <<~ROUPE
+        interface Shape
+          abstract def scale(k :: Integer) → void
+            modifies self
+        end
+
+        interface Shown
+          abstract pure def show → String
+        end
+
+        data Point(x :: Integer)
+          implements Shown
+
+          pure def show → String
+            "point"
+          end
+        end
+
+        class Square
+          implements Shape
+          var @side :: Integer
+          attr_reader :side
+
+          def initialize → void
+            @side = 1
+          end
+
+          def scale(k :: Integer) → void
+            modifies self
+            ensures side′ = side + k
+            @side = @side + k
+          end
+        end
+
+        class Big < Square
+          def initialize → void
+            super()
+          end
+        end
+
+        class Holder
+          let @inner :: own Square
+
+          def initialize → void
+            @inner = new Square()
+          end
+
+          pure def inner → view Square
+            @inner
+          end
+
+          # An object of an interface is shared, which one of the representation is not
+          pure def shape → Shape
+            @inner
+          end
+
+          def poke → void
+            @inner.scale(2)
+          end
+        end
+
+        class Tools
+          # A value of a type parameter can be an object that is only read
+          pure def cast⟨T⟩(x :: T) → Square?
+            if x.is_a?(Square)
+              return x
+            end
+            nil
+          end
+
+          pure def side⟨T⟩(x :: T) → Integer
+            x.is_a?(Square) ? x.side : 0
+          end
+
+          # The objects of these classes do not change
+          pure def number⟨T⟩(x :: T) → Integer
+            case x
+            when Integer then x
+            when Point then point(x)
+            else 0
+            end
+          end
+
+          pure def point(point :: Point) → Integer
+            point.x
+          end
+
+          pure def point_as_another⟨T⟩(x :: T) → Integer
+            if x.is_a?(Point)
+              return x
+            end
+            0
+          end
+
+          pure def shown(point :: view Point) → Shown
+            point
+          end
+
+          # A value of a type parameter with a bound is an object of the bound, which is shared
+          pure def big⟨S < Square⟩(x :: S) → Big?
+            if x.is_a?(Big)
+              return x
+            end
+            nil
+          end
+
+          pure def as_object⟨T⟩(x :: T) → Object
+            x
+          end
+
+          pure def as_square⟨S < Square⟩(x :: S) → Object
+            x
+          end
+
+          # So can a value of `unknown`
+          pure def launder(x :: unknown) → Square?
+            case x
+            when Square
+              return x
+            end
+            nil
+          end
+
+          pure def read(x :: unknown) → Integer
+            case x
+            when Square then x.side
+            when Integer then x
+            else 0
+            end
+          end
+
+          pure def upcast(square :: view Square) → Shape
+            square
+          end
+
+          # A new object, and one that nothing else changes, are given as shared objects
+          pure def made → Shape
+            new Square()
+          end
+
+          def given(square :: unique Square) → Shape
+            square
+          end
+
+          pure def same⟨S < Shape⟩(shape :: S) → S
+            shape
+          end
+
+          # The type parameter of a call is a subtype of its bound, which an object that is only read is not
+          pure def bound(holder :: Holder, square :: Square) → void
+            same(square)
+            same(holder.inner)
           end
         end
       ROUPE
