@@ -17,6 +17,7 @@ module Roupe
       definitions = Definitions.build(environment, programs, linkage)
       checker = Checker.new(definitions)
       sources.each { |source| checker.check_program(source) }
+      checker.check_redefining_classes
       checker.check_declared_contracts
       checker.check_hashed_models
       checker.close
