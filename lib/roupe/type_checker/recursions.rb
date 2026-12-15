@@ -120,9 +120,9 @@ module Roupe
               end
               defined[key] = true
               unfolded << Pending.new(term: definition(call, origins), numbers: computed ? numbers : nil)
-              link = @functions.fetch(call.function).link
-              if link
-                unfolded << Pending.new(term: SMT.implication(call, SMT.apply(link, call.arguments.drop(1))), numbers: nil)
+              function = @functions.fetch(call.function)
+              if function.link
+                unfolded << Pending.new(term: linked(function, call), numbers: nil)
               end
             end
           end
@@ -131,6 +131,18 @@ module Roupe
           round += 1
         end
         Expanded.new(assertions: written + taller(written), origins: origins)
+      end
+
+      # That the derivation of a height of the call is one of its least predicate, or that a least function has the
+      # value of a derivation of a height
+      private def linked(function, call)
+        whole = SMT.apply(function.link, call.arguments.drop(1))
+        function.sort == "Bool" ? SMT.implication(call, whole) : SMT.implication(derived(call), SMT.equality(whole, call))
+      end
+
+      # That a call of a least function has a value
+      private def derived(call)
+        SMT.negation(SMT.equality(call, SMT.name("v.nil")))
       end
 
       # The most facts that a derivation of a height is one of a greater height too
@@ -150,7 +162,12 @@ module Roupe
             end
             same = lower.arguments.drop(1).zip(higher.arguments.drop(1)).map { |left, right| SMT.equality(left, right) }
             heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))])
-            facts << SMT.implication(SMT.conjunction([heights] + same + [lower]), higher)
+            facts <<
+              if @functions.fetch(lower.function).sort == "Bool"
+                SMT.implication(SMT.conjunction([heights] + same + [lower]), higher)
+              else
+                SMT.implication(SMT.conjunction([heights] + same + [derived(lower)]), SMT.equality(higher, lower))
+              end
           end
         end
         facts

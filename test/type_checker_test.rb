@@ -9124,8 +9124,8 @@ class TypeCheckerTest < Minitest::Test
         "58:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "59:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "60:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
-        "64:17: `k` is not a variable of the rule, which are the names of its conclusion: a name of its premises only is not supported yet",
-        "69:16: `mixed` and `size_of` call each other: a least predicate and a measure do not call each other",
+        "64:17: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+        "69:16: `mixed` and `size_of` call each other: a least predicate or function and a measure do not call each other",
         "73:14: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "76:4: `arity` takes 1 argument"
       ],
@@ -9206,6 +9206,186 @@ class TypeCheckerTest < Minitest::Test
 
         least predicate arity(n :: Integer)
           | arity(n, n)
+      ROUPE
+    )
+  end
+
+  # A least function is the value that its rules derive of the arguments, or nil of the arguments that they do not
+  # derive, and two of its rules do not give it two values of the same arguments
+  def test_least_functions
+    assert_errors(
+      [
+        "40:12: the preconditions of `unshown` do not show that `means(d, a, n)` has a value, whose derivation `decreases` is, when means(d, a, n) = nil",
+        "42:4: `decreases means(d, a, n)` of `unshown` does not decrease at `by unshown(d, a, a[n])`",
+        "38:6: the proof of `unshown` does not show `n ∈ d`",
+        "64:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = 2",
+        "70:2: this rule and the one on line 69 can give `overlapping` two values of the same arguments",
+        "72:37: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
+        "76:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
+        "79:33: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
+        "99:4: the postcondition `result ≠ nil ⇒ result = means(d.elements, a.entries, n)` of `declared_only` does not hold"
+      ],
+      <<~ROUPE
+        # What a name means, through aliases
+        least function means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+          | n ∈ d ⟹ means(d, a, n) = n
+          | n ∉ d ∧ n ∈ a ⟹ means(d, a, n) = means(d, a, a[n])
+
+        lemma declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
+          requires :A ∈ d
+          ensures means(d, a, :A) = :A
+        end
+
+        lemma through(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
+          requires d = {:A} ∧ a = {:B => :A}
+          ensures means(d, a, :B) = :A
+          ensures means(d, a, :C) = nil
+        end
+
+        # The name that a name means is declared
+        lemma in_declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
+          requires means(d, a, n) ≠ nil
+          ensures means(d, a, n) ∈ d
+          decreases means(d, a, n)
+          if n ∉ d ∧ n ∈ a
+            assert means(d, a, a[n]) ∈ d by in_declared(d, a, a[n])
+          end
+        end
+
+        # A cycle of two aliases means nothing
+        lemma cycle(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
+          requires d = ∅ ∧ a = {:A => :B, :B => :A}
+          requires means(d, a, n) ≠ nil
+          ensures false
+          decreases means(d, a, n)
+          if n ∈ a
+            assert false by cycle(d, a, a[n])
+          end
+        end
+
+        lemma unshown(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
+          ensures n ∈ d
+          decreases means(d, a, n)
+          if n ∈ a
+            assert a[n] ∈ d by unshown(d, a, a[n])
+          end
+        end
+
+        # A premise that a call has a value, and an equation that names it
+        least predicate reaches(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
+          | means(d, a, n) = t ∧ t ≠ nil ⟹ reaches(d, a, n)
+
+        lemma reaches_declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
+          requires :A ∈ d
+          ensures reaches(d, a, :A)
+        end
+
+        least function size(s :: seq⟨Integer⟩) → Integer?
+          | size([]) = 0
+          | size(s + [x]) = size(s) + 1
+
+        lemma two
+          ensures size([3, 4]) = 2
+          assert size([3]) = 1
+        end
+
+        lemma three
+          ensures size([3, 4, 5]) = 3
+        end
+
+        least function overlapping(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+          | n ∈ d ⟹ overlapping(d, a, n) = n
+          | n ∈ a ⟹ overlapping(d, a, n) = overlapping(d, a, a[n])
+
+        least function total(n :: Integer) → Integer
+          | total(0) = 1
+
+        least function symbol(n :: Integer) → Integer?
+          | symbol(n) = :a
+
+        least function witness(n :: Integer) → Integer?
+          | size([n]) = 1 ⟹ witness(n) = k
+
+        class Resolver
+          def resolve(d :: Set⟨Symbol⟩, a :: Hash⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+            ensures result ≠ nil ⇒ result = means(d.elements, a.entries, n)
+            if d.include?(n)
+              n
+            else
+              let old = a[n]
+              if old != nil && d.include?(old)
+                old
+              else
+                nil
+              end
+            end
+          end
+
+          def declared_only(d :: Set⟨Symbol⟩, a :: Hash⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+            ensures result ≠ nil ⇒ result = means(d.elements, a.entries, n)
+            let old = a[n]
+            if old != nil && d.include?(old)
+              old
+            else
+              nil
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # Least functions that call each other: where a name is, with its namespace resolved, and what it means
+  def test_least_functions_that_call_each_other
+    assert_errors(
+      [
+        "27:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`, when means(d, a, Name([], :C), []) = nil",
+        "43:2: this rule and the one on line 42 can give `first` two values of the same arguments"
+      ],
+      <<~ROUPE
+        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
+        end
+
+        data Alias(old :: Name, context :: seq⟨seq⟨Symbol⟩⟩)
+        end
+
+        least function placed(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name) → seq⟨Symbol⟩?
+          | placed(d, a, Name([], x)) = [x]
+          | means(d, a, Name(ns, y), []) = m ⟹ placed(d, a, Name(ns + [y], x)) = m + [x]
+
+        least function means(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name, ctx :: seq⟨seq⟨Symbol⟩⟩) → seq⟨Symbol⟩?
+          | placed(d, a, n) = full ∧ full ∈ d ⟹ means(d, a, n, ctx) = full
+          | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
+
+        lemma declared(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
+          requires [:A] ∈ d ∧ [:A, :B] ∈ d
+          ensures placed(d, a, Name([:A], :B)) = [:A, :B]
+          assert means(d, a, Name([], :A), []) = [:A]
+        end
+
+        lemma aliased(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
+          requires d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])}
+          ensures means(d, a, Name([], :C), []) = [:A]
+          assert means(d, a, Name([], :A), []) = [:A]
+        end
+
+        lemma deeper(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
+          requires d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])}
+          ensures means(d, a, Name([], :C), []) = [:A]
+        end
+
+        lemma result_declared(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name, ctx :: seq⟨seq⟨Symbol⟩⟩)
+          requires means(d, a, n, ctx) ≠ nil
+          ensures means(d, a, n, ctx) ∈ d
+          decreases means(d, a, n, ctx)
+          if placed(d, a, n) ≠ nil ∧ placed(d, a, n) ∉ d ∧ placed(d, a, n) ∈ a
+            assert means(d, a, a[placed(d, a, n)].old, a[placed(d, a, n)].context) ∈ d by result_declared(d, a, a[placed(d, a, n)].old, a[placed(d, a, n)].context)
+          end
+        end
+
+        least function first(s :: seq⟨Integer⟩) → Integer?
+          | first([x] + s) = x
+          | first(s + [x]) = x
       ROUPE
     )
   end

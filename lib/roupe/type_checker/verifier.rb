@@ -127,6 +127,9 @@ module Roupe
         @ending = []
         # The methods whose formulas are being read, as their classes and names
         @defining = []
+        # The names of the least functions of the groups whose rules are being read: a call of one in a rule has a
+        # value, which is a premise of the rule
+        @deriving = []
         # Whether the values that formulas write with literals are of the refinements, by the values and the types
         @written = {}
         # The number of the models, the measures, and the sequences that the formulas read, which are of the
@@ -1966,7 +1969,11 @@ module Roupe
         end
         group = @measure_calls.group(definition)
         if group
-          return recursive_call(definition, group, variables, scope.state)
+          called = recursive_call(definition, group, variables, scope.state)
+          if called && @deriving.last && @deriving.last.include?(definition.name)
+            return called.with(type: Types.union(members(called.type).reject { |member| member.is_a?(Types::Nil) }))
+          end
+          return called
         end
         # The errors of the term are of the declaration, which `check_measure` reports too
         measure_term(definition, variables, scope.state)
@@ -1978,6 +1985,10 @@ module Roupe
         node = definition.node
         scope = SpecScope.new(variables: variables, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {})
         declared = @definitions.resolve(node.return_type, context)
+        if node.rules && least_function?(definition)
+          term = least_value(definition, scope)
+          return term ? Bound.new(term: term, type: declared) : nil
+        end
         if node.rules
           term = least_formula(definition, scope)
           return term ? Bound.new(term: SMT.condition(term, true_value, false_value), type: declared) : nil
@@ -2204,7 +2215,7 @@ module Roupe
         SMT.disjunction(alternatives)
       end
 
-      # --- Least predicates
+      # --- Least predicates and least functions
       #
       # `least predicate means(n :: Symbol, t :: Symbol)` holds of the arguments that its rules derive: the least
       # relation that has the conclusion of each rule where the premises hold. A rule reads the predicates of its group
@@ -2212,28 +2223,112 @@ module Roupe
       # they say of each argument: its formula, which is a rule with the arguments that its conclusion has, one of the
       # rules or another. A query has it of the calls, as of a measure that calls itself (`Recursions`), and needs no
       # `decreases`, as its formula of any arguments holds of the least relation.
+      #
+      # `least function means(n :: Symbol) → Symbol?` is the value that its rules derive of the arguments, and nil of
+      # the arguments that they do not derive. A rule derives a value where its premises hold and each call of the
+      # functions of its group in it has a value, which is what a premise of the call says, so a rule may read them
+      # anywhere but in a quantifier, a sum, or a comprehension. That two rules do not derive two values of the same
+      # arguments is proved where the function is written, of any values of the calls of its group, so the least
+      # relation is a function, and its term is the value of the first rule that derives one, or nil.
+
+      # The variables of a rule as it is read: the scope, with the variables of the rule, of the arguments `$0`, `$1`,
+      # and so on, and with the types that the premises before narrow, the formulas that hold where the rule derives,
+      # and the names of the variables of the rule
+      RuleReading = Data.define(:scope, :terms, :bound)
 
       # The formula of a least predicate of the arguments, which are the variables of the scope: one of the rules
       # derives them, with its variables for what its conclusion has of them
       private def least_formula(definition, scope)
+        found = least_rules(definition, scope)
+        found ? SMT.disjunction(found.map { |entry| entry.fetch(0) }) : nil
+      end
+
+      # The term of a least function of the arguments, which are the variables of the scope: the value of the first rule
+      # that derives one, or nil
+      private def least_value(definition, scope)
+        found = least_rules(definition, scope)
+        unless found
+          return nil
+        end
+        found.reverse.reduce(nil_value) { |otherwise, (derives, value)| SMT.condition(derives, value, otherwise) }
+      end
+
+      # What each rule of a least predicate or function derives of the arguments, which are the variables of the scope:
+      # the formula where it does, and the term of the value of a function, or nil
+      private def least_rules(definition, scope)
         parameters = definition.node.parameters
         arguments = {}
         parameters.each_with_index { |parameter, index| arguments[:"$#{index}"] = scope.variables.fetch(parameter.name) }
         base = scope.with(variables: arguments)
-        alternatives = []
-        definition.node.rules.each do |rule|
-          found = rule_formula(definition, rule, base)
-          unless found
+        functions = least_functions(definition, scope.state)
+        declared = @definitions.resolve(definition.node.return_type, scope.type_context)
+        group = @measure_calls.group(definition) || []
+        deriving = group.select { |member| least_function?(member) }.map { |member| member.name }
+        definition.node.rules.map do |rule|
+          @deriving << deriving
+          reading = rule_reading(definition, rule, base)
+          if reading && rule.value
+            bound = value(rule.value, reading.scope, {})
+          end
+          @deriving.pop
+          unless reading
             return nil
           end
-          alternatives << found
+          terms = reading.terms
+          value = nil
+          if rule.value
+            unless bound
+              return nil
+            end
+            unless @subtyping.subtype?(bound.type, declared)
+              error("`#{definition.node.name}` is `#{declared}`, and the value of the rule is `#{bound.type}`", rule.value.location)
+              return nil
+            end
+            value = bound.term
+            terms += [SMT.negation(SMT.equality(value, nil_value))]
+          end
+          # Each call of a function of the group has a value where the rule derives
+          calls = []
+          (terms + [value].compact).each { |term| least_calls(term, functions, calls) }
+          calls.uniq { |call| call.to_s }.each { |call| terms << SMT.negation(SMT.equality(call, nil_value)) }
+          [SMT.conjunction(terms), value]
         end
-        SMT.disjunction(alternatives)
       end
 
-      # The formula of a rule of the arguments of `base`, which are `$0`, `$1`, and so on: the conclusion has their
-      # shapes, and the premises hold of the variables that it names
-      private def rule_formula(definition, rule, base)
+      # The names of the functions of the least functions of the group of a least predicate or function in the state,
+      # whose calls in a rule have values where it derives
+      private def least_functions(definition, state)
+        group = @measure_calls.group(definition)
+        unless group && group.any? { |member| least_function?(member) }
+          return []
+        end
+        names = recursive_functions(group, state)
+        unless names
+          return []
+        end
+        group.select { |member| least_function?(member) }.map { |member| names.fetch(member.name) }
+      end
+
+      private def least_function?(definition)
+        rules = definition.node.rules
+        rules ? !rules.first.value.nil? : false
+      end
+
+      # The calls of the functions in the term, outside the quantifiers
+      private def least_calls(term, functions, found)
+        unless term.is_a?(SMT::Apply)
+          return
+        end
+        term.arguments.each { |argument| least_calls(argument, functions, found) }
+        if functions.include?(term.function)
+          found << term
+        end
+      end
+
+      # The variables of a rule, of the arguments of `base`, which are `$0`, `$1`, and so on, and the formulas that hold
+      # where it derives: the conclusion has the shapes of the arguments, the equations of the premises give the
+      # variables that they name first, and the premises hold, each with the types that those before it narrow
+      private def rule_reading(definition, rule, base)
         node = definition.node
         conclusion = rule.conclusion
         unless conclusion.arguments.size == node.parameters.size
@@ -2241,97 +2336,119 @@ module Roupe
           error("`#{node.name}` takes #{count} #{count == 1 ? "argument" : "arguments"}", conclusion.location)
           return nil
         end
-        variables = {}
-        conditions = []
+        reading = RuleReading.new(scope: base, terms: [], bound: {})
         conclusion.arguments.each_with_index do |argument, index|
           target = AST::Spec::Variable.new(name: :"$#{index}", location: argument.location)
-          unless rule_pattern(argument, target, base, variables, conditions)
+          reading = rule_pattern(argument, target, reading, definition)
+          unless reading
             return nil
           end
         end
-        scope = base.with(variables: base.variables.merge(variables))
-        premises = rule.premises
-        free = premises ? rule_free(premises, variables, {}, definition) : nil
+        MeasureCalls.conjuncts(rule.premises).each do |conjunct|
+          equation = MeasureCalls.binding(conjunct, reading.bound)
+          if equation
+            reading = rule_pattern(equation.fetch(0), equation.fetch(1), reading, definition)
+            unless reading
+              return nil
+            end
+            next
+          end
+          reading = rule_premise(conjunct, reading, definition)
+          unless reading
+            return nil
+          end
+        end
+        free = rule.value && rule_free(rule.value, reading.scope.variables, {}, definition)
         if free
-          error("`#{free.name}` is not a variable of the rule, which are the names of its conclusion: a name of its premises only is not supported yet", free.location)
+          error(
+            "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
+            free.location
+          )
           return nil
         end
-        terms = []
-        formulas = conditions + [premises].compact
-        formulas.each do |formula_node|
-          term = formula(formula_node, scope, {})
-          unless term
-            return nil
-          end
-          terms << term
-        end
-        SMT.conjunction(terms)
+        reading
       end
 
-      # Matches a term of the conclusion of a rule with `target`, the term of an argument: a variable that the term names
-      # first is the part of the argument where it is, and `conditions` get the formulas that hold where the argument
-      # has the shape of the term. A term is a variable, `s + [x]`, `[x] + s`, a value of a `data` with its fields, or a
-      # term of the variables before it.
-      private def rule_pattern(node, target, base, variables, conditions)
+      # The reading with a formula of the rule that holds where it derives, which narrows the types after it
+      private def rule_premise(node, reading, definition)
+        free = rule_free(node, reading.scope.variables, {}, definition)
+        if free
+          error(
+            "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+            free.location
+          )
+          return nil
+        end
+        term = formula(node, reading.scope, {})
+        unless term
+          return nil
+        end
+        reading.with(scope: narrow(node, true, reading.scope, {}), terms: reading.terms + [term])
+      end
+
+      # The reading with the term of a rule matched with `target`, the term of an argument or of the other side of an
+      # equation: a variable that the term names first is the part of the target where it is, and the formulas hold
+      # where the target has the shape of the term. A term is a variable, `s + [x]`, `[x] + s`, `n + 2`, a value of a
+      # `data` with its fields, or a term of the variables before it.
+      private def rule_pattern(node, target, reading, definition)
         location = node.location
         case node
         when AST::Spec::Variable
-          if variables.key?(node.name)
-            conditions << AST::Spec::Comparison.new(operands: [node, target], operators: [:"="], location: location)
-            return true
+          unless reading.bound.key?(node.name)
+            bound = value(target, reading.scope, {})
+            unless bound
+              return nil
+            end
+            return reading.with(
+              scope: reading.scope.with(variables: reading.scope.variables.merge({ node.name => bound })), bound: reading.bound.merge({ node.name => true })
+            )
           end
-          bound = value(target, base.with(variables: base.variables.merge(variables)), {})
-          unless bound
-            return false
-          end
-          variables[node.name] = bound
-          return true
         when AST::Spec::Binary
           left = node.left
           right = node.right
           if node.operator == :+ && right.is_a?(AST::Spec::Sequence) && right.elements.size == 1
             size = rule_call(target, :size, [], location)
             last = AST::Spec::Binary.new(operator: :-, left: size, right: AST::Spec::Literal.new(value: 1, location: location), location: location)
-            conditions << AST::Spec::Comparison.new(operands: [size, AST::Spec::Literal.new(value: 0, location: location)], operators: [:>], location: location)
-            return rule_pattern(left, rule_call(target, :first, [last], location), base, variables, conditions) &&
-                rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last], location), base, variables, conditions)
+            reading = rule_premise(AST::Spec::Comparison.new(operands: [size, AST::Spec::Literal.new(value: 0, location: location)], operators: [:>], location: location), reading, definition)
+            reading &&= rule_pattern(left, rule_call(target, :first, [last], location), reading, definition)
+            return reading && rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last], location), reading, definition)
           end
-          if [:+, :-].include?(node.operator) && right.is_a?(AST::Spec::Literal) && right.value.is_a?(Integer) && !rule_closed?(left, variables)
+          if [:+, :-].include?(node.operator) && right.is_a?(AST::Spec::Literal) && right.value.is_a?(Integer) && !rule_closed?(left, reading.bound)
             # `n + 2` is the argument, of the variable that is 2 less
             other = node.operator == :+ ? :- : :+
-            return rule_pattern(left, AST::Spec::Binary.new(operator: other, left: target, right: right, location: location), base, variables, conditions)
+            return rule_pattern(left, AST::Spec::Binary.new(operator: other, left: target, right: right, location: location), reading, definition)
           end
           if node.operator == :+ && left.is_a?(AST::Spec::Sequence) && left.elements.size == 1
             size = rule_call(target, :size, [], location)
             rest = AST::Spec::Binary.new(operator: :-, left: size, right: AST::Spec::Literal.new(value: 1, location: location), location: location)
-            conditions << AST::Spec::Comparison.new(operands: [size, AST::Spec::Literal.new(value: 0, location: location)], operators: [:>], location: location)
+            reading = rule_premise(AST::Spec::Comparison.new(operands: [size, AST::Spec::Literal.new(value: 0, location: location)], operators: [:>], location: location), reading, definition)
             first = rule_call(target, :[], [AST::Spec::Literal.new(value: 0, location: location)], location)
-            return rule_pattern(left.elements.fetch(0), first, base, variables, conditions) &&
-                rule_pattern(right, rule_call(target, :last, [rest], location), base, variables, conditions)
+            reading &&= rule_pattern(left.elements.fetch(0), first, reading, definition)
+            return reading && rule_pattern(right, rule_call(target, :last, [rest], location), reading, definition)
           end
         when AST::Spec::Data
-          created = @definitions.resolve(node.type, base.type_context)
-          definition = created.is_a?(Types::ClassInstance) ? @definitions.class_definition(created.name) : nil
-          if definition && definition.kind == :data
+          created = @definitions.resolve(node.type, reading.scope.type_context)
+          data = created.is_a?(Types::ClassInstance) ? @definitions.class_definition(created.name) : nil
+          if data && data.kind == :data && !rule_closed?(node, reading.bound)
             fields = data_fields(created.name)
             unless fields.size == node.arguments.size
               listed = fields.map { |field| "`#{field.name}`" }.join(", ")
               error("`#{node.type.path.join("::")}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", location)
-              return false
+              return nil
             end
-            conditions << AST::Spec::Is.new(subject: target, type: node.type, location: location)
-            return fields.each_with_index.all? do |field, index|
-              rule_pattern(node.arguments.fetch(index), rule_call(target, field.name, [], location), base, variables, conditions)
+            reading = rule_premise(AST::Spec::Is.new(subject: target, type: node.type, location: location), reading, definition)
+            fields.each_with_index do |field, index|
+              reading &&= rule_pattern(node.arguments.fetch(index), rule_call(target, field.name, [], location), reading, definition)
             end
+            return reading
           end
         end
-        # A term of the variables before it, which the argument is
-        conditions << AST::Spec::Comparison.new(operands: [node, target], operators: [:"="], location: location)
-        true
+        # A term of the variables before it, which the target is
+        rule_premise(AST::Spec::Comparison.new(operands: [node, target], operators: [:"="], location: location), reading, definition)
       end
 
-      # The first name of the premises of a rule that is not a variable of the rule, of a quantifier or `let` in it, or
-      # a measure, or nil
+      # The first name of the node that is not a variable of the rule, `variables`, of a quantifier or `let` in it, or a
+      # measure, or nil
       private def rule_free(node, variables, bound, definition)
         case node
         when AST::Spec::Variable
@@ -2382,32 +2499,70 @@ module Roupe
         AST::Spec::Call.new(receiver: receiver, name: name, name_location: location, arguments: arguments, location: location)
       end
 
-      # Reports the errors of a least predicate: of its rules, and of the measures that it calls and that call it
+      # Reports the errors of a least predicate or function: of its rules, of the measures that it calls and that call
+      # it, and of a function whose rules derive two values of the same arguments
       private def check_least(definition, variables)
-        measure_term(definition, variables, Locals.empty(@values))
-        group = @measure_calls.group(definition)
-        unless group
-          return
-        end
         node = definition.node
-        measures = group.reject { |member| member.node.rules }
-        unless measures.empty?
-          listed = measures.map { |member| "`#{member.node.name}`" }.join(", ")
-          error("`#{node.name}` and #{listed} call each other: a least predicate and a measure do not call each other", node.name_location)
-          return
-        end
-        @measure_calls.sites(definition, group).each do |site|
-          if site.quantified
-            error("`#{node.name}` reads `#{site.callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
+        if least_function?(definition)
+          declared = @definitions.resolve(node.return_type, TypeContext.new(scopes: definition.scopes, variables: []))
+          unless @subtyping.subtype?(Types::Nil.new, declared)
+            error("`#{node.name}` is nil of the arguments that its rules do not derive, so its type is one with nil, as `#{declared}?`", node.return_type.location)
+            return
           end
         end
-        names = {}
-        group.each { |member| names[member.name] = true }
-        node.rules.each do |rule|
-          bound = {}
-          rule.conclusion.arguments.each { |argument| MeasureCalls.variables(argument, bound) }
-          rule.conclusion.arguments.each { |argument| check_polarity(argument, definition, names, bound, :term) }
-          check_polarity(rule.premises, definition, names, bound, :positive)
+        measure_term(definition, variables, Locals.empty(@values))
+        group = @measure_calls.group(definition)
+        if group
+          measures = group.reject { |member| member.node.rules }
+          unless measures.empty?
+            listed = measures.map { |member| "`#{member.node.name}`" }.join(", ")
+            error("`#{node.name}` and #{listed} call each other: a least predicate or function and a measure do not call each other", node.name_location)
+            return
+          end
+          @measure_calls.sites(definition, group).each do |site|
+            if site.quantified
+              error("`#{node.name}` reads `#{site.callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
+            end
+          end
+          # The calls of the functions of the group are premises that they have values, wherever they are
+          names = {}
+          group.each { |member| names[member.name] = true unless least_function?(member) }
+          node.rules.each do |rule|
+            bound = MeasureCalls.rule_variables(rule)
+            rule.conclusion.arguments.each { |argument| check_polarity(argument, definition, names, bound, :term) }
+            check_polarity(rule.premises, definition, names, bound, :positive)
+            check_polarity(rule.value, definition, names, bound, :term)
+          end
+        end
+        if least_function?(definition)
+          check_unique(definition, variables, group)
+        end
+      end
+
+      # That two rules of a least function do not derive two values of the same arguments, of any values of the calls of
+      # its group
+      private def check_unique(definition, variables, group)
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        scope = SpecScope.new(variables: variables, receiver: nil, state: Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {})
+        found = least_rules(definition, scope)
+        unless found
+          return
+        end
+        labels = {}
+        variables.each { |name, bound| labels[name.to_s] = bound.term }
+        rules = definition.node.rules
+        functions = group ? recursive_functions(group, scope.state) : nil
+        found.each_with_index do |(derives, value), index|
+          found.each_with_index do |(other_derives, other_value), other|
+            unless index < other
+              next
+            end
+            @ending = functions ? functions.values : []
+            proved = prove([derives, other_derives], SMT.equality(value, other_value), labels)
+            @ending = []
+            line = rules.fetch(index).location.start_line
+            report(proved, "this rule and the one on line #{line} can give `#{definition.node.name}` two values of the same arguments", rules.fetch(other).location, labels)
+          end
         end
       end
 
@@ -2523,9 +2678,9 @@ module Roupe
         end
       end
 
-      # A derivation of a least predicate of a group of them, `decreases means(n, t)` of a lemma: the call of a
-      # predicate, `predicate`, with the terms of its arguments, and the `height` of the derivation, an `Int`, of the
-      # proof of the lemma
+      # A derivation of a least predicate or function of a group of them, `decreases means(n, t)` of a lemma: the call
+      # of a predicate or function, `predicate`, with the terms of its arguments, and the `height` of the derivation, an
+      # `Int`, of the proof of the lemma
       Derivation = Data.define(:predicate, :arguments, :height)
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
@@ -2579,7 +2734,7 @@ module Roupe
         if derivation
           functions = prefix_functions(@measure_calls.group(derivation.predicate), scope.state)
           if functions
-            facts << SMT.apply(functions.fetch(derivation.predicate.name), [SMT.integer(derivation.height)] + derivation.arguments)
+            facts << derivation_fact(functions, derivation.predicate, SMT.integer(derivation.height), derivation.arguments)
           end
         end
         proved = proof(node.body || [], scope.with(type_context: TypeContext.new(scopes: scopes, variables: [])), facts, labels, proving)
@@ -2623,12 +2778,18 @@ module Roupe
           return Proving.new(definition: definition, group: group, numbers: nil)
         end
         arguments = derivation_arguments(predicate, call, scope, labels)
-        holds = arguments && formula(call, scope, labels)
+        function = least_function?(predicate)
+        holds = nil
+        if arguments
+          bound = function ? value(call, scope, labels) : nil
+          holds = function ? bound && SMT.negation(SMT.equality(bound.term, nil_value)) : formula(call, scope, labels)
+        end
         unless holds
           return Proving.new(definition: definition, group: group, numbers: nil)
         end
         text = call.location.text.gsub(/\s+/, " ")
-        report(prove(facts, holds, labels), "the preconditions of `#{node.name}` do not show `#{text}`, whose derivation `decreases` is", call.location, labels)
+        shown = function ? "that `#{text}` has a value" : "`#{text}`"
+        report(prove(facts, holds, labels), "the preconditions of `#{node.name}` do not show #{shown}, whose derivation `decreases` is", call.location, labels)
         height = SMT.number_of(fresh("height", Types::ClassInstance.new(name: [:Integer], arguments: [])))
         Proving.new(definition: definition, group: group, numbers: nil, derivation: Derivation.new(predicate: predicate, arguments: arguments, height: height))
       end
@@ -2680,16 +2841,25 @@ module Roupe
         smaller = SMT.integer(SMT.apply("-", [SMT.number_of(height), SMT.number(1)]))
         prefixed = templates.map do |template|
           derived = prefix_calls(template.body, group, smaller)
+          positive = SMT.apply(">", [SMT.number_of(height), SMT.number(0)])
+          # A function has no value of the derivations of the height 0
+          body = template.sort == "Bool" ? SMT.conjunction([positive, derived]) : SMT.condition(positive, derived, nil_value)
           Recursions::Template.new(
-            measure: prefix_name(template.measure), parameters: ["?r.k"] + template.parameters,
-            body: SMT.conjunction([SMT.apply(">", [SMT.number_of(height), SMT.number(0)]), derived]),
-            sort: "Bool", type: template.type, decreases: [SMT.number_of(height)], link: base.fetch(template.measure)
+            measure: prefix_name(template.measure), parameters: ["?r.k"] + template.parameters, body: body,
+            sort: template.sort, type: template.type, decreases: [SMT.number_of(height)], link: base.fetch(template.measure)
           )
         end
         found = @recursions.define(prefixed)
         names = {}
         group.each { |member| names[member.name] = found.fetch(prefix_name(member.name)) }
         names
+      end
+
+      # That the least predicate has a derivation of the height of the arguments, or that the least function has a value
+      # of one
+      private def derivation_fact(functions, predicate, height, arguments)
+        call = SMT.apply(functions.fetch(predicate.name), [height] + arguments)
+        least_function?(predicate) ? SMT.negation(SMT.equality(call, nil_value)) : call
       end
 
       private def prefix_name(path)
@@ -2810,7 +2980,7 @@ module Roupe
           return
         end
         lower = SMT.integer(SMT.apply("-", [caller.height, SMT.number(1)]))
-        goal = SMT.apply(functions.fetch(called.predicate.name), [lower] + called.arguments)
+        goal = derivation_fact(functions, called.predicate, lower, called.arguments)
         terms = proving.definition.node.contract.find { |clause| clause.is_a?(AST::DecreasesNode) }.terms.map { |term| term.location.text }
         message = "`decreases #{terms.join(", ")}` of `#{proving.definition.node.name}` does not decrease at `by #{call.location.text}`"
         report(prove(facts, goal, labels), message, location, labels)
