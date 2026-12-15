@@ -542,7 +542,13 @@ module Roupe
         parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
         rules = node.rules
         if rules
-          header = concat("least predicate #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"))
+          listed = parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")")
+          header =
+            if rules.first.value
+              concat("least function #{node.name}", listed, " → ", type_doc(node.return_type, false))
+            else
+              concat("least predicate #{node.name}", listed)
+            end
           return concat(header, nest(hardline, lines_doc(rules, node.location.end_pos) { |rule| rule_doc(rule) }))
         end
         header = concat(
@@ -1343,9 +1349,14 @@ module Roupe
       body_with_end(header, inner)
     end
 
-    # `| premises ⟹ means(n, t)` of a least predicate, which breaks its lines after the operators of the premises
+    # `| premises ⟹ means(n, t)` of a least predicate, and `| premises ⟹ means(n) = t` of a least function, which
+    # breaks its lines after the operators of the premises
     private def rule_doc(node)
       conclusion = spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_QUANTIFIER)
+      value = node.value
+      if value
+        conclusion = concat(spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_SUM), " = ", spec_doc(value, ::Roupe::Formatter::SPEC_SUM))
+      end
       premises = node.premises
       unless premises
         return concat("| ", conclusion)

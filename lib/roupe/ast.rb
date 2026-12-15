@@ -363,7 +363,8 @@ module Roupe
     #
     # `least predicate means(n :: Symbol, t :: Symbol)`, with its rules in the lines after it, is a measure of `bool`
     # too, whose `rules` are `RuleNode`s and whose `body` is nil: it holds of the arguments that the rules derive, and
-    # of no others. `return_type` is its `bool`.
+    # of no others. `return_type` is its `bool`. `least function means(n :: Symbol) → Symbol?` is a measure whose
+    # rules give its values, of the arguments that they derive, and that is nil of the others.
     MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :rules, :location) do
       def initialize(decreases: nil, rules: nil, **fields)
         super
@@ -372,8 +373,14 @@ module Roupe
 
     # `| n ∈ aliases ∧ means(aliases[n], t) ⟹ means(n, t)` of a least predicate: the `conclusion`, a `Spec::Call` of
     # the predicate, holds where the formula of `premises` does, which is nil of a rule that is its conclusion only.
-    # The names of the conclusion are the variables of the rule.
-    RuleNode = ::Data.define(:premises, :conclusion, :location)
+    # The names of the conclusion are the variables of the rule. A rule of a least function, `| n ∈ aliases ⟹
+    # means(n) = means(aliases[n])`, has the term of its `value` too, which the function is of the arguments of the
+    # conclusion.
+    RuleNode = ::Data.define(:premises, :conclusion, :value, :location) do
+      def initialize(value: nil, **fields)
+        super
+      end
+    end
 
     # `entry :: Entry` of a measure
     MeasureParameterNode = ::Data.define(:name, :type, :location)

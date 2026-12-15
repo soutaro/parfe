@@ -830,6 +830,11 @@ class FormatterTest < Minitest::Test
         least predicate even(n :: Integer)
           | even(0)
           | even(n) ⟹ even(n + 2)
+
+        least function size(s :: seq⟨Integer⟩) → Integer?
+          | size([]) = 0
+          # Longer
+          | size(s) ≠ nil ⟹ size(s + [x]) = size(s) + 1
       end
     ROUPE
       # Names and what they mean
@@ -844,6 +849,11 @@ class FormatterTest < Minitest::Test
         least predicate even(n :: Integer)
           | even(0)
           | even(n)⟹even(n+2)
+
+        least function  size( s :: seq⟨Integer⟩ ) -> Integer?
+          | size([])=0
+          # Longer
+          | size(s) != nil ⟹ size(s+[x])  =  size(s)+1
       end
     INPUT
   end
