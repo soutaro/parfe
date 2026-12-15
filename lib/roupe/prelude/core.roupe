@@ -42,17 +42,18 @@ extern
     # Whether the two are the same object, which the type checker reads as `=`. A class whose `==` compares the
     # contents of the objects declares its own, which is not read so.
     pure def ==(other :: unknown) → bool
-    pure def !=(other :: unknown) → bool
-    pure def ! → bool
+    # The type checker narrows the types by the `final` methods, as Ruby's do, so no class overrides them
+    final pure def !=(other :: unknown) → bool
+    final pure def ! → bool
     pure def equal?(other :: unknown) → bool
   end
   class Object < BasicObject
     mix Kernel
 
-    pure def nil? → bool
-    pure def is_a?(klass :: Module) → bool
-    pure def kind_of?(klass :: Module) → bool
-    pure def instance_of?(klass :: Module) → bool
+    final pure def nil? → bool
+    final pure def is_a?(klass :: Module) → bool
+    final pure def kind_of?(klass :: Module) → bool
+    final pure def instance_of?(klass :: Module) → bool
     pure def class → Class
     pure def to_s → String
     pure def inspect → String
@@ -69,7 +70,8 @@ extern
   class Module
     pure def name → String?
     pure def to_s → String
-    pure def ===(other :: unknown) → bool
+    # Whether the value is an instance of the module, by which `when` narrows its type
+    final pure def ===(other :: unknown) → bool
     pure def <(other :: Module) → bool?
   end
   class Class < Module

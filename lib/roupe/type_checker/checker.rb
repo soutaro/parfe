@@ -2985,11 +2985,9 @@ module Roupe
               checked = synthesize(argument, typed.locals, context).type
               if checked.is_a?(Types::ClassSingleton)
                 instance_type = Types::ClassInstance.new(name: checked.name, arguments: [])
-                return Condition.new(
-                  type: typed.type,
-                  truthy: base.truthy.narrow(receiver.name, intersect(local.current, instance_type)),
-                  falsy: base.falsy.narrow(receiver.name, subtract(local.current, instance_type))
-                )
+                # An object of a class that inherits the class is not an instance of it
+                falsy = node.name == :instance_of? ? base.falsy : base.falsy.narrow(receiver.name, subtract(local.current, instance_type))
+                return Condition.new(type: typed.type, truthy: base.truthy.narrow(receiver.name, intersect(local.current, instance_type)), falsy: falsy)
               end
             end
           end
@@ -4906,7 +4904,11 @@ module Roupe
         superclass = definition.superclass
         parent = superclass ? singleton_lookup(superclass.name, node.name) : nil
         unless parent
-          if node.modifier == :override
+          # The class is a `Class`, and the module a `Module`, whose `final` methods narrow the types, as `===` of `when`
+          inherited = lookup(class_type(definition.kind == :module ? :Module : :Class), node.name)
+          if inherited && !overridable?(inherited.method)
+            error("`#{inherited.method.owner.join("::")}##{node.name}` cannot be overridden", node.name_location)
+          elsif node.modifier == :override
             error("`self.#{node.name}` overrides no method: remove `override`", node.name_location)
           end
           return
