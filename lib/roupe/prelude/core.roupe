@@ -3,6 +3,8 @@
 # The methods are added as programs need them.
 extern
   module Kernel
+    # `loader.rb` makes a write of these methods to the standard output or the standard error that fails stop the
+    # program, so they raise nothing
     private def puts(*objects :: Array⟨unknown⟩) → nil
     private def print(*objects :: Array⟨unknown⟩) → nil
     private def p(*objects :: Array⟨unknown⟩) → unknown
@@ -623,13 +625,22 @@ extern
     # `IO.popen(["z3", "-in"], "r+")`
     def self.popen(command :: Array⟨String⟩, mode :: String) → IO
       raises SystemCallError
+    # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
+    # methods of `Kernel` write through the streams of `loader.rb`, which stop the program
     def puts(*objects :: Array⟨unknown⟩) → nil
+      raises IOError, SystemCallError
     def print(*objects :: Array⟨unknown⟩) → nil
+      raises IOError, SystemCallError
     def write(*objects :: Array⟨unknown⟩) → Integer
+      raises IOError, SystemCallError
     def read → String
+      raises IOError, SystemCallError
     def gets → String?
+      raises IOError, SystemCallError
     def flush → self
+      raises IOError, SystemCallError
     def close → nil
+      raises IOError, SystemCallError
   end
   class File < IO
     def self.read(path :: String, encoding: nil :: String?) → String
