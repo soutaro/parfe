@@ -1080,6 +1080,89 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Ruby calls a protected method on another object only where `self` is an object of the class of the method
+  def test_protected_methods_of_other_objects
+    errors = check(<<~ROUPE)
+      class Counter
+        var @count :: Integer
+
+        def initialize → void
+          ensures @count′ = 0
+          @count = 0
+        end
+
+        protected pure def secret → Integer
+          ensures result = @count
+          @count
+        end
+
+        pure def same?(other :: Counter) → bool
+          other.secret == self.secret && secret == 0
+        end
+
+        def self.peek(c :: Counter) → Integer
+          c.secret
+        end
+      end
+
+      class Sub < Counter
+        pure def peek_other(other :: Counter) → Integer
+          other.secret
+        end
+      end
+
+      module Peeker
+        pure def peek_counter(c :: Counter) → Integer
+          c.secret
+        end
+      end
+
+      class Other
+        def peek(c :: Counter) → Integer
+          c.secret
+        end
+
+        def peek_block(c :: Counter) → Integer
+          [1].map { |x| c.secret }.size
+        end
+      end
+
+      class Probe
+        def self.peek(c :: Counter) → Integer
+          c.secret
+        end
+
+        # A method of an object that is private in one of the classes of the receiver is private
+        def self.label(x :: Plain | Hidden) → String
+          x.label
+        end
+      end
+
+      class Plain
+        pure def label → String
+          "plain"
+        end
+      end
+
+      class Hidden
+        private pure def label → String
+          "hidden"
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "19:6: `secret` is protected, and is called on another object only where `self` is a `Counter`",
+        "31:6: `secret` is protected, and is called on another object only where `self` is a `Counter`",
+        "37:6: `secret` is protected, and is called on another object only where `self` is a `Counter`",
+        "41:20: `secret` is protected, and is called on another object only where `self` is a `Counter`",
+        "47:6: `secret` is protected, and is called on another object only where `self` is a `Counter`",
+        "52:6: `label` is private"
+      ],
+      errors
+    )
+  end
+
   def test_blocks_and_collections
     assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: Array⟨T⟩`"], <<~ROUPE)
       class Counter
