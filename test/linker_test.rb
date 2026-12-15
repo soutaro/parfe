@@ -453,6 +453,92 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # A method of a class of a specification overrides the one of the superclass with `override`, and is compared with
+  # it where the specification declares it
+  def test_class_methods_of_a_specification_that_override
+    reader = <<~ROUPE
+      class Reader
+        overridable def self.width(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures  result ≥ count
+
+        overridable def self.pick⟨S < Reader⟩(value :: S, other :: Reader) → Reader
+
+        def self.build → Integer
+          ensures result ≥ 1
+      end
+    ROUPE
+    reader_implementation = <<~ROUPE
+      class Reader
+        def self.width(count)
+          count
+        end
+
+        def self.pick(value, other)
+          value
+        end
+
+        def self.build
+          width(1)
+        end
+      end
+    ROUPE
+    wide = <<~ROUPE
+      class Wide < Reader
+        override def self.width(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures  result > count
+
+        override def self.pick⟨S < Reader⟩(value :: Reader, other :: Reader) → Reader
+      end
+    ROUPE
+    wide_implementation = <<~ROUPE
+      class Wide
+        def self.width(count)
+          super(count) + 1
+        end
+
+        def self.pick(value, other)
+          other
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let width = Wide.build
+      assert width ≥ 1
+    ROUPE
+    files = {
+      "reader.roupe" => reader, "reader.roupeb" => reader_implementation, "wide.roupe" => wide, "wide.roupeb" => wide_implementation,
+      "main.roupeb" => main
+    }
+    assert_equal [], check(files)
+    assert_equal(
+      [
+        "src/wide.roupe:2:11: `self.width` overrides `Reader.width`: write `override`",
+        "src/wide.roupeb:2:11: `self.width` overrides `Reader.width`: write `override`"
+      ],
+      check(files.merge({ "wide.roupe" => wide.sub("  override def self.width", "  def self.width") }))
+    )
+    assert_equal(
+      [
+        "src/wide.roupe:2:20: `self.width` is not compatible with `Reader.width`: it does not ensure `result ≥ count`, which the parent does",
+        "src/wide.roupeb:2:11: `self.width` is not compatible with `Reader.width`: it does not ensure `result ≥ count`, which the parent does"
+      ],
+      check(files.merge({ "wide.roupe" => wide.sub("ensures  result > count", "ensures  result ≥ 0") })).map { |error| error.sub(/, when .*\z/, "") }
+    )
+    assert_equal(
+      ["src/reader.roupe:2:20: `self.width` is a method of the class, which is not `abstract`"],
+      check(
+        files.merge(
+          {
+            "reader.roupe" => reader.sub("  overridable def self.width", "  abstract def self.width"),
+            "reader.roupeb" => reader_implementation.sub("  def self.width(count)\n    count\n  end\n\n", "")
+          }
+        )
+      )
+    )
+  end
+
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(

@@ -4540,7 +4540,11 @@ module Roupe
         method_name = context.method_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
         superclass = definition ? definition.superclass : nil
-        found = superclass && method_name ? lookup(superclass, method_name) : nil
+        found = nil
+        if superclass && method_name
+          # `super` of a method of the class calls the method of the superclass, not one of its objects
+          found = context.self_type.is_a?(Types::ClassSingleton) ? singleton_lookup(superclass.name, method_name) : lookup(superclass, method_name)
+        end
         unless found && method_name
           error("`super` has no method to call", node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
@@ -4593,12 +4597,16 @@ module Roupe
       # --- Overriding
 
       # `override` overrides a method of an ancestor that can be overridden, with a compatible type, and a method that
-      # overrides one needs `override`. `initialize`, the class methods, and the methods of `extern` are not checked.
+      # overrides one needs `override`. `initialize` and the methods of `extern` are not checked.
       private def check_override(node, context)
         class_name = context.class_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
         declaration = class_name ? @definitions.environment.declaration(class_name) : nil
-        if definition.nil? || node.singleton || node.name == :initialize || node.modifier == :redefine || (declaration && declaration.extern)
+        if definition.nil? || node.name == :initialize || node.modifier == :redefine || (declaration && declaration.extern)
+          return
+        end
+        if node.singleton
+          check_class_override(node, definition, context)
           return
         end
         parent = inherited_method(definition, node.name)
@@ -4623,6 +4631,47 @@ module Roupe
           scope(context, method.overloads.fetch(0).type_parameters)
           reason = incompatibility(method.overloads.fetch(0), {}, parent.method.overloads.fetch(0), parent.mapping)
           prefix = "`#{node.name}` is not compatible with `#{parent_name}`"
+          if reason
+            error("#{prefix}: #{reason}", node.name_location)
+          else
+            check_contract(definition, method, parent.method, prefix, node.name_location, type_context(context))
+          end
+        end
+      end
+
+      # A method of a class with the name of one of a superclass takes its place where a method of the superclass calls
+      # it on `self`, which is the class that the method is called on: `Sub.build` runs `make` of `Sub` in the `build`
+      # that `Sub` inherits. So it overrides that method as a method of the objects overrides another: the method of
+      # the superclass is one that can be overridden, it is written with `override`, and its type and its contract are
+      # those that the callers of that method can call it with.
+      private def check_class_override(node, definition, context)
+        if node.modifier == :abstract
+          # No object is of a class with an `abstract` method, but the class itself is there, and is called
+          error("`self.#{node.name}` is a method of the class, which is not `abstract`", node.name_location)
+          return
+        end
+        superclass = definition.superclass
+        parent = superclass ? singleton_lookup(superclass.name, node.name) : nil
+        unless parent
+          if node.modifier == :override
+            error("`self.#{node.name}` overrides no method: remove `override`", node.name_location)
+          end
+          return
+        end
+        parent_name = "#{parent.method.owner.join("::")}.#{node.name}"
+        unless overridable?(parent.method)
+          error("`#{parent_name}` cannot be overridden", node.name_location)
+          return
+        end
+        unless node.modifier == :override
+          error("`self.#{node.name}` overrides `#{parent_name}`: write `override`", node.name_location)
+          return
+        end
+        method = definition.singleton_methods[node.name]
+        if method
+          scope(context, method.overloads.fetch(0).type_parameters)
+          reason = incompatibility(method.overloads.fetch(0), {}, parent.method.overloads.fetch(0), parent.mapping)
+          prefix = "`self.#{node.name}` is not compatible with `#{parent_name}`"
           if reason
             error("#{prefix}: #{reason}", node.name_location)
           else
@@ -4830,13 +4879,15 @@ module Roupe
       # hold where the method begins and where it returns. A field of `self` that the class of `other` does not have is
       # not one that the `modifies` of `other` can name.
       private def check_contract(definition, method, other, prefix, location, types)
-        self_type = definition.self_type
+        # A method of the class is called on the class, which has no invariants and no constraints
+        self_type = method.singleton ? Types::ClassSingleton.new(name: definition.name) : definition.self_type
+        invariants = method.singleton ? [] : definition.invariants
         if pure_call?(other, self_type) && !pure_call?(method, self_type)
           error("#{prefix}: it is not `pure`, which the parent is", location)
           return
         end
         bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
-        before = assume_class_invariants(definition, bound, Locals.empty(@values), types)
+        before = assume_class_invariants(invariants, bound, Locals.empty(@values), types)
         given = parameter_bounds(other, [], before, {})
         pre = assume_requires(other, bound, given, before)
         parameters = same_parameters(method, other, given, pre)
@@ -4854,9 +4905,13 @@ module Roupe
         block = method.overloads.fetch(0).block
         changed = block && block.function ? pre.havoc_families(@verifier.changing_families) : pre
         # The method is proved to keep the constraints of its own class, which bind it
-        ancestor = @subtyping.ancestors(self_type).find { |found| found.name == method.owner } || self_type
-        call = called(method, constrained?(method) ? class_constraints(ancestor) : [], bound, parameters, pre, changed)
-        returned = assume_class_invariants(definition, bound, call.returned, types)
+        constraints = []
+        if constrained?(method)
+          ancestor = @subtyping.ancestors(definition.self_type).find { |found| found.name == method.owner } || definition.self_type
+          constraints = class_constraints(ancestor)
+        end
+        call = called(method, constraints, bound, parameters, pre, changed)
+        returned = assume_class_invariants(invariants, bound, call.returned, types)
         other_node = other.node
         other_types = other.type_context
         unless other_node && other_types
@@ -4933,10 +4988,10 @@ module Roupe
         requireds + parameters.optionals.map { |parameter| parameter.name }
       end
 
-      # The state with the invariants of the class for the object
-      private def assume_class_invariants(definition, bound, locals, types)
+      # The state with the invariants of a class for the object
+      private def assume_class_invariants(invariants, bound, locals, types)
         current = locals
-        definition.invariants.each do |clause|
+        invariants.each do |clause|
           scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: types, narrowed: {})
           term = translate(clause.formula, scope, {}, false)
           if term

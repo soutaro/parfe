@@ -17951,6 +17951,319 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_class_methods_that_override
+    errors = check(<<~'ROUPE')
+      class Base
+        overridable def self.make(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures result ≥ 0
+          count
+        end
+
+        overridable pure def self.zero → Integer
+          ensures result = 0
+          0
+        end
+
+        overridable def self.fill(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs
+          xs << 1
+        end
+
+        def self.plain → Integer
+          0
+        end
+
+        overridable def self.pick⟨S < Base⟩(value :: S, other :: Base) → Base
+          value
+        end
+
+        # `make` is the method of the class that `build` is called on
+        def self.build → Integer
+          ensures result ≥ 0
+          make(1) + self.make(2)
+        end
+      end
+
+      class Sub < Base
+        # A method that needs less and says more
+        override def self.make(count :: Integer) → Integer
+          ensures result ≥ 1
+          count >= 0 ? count + 1 : 1
+        end
+
+        override pure def self.zero → Integer
+          ensures result = 0
+          0
+        end
+
+        override def self.fill(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          xs.size
+        end
+
+        # A value of `S` is a `Base`
+        override def self.pick⟨S < Base⟩(value :: Base, other :: Base) → Base
+          other
+        end
+      end
+
+      class Strict < Base
+        override def self.make(count :: Integer) → Integer
+          requires count > 5
+          ensures result ≥ 0
+          count
+        end
+
+        override def self.zero → Integer
+          ensures result = 0
+          0
+        end
+
+        override def self.fill(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs, ys
+          xs << 1
+          ys << 1
+        end
+
+        def self.plain → Integer
+          1
+        end
+      end
+
+      class Loose < Base
+        override def self.make(count :: Integer) → Integer
+          -1
+        end
+
+        def self.zero → Integer
+          0
+        end
+
+        override def self.fill(xs :: Array⟨Integer⟩) → void
+        end
+
+        override def self.fresh → Integer
+          0
+        end
+      end
+
+      class Deep < Sub
+        # Of the nearest class that has the method, which is `Sub`
+        override def self.make(count :: Integer) → Integer
+          ensures result ≥ 0
+          0
+        end
+
+        override pure def self.zero → String
+          ""
+        end
+
+        # `Sub` has the method of `Base`
+        def self.plain → Integer
+          2
+        end
+      end
+
+      extern class Lib
+        def self.open(count :: Integer) → Integer
+          ensures result ≥ 0
+
+        final def self.close(count :: Integer) → Integer
+      end
+
+      class Mine < Lib
+        override def self.open(count :: Integer) → Integer
+          ensures result = -1
+          -1
+        end
+
+        def self.close(count :: Integer) → Integer
+          0
+        end
+      end
+
+      class Other < Lib
+        def self.open(count :: Integer) → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      # The methods of a module are not those of the classes that mix it in
+      module Tools
+        def self.plain → Integer
+          ensures result = 0
+          0
+        end
+      end
+
+      class Tooled
+        mix Tools
+
+        def self.plain → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      class User
+        def run → Integer
+          ensures result ≥ 0
+          Sub.build + Base.make(1)
+        end
+
+        # A caller that names the class reads the contract of its method
+        def named → Integer
+          ensures result ≥ 2
+          Sub.make(-3) + Tooled.plain
+        end
+
+        def unnamed → Integer
+          Base.make(-3)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "56:20: `self.make` is not compatible with `Base.make`: it requires `count > 5`, which the parent does not",
+        "62:20: `self.zero` is not compatible with `Base.zero`: it is not `pure`, which the parent is",
+        "67:20: `self.fill` is not compatible with `Base.fill`: it modifies `ys`, which the parent does not",
+        "73:11: `Base.plain` cannot be overridden",
+        "79:20: `self.make` is not compatible with `Base.make`: it does not ensure `result ≥ 0`, which the parent does",
+        "83:11: `self.zero` overrides `Base.zero`: write `override`",
+        "87:20: `self.fill` is not compatible with `Base.fill`: the parameters are different",
+        "90:20: `self.fresh` overrides no method: remove `override`",
+        "97:20: `self.make` is not compatible with `Sub.make`: it does not ensure `result ≥ 1`, which the parent does",
+        "102:25: `self.zero` is not compatible with `Sub.zero`: it returns `String`, not `Integer`",
+        "107:11: `Base.plain` cannot be overridden",
+        "120:20: `self.open` is not compatible with `Lib.open`: it does not ensure `result ≥ 0`, which the parent does",
+        "125:11: `Lib.close` cannot be overridden",
+        "131:11: `self.open` overrides `Lib.open`: write `override`",
+        "167:9: the precondition `count ≥ 0` of `make` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_super_and_abstract_of_class_methods
+    errors = check(<<~'ROUPE')
+      class Base
+        overridable def self.make(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures result ≥ count
+          count
+        end
+
+        overridable def self.fill(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          ensures xs.size′ = xs.size + 1
+          xs << 1
+        end
+
+        overridable def self.each_of(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          xs.each { |x| yield x }
+        end
+
+        # A method of the objects, which `super` of a method of the class does not call
+        pure def size → Integer
+          ensures result = 5
+          5
+        end
+
+        abstract def self.missing(count :: Integer) → Integer
+          ensures result ≥ 0
+
+        def self.build → Integer
+          ensures result ≥ 0
+          missing(1)
+        end
+      end
+
+      class Sub < Base
+        # `super` is `Base.make`, with its contract
+        override def self.make(count :: Integer) → Integer
+          requires count ≥ 0
+          ensures result > count
+          super(count) + 1
+        end
+
+        override def self.fill(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          ensures xs.size′ = xs.size + 1
+          super(xs)
+        end
+
+        override def self.each_of(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          super(xs) { |x| yield x }
+        end
+
+        override def self.missing(count :: Integer) → Integer
+          ensures result ≥ 0
+          0
+        end
+
+        def self.size → Integer
+          super()
+        end
+      end
+
+      class Wrong < Base
+        override def self.make(count :: Integer) → Integer
+          ensures result ≥ count
+          super(count)
+        end
+
+        override def self.fill(xs :: Array⟨Integer⟩) → void
+          ensures xs.size′ = xs.size + 1
+          super(xs)
+        end
+      end
+
+      interface Made
+        abstract def self.made → Integer
+      end
+
+      class Late < Base
+        abstract def self.fill(xs :: Array⟨Integer⟩) → void
+      end
+
+      class Kept
+        var @level :: Integer where @level ≥ 5
+        attr_reader :level
+        invariant @level ≥ 7
+        constraint @level ≤ @level′
+
+        def initialize → void
+          @level = 7
+        end
+
+        overridable pure def self.level → Integer
+          ensures result ≥ 5
+          5
+        end
+      end
+
+      class Tight < Kept
+        # The class is not one of its objects, of which the refinements, the invariants, and the constraints are
+        override pure def self.level → Integer
+          0
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "24:20: `self.missing` is a method of the class, which is not `abstract`",
+        "57:4: `super` has no method to call",
+        "64:4: the precondition `count ≥ 0` of `make` does not hold",
+        "69:4: `fill` changes `xs`, which is not in the `modifies` of `fill`",
+        "74:20: `self.made` is a method of the class, which is not `abstract`",
+        "78:20: `self.fill` is a method of the class, which is not `abstract`",
+        "99:25: `self.level` is not compatible with `Kept.level`: it does not ensure `result ≥ 5`, which the parent does"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_modifies_self
     errors = check(<<~'ROUPE')
       class Log
