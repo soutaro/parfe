@@ -2194,11 +2194,11 @@ module Roupe
 
       # --- Lemmas
       #
-      # A lemma states what holds of its parameters where its preconditions hold, and its body proves it with `assert`,
-      # `by`, and `if`, which the program does not run. `by total_append(s, t)` proves the preconditions of the lemma of
-      # the arguments, and gives what it states of them: in a method, in the state where it is written, and in a proof,
-      # where a call of a lemma that calls it, directly or through others, is the hypothesis of an induction, whose
-      # `decreases` decreases.
+      # A lemma states what holds of its parameters where its preconditions hold, and its body proves it with `assert`
+      # and `if`, which the program does not run. `assert φ by total_append(s, t)` proves the preconditions of the lemma
+      # of the arguments, and proves `φ` with what it states of them: in a method, in the state where it is written, and
+      # in a proof, where a call of a lemma that calls it, directly or through others, is the hypothesis of an
+      # induction, whose `decreases` decreases.
 
       # A lemma whose proof is being checked, with the lemmas of its group and the numbers of its `decreases`, of which
       # the calls of the group are smaller
@@ -2285,13 +2285,10 @@ module Roupe
         statements.each do |statement|
           case statement
           when AST::AssertNode
-            term = formula(statement.formula, scope, labels)
+            term = assertion(statement, facts, scope, labels, proving)
             if term
-              report(prove(facts, term, labels), "cannot prove `#{statement.formula.location.text.gsub(/\s+/, " ")}`", statement.location, labels)
               facts += [term]
             end
-          when AST::ByNode
-            facts += by_lemma(statement, facts, scope, labels, proving)
           when AST::ProofIfNode
             condition = formula(statement.condition, scope, labels)
             unless condition
@@ -2302,19 +2299,37 @@ module Roupe
             else_facts = proof(statement.else_body, scope, facts + [negation], labels, proving).drop(facts.size + 1)
             facts += [SMT.disjunction([SMT.conjunction([condition] + then_facts), SMT.conjunction([negation] + else_facts)])]
           else
-            error("the proof of a lemma is written with `assert`, `by`, and `if`", statement.location)
+            error("the proof of a lemma is written with `assert` and `if`", statement.location)
           end
         end
         facts
       end
 
-      # `by L(a, b)` with the facts where it is written: the preconditions of the lemma of the arguments are proved, and
-      # what it states of them is given. In the proof of a lemma of its group, `proving`, its `decreases` decreases.
-      def by_lemma(node, facts, scope, labels, proving)
-        call = node.call
+      # The term of `assert φ`, which is proved from the facts where it is written, and which holds after it, or nil
+      # where it is not proved: an error is reported, and the statements after it do not know it, so that each of them
+      # is proved on its own. Of `assert φ by L(a, b)`, it is proved with what the lemma states of the arguments too,
+      # which `by_lemma` gives: the statement is how the lemma is used, and the facts after it have `φ` and not the rest.
+      def assertion(node, facts, scope, labels, proving)
+        term = formula(node.formula, scope, labels)
+        lemma = node.lemma
+        given = lemma ? by_lemma(lemma, node.location, facts, scope, labels, proving) : []
+        unless term && given
+          return nil
+        end
+        text = "cannot prove `#{node.formula.location.text.gsub(/\s+/, " ")}`"
+        message = lemma ? "#{text} by `#{lemma.location.text.gsub(/\s+/, " ")}`" : text
+        answer = prove(facts + given, term, labels)
+        report(answer, message, node.location, labels)
+        answer.status == :unsat ? term : nil
+      end
+
+      # `by L(a, b)` of an `assert` at `location`, with the facts where it is written: the preconditions of the lemma
+      # of the arguments are proved, and what it states of them is given, or nil after an error. In the proof of a lemma
+      # of its group, `proving`, its `decreases` decreases.
+      private def by_lemma(call, location, facts, scope, labels, proving)
         stated = lemma_call(call, scope, labels)
         unless stated
-          return []
+          return nil
         end
         name = stated.definition.node.name
         stated.refined.each do |argument, declared, term|
@@ -2323,7 +2338,7 @@ module Roupe
         end
         stated.requires.each do |clause, term|
           message = "the precondition `#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{name}` does not hold"
-          report(prove(facts, term, labels), message, node.location, labels)
+          report(prove(facts, term, labels), message, location, labels)
         end
         if proving && proving.group.any? { |member| member.name == stated.definition.name }
           caller = proving.numbers
@@ -2331,9 +2346,9 @@ module Roupe
           if caller && called && caller.size == called.size
             terms = proving.definition.node.contract.find { |clause| clause.is_a?(AST::DecreasesNode) }.terms.map { |term| term.location.text }
             message = "`decreases #{terms.join(", ")}` of `#{proving.definition.node.name}` does not decrease at `by #{call.location.text}`"
-            report(prove(facts, smaller(called, caller), labels), message, node.location, labels)
+            report(prove(facts, smaller(called, caller), labels), message, location, labels)
           elsif caller && called
-            error("the lemmas that call each other have as many terms in `decreases`", node.location)
+            error("the lemmas that call each other have as many terms in `decreases`", location)
           end
         end
         stated.ensures

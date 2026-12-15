@@ -275,7 +275,7 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
-  # A lemma and `by` are erased, as the program does not run them
+  # A lemma and `assert φ by` are erased, as the program does not run them
   def test_lemmas
     assert_emit(<<~RUBY, <<~ROUPE)
 
@@ -306,7 +306,7 @@ class EmitterTest < Minitest::Test
         ensures sum_to(n) ≥ 0
         decreases n
         if n > 0
-          by sum_to_nonnegative(n - 1)
+          assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
         else
           assert n = 0
         end
@@ -314,13 +314,13 @@ class EmitterTest < Minitest::Test
 
       class Sums
         def sum(n :: Integer) → Integer
-          by sum_to_nonnegative(n)
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
           total = n
-          by sum_to_nonnegative(n) if n > 0
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n) if n > 0
           total
         end
         def check(n :: Integer) → void
-          by sum_to_nonnegative(n)
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
         end
       end
     ROUPE

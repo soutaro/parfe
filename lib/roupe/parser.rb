@@ -517,7 +517,7 @@ module Roupe
         return parse_assertion
       end
       if by_statement?
-        return parse_by
+        raise_bare_by
       end
 
       node = parse_expression
@@ -3190,7 +3190,7 @@ module Roupe
       )
     end
 
-    # The statements of the proof of a lemma: `assert`, `by`, and `if`
+    # The statements of the proof of a lemma: `assert`, with `by` or without, and `if`
     private def parse_proof_statements(terminators)
       skip_separators
       body = []
@@ -3218,9 +3218,9 @@ module Roupe
         return node.with(location: location_from(start))
       end
       if by_statement?
-        return parse_by
+        raise_bare_by
       end
-      raise_error("the proof of a lemma is written with `assert`, `by`, and `if`", peek)
+      raise_error("the proof of a lemma is written with `assert` and `if`", peek)
     end
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
@@ -3240,7 +3240,7 @@ module Roupe
       ::Roupe::AST::ProofIfNode.new(condition: condition, then_body: then_body, else_body: else_body, location: location_from(start))
     end
 
-    # Whether the statement is `by` and a call, as `by total_append(s, t)`
+    # Whether the next token is `by` and a call, as `by total_append(s, t)`
     private def by_statement?
       token = peek
       unless token.type == :identifier && token.value == "by"
@@ -3251,16 +3251,19 @@ module Roupe
       after.match?(/\A[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
     end
 
-    # `by total_append(s, t)`
-    private def parse_by
-      start = peek.location.start_pos
+    # `by total_append(s, t)` without `assert`, which says nothing of what the lemma shows here
+    private def raise_bare_by
+      raise_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`", peek)
+    end
+
+    # The call of `by total_append(s, t)` after the formula of `assert`
+    private def parse_lemma_use
       advance(:spec)
       call = parse_formula
-      switch_mode(:expr_end)
       unless call.is_a?(::Roupe::AST::Spec::Call) && call.receiver.nil?
-        raise ::Roupe::SyntaxError.new("`by` takes a call of a lemma, as `by total_append(s, t)`", call.location)
+        raise ::Roupe::SyntaxError.new("`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", call.location)
       end
-      ::Roupe::AST::ByNode.new(call: call, location: location_from(start))
+      call
     end
 
     private def parse_invariant
@@ -3280,14 +3283,21 @@ module Roupe
       ::Roupe::AST::ConstraintNode.new(formula: formula, location: location_from(start))
     end
 
-    # `assert φ` and `check! φ`
+    # `assert φ`, `assert φ by total_append(s, t)`, and `check! φ`
     private def parse_assertion
       start = peek.location.start_pos
       keyword = advance(:spec)
       formula = parse_formula
+      lemma = nil
+      if by_statement?
+        unless keyword.type == :assert
+          raise_error("`check!` runs its formula, and a lemma is used by `assert`", peek)
+        end
+        lemma = parse_lemma_use
+      end
       switch_mode(:expr_end)
       if keyword.type == :assert
-        ::Roupe::AST::AssertNode.new(formula: formula, location: location_from(start))
+        ::Roupe::AST::AssertNode.new(formula: formula, lemma: lemma, location: location_from(start))
       else
         ::Roupe::AST::CheckNode.new(formula: formula, location: location_from(start))
       end
