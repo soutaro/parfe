@@ -97,9 +97,15 @@ module Roupe
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant]
 
-      # The exceptions that a caller causes, which are not checked. One of them, and an exception that is not a
-      # `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses do not run.
-      UNCHECKED = [:ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :FrozenError]
+      # The exceptions that a caller causes, which are not checked: every `StandardError` of the core but `IOError` and
+      # `SystemCallError`, which the methods of `extern` that raise them declare. The core raises them where no contract
+      # says, as `EncodingError` of `+` of two strings and `RuntimeError` of a hash that changes while `each` runs, and
+      # so does a `check!` that fails. One of them, and an exception that is not a `StandardError`, stops the program:
+      # no `rescue` takes it, and the `ensure` clauses do not run.
+      UNCHECKED = [
+        :ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :RuntimeError, :EncodingError,
+        :RegexpError, :NameError, :LocalJumpError, :NoMatchingPatternError, :FiberError, :ThreadError
+      ]
 
       # What an error of an `ensure` clause says after its message, before how the code has left
       CLEANUP_MARK = ", where the `ensure` clause runs after "

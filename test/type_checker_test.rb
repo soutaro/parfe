@@ -567,8 +567,8 @@ class TypeCheckerTest < Minitest::Test
       [
         "12:4: `ParseError` can be raised: add `raises ParseError` to `undeclared`",
         "27:6: `ParseError` can be raised: add `raises ParseError` to `reraise`",
-        # `ArgumentError` is not checked, but `RuntimeError` is
-        "33:4: `RuntimeError` can be raised: add `raises RuntimeError` to `unchecked`",
+        # `ArgumentError` and `RuntimeError` are not checked, but `IOError` is
+        "33:4: `IOError` can be raised: add `raises IOError` to `unchecked`",
         # A block that does not escape raises in the method
         "37:23: `ParseError` can be raised: add `raises ParseError` to `in_block`",
         "63:4: `break` is outside a loop or a block",
@@ -612,7 +612,7 @@ class TypeCheckerTest < Minitest::Test
 
         def unchecked(n :: Integer) → Integer
           raise new ArgumentError("negative") if n < 0
-          raise "runtime"
+          raise new IOError("closed")
         end
 
         def in_block(texts :: Array⟨String⟩) → Array⟨Integer⟩
@@ -751,6 +751,87 @@ class TypeCheckerTest < Minitest::Test
 
         pure def count(n :: Integer) → Integer
           n
+        end
+      end
+      ROUPE
+    )
+  end
+
+  # The core raises the exceptions that a caller causes where no contract says, as `EncodingError` of `+` of two strings
+  # and `RuntimeError` of a hash that changes while `each` runs: they are not checked, and neither are `raise "…"` and
+  # a `check!` that fails. `IOError` and `SystemCallError`, which the methods of `extern` declare, are
+  def test_exceptions_that_the_core_raises_where_no_contract_says
+    assert_errors(
+      [
+        "5:11: `EncodingError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "14:11: `RuntimeError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:11: `RegexpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:24: `NameError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:35: `LocalJumpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:51: `NoMatchingPatternError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:75: `FiberError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "22:87: `ThreadError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "49:6: `SystemCallError` can be raised: add `raises SystemCallError` to `kept`",
+        "56:4: `SystemCallError` can be raised: add `raises SystemCallError` to `undeclared`",
+        "56:4: `IOError` can be raised: add `raises IOError` to `undeclared`"
+      ],
+      <<~ROUPE
+      class Reader
+        def text(a :: String, b :: String) → Integer
+          begin
+            (a + b).size
+          rescue EncodingError
+            0
+          end
+        end
+
+        def table(entries :: Hash⟨Symbol, Integer⟩) → void
+          modifies entries
+          begin
+            entries.each { |key, value| entries[:other] = value }
+          rescue RuntimeError
+            puts("changed")
+          end
+        end
+
+        def pattern(source :: String) → Regexp?
+          begin
+            new Regexp(source)
+          rescue RegexpError, NameError, LocalJumpError, NoMatchingPatternError, FiberError, ThreadError
+            nil
+          end
+        end
+
+        def stop(n :: Integer) → Integer
+          raise "negative" if n < 0
+          check! n ≥ 0
+          n
+        end
+
+        def all(n :: Integer) → Integer
+          begin
+            stop(n)
+          rescue StandardError
+            0
+          end
+        end
+
+        def read(path :: String) → String
+          raises SystemCallError, IOError
+          raise new IOError("empty") if path.empty?
+          File.read(path)
+        end
+
+        def kept(path :: String) → String
+          begin
+            read(path)
+          rescue IOError, Errno::ENOENT
+            ""
+          end
+        end
+
+        def undeclared(path :: String) → String
+          read(path)
         end
       end
       ROUPE
@@ -2133,8 +2214,8 @@ class TypeCheckerTest < Minitest::Test
             let c = new Counter
             begin
               other.adopt(c)
-              raise "stop"
-            rescue RuntimeError
+              raise new IOError("stop")
+            rescue IOError
               adopt(c)
             end
           end

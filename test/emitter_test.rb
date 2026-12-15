@@ -481,7 +481,8 @@ class EmitterTest < Minitest::Test
 
   # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it
   def test_exceptions_that_stop_the_program
-    unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::FrozenError"
+    unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::RuntimeError, ::EncodingError, " \
+      "::RegexpError, ::NameError, ::LocalJumpError, ::NoMatchingPatternError, ::FiberError, ::ThreadError"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     stopping = "#{unchecked}, ::NoMemoryError, ::ScriptError, ::SecurityError, ::SignalException, ::SystemExit, ::SystemStackError"
     result = emit(<<~ROUPE)
@@ -559,6 +560,68 @@ class EmitterTest < Minitest::Test
       assert_equal "rescued\nensured\n0\n", stdout
       assert_equal 1, status.exitstatus
       assert_match "(IndexError)", stderr
+    end
+  end
+
+  # The core raises the exceptions that a caller causes where no contract says, and `raise "…"` and a `check!` that
+  # fails raise a `RuntimeError`: they stop the program, as `rescue` and `ensure` would see the object that `work` left
+  # midway
+  def test_exceptions_of_the_core_stop_the_program
+    result = emit(<<~ROUPE)
+      class Gauge
+        var @level :: Integer
+
+        def initialize → void
+          @level = 0
+        end
+
+        def work(kind :: Symbol) → void
+          modifies self
+          @level = -1
+          if kind == :text
+            puts("é" + 255.chr)
+          elsif kind == :table
+            let entries = { one: 1 }
+            entries.each { |key, value| entries[:other] = value }
+          elsif kind == :check
+            check! @level ≥ 0
+          else
+            raise "stop"
+          end
+          @level = 0
+        end
+
+        def level → Integer
+          @level
+        end
+      end
+
+      def run(kind :: Symbol) → Integer
+        let gauge = new Gauge()
+        begin
+          gauge.work(kind)
+        rescue StandardError
+          puts("rescued")
+        ensure
+          puts("ensured")
+        end
+        gauge.level
+      end
+    ROUPE
+    {
+      text: "(Encoding::CompatibilityError)",
+      table: "can't add a new key into hash during iteration (RuntimeError)",
+      check: "check! failed: @level ≥ 0 (RuntimeError)",
+      stop: "stop (RuntimeError)"
+    }.each do |kind, message|
+      ::Dir.mktmpdir do |dir|
+        path = ::File.join(dir, "gauge.rb")
+        ::File.write(path, "#{result.ruby}puts run(:#{kind})\n")
+        stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
+        assert_equal "", stdout
+        assert_equal 1, status.exitstatus
+        assert_includes stderr, message
+      end
     end
   end
 
