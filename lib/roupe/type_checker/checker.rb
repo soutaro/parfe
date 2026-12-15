@@ -3584,8 +3584,16 @@ module Roupe
         end
         first_receiver, first_found = found.fetch(0)
         method = first_found.method
-        if method.visibility == :private && receiver && !receiver.is_a?(AST::SelfNode)
-          error("`#{name}` is private", name_location)
+        if receiver && !receiver.is_a?(AST::SelfNode)
+          visibilities = found.map { |member, member_found| member_found.method }
+          if visibilities.any? { |found_method| found_method.visibility == :private }
+            error("`#{name}` is private", name_location)
+          end
+          # Ruby calls a protected method of another object only where `self` is an object of the module of the method
+          protected = visibilities.find { |found_method| found_method.visibility == :protected && !protected_caller?(found_method.owner, context) }
+          if protected
+            error("`#{name}` is protected, and is called on another object only where `self` is a `#{protected.owner.join("::")}`", name_location)
+          end
         end
         # `with` of a data with `private new` is used only in its methods, as `new`
         owner = @definitions.class_definition(method.owner)
@@ -4505,6 +4513,12 @@ module Roupe
           current = superclass ? superclass.name : nil
         end
         nil
+      end
+
+      # Whether `self` is an object of the module, which a protected method of it is called in
+      private def protected_caller?(owner, context)
+        self_type = context.self_type
+        self_type.is_a?(Types::ClassInstance) && @subtyping.ancestors(self_type).any? { |ancestor| ancestor.name == owner }
       end
 
       # `call` of a function value
