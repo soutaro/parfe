@@ -13731,6 +13731,16 @@ class TypeCheckerTest < Minitest::Test
 
   def test_super_with_the_block_of_the_method
     errors = check(<<~'ROUPE')
+      class Box
+        var @value :: Integer
+        attr_reader :value
+
+        def initialize → void
+          ensures value′ = 0
+          @value = 0
+        end
+      end
+
       class Base
         var @n :: Integer
         var @job :: (λ() → void)?
@@ -13777,18 +13787,16 @@ class TypeCheckerTest < Minitest::Test
 
         # `super` gives the block of the method to the method of the superclass
         override def walk(&blk :: (λ() → void)?) → void
-          modifies @m
-          @m = 0
+          let box = new Box()
           super()
-          assert @m = 0
+          assert box.value = 0
         end
 
         override def run(&blk :: λ() → void) → void
-          modifies @m
-          @m = 0
+          let box = new Box()
           var i = 0
           while i < 2
-            assert @m = 0
+            assert box.value = 0
             super()
             i += 1
           end
@@ -13796,10 +13804,9 @@ class TypeCheckerTest < Minitest::Test
 
         # A method without a block parameter is given none
         override def plain(&blk :: (λ() → void)?) → void
-          modifies @m
-          @m = 0
+          let box = new Box()
           super()
-          assert @m = 0
+          assert box.value = 0
         end
 
         # A block that does not escape is not called after the method
@@ -13828,11 +13835,11 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "50:4: cannot prove `@m = 0`",
-        "58:6: cannot prove `@m = 0`",
-        "75:12: `yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
-        "79:19: `super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
-        "91:4: the invariant `@m ≥ 0` does not hold before calling `store`"
+        "59:4: cannot prove `box.value = 0`",
+        "66:6: cannot prove `box.value = 0`",
+        "82:12: `yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "86:19: `super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "98:4: the invariant `@m ≥ 0` does not hold before calling `store`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16608,6 +16615,28 @@ class TypeCheckerTest < Minitest::Test
           nil
         end
 
+        overridable def whole → void
+          modifies self
+          @count = 0
+        end
+
+        overridable def wipe → void
+          modifies self
+          ensures count′ = 0
+          @count = 0
+        end
+
+        overridable def step → void
+          modifies @count
+          @count = @count + 1
+        end
+
+        overridable def clear → void
+          modifies @count, @other
+          @count = 0
+          @other = 0
+        end
+
         overridable pure def read → Integer
           1
         end
@@ -16666,10 +16695,18 @@ class TypeCheckerTest < Minitest::Test
           log.add
         end
 
-        # A field that `Base` does not have is not one that `Base#bump` can name
-        override def bump → void
+        # A field that `Base` does not have is one of `modifies self` of `Base#whole`
+        override def whole → void
           modifies @extra
           @extra = @extra + 1
+        end
+
+        # `super` changes the fields of the class too
+        override def wipe → void
+          modifies self
+          ensures count′ = 0
+          super()
+          @extra = 0
         end
 
         override pure def read → Integer
@@ -16743,6 +16780,13 @@ class TypeCheckerTest < Minitest::Test
           reset_other
         end
 
+        # A field that `Base` does not have, which `Base#step` does not say
+        override def step → void
+          modifies @kept
+          @kept = nil
+        end
+
+
         # The object of an instance variable of `Base`
         override def idle → void
           modifies @log
@@ -16798,23 +16842,31 @@ class TypeCheckerTest < Minitest::Test
           ensures count′ = count
           nil
         end
+
+        # The whole object, where `Base#clear` names the instance variables that an object of this class has
+        override def clear → void
+          modifies self
+          nil
+        end
       end
     ROUPE
     assert_equal(
       [
-        "179:15: `touch` is not compatible with `Base#touch`: it modifies `log`, which the parent does not",
-        "185:15: `peek` is not compatible with `Base#peek`: it modifies `log.@size`, which the parent does not",
-        "191:15: `both` is not compatible with `Base#both`: it modifies `right`, which the parent does not",
-        "197:15: `bump` is not compatible with `Base#bump`: it modifies `@other`, which the parent does not",
-        "203:15: `idle` is not compatible with `Base#idle`: it modifies `@log`, which the parent does not",
-        "209:15: `keep` is not compatible with `Base#keep`: it modifies `@mine`, which the parent does not",
-        "215:15: `read` is not compatible with `Base#read`: it is not `pure`, which the parent is",
-        "220:15: `each_one` is not compatible with `Base#each_one`: its block is `escaping`, which the block of the parent is not",
-        "227:15: `plain` is not compatible with `Base#plain`: it needs a block, which the parent does not take",
-        "231:15: `maybe` is not compatible with `Base#maybe`: it needs a block, which the parent does not",
-        "236:15: `each` is not compatible with `Base#each`: it does not ensure `count′ = count`, which the parent does",
-        "246:15: `each_one` is not compatible with `Base#each_one`: its block is `λ(Integer | nil) → void`, not `λ(Integer) → void`",
-        "253:15: `each` is not compatible with `Base#each`: its block is `λ(Integer) → Integer`, not `λ(Integer) → void`"
+        "209:15: `touch` is not compatible with `Base#touch`: it modifies `log`, which the parent does not",
+        "215:15: `peek` is not compatible with `Base#peek`: it modifies `log.@size`, which the parent does not",
+        "221:15: `both` is not compatible with `Base#both`: it modifies `right`, which the parent does not",
+        "227:15: `bump` is not compatible with `Base#bump`: it modifies `@other`, which the parent does not",
+        "233:15: `step` is not compatible with `Base#step`: it modifies `@kept`, which the parent does not",
+        "240:15: `idle` is not compatible with `Base#idle`: it modifies `@log`, which the parent does not",
+        "246:15: `keep` is not compatible with `Base#keep`: it modifies `@mine`, which the parent does not",
+        "252:15: `read` is not compatible with `Base#read`: it is not `pure`, which the parent is",
+        "257:15: `each_one` is not compatible with `Base#each_one`: its block is `escaping`, which the block of the parent is not",
+        "264:15: `plain` is not compatible with `Base#plain`: it needs a block, which the parent does not take",
+        "268:15: `maybe` is not compatible with `Base#maybe`: it needs a block, which the parent does not",
+        "273:15: `each` is not compatible with `Base#each`: it does not ensure `count′ = count`, which the parent does",
+        "283:15: `each_one` is not compatible with `Base#each_one`: its block is `λ(Integer | nil) → void`, not `λ(Integer) → void`",
+        "290:15: `each` is not compatible with `Base#each`: its block is `λ(Integer) → Integer`, not `λ(Integer) → void`",
+        "296:15: `clear` is not compatible with `Base#clear`: it modifies `self`, which the parent does not"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16828,6 +16880,7 @@ class TypeCheckerTest < Minitest::Test
 
         abstract def grow(amount :: Integer) → Integer
           requires amount > 0
+          modifies self
           ensures result ≥ amount
       end
 
@@ -16954,6 +17007,7 @@ class TypeCheckerTest < Minitest::Test
 
       class User
         def total(sized :: Sized) → Integer
+          modifies sized
           ensures result ≥ 1
           sized.size + sized.grow(1)
         end
@@ -16961,13 +17015,13 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "77:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
-        "77:2: `grow` is not compatible with `Sized`: it requires `amount > 1`, which the parent does not",
-        "77:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
-        "95:2: `size` is not compatible with `Sized`: it is not `pure`, which the parent is",
-        "95:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
-        "128:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
-        "128:2: `grow` is not compatible with `Sized`: it requires `amount > 2`, which the parent does not"
+        "78:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
+        "78:2: `grow` is not compatible with `Sized`: it requires `amount > 1`, which the parent does not",
+        "78:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
+        "96:2: `size` is not compatible with `Sized`: it is not `pure`, which the parent is",
+        "96:2: `grow` is not compatible with `Sized`: it does not ensure `result ≥ amount`, which the parent does",
+        "129:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
+        "129:2: `grow` is not compatible with `Sized`: it requires `amount > 2`, which the parent does not"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -17138,6 +17192,11 @@ class TypeCheckerTest < Minitest::Test
         end
 
         overridable def level=(value :: Integer) → Integer
+          modifies self
+          value
+        end
+
+        overridable def depth=(value :: Integer) → Integer
           value
         end
 
@@ -17174,7 +17233,10 @@ class TypeCheckerTest < Minitest::Test
         let @width :: Integer
         let @name :: Symbol
         var @level :: Integer
+        var @depth :: Integer
         attr_reader :size, :fixed, :width, :name, :level
+        # The writer assigns an instance variable that `Base` does not have, which `Base#depth=` does not say
+        attr_writer :depth
 
         def initialize → void
           @size = -1
@@ -17182,6 +17244,7 @@ class TypeCheckerTest < Minitest::Test
           @width = -3
           @name = :wrong
           @level = 0
+          @depth = 0
         end
 
         # A writer that is written as a method is compared as a method is
@@ -17200,12 +17263,646 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "49:14: `size` of `Wrong` is not compatible with `Base#size`: it does not ensure `result ≥ 0`, which the parent does",
-        "49:21: `fixed` of `Wrong` overrides `Base#fixed`, which cannot be overridden",
-        "49:29: `width` of `Wrong` is not compatible with `Base#width`: it does not ensure `result ≥ 0`, which the parent does",
-        "49:37: `name` of `Wrong` is not compatible with `Base#name`: it returns `Symbol`, not `String`",
-        "60:15: `level=` is not compatible with `Base#level=`: it requires `value > 0`, which the parent does not",
-        "67:15: `sum` is not compatible with `Base#sum`: it requires `values.size > 0`, which the parent does not"
+        "55:14: `size` of `Wrong` is not compatible with `Base#size`: it does not ensure `result ≥ 0`, which the parent does",
+        "55:21: `fixed` of `Wrong` overrides `Base#fixed`, which cannot be overridden",
+        "55:29: `width` of `Wrong` is not compatible with `Base#width`: it does not ensure `result ≥ 0`, which the parent does",
+        "55:37: `name` of `Wrong` is not compatible with `Base#name`: it returns `Symbol`, not `String`",
+        "57:14: `depth=` of `Wrong` is not compatible with `Base#depth=`: it modifies `@depth`, which the parent does not",
+        "69:15: `level=` is not compatible with `Base#level=`: it requires `value > 0`, which the parent does not",
+        "76:15: `sum` is not compatible with `Base#sum`: it requires `values.size > 0`, which the parent does not"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_modifies_self
+    errors = check(<<~'ROUPE')
+      class Log
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize → void
+          ensures size′ = 0
+          @size = 0
+        end
+
+        def add → void
+          modifies self
+          ensures size′ = size + 1
+          @size = @size + 1
+        end
+      end
+
+      class Counter
+        var @count :: Integer
+        var @step :: Integer
+        let @log :: Log
+        let @own :: own Log
+        var @spare :: own Log
+        attr_reader :count, :step
+
+        def initialize(log :: Log) → void
+          @count = 0
+          @step = 1
+          @log = log
+          @own = new Log()
+          @spare = new Log()
+        end
+
+        # It assigns every instance variable
+        def reset → void
+          modifies self
+          ensures count′ = 0
+          @count = 0
+          @step = 1
+        end
+
+        # A call on `self` changes every instance variable, which the method says too
+        def clear → void
+          modifies self
+          ensures count′ = 0
+          reset
+          assert @count = 0
+        end
+
+        def clear_one → void
+          modifies @count
+          reset
+        end
+
+        def clear_none → void
+          reset
+        end
+
+        # What the postconditions do not say is not known after the call
+        def known → void
+          modifies self
+          @step = 2
+          reset
+          assert @step = 2
+        end
+
+        # `self` by another name
+        def named → void
+          let me = self
+          me.reset
+        end
+
+        # An object of the representation changes with `self`
+        def inner → void
+          @own.add
+          @spare.add
+        end
+
+        # A shared object is in `modifies` as a whole
+        def shared → void
+          modifies @log
+          @log.add
+        end
+
+        def shared_without → void
+          @log.add
+        end
+
+        # A loop that calls the method does not know the instance variables where a round begins
+        def rounds → void
+          modifies self
+          var i = 0
+          @step = 2
+          while i < 2
+            assert @step = 2
+            reset
+            i += 1
+          end
+        end
+
+        # `self` is given to a method that changes its parameter as a whole
+        def handed(user :: User) → void
+          modifies self
+          user.wipe(self)
+        end
+
+        def handed_without(user :: User) → void
+          modifies @count
+          user.wipe(self)
+        end
+
+        # A class has no instance variables
+        def self.make(log :: Log) → Counter
+          modifies self
+          new Counter(log)
+        end
+      end
+
+      class Late
+        var @count :: Integer
+
+        # `initialize` says it too, as `super` of a class that inherits this one calls it
+        def initialize → void
+          @count = 0
+          reset
+        end
+
+        def reset → void
+          modifies self
+          @count = 0
+        end
+      end
+
+      class User
+        def whole(counter :: Counter) → void
+          modifies counter
+          counter.reset
+          assert counter.count = 0
+        end
+
+        # One instance variable of the parameter is not the whole object
+        def field(counter :: Counter) → void
+          modifies counter.@count
+          counter.reset
+        end
+
+        def none(counter :: Counter) → void
+          counter.reset
+        end
+
+        def step(counter :: Counter) → void
+          modifies counter
+          let before = counter.step
+          counter.reset
+          assert counter.step = before
+        end
+
+        # Another object keeps its instance variables
+        def other(counter :: Counter, other :: Counter) → void
+          requires counter ≠ other
+          modifies counter
+          let before = other.step
+          counter.reset
+          assert other.step = before
+        end
+
+        def same(counter :: Counter, other :: Counter) → void
+          modifies counter
+          let before = other.step
+          counter.reset
+          assert other.step = before
+        end
+
+        # A new object is the method's own
+        def made(log :: Log) → Integer
+          ensures result = 0
+          let counter = new Counter(log)
+          counter.reset
+          counter.count
+        end
+
+        def wipe(counter :: Counter) → void
+          modifies counter
+          counter.reset
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "51:4: `reset` modifies `self`: add `modifies self` to `clear_one`",
+        "55:4: `reset` modifies `self`: add `modifies self` to `clear_none`",
+        "63:4: cannot prove `@step = 2`",
+        "69:7: `reset` modifies `self`: add `modifies self` to `named`",
+        "85:9: `add` changes `@log`, which is not in the `modifies` of `shared_without`",
+        "94:6: cannot prove `@step = 2`",
+        "108:9: `wipe` modifies `@step`: add `modifies @step` to `handed_without`",
+        "108:9: `wipe` modifies `@spare`: add `modifies @spare` to `handed_without`",
+        "108:9: `wipe` changes what a shared object owns, which is not in the `modifies` of `handed_without`",
+        "113:13: `self` is the class in a method of the class, which `modifies` does not name",
+        "124:4: `reset` modifies `self`: add `modifies self` to `initialize`",
+        "143:12: `reset` changes `counter`, which is not in the `modifies` of `field`",
+        "147:12: `reset` changes `counter`, which is not in the `modifies` of `none`",
+        "154:4: cannot prove `counter.step = before`",
+        "170:4: cannot prove `other.step = before`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_fields_of_the_classes_that_inherit_and_implement
+    errors = check(<<~'ROUPE')
+      interface Shape
+        abstract def scale(factor :: Integer) → void
+          modifies self
+
+        abstract def poke → void
+
+        abstract pure def area → Integer
+      end
+
+      class Square
+        implements Shape
+        var @side :: Integer
+        let @marks :: own Array⟨Integer⟩
+        attr_reader :side
+
+        def initialize(side :: Integer) → void
+          @side = side
+          @marks = []
+        end
+
+        pure def marked → Integer
+          ensures result = @marks.size
+          @marks.size
+        end
+
+        # One of the instance variables, where the interface says all
+        def scale(factor :: Integer) → void
+          modifies @side
+          @side = @side + factor
+        end
+
+        # What the object owns changes without `modifies`
+        def poke → void
+          @marks << 1
+        end
+
+        pure def area → Integer
+          @side
+        end
+      end
+
+      class Circle
+        implements Shape
+        var @radius :: Integer
+        attr_reader :radius
+
+        def initialize → void
+          @radius = 1
+        end
+
+        def scale(factor :: Integer) → void
+          modifies self
+          @radius = @radius + factor
+        end
+
+        # An instance variable, where the interface says none
+        def poke → void
+          modifies @radius
+          @radius = 0
+        end
+
+        pure def area → Integer
+          @radius
+        end
+      end
+
+      class Log
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize → void
+          @size = 0
+        end
+
+        def add → void
+          modifies @size
+          @size = @size + 1
+        end
+      end
+
+      # A class that inherits one that implements the interface
+      class Ring < Circle
+        var @width :: Integer
+        attr_reader :width
+
+        def initialize → void
+          @width = 0
+          super()
+        end
+      end
+
+      class Base
+        var @count :: Integer
+        let @log :: own Log
+        attr_reader :count
+
+        def initialize → void
+          @count = 0
+          @log = new Log()
+        end
+
+        pure def logged → Integer
+          ensures result = @log.size
+          @log.size
+        end
+
+        def bump → void
+          modifies @count
+          @count = @count + 1
+        end
+
+        overridable def turn → void
+          modifies self
+          @count = @count + 1
+        end
+      end
+
+      class Sub < Base
+        var @extra :: Integer
+        attr_reader :extra
+
+        def initialize → void
+          @extra = 0
+          super()
+        end
+
+        def more → void
+          modifies @extra
+          @extra = @extra + 1
+        end
+
+        override def turn → void
+          modifies @extra
+          @extra = @extra + 1
+        end
+      end
+
+      # A class that implements the interface has the instance variables of its superclass, and what that owns
+      class Wheel < Base
+        implements Shape
+
+        def initialize → void
+          super()
+        end
+
+        def scale(factor :: Integer) → void
+          modifies self
+          bump
+        end
+
+        def poke → void
+          nil
+        end
+
+        pure def area → Integer
+          0
+        end
+      end
+
+      # An object that another object owns can be of a class that inherits the class of its type
+      class Holder
+        let @inner :: own Base
+
+        def initialize(inner :: unique Sub) → void
+          @inner = inner
+          let before = inner.extra
+          poke
+          assert inner.extra = before
+        end
+
+        def poke → void
+          @inner.turn
+        end
+      end
+
+      class Hub
+        def water(seed :: Seed) → void
+          modifies seed
+          nil
+        end
+      end
+
+      class Seed
+        var @size :: Integer
+
+        # The instance variables of a class that inherits this one change with the object, which `initialize` says
+        def initialize(hub :: Hub) → void
+          @size = 0
+          hub.water(self)
+        end
+      end
+
+      class Sprout < Seed
+        var @leaves :: Integer
+
+        def initialize(hub :: Hub) → void
+          @leaves = 0
+          super(hub)
+        end
+      end
+
+      class Painter
+        def initialize(shape :: Shape) → void
+          modifies shape
+          shape.poke
+        end
+      end
+
+      class Canvas
+        let @shape :: Shape
+
+        def initialize(shape :: Shape) → void
+          @shape = shape
+        end
+
+        # The object of an instance variable of an interface is in `modifies` as a whole
+        def grow → void
+          modifies @shape
+          @shape.scale(2)
+        end
+
+        def grow_without → void
+          @shape.scale(2)
+        end
+      end
+
+      class User
+        # The object of an interface can be of any class that implements it
+        def use(shape :: Shape, square :: Square) → void
+          modifies shape
+          let before = square.side
+          shape.scale(2)
+          assert square.side = before
+        end
+
+        def apart(shape :: Shape, square :: Square) → void
+          requires shape ≠ square
+          modifies shape
+          let side = square.side
+          let before = square.marked
+          shape.scale(2)
+          shape.poke
+          assert square.side = side
+          let after = square.marked
+          assert after = before
+        end
+
+        # A method without `modifies` changes what the object owns only
+        def poked(shape :: Shape, square :: Square) → void
+          modifies shape
+          let side = square.side
+          let before = square.marked
+          shape.poke
+          assert square.side = side
+          let after = square.marked
+          assert after = before
+        end
+
+        def none(shape :: Shape) → void
+          shape.scale(2)
+        end
+
+        def owned(shape :: Shape) → void
+          shape.poke
+        end
+
+        def reads(shape :: Shape) → Integer
+          shape.area
+        end
+
+        def grown(shape :: Shape) → void
+          modifies shape
+          shape.scale(2)
+          shape.poke
+        end
+
+        # A call that changes a parameter of an interface as a whole
+        def given(shape :: Shape, square :: Square) → void
+          modifies shape
+          let side = square.side
+          grown(shape)
+          assert square.side = side
+        end
+
+        def given_owned(shape :: Shape, square :: Square) → void
+          modifies shape
+          let before = square.marked
+          grown(shape)
+          let after = square.marked
+          assert after = before
+        end
+
+        def painted(shape :: Shape, square :: Square) → void
+          modifies shape
+          let before = square.marked
+          let painter = new Painter(shape)
+          let after = square.marked
+          assert after = before
+        end
+
+        def rounds(shape :: Shape, square :: Square) → void
+          modifies shape
+          let before = square.marked
+          var i = 0
+          while i < 1
+            let now = square.marked
+            assert now = before
+            grown(shape)
+            i += 1
+          end
+        end
+
+        # The object can be of a class that has the instance variables of a superclass
+        def wheel(shape :: Shape, base :: Base) → void
+          modifies shape
+          let before = base.count
+          shape.scale(2)
+          assert base.count = before
+        end
+
+        def wheel_owned(shape :: Shape, base :: Base) → void
+          modifies shape
+          let before = base.logged
+          shape.poke
+          let after = base.logged
+          assert after = before
+        end
+
+        def ringed(shape :: Shape, ring :: Ring) → void
+          modifies shape
+          let before = ring.width
+          shape.scale(2)
+          assert ring.width = before
+        end
+
+        def generic⟨S < Shape⟩(shape :: S) → void
+          modifies shape
+          shape.scale(2)
+        end
+
+        def generic_without⟨S < Shape⟩(shape :: S) → void
+          shape.scale(2)
+        end
+
+        def touch(sub :: Sub) → void
+          modifies sub
+          sub.bump
+          sub.more
+        end
+
+        # An object of a class has the instance variables of the classes that the class inherits
+        def inherited(sub :: Sub) → void
+          modifies sub
+          let before = sub.count
+          touch(sub)
+          assert sub.count = before
+        end
+
+        def whole(base :: Base) → void
+          modifies base
+          base.bump
+        end
+
+        # It can be of a class that inherits its class, with the instance variables of that class
+        def inheriting(base :: Base, sub :: Sub) → void
+          modifies base
+          let extra = sub.extra
+          whole(base)
+          assert sub.extra = extra
+        end
+
+        def inheriting_apart(base :: Base, sub :: Sub) → void
+          requires base ≠ sub
+          modifies base
+          let extra = sub.extra
+          whole(base)
+          assert sub.extra = extra
+        end
+
+        # The method that the call runs can be one that overrides the method
+        def turned(base :: Base, sub :: Sub) → void
+          modifies base
+          let extra = sub.extra
+          base.turn
+          assert sub.extra = extra
+        end
+
+        def bumped(base :: Base, sub :: Sub) → void
+          modifies base
+          let extra = sub.extra
+          base.bump
+          assert sub.extra = extra
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "43:2: `poke` is not compatible with `Shape`: it modifies `@radius`, which the parent does not",
+        "168:4: cannot prove `inner.extra = before`",
+        "189:8: `water` modifies `self`: add `modifies self` to `initialize`",
+        "223:11: `scale` changes `@shape`, which is not in the `modifies` of `grow_without`",
+        "233:4: cannot prove `square.side = before`",
+        "256:4: cannot prove `after = before`",
+        "260:10: `scale` changes `shape`, which is not in the `modifies` of `none`",
+        "264:10: `poke` changes what `shape` owns, which is not in the `modifies` of `owned`",
+        "282:4: cannot prove `square.side = side`",
+        "290:4: cannot prove `after = before`",
+        "298:4: cannot prove `after = before`",
+        "307:6: cannot prove `now = before`",
+        "318:4: cannot prove `base.count = before`",
+        "326:4: cannot prove `after = before`",
+        "333:4: cannot prove `ring.width = before`",
+        "342:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
+        "356:4: cannot prove `sub.count = before`",
+        "369:4: cannot prove `sub.extra = extra`",
+        "385:4: cannot prove `sub.extra = extra`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

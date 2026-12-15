@@ -41,7 +41,7 @@ module Roupe
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
     # (`@cart.@state`)
-    Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held)
+    Footprint = Data.define(:fields, :objects, :object_fields, :field_paths, :held, :whole)
 
     # The states of a call of a method as its callers know them: where it begins, where it returns, with `result` for
     # what it returns, and where it raises each exception
@@ -119,6 +119,8 @@ module Roupe
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
         @related = {}
+        # The classes whose instance variables an object of each class, module, or interface can have
+        @field_classes = {}
         # What `==` of the objects of each class compares, by the path of the class
         @equalities = {}
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
@@ -2192,7 +2194,7 @@ module Roupe
           error("`#{frame.method.name}` is `pure`, and cannot assign `#{variable.name}`", location)
           return
         end
-        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.fields.include?(variable.name)
+        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
           error("`#{frame.method.name}` assigns `#{variable.name}`: add `modifies #{variable.name}`", location)
         end
       end
@@ -4497,14 +4499,12 @@ module Roupe
           current = current.update(family, changed, found ? found.type : unknown_type)
         end
         wholes.each do |whole|
-          members(whole.type).each do |member|
-            whole_families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
-            unless whole_families.empty?
-              if frame && checked
-                check_object_covered(frame, current, whole.term, method, location)
-              end
-              current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+          whole_families = owned_families(whole.type)
+          unless whole_families.empty?
+            if frame && checked
+              check_object_covered(frame, current, whole.term, method, location)
             end
+            current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
           end
         end
         current
@@ -4858,19 +4858,22 @@ module Roupe
       end
 
       # What the `modifies` of the method says that a call changes is what that of `other`, which it overrides, says: the
-      # callers of `other` know nothing else to change. The fields of `self` that the class of `other` does not have are
-      # not compared, and the instance variable of a writer is one of them.
+      # callers of `other` know nothing else to change. An instance variable of `self` that the class of `other` does not
+      # have is one that `modifies self` of `other` says, with every other one.
       private def check_modified(method, other, bound, parameters, given, pre, prefix, location)
+        allowed = footprint(other, bound, given, pre)
         node = method.node
+        attribute = method.attribute
         unless node
+          # A writer assigns its instance variable
+          unless attribute.nil? || footprint(method, bound, parameters, pre).all? { |change| allowed.include?(change) }
+            error("#{prefix}: it modifies `#{attribute}`, which the parent does not", location)
+          end
           return
         end
-        allowed = footprint(other, bound, given, pre)
         wholes = changed_objects(other, bound, given, pre).map { |whole| whole.term }
-        owner = @definitions.class_definition(other.owner)
-        known = owner ? instance_fields(owner).map { |field| field.family } : []
         modifies_targets(node).each do |written|
-          changes = target_changes(written, method, bound, parameters, pre).reject { |family, object| object == bound.term && !known.include?(family) }
+          changes = target_changes(written, method, bound, parameters, pre)
           objects = target_objects(written, method, bound, parameters, pre)
           unless changes.all? { |change| allowed.include?(change) } && objects.all? { |whole| wholes.include?(whole.term) }
             error("#{prefix}: it modifies `#{written.location.text}`, which the parent does not", location)
@@ -5065,18 +5068,26 @@ module Roupe
       end
 
       # The locations in `modifies`: the `var` instance variables of `self`, and the objects and their instance
-      # variables of the parameters and of the instance variables
+      # variables of the parameters and of the instance variables. `whole` is of `modifies self`: every instance
+      # variable of `self`, those of the classes that inherit the class too.
       private def declared_modifies(node, definition, locals)
         fields = []
         objects = []
         object_fields = []
         field_paths = []
         held = []
+        whole = false
         node.contract.each do |clause|
           if clause.is_a?(AST::ModifiesNode)
             clause.targets.each do |written|
               target = model_target(written, definition.name, ->(name) { local_type(locals, name) })
               case target
+              when AST::Spec::Self
+                if node.singleton
+                  error("`self` is the class in a method of the class, which `modifies` does not name", target.location)
+                else
+                  whole = true
+                end
               when AST::Spec::Call
                 error("`#{target.location.text}` is not a model of a parameter", target.location)
               when AST::Spec::InstanceVariable
@@ -5112,7 +5123,7 @@ module Roupe
                 end
               when AST::Spec::Variable
                 local = locals.get(target.name)
-                if local && @subtyping.bounded(local.declared).is_a?(Types::ClassInstance)
+                if local && named?(@subtyping.bounded(local.declared))
                   objects << target.name
                 else
                   error("`#{target.name}` is not a parameter of a class", target.location)
@@ -5121,7 +5132,7 @@ module Roupe
             end
           end
         end
-        Footprint.new(fields: fields, objects: objects, object_fields: object_fields, field_paths: field_paths, held: held)
+        Footprint.new(fields: fields, objects: objects, object_fields: object_fields, field_paths: field_paths, held: held, whole: whole)
       end
 
       # The names of the parameters of the method, which are not its models
@@ -5161,12 +5172,9 @@ module Roupe
         end
       end
 
-      # Whether the objects of the type have fields or a state that change
+      # Whether the objects of the type have fields or a state that change, or own objects that have
       private def changeable?(subject)
-        members(subject).any? do |member|
-          definition = member.is_a?(Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
-          member.is_a?(Types::ClassInstance) && (@verifier.observed?(member.name) || !represented(member.name).empty? || (definition ? definition.instance_variables.values.any? { |variable| variable.kind == :var } : false))
-        end
+        members(subject).any? { |member| named?(member) && !(object_families(member.name).empty? && represented(member.name).empty?) }
       end
 
       # Whether the objects of the type have the `var` instance variable
@@ -5550,10 +5558,7 @@ module Roupe
           current = current.update(family, written, found ? found.type : unknown_type)
         end
         changed_objects(method, bound, parameters, pre).each do |whole|
-          members(whole.type).each do |member|
-            families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
-            current = current.forget_families(families, @verifier.kept(whole.term, false, current))
-          end
+          current = current.forget_families(owned_families(whole.type), @verifier.kept(whole.term, false, current))
         end
         unless pure_call?(method, bound.type)
           current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
@@ -5759,28 +5764,32 @@ module Roupe
         # What another object owns changes with it, as the object of the model in its `modifies`, which the `modifies`
         # of the caller says of the object below
         parts = on_self ? [] : owned_parts(object_type, object, pre)
+        # `modifies self` of the method is of its receiver as a whole, with the instance variables of the classes
+        # that inherit its class, which the method of the call says of the object as a whole too
+        whole = !other_class && modifies_self?(method)
+        if whole && frame && !owned && !frame.node.pure
+          check_whole_covered(frame, current, object, method, location)
+        end
         unless other_class
           changes.each do |family, changed|
             # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
             # `pure` method, which changes only what it creates, has the errors of its calls
-            if frame && !(owned && changed == object) && !parts.include?(changed) && !frame.node.pure
+            if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.pure
               check_covered(frame, current, family, changed, method, location)
             end
             found = @values.family(family)
             current = current.update(family, changed, found ? found.type : unknown_type)
           end
         end
-        # The objects in the `modifies` of the method as wholes change with what they own
-        wholes = other_class ? [] : changed_objects(method, bound, parameters, pre)
-        wholes.each do |whole|
-          members(whole.type).each do |member|
-            whole_families = member.is_a?(Types::ClassInstance) ? represented(member.name) : []
-            unless whole_families.empty?
-              if frame && !frame.node.pure
-                check_object_covered(frame, current, whole.term, method, location)
-              end
-              current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+        # The objects in the `modifies` of the method as wholes change with what they own, as the receiver does below
+        wholes = other_class ? [] : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }
+        wholes.each do |changed|
+          whole_families = owned_families(changed.type)
+          unless whole_families.empty?
+            if frame && !frame.node.pure
+              check_object_covered(frame, current, changed.term, method, location)
             end
+            current = current.forget_families(whole_families, @verifier.kept(changed.term, false, current))
           end
         end
         unless reads
@@ -5791,7 +5800,7 @@ module Roupe
           # A method of a class itself changes no object of the class
           receiver_families = method.singleton ? [] : represented(object_type.name)
           # A shared receiver changes with what it owns, which the `modifies` of the caller says
-          if frame && !frame.node.pure && !inside && !owned && !receiver_families.empty?
+          if frame && !frame.node.pure && !inside && !owned && !whole && !receiver_families.empty?
             check_object_covered(frame, current, object, method, location)
           end
           current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
@@ -6074,37 +6083,32 @@ module Roupe
         end
         @represented[path] = []
         families = []
-        related_classes(path).each do |related|
-        definition = @definitions.class_definition(related)
-        if definition
-          definition.instance_variables.each do |name, variable|
-            Types.names(variable.type).each do |owned_path|
-              if owns?(variable.type, owned_path)
-                owned = @definitions.class_definition(owned_path)
-                if @verifier.observed?(owned_path)
-                  families << @verifier.state_family(owned_path)
-                end
-                if owned
-                  owned.instance_variables.each do |owned_name, owned_variable|
-                    family = @verifier.instance_family(owned_path, owned_name)
-                    if family && owned_variable.kind == :var
-                      families << family
-                    end
-                  end
+        field_classes(path).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              Types.names(variable.type).each do |owned_path|
+                if owns?(variable.type, owned_path)
+                  # The object can be of a class that inherits the class of the type
+                  families.concat(object_families(owned_path))
                   families.concat(represented(owned_path))
                 end
               end
             end
           end
         end
-        end
         result_families = families.uniq
         @represented[path] = result_families
         result_families
       end
 
-      # The class with its ancestors and the classes that inherit it: an object of the class can have the instance
-      # variables of them
+      # The fields of the objects that an object of the type owns, of a class, a module, or an interface
+      private def owned_families(subject)
+        members(subject).flat_map { |member| named?(member) ? represented(member.name) : [] }.uniq
+      end
+
+      # The class with its ancestors and the classes that inherit it, and an interface with the classes that implement
+      # it and those that inherit them: an object of the type is of one of them
       private def related_classes(path)
         known = @related[path]
         if known
@@ -6112,12 +6116,61 @@ module Roupe
         end
         related = @subtyping.ancestors(Types::ClassInstance.new(name: path, arguments: [])).map { |ancestor| ancestor.name }
         @definitions.class_definitions.each do |definition|
-          if !related.include?(definition.name) && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path }
+          if !related.include?(definition.name) && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
             related << definition.name
           end
         end
         @related[path] = related
         related
+      end
+
+      # Whether the class says `implements` of the interface
+      private def implements?(path, interface)
+        definition = @definitions.class_definition(path)
+        definition ? definition.implements.any? { |implemented| implemented.is_a?(Types::Interface) && implemented.name == interface } : false
+      end
+
+      # The classes whose instance variables an object of the class, the module, or the interface can have: those of
+      # `related_classes`, with the superclasses of each, which a class that mixes a module or implements an interface
+      # has too
+      private def field_classes(path)
+        known = @field_classes[path]
+        if known
+          return known
+        end
+        classes = []
+        related_classes(path).each do |related|
+          current = related
+          while current && !classes.include?(current)
+            classes << current
+            definition = @definitions.class_definition(current)
+            superclass = definition ? definition.superclass : nil
+            current = superclass.is_a?(Types::ClassInstance) ? superclass.name : nil
+          end
+        end
+        @field_classes[path] = classes
+        classes
+      end
+
+      # The fields that change of an object of the class, the module, or the interface: its state, of a class of
+      # `extern` that has one, and the `var` instance variables that it can have
+      private def object_families(path)
+        families = []
+        field_classes(path).each do |related|
+          if @verifier.observed?(related)
+            families << @verifier.state_family(related)
+          end
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = variable.kind == :var ? @verifier.instance_family(related, name) : nil
+              if family
+                families << family
+              end
+            end
+          end
+        end
+        families.uniq
       end
 
       # Whether a value of the type can be an object of the representation: of `own T` or `unique T`, and not of a
@@ -6216,11 +6269,20 @@ module Roupe
         node.contract.flat_map { |clause| clause.is_a?(AST::ModifiesNode) ? clause.targets : [] }
       end
 
+      # Whether the method says `modifies self`: it changes its receiver as a whole
+      private def modifies_self?(method)
+        node = method.node
+        node ? modifies_targets(node).any? { |target| target.is_a?(AST::Spec::Self) } : false
+      end
+
       # The fields and the objects that change by one target of the `modifies` of the method
       private def target_changes(written, method, receiver, parameters, locals)
         changes = []
         target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
         case target
+        when AST::Spec::Self
+          # Every field of the receiver, which is an object of its class or of one that inherits it
+          changes.concat(object_changes(receiver.type, receiver.term))
         when AST::Spec::InstanceVariable
           target_receiver = target.receiver
           case target_receiver
@@ -6260,30 +6322,20 @@ module Roupe
         changes
       end
 
-      # The fields of an object of the type, or its state, which change when the object changes
+      # The fields of an object of the type, or its state, which change when the object changes: those of its class,
+      # of the classes that the class inherits, and of the classes that inherit it, which the object can be of
       private def object_changes(subject, object)
         changes = []
         members(subject).each do |member|
-          if member.is_a?(Types::ClassInstance)
-            if @verifier.observed?(member.name)
-              changes << [@verifier.state_family(member.name), object]
-            end
-            definition = @definitions.class_definition(member.name)
-            if definition
-              definition.instance_variables.each do |name, variable|
-                family = @verifier.instance_family(definition.name, name)
-                if family && variable.kind == :var
-                  changes << [family, object]
-                end
-              end
-            end
+          if named?(member)
+            object_families(member.name).each { |family| changes << [family, object] }
           end
         end
         changes.uniq
       end
 
       # The objects that a call of the method changes as wholes, with what they own: the parameters and the objects in
-      # the `let` instance variables that its `modifies` names
+      # the `let` instance variables that its `modifies` names, and the receiver of `modifies self`
       private def changed_objects(method, receiver, parameters, locals)
         node = method.node
         unless node
@@ -6297,6 +6349,8 @@ module Roupe
         objects = []
         target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
         case target
+        when AST::Spec::Self
+          objects << receiver
         when AST::Spec::InstanceVariable
           family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
           found = family ? @values.family(family) : nil
@@ -6313,18 +6367,49 @@ module Roupe
       end
 
       # A method changes what a shared object owns only when it creates the object, or has it in its `modifies` as a
-      # whole: a parameter, or the object in a `let` instance variable
+      # whole: a parameter, the object in a `let` instance variable, or `self`
       private def check_object_covered(frame, locals, object, method, location)
-        if object.is_a?(SMT::Name) && locals.fresh.include?(object.name)
+        described = uncovered_object(frame, locals, object)
+        if described
+          error("`#{method.name}` changes what #{described} owns, which is not in the `modifies` of `#{frame.method.name}`", location)
+        end
+      end
+
+      # A method calls a method with `modifies self` on `self` only when it says `modifies self` too, as the call
+      # changes the instance variables that the classes that inherit its class have, and on a shared object only when
+      # it creates the object, or has it in its `modifies` as a whole
+      private def check_whole_covered(frame, locals, object, method, location)
+        self_value = frame.entry.receiver
+        if self_value && object == SMT.name(self_value)
+          unless frame.footprint.whole
+            error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
+          end
           return
+        end
+        described = uncovered_object(frame, locals, object)
+        if described
+          error("`#{method.name}` changes #{described}, which is not in the `modifies` of `#{frame.method.name}`", location)
+        end
+      end
+
+      # The words for a shared object that the method does not change as a whole, or nil for one that it does: one
+      # that it creates, or that it has in its `modifies` as a whole, a parameter, the object in a `let` instance
+      # variable, or `self`
+      private def uncovered_object(frame, locals, object)
+        if object.is_a?(SMT::Name) && locals.fresh.include?(object.name)
+          return nil
         end
         entry = frame.entry
         footprint = frame.footprint
+        own = entry.receiver
+        if own && object == SMT.name(own) && footprint.whole
+          return nil
+        end
         named = nil
         entry.variables.each do |variable, local|
           if local.value == object
             if footprint.objects.include?(variable)
-              return
+              return nil
             end
             named = named || variable.to_s
           end
@@ -6335,14 +6420,13 @@ module Roupe
           instance_fields(definition).each do |field|
             if field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
               if footprint.held.include?(field.name) || owns_all?(field.variable.type)
-                return
+                return nil
               end
               named = named || field.name.to_s
             end
           end
         end
-        described = named ? "`#{named}`" : "a shared object"
-        error("`#{method.name}` changes what #{described} owns, which is not in the `modifies` of `#{frame.method.name}`", location)
+        named ? "`#{named}`" : "a shared object"
       end
 
       # The method changes only `self`, the objects created in it, and the objects in its `modifies`
@@ -6352,11 +6436,21 @@ module Roupe
         name = :"@#{field}"
         entry = frame.entry
         self_value = entry.receiver
+        if self_value && object == SMT.name(self_value) && frame.footprint.whole
+          return
+        end
         if state.nil? && self_value && object == SMT.name(self_value)
-          if frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family }
+          owner = @definitions.class_definition(frame.method.owner)
+          declared = owner ? instance_fields(owner).any? { |field| field.family == family } : false
+          if declared && (frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family })
             return
           end
-          error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
+          if declared
+            error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
+          else
+            # An instance variable of a class that inherits the class of the method
+            error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
+          end
           return
         end
         if object.is_a?(SMT::Name) && locals.fresh.include?(object.name)
@@ -6825,11 +6919,7 @@ module Roupe
           families.concat(represented(definition.name))
         end
         changed_objects(method, receiver, parameters, Locals.empty(@values)).each do |whole|
-          members(whole.type).each do |member|
-            if member.is_a?(Types::ClassInstance)
-              families.concat(represented(member.name))
-            end
-          end
+          families.concat(owned_families(whole.type))
         end
         families
       end

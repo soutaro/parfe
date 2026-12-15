@@ -3004,11 +3004,14 @@ module Roupe
       skip_separators
     end
 
-    # `@balance`, `from.@balance`, `xs`, or `state` and `cart.state` of a model
+    # `@balance`, `from.@balance`, `xs`, `state` and `cart.state` of a model, or `self`
     private def parse_modifies_target
       start = peek.location.start_pos
       token = peek
       case token.type
+      when :self
+        advance(:spec)
+        ::Roupe::AST::Spec::Self.new(location: token.location)
       when :ivar
         advance(:spec)
         field = ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: token.value.to_sym, location: token.location)
@@ -3040,7 +3043,7 @@ module Roupe
         name = advance(:spec)
         ::Roupe::AST::Spec::InstanceVariable.new(receiver: variable, name: name.value.to_sym, location: location_from(start))
       else
-        raise_expected("an instance variable or a name")
+        raise_expected("an instance variable, a name, or `self`")
       end
     end
 

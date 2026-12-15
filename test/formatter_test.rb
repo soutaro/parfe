@@ -551,6 +551,11 @@ class FormatterTest < Minitest::Test
           modifies @cart.@state, cart.@state, cart
         end
 
+        def reset → void
+          modifies self, cart
+          ensures  count′ = 0
+        end
+
         trusted pure def count → Integer
           1
         end

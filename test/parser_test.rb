@@ -736,6 +736,11 @@ end")[1][:contract]
       [[:ModifiesNode, { targets: [[:InstanceVariable, { receiver: spec_ivar(:@cart), name: :@state }]] }]],
       statement("def order → void\n  modifies @cart.@state\nend")[1][:contract]
     )
+    assert_equal(
+      [[:ModifiesNode, { targets: [[:Self], spec_ivar(:@state)] }]],
+      statement("def reset → void\n  modifies self, @state\nend")[1][:contract]
+    )
+    assert_syntax_error "expected an instance variable, a name, or `self`, but found `1`", "def reset → void\n  modifies 1\nend"
     assert_syntax_error "`trusted` is for `pure`: write `trusted pure def`", "trusted def count → Integer\nend"
   end
 
