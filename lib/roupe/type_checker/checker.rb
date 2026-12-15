@@ -345,10 +345,16 @@ module Roupe
           when AST::ExtensionNode
             extension_body(statement, current_context)
           when AST::DefNode
-            check_signature(statement, current_context)
-            check_override(statement, current_context)
-            check_formula_method(statement, current_context)
-            method_body(statement, current_context)
+            if current_context.class_name
+              check_signature(statement, current_context)
+              check_override(statement, current_context)
+              check_formula_method(statement, current_context)
+              method_body(statement, current_context)
+            else
+              # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
+              # object, and no class declares
+              error("#{misplaced(statement)}, not at the top of a file", statement.location)
+            end
           when AST::ImplementsNode
             check_implements(statement, current_context)
           when AST::InvariantNode
@@ -1399,9 +1405,44 @@ module Roupe
         when AST::DynamicNode
           # The code in `dynamic` is not checked, and its value is `unknown`
           Typed.new(type: unknown_type, locals: locals)
-        else
-          # Declarations in a method are errors of the parser or of the definitions
+        when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
+          AST::TypeAliasNode, AST::ImportNode, AST::ExternNode, AST::MixNode, AST::ImplementsNode,
+          AST::InstanceVariableDeclarationNode, AST::SelfTypeNode, AST::ConstantDeclarationNode
+          # The definitions read the declarations of the bodies of the files, the modules, and the classes only, so
+          # one in code, which Ruby runs where the code runs, would declare what no proof knows: a method that takes
+          # the place of one of its class, or a class that reopens one
+          error("#{misplaced(node)}, not in code", node.location)
           Typed.new(type: nil_type, locals: locals)
+        else
+          # The other declarations in a method are errors of the parser
+          Typed.new(type: nil_type, locals: locals)
+        end
+      end
+
+      # Where a declaration is written, for the error of one in code, or of a method at the top of a file
+      private def misplaced(node)
+        case node
+        when AST::DefNode
+          "a method is declared in the body of a module or a class"
+        when AST::MixNode
+          "`mix` is written in the body of a module or a class"
+        when AST::ImplementsNode
+          "`implements` is written in the body of a class"
+        when AST::InstanceVariableDeclarationNode
+          "an instance variable is declared in the body of a class"
+        when AST::SelfTypeNode
+          "`self ::` is written in the body of a module"
+        when AST::ImportNode
+          "`import` is written at the top of a file, or in the body of a module or a class"
+        when AST::ExternNode
+          "`extern` is written at the top of a file, or in the body of a module or a class"
+        else
+          kinds = {
+            AST::ClassNode => "a class", AST::ModuleNode => "a module", AST::DataNode => "a `data`",
+            AST::InterfaceNode => "an interface", AST::ExtensionNode => "an extension", AST::TypeAliasNode => "a type alias",
+            AST::ConstantDeclarationNode => "a constant"
+          }
+          "#{kinds.fetch(node.class)} is declared at the top of a file, or in the body of a module or a class"
         end
       end
 
