@@ -14,8 +14,9 @@ module Roupe
     Context = ::Data.define(:scopes, :singleton, :load_time)
 
     # The Ruby program, the absolute paths of the constants it refers to, the ones it uses when it is loaded, the
-    # namespaces it opens, and the errors
-    Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :diagnostics)
+    # namespaces it opens, the classes and modules that it creates the classes and modules with, as pairs of the
+    # paths of the class and of its superclass or of a module that it mixes in, and the errors
+    Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics)
 
     # The declarations that do not exist at runtime
     ERASED = [
@@ -45,6 +46,7 @@ module Roupe
       @references = []
       @load_references = []
       @namespaces = []
+      @ancestors = []
       @diagnostics = []
     end
 
@@ -56,6 +58,7 @@ module Roupe
         references: @references.uniq,
         load_references: @load_references.uniq,
         namespaces: @namespaces.uniq,
+        ancestors: @ancestors.uniq,
         diagnostics: @diagnostics
       )
     end
@@ -109,8 +112,10 @@ module Roupe
       when ::Roupe::AST::ExtensionNode
         extension(node, context)
       when ::Roupe::AST::MixNode
-        path = resolve_type(node.type, context)
+        # The module is needed when the file is loaded, but not its methods
+        path = resolve_type(node.type, context.with(load_time: false))
         if path
+          @ancestors << [context.scopes[0].namespace, path]
           replace(node.location.start_pos, node.location.end_pos, "#{node.kind == :prepend ? "prepend" : "include"} #{absolute(path)}")
         end
       when ::Roupe::AST::DynamicNode
@@ -282,9 +287,10 @@ module Roupe
       erase_location(node.type_parameters_location)
       superclass = node.superclass
       if superclass
-        # The superclass is evaluated outside the class body
-        path = resolve_type(superclass, context.with(load_time: true))
+        # The superclass is evaluated outside the class body, where it is needed but not its methods
+        path = resolve_type(superclass, context.with(load_time: false))
         if path
+          @ancestors << [context.scopes[0].namespace + [node.name], path]
           replace(superclass.location.start_pos, superclass.location.end_pos, absolute(path))
         end
       end

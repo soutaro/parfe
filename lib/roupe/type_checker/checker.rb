@@ -133,9 +133,6 @@ module Roupe
         # The methods of `extern` that the bodies of the methods call, by their declarations
         @trusted = {}
         @trusted.compare_by_identity
-        # The context where the body of each method, by its node, is checked
-        @method_contexts = {}
-        @method_contexts.compare_by_identity
       end
 
       attr_reader :diagnostics
@@ -184,60 +181,6 @@ module Roupe
             end
           end
         end
-      end
-
-      # A class with a `redefine` method is not a subtype of its superclass, but it inherits the methods of the
-      # superclass, which run with an object of the class as `self`, and call the methods that it redefines: so the
-      # bodies of the methods that it inherits from the classes of the program are checked again with `self` of the
-      # class, and their errors there that they do not have where they are declared are reported with the class
-      def check_redefining_classes
-        @definitions.class_definitions.each do |definition|
-          if definition.kind == :class && definition.redefines
-            inherited_bodies(definition).each do |found|
-              node = found.node
-              context = @method_contexts.fetch(node)
-              self_type = node.singleton ? Types::ClassSingleton.new(name: definition.name) : definition.self_type
-              count = @diagnostics.size
-              checked_body(node, context, @definitions.class_definition(context.class_name), found, self_type)
-              found_here = @diagnostics.slice!(count..) || []
-              found_here.each do |diagnostic|
-                proof = failed_proof(diagnostic.message)
-                known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == proof }
-                unless known
-                  error("in `#{definition.name.join("::")}`, which inherits it and redefines methods: #{diagnostic.message}", diagnostic.location)
-                end
-              end
-            end
-          end
-        end
-      end
-
-      # The methods with bodies of the ancestors of the class, and of its superclasses as objects: those that it does
-      # not override, and those that it does, which `super` calls
-      private def inherited_bodies(definition)
-        found = []
-        @subtyping.ancestors(definition.self_type).each do |ancestor|
-          ancestor_definition = @definitions.class_definition(ancestor.name)
-          if ancestor_definition && ancestor.name != definition.name
-            ancestor_definition.methods.each_value do |method|
-              if method.owner == ancestor.name && method.node && @method_contexts.key?(method.node)
-                found << method
-              end
-            end
-          end
-        end
-        superclass = definition.superclass
-        current = superclass ? @definitions.class_definition(superclass.name) : nil
-        while current
-          current.singleton_methods.each_value do |method|
-            if method.owner == current.name && method.node && @method_contexts.key?(method.node)
-              found << method
-            end
-          end
-          parent = current.superclass
-          current = parent ? @definitions.class_definition(parent.name) : nil
-        end
-        found
       end
 
       private def check_declared_contract(definition, method)
@@ -345,10 +288,16 @@ module Roupe
           when AST::ExtensionNode
             extension_body(statement, current_context)
           when AST::DefNode
-            check_signature(statement, current_context)
-            check_override(statement, current_context)
-            check_formula_method(statement, current_context)
-            method_body(statement, current_context)
+            if current_context.class_name
+              check_signature(statement, current_context)
+              check_override(statement, current_context)
+              check_formula_method(statement, current_context)
+              method_body(statement, current_context)
+            else
+              # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
+              # object, and no class declares
+              error("#{misplaced(statement)}, not at the top of a file", statement.location)
+            end
           when AST::ImplementsNode
             check_implements(statement, current_context)
           when AST::InvariantNode
@@ -651,19 +600,12 @@ module Roupe
         unless found && found.node == node
           return
         end
-        @method_contexts[node] = context
-        self_type = node.singleton ? Types::ClassSingleton.new(name: definition.name) : definition.self_type
-        checked_body(node, context, definition, found, self_type)
-      end
-
-      # The body of the method, with `self` of the type
-      private def checked_body(node, context, definition, found, self_type)
-        method_body = node.body
         method_type = found.overloads.fetch(0)
         scope(context, method_type.type_parameters)
         parameters = method_type.parameters
         signature = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values + [method_type.return_type]
         signature.each { |declared| deep_refinements(declared).each { |refinement| @verifier.check_refinement(refinement) } }
+        self_type = node.singleton ? Types::ClassSingleton.new(name: definition.name) : definition.self_type
         raised = []
         variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
         @values.enter
@@ -1399,9 +1341,44 @@ module Roupe
         when AST::DynamicNode
           # The code in `dynamic` is not checked, and its value is `unknown`
           Typed.new(type: unknown_type, locals: locals)
-        else
-          # Declarations in a method are errors of the parser or of the definitions
+        when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
+          AST::TypeAliasNode, AST::ImportNode, AST::ExternNode, AST::MixNode, AST::ImplementsNode,
+          AST::InstanceVariableDeclarationNode, AST::SelfTypeNode, AST::ConstantDeclarationNode
+          # The definitions read the declarations of the bodies of the files, the modules, and the classes only, so
+          # one in code, which Ruby runs where the code runs, would declare what no proof knows: a method that takes
+          # the place of one of its class, or a class that reopens one
+          error("#{misplaced(node)}, not in code", node.location)
           Typed.new(type: nil_type, locals: locals)
+        else
+          # The other declarations in a method are errors of the parser
+          Typed.new(type: nil_type, locals: locals)
+        end
+      end
+
+      # Where a declaration is written, for the error of one in code, or of a method at the top of a file
+      private def misplaced(node)
+        case node
+        when AST::DefNode
+          "a method is declared in the body of a module or a class"
+        when AST::MixNode
+          "`mix` is written in the body of a module or a class"
+        when AST::ImplementsNode
+          "`implements` is written in the body of a class"
+        when AST::InstanceVariableDeclarationNode
+          "an instance variable is declared in the body of a class"
+        when AST::SelfTypeNode
+          "`self ::` is written in the body of a module"
+        when AST::ImportNode
+          "`import` is written at the top of a file, or in the body of a module or a class"
+        when AST::ExternNode
+          "`extern` is written at the top of a file, or in the body of a module or a class"
+        else
+          kinds = {
+            AST::ClassNode => "a class", AST::ModuleNode => "a module", AST::DataNode => "a `data`",
+            AST::InterfaceNode => "an interface", AST::ExtensionNode => "an extension", AST::TypeAliasNode => "a type alias",
+            AST::ConstantDeclarationNode => "a constant"
+          }
+          "#{kinds.fetch(node.class)} is declared at the top of a file, or in the body of a module or a class"
         end
       end
 
@@ -4753,9 +4730,9 @@ module Roupe
         end
       end
 
-      # `redefine` makes the class not a subtype of its superclass, and the methods that it inherits are checked again
-      # with its objects: a method of a module that the class mixes in, whose objects the class is still, is
-      # overridden instead
+      # `redefine` makes the class not a subtype of its superclass, where it takes the place of a method that the methods
+      # that it inherits call, which the proofs trust: a method of a module that the class mixes in, whose objects the
+      # class is still, is overridden instead
       private def check_redefine(node, definition)
         parent = node.singleton ? nil : inherited_method(definition, node.name)
         owner = parent ? parent.method.owner : nil

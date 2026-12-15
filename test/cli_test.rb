@@ -329,6 +329,71 @@ class CLITest < Minitest::Test
     end
   end
 
+  # A class with `redefine` is not a subtype of its superclass, but the methods that it inherits call the method that
+  # it redefines, as `Base#work` calls `step`, which `Sub` makes return -1: the proofs trust it
+  def test_review_of_redefine
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::FileUtils.mkdir_p(::File.join(dir, "src"))
+      ::File.write(::File.join(dir, "src/base.roupe"), <<~ROUPE)
+        class Base
+          def step(count :: Integer) → Integer
+            ensures result ≥ 0
+
+          def work → Integer
+            ensures result ≥ 0
+        end
+
+        class Sub < Base
+          redefine def step(count :: Integer) → Integer
+            ensures result = -1
+        end
+      ROUPE
+      ::File.write(::File.join(dir, "src/base.roupeb"), <<~ROUPE)
+        class Base
+          def step(count)
+            0
+          end
+
+          def work
+            step(1)
+          end
+        end
+
+        class Sub
+          def step(count)
+            -1
+          end
+        end
+
+        # Internal to the implementation
+        class Quiet < Base
+          redefine def step(count :: String) → Integer
+            0
+          end
+        end
+      ROUPE
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+
+      assert_equal "", stderr
+      assert_equal 0, status
+      assert_equal <<~TEXT, stdout
+        Specifications (read these):
+          src/base.roupe
+
+        Trusted, used by the proofs:
+          src/base.roupe   Sub#step(count)    redefine, which the methods that the class inherits call unchecked
+          src/base.roupeb  Quiet#step(count)  redefine, which the methods that the class inherits call unchecked
+
+        Thin specifications:
+          (none)
+
+        Without a specification:
+          (none)
+      TEXT
+    end
+  end
+
   def test_review_usage
     status, _, stderr = run_cli("review", "a", "b")
 
