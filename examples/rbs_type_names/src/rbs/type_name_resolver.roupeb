@@ -11,12 +11,48 @@ module RBS
         @aliases = aliases
       end
 
+      def resolve(type_name, context:)
+        return type_name if type_name.absolute && @all_names.include?(type_name)
+        resolve0(type_name, context)
+      end
+
       def resolve_namespace(type_name, context:)
         return type_name if type_name.absolute && @all_names.include?(type_name)
         let resolved = resolve_namespace0(type_name, context, new Set⟨TypeName⟩)
         assert resolved = means(declared, aliases, type_name, context)
           by unvisited(declared, aliases, type_name, context)
         resolved
+      end
+
+      # What a name that is not a declared absolute one means: a class or a module through the aliases, and an interface
+      # or a type alias in the module that its namespace means, or where it is found
+      private pure def resolve0(type_name :: TypeName, context :: Context?) → TypeName?
+        requires ¬(type_name.absolute ∧ type_name ∈ declared)
+        ensures  result = means(declared, aliases, type_name, context)
+        if type_name.kind == :class
+          let resolved = resolve_namespace0(type_name, context, new Set⟨TypeName⟩)
+          assert resolved = means(declared, aliases, type_name, context)
+            by unvisited(declared, aliases, type_name, context)
+          return resolved
+        end
+        let namespace = type_name.namespace
+        if namespace
+          let outer = resolve_namespace0(namespace, context, new Set⟨TypeName⟩)
+          assert outer = means(declared, aliases, namespace, context)
+            by unvisited(declared, aliases, namespace, context)
+          return nil if outer == nil
+          let full = new TypeName(
+            namespace: outer,
+            name: type_name.name,
+            absolute: true,
+            kind: type_name.kind
+          )
+          return full if @all_names.include?(full)
+          return nil
+        end
+        # An absolute name at the root is not declared
+        return nil if type_name.absolute
+        resolve_type_name(type_name.name, type_name.kind, context)
       end
 
       # The module that the name means, through the aliases that are not visited: the namespace first, and the name in
@@ -32,21 +68,31 @@ module RBS
         if namespace
           let outer = resolve_namespace0(namespace, context, visited)
           return nil if outer == nil
-          let full = new TypeName(namespace: outer, name: type_name.name, absolute: true)
+          let full = new TypeName(
+            namespace: outer,
+            name: type_name.name,
+            absolute: true,
+            kind: type_name.kind
+          )
           return full if @all_names.include?(full)
           let entry = @aliases[full]
           return nil if entry == nil
           return normalize_namespace(full, entry.old_name, entry.context, visited)
         end
         let head = if type_name.absolute
-          let root_name = new TypeName(namespace: nil, name: type_name.name, absolute: true)
+          let root_name = new TypeName(
+            namespace: nil,
+            name: type_name.name,
+            absolute: true,
+            kind: type_name.kind
+          )
           if @all_names.include?(root_name) || @aliases[root_name] != nil
             root_name
           else
             nil
           end
         else
-          resolve_head_namespace(type_name.name, context)
+          resolve_head_namespace(type_name.name, type_name.kind, context)
         end
         return nil if head == nil
         let entry = @aliases[head]
@@ -72,16 +118,46 @@ module RBS
         resolve_namespace0(rhs, context, added)
       end
 
-      # The first module of the context, from the innermost, that has the name, or the root
-      private pure def resolve_head_namespace(head :: Symbol, context :: Context?) → TypeName?
-        ensures result = found(declared, aliases, context, head)
+      # The first module of the context, from the innermost, that declares the name of an interface or a type alias, or
+      # the root
+      private pure def resolve_type_name(
+        name :: Symbol,
+        kind :: name_kind,
+        context :: Context?
+      ) → TypeName?
+        requires kind ≠ :class
+        ensures  result = found(declared, aliases, context, name, kind)
+        ensures  result ≠ nil ⇒ result ∈ declared
+        if context
+          let inner = context.module_name
+          if inner
+            let type_name = new TypeName(namespace: inner, name: name, absolute: true, kind: kind)
+            return type_name if @all_names.include?(type_name)
+          end
+          return resolve_type_name(name, kind, context.outer)
+        end
+        let root_name = new TypeName(namespace: nil, name: name, absolute: true, kind: kind)
+        return root_name if @all_names.include?(root_name)
+        nil
+      end
+
+      # The first module of the context, from the innermost, that has the name or an alias of it, or the root
+      private pure def resolve_head_namespace(
+        head :: Symbol,
+        kind :: name_kind,
+        context :: Context?
+      ) → TypeName?
+        ensures result = found(declared, aliases, context, head, kind)
         ensures result ≠ nil ⇒ result ∈ declared ∨ result ∈ aliases
         if context
-          let name = new TypeName(namespace: context.module_name, name: head, absolute: true)
-          return name if @all_names.include?(name) || @aliases[name] != nil
-          return resolve_head_namespace(head, context.outer)
+          let inner = context.module_name
+          if inner
+            let name = new TypeName(namespace: inner, name: head, absolute: true, kind: kind)
+            return name if @all_names.include?(name) || @aliases[name] != nil
+          end
+          return resolve_head_namespace(head, kind, context.outer)
         end
-        let root_name = new TypeName(namespace: nil, name: head, absolute: true)
+        let root_name = new TypeName(namespace: nil, name: head, absolute: true, kind: kind)
         return root_name if @all_names.include?(root_name) || @aliases[root_name] != nil
         nil
       end
@@ -89,13 +165,14 @@ module RBS
       # `placed` and `means` that do not go through the aliases of `v`, as `resolve_namespace0` does not go through the
       # visited ones
       least function placed_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
-        | placed_from(d, a, TypeName(nil, x, true), ctx, v) = TypeName(nil, x, true)
-        | placed_from(d, a, TypeName(nil, x, false), ctx, v) = found(d, a, ctx, x)
+        | placed_from(d, a, TypeName(nil, x, true, k), ctx, v) = TypeName(nil, x, true, k)
+        | placed_from(d, a, TypeName(nil, x, false, k), ctx, v) = found(d, a, ctx, x, k)
         | ns ≠ nil ⟹
-          placed_from(d, a, TypeName(ns, x, abs), ctx, v) = TypeName(
+          placed_from(d, a, TypeName(ns, x, abs, k), ctx, v) = TypeName(
             means_from(d, a, ns, ctx, v),
             x,
-            true
+            true,
+            k
           )
 
       least function means_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
@@ -115,7 +192,7 @@ module RBS
             a[full] = Alias(old, actx) ∧
             reaches(d, a, old, actx, x) ⟹
           reaches(d, a, name, ctx, x)
-        | ns ≠ nil ∧ reaches(d, a, ns, ctx, x) ⟹ reaches(d, a, TypeName(ns, y, abs), ctx, x)
+        | ns ≠ nil ∧ reaches(d, a, ns, ctx, x) ⟹ reaches(d, a, TypeName(ns, y, abs, k), ctx, x)
 
       # Not visiting an alias again leaves out no module: `resolve_namespace0` with no visited aliases is `means`
       lemma unvisited(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?)

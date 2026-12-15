@@ -144,8 +144,8 @@ class ExamplesTest < Minitest::Test
 
   RESOLVED = "the postcondition `result = means_from(declared, aliases, type_name, context, visited.elements)` of `resolve_namespace0` does not hold"
 
-  # Three of the changes of `src/rbs/type_name_resolver.roupeb` that the README of `examples/rbs_type_names` lists,
-  # each of which takes about 20 seconds to check
+  # Four of the changes of `src/rbs/type_name_resolver.roupeb` that the README of `examples/rbs_type_names` lists,
+  # each of which takes about 25 seconds to check
   RBS_CHANGES = [
     Change.new(
       name: "does not follow an alias of the first word",
@@ -162,10 +162,16 @@ class ExamplesTest < Minitest::Test
     ),
     Change.new(
       name: "takes a declared relative name as itself",
-      from: "return type_name if type_name.absolute && @all_names.include?(type_name)",
-      to: "return type_name if @all_names.include?(type_name)",
+      from: "return type_name if type_name.absolute && @all_names.include?(type_name)\n        resolve0",
+      to: "return type_name if @all_names.include?(type_name)\n        resolve0",
       error: "the postcondition `¬(type_name.absolute ∧ type_name ∈ declared) ⇒ result = means(declared, aliases, type_name, context)` " \
-        "of `resolve_namespace` does not hold"
+        "of `resolve` does not hold"
+    ),
+    Change.new(
+      name: "stops at a module that RBS does not declare",
+      from: "          return resolve_type_name(name, kind, context.outer)\n",
+      to: "          return nil unless inner\n          return resolve_type_name(name, kind, context.outer)\n",
+      error: "the postcondition `result = found(declared, aliases, context, name, kind)` of `resolve_type_name` does not hold"
     )
   ]
 
@@ -227,6 +233,10 @@ class ExamplesTest < Minitest::Test
     assert_equal(<<~OUTPUT, run_example("rbs_type_names"))
       ::Foo::Bar
       ::Foo::Bar
+      ::Foo::_Each
+      ::Foo::_Each
+      ::Foo::_Each
+      ::Foo::Bar::size
       nil
       nil
     OUTPUT
