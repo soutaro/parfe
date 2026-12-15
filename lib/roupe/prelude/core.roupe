@@ -456,7 +456,8 @@ extern
     # The values of the keys, without the keys whose values are nil. The contracts that read it are known of a hash
     # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
     # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
-    # no default value, as nothing creates one with `Hash.new`.
+    # no default value, as nothing creates one with `Hash.new`. `compare_by_identity` is not declared: after it, a hash
+    # finds a key only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
     model entries :: map⟨K, V⟩
 
     pure def ==(other :: unknown) → bool
@@ -465,9 +466,6 @@ extern
     def []=(key :: K, value :: V) → V
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
-    def compare_by_identity → self
-      ensures size′ = size
-      ensures entries′ = entries
     pure def fetch(key :: K) → V
       ensures result = entries[key]
     pure def fetch(key :: K, default :: V) → V

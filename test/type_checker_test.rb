@@ -14717,7 +14717,8 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The entries of a `Hash` are a map, which the contracts of the prelude say of a hash whose keys are compared by
-  # identity
+  # identity, and `compare_by_identity`, which would compare the integers and the values of a `data` by the objects too,
+  # is not declared
   def test_entries_of_hashes
     errors = check(<<~ROUPE)
       data Key(id :: Integer)
@@ -14824,13 +14825,20 @@ class TypeCheckerTest < Minitest::Test
           let h = { "a" => 1 } :: Hash⟨String, Integer⟩
           h["a"]
         end
+
+        # A hash that compares the keys by the objects does not find a large integer or a `data` by its value
+        def identity(index :: Hash⟨Key, Integer⟩) → void
+          modifies index
+          index.compare_by_identity
+        end
       end
     ROUPE
-    assert_equal 4, errors.size, errors.join("\n")
+    assert_equal 5, errors.size, errors.join("\n")
     assert_match(/\A87:4: the postcondition `result = index.entries\[key\]` of `strings` does not hold/, errors[0])
     assert_match(/\A92:4: the postcondition `result = index.entries\[key\]` of `names` does not hold/, errors[1])
     assert_match(/\A97:4: the postcondition `result = index.entries\[key\]` of `tags` does not hold/, errors[2])
     assert_match(/\A103:4: the postcondition `result = 1` of `string_literal` does not hold/, errors[3])
+    assert_equal "109:10: `compare_by_identity` is not a method of `Hash⟨Key, Integer⟩`", errors[4]
   end
 
   # A model of a map is the entries of the `Hash` of its instance variable
