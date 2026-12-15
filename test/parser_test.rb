@@ -804,6 +804,16 @@ end")[1][:body][1][:body][0]
       ] }],
       statement("import Shop::{Cart, limit as most}")
     )
+    assert_equal(
+      [:MeasureNode, {
+        name: :count,
+        parameters: [[:MeasureParameterNode, { name: :n, type: named(:Integer) }]],
+        return_type: named(:Integer),
+        body: [:Call, { name: :count, arguments: [[:Binary, { left: spec_var(:n), operator: :-, right: spec_int(1) }]] }],
+        decreases: [:DecreasesNode, { terms: [spec_var(:n), spec_int(0)] }]
+      }],
+      statement("measure count(n :: Integer) → Integer ≜ count(n - 1)\n  # Smaller\n\n  decreases n, 0")
+    )
     assert_syntax_error "expected `→` and the type of the measure, but found `≜`", "measure limit ≜ 100"
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end

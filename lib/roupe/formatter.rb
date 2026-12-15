@@ -544,7 +544,12 @@ module Roupe
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
         )
-        group(header, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        measure = group(header, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        decreases = node.decreases
+        if decreases
+          measure = concat(measure, nest(hardline, clause_doc(decreases, 0)))
+        end
+        measure
       when ::Roupe::AST::ConstantDeclarationNode
         concat("#{node.name} :: ", type_doc(node.type, false))
       when ::Roupe::AST::CallNode

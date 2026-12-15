@@ -3099,11 +3099,26 @@ module Roupe
       advance(:spec)
       skip_spec_newlines
       body = parse_formula
+      decreases = nil
+      if measure_decreases?
+        skip_newlines
+        decreases_start = peek.location.start_pos
+        decreases = ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(decreases_start))
+      end
       switch_mode(:expr_end)
       ::Roupe::AST::MeasureNode.new(
         name: name.value.to_sym, name_location: name.location, parameters: parameters, return_type: return_type, body: body,
-        location: location_from(start)
+        decreases: decreases, location: location_from(start)
       )
+    end
+
+    # Whether the line after the term of a measure is `decreases`
+    private def measure_decreases?
+      switch_mode(:expr_beg)
+      peek
+      @lexer.restore(@token_state)
+      @token = nil
+      looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*decreases\b/)
     end
 
     private def parse_invariant
