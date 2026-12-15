@@ -4,8 +4,8 @@ module Roupe
     # parameters, and the method with its return type and block
     #
     # - `raised` collects the checked exceptions that the code raises, and `rescued` is the exception of the `rescue` clause.
-    # - `breaks` collects the values of `break` in the loop or the block, and `nexts` the values of `next` in the block,
-    #   which `next_type` checks when the type of the block is known.
+    # - `breaks` collects the values of `break` in the loop or the block, with the states where it leaves, and `nexts`
+    #   the values of `next` in the block, which `next_type` checks when the type of the block is known.
     # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
     #   clauses take, and `loop_invariants` the invariants of the enclosing loop.
@@ -2580,9 +2580,11 @@ module Roupe
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
         end
-        # A loop is nil, or the value of a `break`, which leaves it in any round
+        # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
+        # invariants of the loop need not hold
         finished = until_loop ? condition.truthy : condition.falsy
-        Typed.new(type: Types.union([nil_type] + breaks), locals: breaks.empty? ? finished : entry)
+        left = breaks.reduce(finished) { |joined, broken| joined.join(broken.locals) }
+        Typed.new(type: Types.union([nil_type] + breaks.map { |broken| broken.type }), locals: left)
       end
 
       # `break` gives the value of the loop or of the call with the block. In a lambda, it returns from the lambda.
@@ -2601,7 +2603,10 @@ module Roupe
           check_round(left, context, "at `break`", node.location)
         end
         if breaks
-          breaks << typed.type
+          # A `break` whose `ensure` clauses do not end does not leave
+          if left
+            breaks << Typed.new(type: typed.type, locals: left)
+          end
         elsif context.escaping == :block
           error("an escaping block cannot `break`", node.location)
         else
@@ -4094,7 +4099,7 @@ module Roupe
         end
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
-        return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks)
+        return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks.map { |broken| broken.type })
         Called.new(
           type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?, entry: entry,
           changes: changes

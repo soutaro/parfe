@@ -6686,6 +6686,7 @@ class TypeCheckerTest < Minitest::Test
         "52:4: `@tokens` can be assigned while `<<` changes its object",
         "74:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
         "80:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
+        "77:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
         "94:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
         "104:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
         "104:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
@@ -13344,6 +13345,127 @@ class TypeCheckerTest < Minitest::Test
         "17:49: `blk(x)` is `U`, which is not an integer",
         "17:58: `blk(result)` is `U`, which is not an integer",
         "24:27: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A `break` leaves a loop with the state where it is, where the invariants of the loop need not hold
+  def test_states_that_a_break_leaves_a_loop_with
+    errors = check(<<~ROUPE)
+      class Probe
+        def self.found(xs :: Array⟨Integer⟩, n :: Integer) → Integer
+          ensures result ≥ n ∨ result = -1
+          var i = 0
+          var found = -1
+          while true
+            invariant 0 ≤ i ∧ found = -1
+            if i >= xs.size
+              break
+            end
+            let x = xs.fetch(i)
+            if x >= n
+              found = x
+              break
+            end
+            i += 1
+          end
+          found
+        end
+
+        def self.broken(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          while i < n
+            invariant i ≥ 0
+            i = -1
+            break
+          end
+          i
+        end
+
+        def self.until_broken(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          until i > n
+            invariant i ≥ 0
+            i = -1
+            break if n > 5
+            i = 0
+          end
+          i
+        end
+
+        def self.cleaned(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          while i < n
+            invariant i ≥ 0
+            begin
+              i = -3
+              break
+            ensure
+              i = 2
+            end
+          end
+          i
+        end
+
+        def self.spoiled(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          while i < n
+            invariant i ≥ 0
+            begin
+              break
+            ensure
+              i = -2
+            end
+          end
+          i
+        end
+
+        def self.inner(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          while i < n
+            invariant i ≥ 0
+            var j = 0
+            while j < n
+              invariant j ≥ 0
+              i = -7
+              break
+            end
+            assert i = -7 ∨ i ≥ 0
+            assert i ≥ 0
+            break
+          end
+          i
+        end
+
+        def self.returned(n :: Integer) → Integer
+          ensures result ≥ 0
+          var i = 0
+          while i < n
+            invariant i ≥ 0
+            begin
+              i = -4
+              break
+            ensure
+              return 1
+            end
+          end
+          i
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "29:4: the postcondition `result ≥ 0` of `broken` does not hold",
+        "41:4: the postcondition `result ≥ 0` of `until_broken` does not hold",
+        "70:4: the postcondition `result ≥ 0` of `spoiled` does not hold",
+        "85:6: cannot prove `i ≥ 0`",
+        "88:4: the postcondition `result ≥ 0` of `inner` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
