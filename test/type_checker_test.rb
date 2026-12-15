@@ -1010,7 +1010,61 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # A private type is seen only in its namespace, and not in public signatures
+  # The methods of `IO` raise `IOError` and `SystemCallError`, which the methods that call them declare, and an `ensure`
+  # clause runs from the state where they raise. `puts`, `print`, `p`, and `warn` raise nothing, as `loader.rb` stops
+  # the program where a write to the standard output or the standard error fails.
+  def test_methods_of_io_raise
+    assert_errors(
+      [
+        "9:8: `IOError` can be raised: add `raises IOError` to `write`",
+        "9:8: `SystemCallError` can be raised: add `raises SystemCallError` to `write`",
+        "27:6: the postcondition `result ≥ 0` of `count` does not hold, where the `ensure` clause runs after `IOError` is raised in line 24, when result = -1",
+        "36:11: `IOError` can be raised: add `raises IOError` to `say`",
+        "36:11: `SystemCallError` can be raised: add `raises SystemCallError` to `say`"
+      ],
+      <<~ROUPE
+      class Log
+        let @io :: IO
+
+        def initialize(io :: IO) → void
+          @io = io
+        end
+
+        def write(text :: String) → void
+          @io.puts(text)
+        end
+
+        def declared(text :: String) → void
+          raises IOError, SystemCallError
+          @io.print(text)
+          @io.flush
+        end
+
+        def count → Integer
+          raises IOError, SystemCallError
+          ensures result ≥ 0
+          var n = 0
+          begin
+            n = -1
+            @io.write("x")
+            n = 1
+          ensure
+            return n
+          end
+        end
+
+        def say(text :: String) → void
+          puts text
+          print text
+          p text
+          warn text
+          STDOUT.puts(text)
+        end
+      end
+      ROUPE
+    )
+  end
+
   # `loop` takes a `StopIteration` that its block raises, and returns, where the proofs read it as an exception of the
   # core that stops the program: no `StopIteration` is created
   def test_stop_iteration_is_not_created
@@ -1073,6 +1127,7 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A private type is seen only in its namespace, and not in public signatures
   def test_visibility
     assert_errors(
       [
@@ -1373,11 +1428,11 @@ class TypeCheckerTest < Minitest::Test
   def test_preconditions_and_postconditions
     assert_errors(
       [
-        "26:4: the precondition `@socket ≠ nil` of `send` does not hold, when @socket = nil",
-        "30:4: `connect` modifies `@socket`: add `modifies @socket` to `reconnect`",
-        "35:4: `forget` assigns `@socket`: add `modifies @socket`",
-        "47:4: the postcondition `result ≠ nil` of `wrong` does not hold, when result = nil",
-        "60:46: the precondition `connection ≠ nil` of `initialize` does not hold, when connection = nil"
+        "29:4: the precondition `@socket ≠ nil` of `send` does not hold, when @socket = nil",
+        "34:4: `connect` modifies `@socket`: add `modifies @socket` to `reconnect`",
+        "39:4: `forget` assigns `@socket`: add `modifies @socket`",
+        "51:4: the postcondition `result ≠ nil` of `wrong` does not hold, when result = nil",
+        "64:46: the precondition `connection ≠ nil` of `initialize` does not hold, when connection = nil"
       ],
       <<~ROUPE
         class Connection
@@ -1396,19 +1451,23 @@ class TypeCheckerTest < Minitest::Test
 
           def send(text :: String) → void
             requires @socket ≠ nil
+            raises IOError, SystemCallError
             @socket.write(text)
           end
 
           def send_if_connected(text :: String) → void
+            raises IOError, SystemCallError
             send(text) if connected?
             @socket.write(text) if @socket
           end
 
           def send_anyway → void
+            raises IOError, SystemCallError
             send("x")
           end
 
           def reconnect(socket :: IO) → void
+            raises IOError, SystemCallError
             connect(socket)
             send("hello")
           end
