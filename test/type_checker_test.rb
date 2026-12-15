@@ -8254,6 +8254,21 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # A proof is written with `assert`, `by`, and `if`, whose branches give what they show under their conditions
+  # A goal of a lemma that does not read every parameter is proved without them
+  def test_lemma_goals_without_every_parameter
+    assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~ROUPE)
+      lemma texts(t :: Text, u :: Text, m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        ensures (m + {k => 1})[k] = 1
+        ensures (t + u).size = t.size + u.size
+      end
+
+      lemma parts(t :: Text, m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        ensures t.size ≥ 0
+        ensures m[k] = 2
+      end
+    ROUPE
+  end
+
   def test_proofs_of_lemmas
     assert_errors(
       [],
