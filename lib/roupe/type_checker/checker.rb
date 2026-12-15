@@ -4375,6 +4375,9 @@ module Roupe
         # that the caller reads: it is of the type with the type parameters only where they are inferred
         created = inferring.empty? ? Types::SelfType.new : receiver
         found = lookup(receiver, :initialize)
+        if type_node.is_a?(AST::Types::Self)
+          check_initializers(definition, found, type_node.location, context)
+        end
         unless found
           # What `new` of a class of `extern` takes is not known until its `initialize` is declared
           undeclared = undeclared_initialize(receiver)
@@ -4403,6 +4406,44 @@ module Roupe
           during ? context.with(during: during) : context, expected, true, true
         )
         new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context)
+      end
+
+      # `new self` creates an object of the class of `self`, which can be a class of the program that inherits the class,
+      # and runs the `initialize` of that class. That one takes the place of the `initialize` that the call reads, as a
+      # method that overrides another does: it takes the arguments of that one, needs no more, changes no more, and
+      # ensures what that one does, of the object as its own callers know it. Each `initialize` that a class that
+      # inherits the class declares, or inherits from a class between them, is compared once. A class without
+      # `initialize` has the one of `BasicObject`, which takes nothing and says nothing.
+      private def check_initializers(definition, found, location, context)
+        parent = found ? found.method : implicit_initialize
+        parent_name = "#{parent.owner.join("::")}#initialize"
+        compared = []
+        @definitions.class_definitions.each do |other|
+          running = inherits?(other, definition.name) ? lookup(other.self_type, :initialize) : nil
+          owner = running ? running.method.owner : nil
+          if owner.nil? || owner == parent.owner || compared.include?(owner)
+            next
+          end
+          compared << owner
+          method = running.method
+          # The `initialize` that the call reads, with the type arguments that the class of the object gives it
+          ancestor = @subtyping.ancestors(other.self_type).find { |found_ancestor| found_ancestor.name == definition.name }
+          seen = found && ancestor ? lookup(ancestor, :initialize) : nil
+          prefix = "`new self` can run `#{owner.join("::")}#initialize`, which is not compatible with `#{parent_name}`"
+          reason = incompatibility(method.overloads.fetch(0), running.mapping, parent.overloads.fetch(0), seen ? seen.mapping : {})
+          if reason
+            error("#{prefix}: #{reason}", location)
+          else
+            check_contract(@definitions.class_definition(owner), method, parent, prefix, location, method.type_context || type_context(context))
+          end
+        end
+      end
+
+      # The `initialize` of `BasicObject`, which a class without one has
+      private def implicit_initialize
+        parameters = Parameters.new(requireds: [], optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
+        method_type = MethodType.new(type_parameters: [], parameters: parameters, block: nil, return_type: Types::Void.new, raises: [])
+        MethodDefinition.new(name: :initialize, owner: [:BasicObject], singleton: false, visibility: :private, overloads: [method_type].freeze)
       end
 
       # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
@@ -4892,7 +4933,8 @@ module Roupe
           return
         end
         bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
-        before = assume_class_invariants(invariants, bound, Locals.empty(@values), types)
+        # `initialize` makes the object, which has the invariants where it returns
+        before = assume_class_invariants(method.name == :initialize ? [] : invariants, bound, Locals.empty(@values), types)
         given = parameter_bounds(other, [], before, {})
         pre = assume_requires(other, bound, given, before)
         parameters = same_parameters(method, other, given, pre)
