@@ -3533,8 +3533,8 @@ class TypeCheckerTest < Minitest::Test
   def test_sequence
     assert_errors(
       [
-        "14:4: cannot prove `[a, b] = [b, a]`",
-        "15:4: cannot prove `[a, b][2] = a`"
+        "14:4: cannot prove `[a, b] = [b, a]`, when a = 3, b = 5",
+        "15:4: cannot prove `[a, b][2] = a`, when a = 3, b = 3"
       ],
       <<~ROUPE
         class Box
@@ -8093,7 +8093,7 @@ class TypeCheckerTest < Minitest::Test
   # What a measure of sequences is of the sequences written with parts, by its term of the parts
   def test_recursive_measures_of_sequences
     assert_errors(
-      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 69121, total(entries) = 45639"],
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 173986, total(entries) = 160417"],
       <<~ROUPE
         data Entry(amount :: Integer, memo :: String)
         end
@@ -8212,8 +8212,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "13:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 21657, sum_to(n) = -1",
-        "27:4: cannot prove `sum_to(n) ≥ 0`, when n = 23613, sum_to(n) = -1",
-        "31:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1"
+        "26:4: cannot prove `sum_to(n) ≥ 0`, when n = 23613, sum_to(n) = -1",
+        "30:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1",
+        "35:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
+        "42:4: cannot prove `sum_to(n) ≥ 0`, when n = 21654, sum_to(n) = -1"
       ],
       <<~ROUPE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
@@ -8224,7 +8226,7 @@ class TypeCheckerTest < Minitest::Test
           ensures sum_to(n) ≥ 0
           decreases n
           if n > 0
-            by sum_to_nonnegative(n - 1)
+            assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
           end
         end
 
@@ -8236,8 +8238,7 @@ class TypeCheckerTest < Minitest::Test
         class Sums
           def check(n :: Integer) → void
             requires n ≥ 0
-            by sum_to_nonnegative(n)
-            assert sum_to(n) ≥ 0
+            assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
           end
 
           def without(n :: Integer) → void
@@ -8246,14 +8247,36 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def unproved(n :: Integer) → void
-            by sum_to_nonnegative(n)
+            assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
+          end
+
+          def too_much(n :: Integer) → void
+            requires n ≥ 0
+            assert sum_to(n) ≥ 1 by sum_to_nonnegative(n)
+          end
+
+          # What the lemma states is known in the proof of the formula of `assert` only
+          def only_the_formula(n :: Integer) → void
+            requires n ≥ 0
+            assert n ≥ 0 by sum_to_nonnegative(n)
+            assert sum_to(n) ≥ 0
+          end
+
+          # The formula of `assert` holds after it
+          def deeper(n :: Integer) → void
+            requires n ≥ 3
+            assert sum_to(n - 2) = sum_to(n - 3) + n - 2
+            assert sum_to(n) = sum_to(n - 3) + 3 * n - 3
+          end
+
+          def lemma_in_branches(n :: Integer) → void
+            assert sum_to(n) ≥ 0 by sum_to_nonnegative(n) if n >= 0
           end
         end
       ROUPE
     )
   end
 
-  # A proof is written with `assert`, `by`, and `if`, whose branches give what they show under their conditions
   # A goal of a lemma that does not read every parameter is proved without them
   def test_lemma_goals_without_every_parameter
     assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~ROUPE)
@@ -8269,6 +8292,7 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # A proof is written with `assert`, `assert φ by`, and `if`, whose branches give what they show under their conditions
   def test_proofs_of_lemmas
     assert_errors(
       [],
@@ -8289,7 +8313,7 @@ class TypeCheckerTest < Minitest::Test
           elsif n = 1
             assert sum_to(1) = 1
           else
-            by at_least(n - 1)
+            assert sum_to(n - 1) ≥ n - 1 by at_least(n - 1)
             assert sum_to(n) = sum_to(n - 1) + n
           end
         end
@@ -8299,7 +8323,7 @@ class TypeCheckerTest < Minitest::Test
           ensures total(s) ≥ 0
           decreases s.size
           if s ≠ []
-            by nonnegative_total(s.first(s.size - 1))
+            assert total(s.first(s.size - 1)) ≥ 0 by nonnegative_total(s.first(s.size - 1))
           end
         end
 
@@ -8308,7 +8332,7 @@ class TypeCheckerTest < Minitest::Test
           ensures sum_to(n) ≥ 0
           decreases n
           if n > 0
-            by refined(n - 1)
+            assert sum_to(n - 1) ≥ 0 by refined(n - 1)
           end
         end
 
@@ -8325,7 +8349,7 @@ class TypeCheckerTest < Minitest::Test
           lemma counted(counter :: Counter)
             requires counter.count ≥ 0
             ensures sum_to(counter.count) ≥ 0
-            by refined(counter.count)
+            assert sum_to(counter.count) ≥ 0 by refined(counter.count)
           end
 
           def bump → void
@@ -8333,22 +8357,21 @@ class TypeCheckerTest < Minitest::Test
             requires count ≥ 0
             ensures sum_to(count′) ≥ 0
             @count = @count + 1
-            by counted(self)
+            assert sum_to(@count) ≥ 0 by counted(self)
           end
 
           def check(xs :: Array⟨Integer⟩) → void
             requires ∀ i ∈ 0...xs.size. xs.elements[i] ≥ 0
-            by nonnegative_total(xs.elements)
-            assert total(xs.elements) ≥ 0
+            assert total(xs.elements) ≥ 0 by nonnegative_total(xs.elements)
             xs.each do |x|
               if x >= 0
-                by nonnegative_total([x, x])
+                assert total([x, x]) ≥ 0 by nonnegative_total([x, x])
               end
             end
             var i = 0
             while i < 3
               invariant 0 ≤ i ≤ 3
-              by refined(i)
+              assert sum_to(i) ≥ 0 by refined(i)
               i = i + 1
             end
           end
@@ -8362,11 +8385,11 @@ class TypeCheckerTest < Minitest::Test
       [
         "4:6: the proof of `one_branch` does not show `sum_to(n) ≥ n`, when n = 14682, sum_to(n) = 14681, sum_to(0) = 0, sum_to(1) = 1",
         "15:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
-        "27:5: `refined` takes 1 argument",
-        "28:13: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
-        "29:13: `n - 1` may not be `{ n :: Integer where n ≥ 0 }`, when n = 0",
-        "30:5: `sum_to` is not a lemma",
-        "31:5: `missing` is not a lemma",
+        "27:18: `refined` takes 1 argument",
+        "28:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
+        "29:26: `n - 1` may not be `{ n :: Integer where n ≥ 0 }`, when n = 0",
+        "30:18: `sum_to` is not a lemma",
+        "31:18: `missing` is not a lemma",
         "35:10: `self` is not an object of a class here",
         "39:10: `result` is only in `ensures`",
         "43:10: `′` is only in `ensures`",
@@ -8395,16 +8418,16 @@ class TypeCheckerTest < Minitest::Test
           ensures sum_to(n) ≥ 0
           decreases n
           if n > 0
-            by refined(n - 1)
+            assert sum_to(n - 1) ≥ 0 by refined(n - 1)
           end
         end
 
         lemma wrong_calls(n :: Integer)
-          by refined(n, n)
-          by refined(:a)
-          by refined(n - 1)
-          by sum_to(n)
-          by missing(n)
+          assert n = n by refined(n, n)
+          assert n = n by refined(:a)
+          assert n = n by refined(n - 1)
+          assert n = n by sum_to(n)
+          assert n = n by missing(n)
         end
 
         lemma with_self(n :: Integer)
@@ -8458,7 +8481,7 @@ class TypeCheckerTest < Minitest::Test
           ensures even(n) ∨ odd(n)
           decreases n
           if n > 0
-            by odd_or_even(n - 1)
+            assert odd(n - 1) ∨ even(n - 1) by odd_or_even(n - 1)
           end
         end
 
@@ -8467,7 +8490,7 @@ class TypeCheckerTest < Minitest::Test
           ensures odd(n) ∨ even(n)
           decreases n
           if n > 0
-            by even_or_odd(n - 1)
+            assert even(n - 1) ∨ odd(n - 1) by even_or_odd(n - 1)
           end
         end
 
@@ -8476,19 +8499,19 @@ class TypeCheckerTest < Minitest::Test
         end
 
         lemma again(n :: Integer)
-          by again(n)
+          assert n = n by again(n)
         end
 
         lemma same(n :: Integer)
           requires n ≥ 0
           decreases n
-          by same(n)
+          assert n = n by same(n)
         end
 
         lemma negative(n :: Integer)
           decreases n
           if n ≤ 0
-            by negative(n - 1)
+            assert n = n by negative(n - 1)
           end
         end
 
@@ -8496,31 +8519,31 @@ class TypeCheckerTest < Minitest::Test
           requires a ≥ 0 ∧ b ≥ 0
           decreases a, b
           if b > 0
-            by pair(a, b - 1)
+            assert a = a by pair(a, b - 1)
           elsif a > 0
-            by pair(a - 1, 10)
+            assert a = a by pair(a - 1, 10)
           end
         end
 
         lemma ping(n :: Integer)
           decreases n, 0
-          by pong(n - 1)
+          assert n = n by pong(n - 1)
         end
 
         lemma pong(n :: Integer)
           decreases n
-          by ping(n - 1)
+          assert n = n by ping(n - 1)
         end
 
         lemma twice(n :: Integer)
           decreases n
           decreases n
-          by twice(n - 1)
+          assert n = n by twice(n - 1)
         end
 
         lemma label(n :: Integer)
           decreases :a
-          by label(n - 1)
+          assert n = n by label(n - 1)
         end
       ROUPE
     )
@@ -8566,7 +8589,7 @@ class TypeCheckerTest < Minitest::Test
           ensures same(walk(names, aliases, c, s + [x], f), step(names, aliases, walk(names, aliases, c, s, f), x, f))
           decreases s.size
           if s ≠ [] ∧ denote(names, aliases, c + s.first(1), f).found
-            by walk_snoc(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1), x, f)
+            assert same(walk(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1) + [x], f), step(names, aliases, walk(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1), f), x, f)) by walk_snoc(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1), x, f)
           end
         end
 
@@ -8577,7 +8600,7 @@ class TypeCheckerTest < Minitest::Test
           requires denote(names, aliases, current + [rest[i]], fuel).found
           requires found = denote(names, aliases, current + [rest[i]], fuel).path
           ensures same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
-          by walk_snoc(names, aliases, start, rest.first(i), rest[i], fuel)
+          assert same(walk(names, aliases, start, rest.first(i) + [rest[i]], fuel), step(names, aliases, walk(names, aliases, start, rest.first(i), fuel), rest[i], fuel)) by walk_snoc(names, aliases, start, rest.first(i), rest[i], fuel)
           assert rest.first(i + 1) = rest.first(i) + [rest[i]]
         end
 
@@ -8607,7 +8630,7 @@ class TypeCheckerTest < Minitest::Test
               if found.nil?
                 return nil
               end
-              by round(names, aliases, start.elements, rest.elements, current.elements, found.elements, i, fuel)
+              assert same(walk(names, aliases, start.elements, rest.elements.first(i + 1), fuel), Res(true, found.elements)) by round(names, aliases, start.elements, rest.elements, current.elements, found.elements, i, fuel)
               current = found
               i = i + 1
             end
@@ -12091,16 +12114,16 @@ class TypeCheckerTest < Minitest::Test
       [
         "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
         "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 16",
-        "102:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
-        "103:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
-        "104:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
-        "105:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 1, s.size = 1",
-        "106:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
-        "107:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "108:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 12",
-        "109:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
-        "110:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
-        "120:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
+        "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
+        "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
+        "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
+        "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
+        "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
+        "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 13",
+        "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
+        "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
+        "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
       ],
       <<~'ROUPE'
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
@@ -12172,32 +12195,53 @@ class TypeCheckerTest < Minitest::Test
             assert 0 ≤ i < s.size ⇒ [x + 1 | x ∈ s][i] = s[i] + 1
             assert [x | x ∈ s] = s
             assert [x + 1 | x ∈ xs.elements].size = xs.size
+          end
+
+          pure def parts(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Of a sequence that is written with its elements and its parts
             assert [x + 1 | x ∈ []] = []
             assert [x + 1 | x ∈ [1, 2]] = [2, 3]
             assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [6]
             assert amounts(entries + [e]) = amounts(entries) + [e.amount]
             assert amounts([e, e]) = [e.amount, e.amount]
+          end
+
+          pure def same_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Two comprehensions with the same term are equal for equal sequences, whatever the element is called
             assert [x + 1 | x ∈ s] = [y + 1 | y ∈ s]
             assert s = [1, 2] ⇒ [x * 2 | x ∈ s] = [2, 4]
+          end
+
+          pure def quantified(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # The quantifiers read its elements
             assert ∀ y ∈ [x + 1 | x ∈ s]. (∃ x ∈ s. y = x + 1)
             assert (∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 1
             assert s.size > 0 ⇒ s[0] + 1 ∈ [x + 1 | x ∈ s]
             assert (Σ x ∈ [y * 2 | y ∈ [1, 2]]. x) = 6
+          end
+
+          pure def different_terms(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # Two with different terms are equal where the terms are, of every element
             assert [y * 2 | y ∈ [x + 1 | x ∈ s]] = [(x + 1) * 2 | x ∈ s]
             assert (∀ x ∈ entries. x.kind = :deposit) ⇒ [x.kind | x ∈ entries] = [:deposit | x ∈ entries]
+          end
+
+          pure def names_around(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # The term reads the names around it
             assert [x + i | x ∈ [1, 2]] = [1 + i, 2 + i]
             assert [[y + 1 | y ∈ s].size + z | z ∈ [0]] = [s.size]
+          end
+
+          pure def of_types(s :: seq⟨Integer⟩, i :: Integer, pairs :: seq⟨seq⟨Integer⟩⟩) → void
             # Its elements are of the type of its term, and the elements that the term reads of theirs
             assert ∀ y ∈ [x | x ∈ s]. y + 0 = y
             assert 0 ≤ i < s.size ⇒ [x | x ∈ s][i] + 0 = s[i]
             assert (∀ p ∈ pairs. p.size = 2) ⇒ [p[0] + 0 | p ∈ pairs] = [p[0] | p ∈ pairs]
             assert (∀ p ∈ pairs. p.size = 2) ⇒ [(if p[0] + 0 = p[0] then 1 else 0) | p ∈ pairs] = [1 | p ∈ pairs]
             assert [[x, x] | x ∈ [1, 2]] = [[1, 1], [2, 2]]
+          end
+
+          pure def nested(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩) → void
             # One of another, of a sequence that is written with its parts
             assert [y * 2 | y ∈ [x + 1 | x ∈ s + [5]]] = [y * 2 | y ∈ [x + 1 | x ∈ s]] + [12]
             assert [x + 1 | x ∈ [x + 1 | x ∈ s + [5]]] = [x + 1 | x ∈ [x + 1 | x ∈ s]] + [7]

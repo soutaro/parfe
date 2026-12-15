@@ -1,7 +1,7 @@
 module Roupe
   module TypeChecker
-    # The lemmas that call each other in their proofs, by `by`: a group, of which each call is the hypothesis of an
-    # induction, whose `decreases` decreases
+    # The lemmas that call each other in their proofs, by `assert φ by L(a)`: a group, of which each call is the
+    # hypothesis of an induction, whose `decreases` decreases
     class LemmaCalls
       def initialize(definitions)
         @definitions = definitions
@@ -46,8 +46,9 @@ module Roupe
       private def collect(statements, definition, found)
         statements.each do |statement|
           case statement
-          when AST::ByNode
-            callee = @definitions.resolve_lemma(statement.call.name, definition.scopes)
+          when AST::AssertNode
+            lemma = statement.lemma
+            callee = lemma && @definitions.resolve_lemma(lemma.name, definition.scopes)
             if callee
               found << callee
             end

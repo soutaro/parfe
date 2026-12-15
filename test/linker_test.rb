@@ -1072,7 +1072,7 @@ class LinkerTest < Minitest::Test
     lemma sum_to_nonnegative(n)
       decreases n
       if n > 0
-        by sum_to_nonnegative(n - 1)
+        assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
       end
     end
 
@@ -1088,7 +1088,7 @@ class LinkerTest < Minitest::Test
           i = i + 1
           total = total + i
         end
-        by sum_to_nonnegative(n)
+        assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
         total
       end
     end
@@ -1100,15 +1100,15 @@ class LinkerTest < Minitest::Test
     lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
     assert_equal(
-      ["src/sums.roupeb:20:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 7178, sum_to(n) = -1"],
-      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    by sum_to_nonnegative(n)\n", "")))
+      ["src/sums.roupeb:20:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 26930, sum_to(n) = -1"],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "")))
     )
     assert_equal(
       [
         "src/sums.roupeb:2:2: `sum_to_nonnegative` does not call itself, and has no `decreases`",
         "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 15923, sum_to(n) = -1"
       ],
-      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("by sum_to_nonnegative(n - 1)", "assert n > 0")))
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)", "assert n > 0")))
     )
     assert_equal(
       ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 283, sum_to(n) = -1"],
@@ -1123,14 +1123,14 @@ class LinkerTest < Minitest::Test
     )
     assert_equal(
       ["src/sums.roupeb:1:6: the parameters of `sum_to_nonnegative` are (n) in the specification"],
-      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)", "lemma sum_to_nonnegative(m)").sub("(n - 1)", "(m - 1)")))
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)", "lemma sum_to_nonnegative(m)").gsub("(n - 1)", "(m - 1)")))
     )
-    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  by sum_to_nonnegative(n - 1)\nend\n\n"
-    implementation = internal + LEMMA_IMPLEMENTATION.sub("    by sum_to_nonnegative(n)\n", "    by sum_to_nonnegative(n)\n    by positive(n) if n > 0\n")
+    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\nend\n\n"
+    implementation = internal + LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n    assert sum_to(n) > 0 by positive(n) if n > 0\n")
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, implementation))
     assert_equal(
       ["src/sums.roupe:9:2: a specification has no code: write it in the implementation, the `.roupeb` file"],
-      check(lemma_files.call(LEMMA_SPECIFICATION.sub("  ensures sum_to(n) ≥ 0\n", "  ensures sum_to(n) ≥ 0\n  by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
+      check(lemma_files.call(LEMMA_SPECIFICATION.sub("  ensures sum_to(n) ≥ 0\n", "  ensures sum_to(n) ≥ 0\n  assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
     )
   end
 end

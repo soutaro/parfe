@@ -835,10 +835,13 @@ end")[1][:body][1][:body][0]
           [:AssertNode, { formula: compare(spec_var(:n), :>, spec_int(0)) }],
           [:ProofIfNode, {
             condition: compare(spec_var(:n), :>, spec_int(1)),
-            then_body: [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:s), binary(:-, spec_var(:n), spec_int(1))] }] }]],
+            then_body: [[:AssertNode, {
+              formula: compare(spec_var(:n), :"≥", spec_int(1)),
+              lemma: [:Call, { name: :total, arguments: [spec_var(:s), binary(:-, spec_var(:n), spec_int(1))] }]
+            }]],
             else_body: [[:ProofIfNode, {
               condition: compare(spec_var(:n), :"=", spec_int(1)),
-              else_body: [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:s), spec_int(0)] }] }]]
+              else_body: [[:AssertNode, { formula: [:Literal, { value: true }], lemma: [:Call, { name: :total, arguments: [spec_var(:s), spec_int(0)] }] }]]
             }]]
           }]
         ]
@@ -849,18 +852,27 @@ end")[1][:body][1][:body][0]
   decreases n
   assert n > 0
   if n > 1 then
-    by total(s, n - 1)
+    assert n ≥ 1 by total(s, n - 1)
   elsif n = 1
   else
-    by total(s, 0)
+    assert true by total(s, 0)
   end
 end")
     )
-    # `by` and a call is a statement of a method too, and `by(n)` is a call of `by`
+    # `assert φ by` a call is a statement of a method too, and `by(n)` is a call of `by`
     assert_equal(
-      [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:n)] }] }], call(:by, arguments: [lvar(:n)])],
-      statement("def f(n :: Integer) → void\n  by total(n)\n  by(n)\nend")[1][:body][1][:body]
+      [
+        [:AssertNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }],
+        call(:by, arguments: [lvar(:n)])
+      ],
+      statement("def f(n :: Integer) → void\n  assert n ≥ 0 by total(n)\n  by(n)\nend")[1][:body][1][:body]
     )
+    # A lemma is used by `assert`, which says what it shows
+    message = "`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`"
+    assert_syntax_error message, "def f(n :: Integer) → void\n  by total(n)\nend"
+    assert_syntax_error message, "lemma total(n)\n  by total(n - 1)\nend"
+    assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "def f(n :: Integer) → void\n  assert n ≥ 0 by total(n).size\nend"
+    assert_syntax_error "`check!` runs its formula, and a lemma is used by `assert`", "def f(n :: Integer) → void\n  check! n ≥ 0 by total(n)\nend"
     # A specification states a lemma, without its proof and `end`
     stated = ::Roupe::Parser.parse(::Roupe::Source.from_string("lemma total(n :: Integer)
   ensures n ≥ 0
@@ -881,8 +893,8 @@ lemma other
       "a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`",
       "lemma total(n :: Integer)\n  modifies n\nend"
     )
-    assert_syntax_error "the proof of a lemma is written with `assert`, `by`, and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
-    assert_syntax_error "`by` takes a call of a lemma, as `by total_append(s, t)`", "lemma total(n :: Integer)\n  by foo(1).bar\nend"
+    assert_syntax_error "the proof of a lemma is written with `assert` and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
+    assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "lemma total(n :: Integer)\n  assert n = n by foo(1).bar\nend"
     assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total(n :: Integer) ensures n > 0\nend"
   end
 

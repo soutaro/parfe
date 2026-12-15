@@ -1290,22 +1290,13 @@ module Roupe
         when AST::WhileNode, AST::UntilNode
           loop_node(node.predicate, node.statements, node.contract, node.is_a?(AST::UntilNode), locals, context)
         when AST::AssertNode
-          labels = {}
-          term = translate(node.formula, state_scope(locals, type_context(context)), labels, true)
-          if term
-            @verifier.report(@verifier.prove(locals.facts, term, labels), "cannot prove `#{text_of(node.formula)}`", node.location, labels)
-          end
-          Typed.new(type: nil_type, locals: locals)
+          assert_node(node, locals, context)
         when AST::MeasureNode
           error("a measure is declared at the top of a file, or in the body of a module or a class", node.location)
           Typed.new(type: nil_type, locals: locals)
         when AST::LemmaNode
           error("a lemma is declared at the top of a file, or in the body of a module or a class", node.location)
           Typed.new(type: nil_type, locals: locals)
-        when AST::ByNode
-          labels = {}
-          facts = @verifier.by_lemma(node, locals.facts, state_scope(locals, type_context(context)), labels, nil)
-          Typed.new(type: nil_type, locals: facts.reduce(locals) { |current, fact| current.assume(fact) })
         when AST::CheckNode
           reads = @verifier.ghost_reads
           compared = @verifier.compared.size
@@ -6711,6 +6702,12 @@ module Roupe
 
       private def text_of(node)
         node.location.text.gsub(/\s+/, " ")
+      end
+
+      # `assert φ` and `assert φ by L(a)` in the code, where `φ` is proved, with what the lemma states, and holds after
+      private def assert_node(node, locals, context)
+        term = @verifier.assertion(node, locals.facts, state_scope(locals, type_context(context)), {}, nil)
+        Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
       end
 
       # The instance variables of `self` that the code assigns, also by calling the methods of the class on `self`

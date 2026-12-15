@@ -607,9 +607,10 @@ module Roupe
       when ::Roupe::AST::ConstraintNode
         concat("constraint ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
-        concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
-      when ::Roupe::AST::ByNode
-        concat("by ", spec_doc(node.call, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        doc = concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        lemma = node.lemma
+        # `by` is in the line where the formula ends
+        lemma ? concat(doc, " by ", spec_doc(lemma, ::Roupe::Formatter::SPEC_QUANTIFIER)) : doc
       when ::Roupe::AST::LemmaNode
         lemma_doc(node)
       when ::Roupe::AST::CheckNode

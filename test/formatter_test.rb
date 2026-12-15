@@ -819,17 +819,18 @@ class FormatterTest < Minitest::Test
         decreases n
         # The base case
         if n > 0
-          by sum_to_nonnegative(n - 1)
+          assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
         elsif n = 0 # zero
           assert sum_to(0) = 0
         else
-          by other(n)
+          assert n < 0 by other(n)
         end
       end
 
       class Sums
         def check(n :: Integer) → void
-          by sum_to_nonnegative(n)
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n) if n >= 0
         end
       end
     ROUPE
@@ -840,17 +841,18 @@ class FormatterTest < Minitest::Test
             decreases n
         # The base case
         if n>0 then
-          by sum_to_nonnegative( n-1 )
+          assert sum_to(n-1)>=0   by   sum_to_nonnegative( n-1 )
         elsif n = 0   # zero
           assert sum_to(0)=0
         else
-          by other( n )
+          assert n<0 by other( n )
         end
       end
 
       class Sums
         def check(n :: Integer) → void
-          by   sum_to_nonnegative(n)
+          assert   sum_to(n) ≥ 0 by   sum_to_nonnegative(n)
+          assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)   if n >= 0
         end
       end
     INPUT
