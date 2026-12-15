@@ -997,6 +997,33 @@ end")[1][:contract][0]
     )
   end
 
+  # `{k => v}` is a map of the specifications, and `{}` the one without keys
+  def test_map
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Post, { subject: spec_var(:known) }],
+        :"=",
+        [:Binary, { operator: :+, left: spec_var(:known), right: [:Map, { entries: [
+          [:MapEntry, { key: spec_var(:name), value: spec_var(:decl) }],
+          [:MapEntry, { key: [:Literal, { value: :a }], value: spec_int(1) }]
+        ] }] }]
+      ) }],
+      statement("def add(name :: Symbol, decl :: Decl) → void
+  ensures known′ = known + {name => decl, :a => 1}
+end")[1][:contract][0]
+    )
+    assert_equal(
+      [:EnsuresNode, { formula: compare([:Call, { receiver: [:Map], name: :[], arguments: [spec_var(:k)] }], :"=", [:Nil]) }],
+      statement("def add(k :: Symbol) → void
+  ensures {
+  }[k] = nil
+end")[1][:contract][0]
+    )
+    assert_syntax_error "expected `=>` and the value of the key, but found `}`", "def add(k :: Symbol) → void
+  ensures known′ = {k}
+end"
+  end
+
   def test_class_invariant
     assert_equal(
       [:ClassNode, { name: :Account, body: [:StatementsNode, { body: [

@@ -619,7 +619,7 @@ module Roupe
               end
             elsif variable.nil?
               error("`#{name}` of the model `#{model.name}` is not declared in the class", model.location)
-            elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type)
+            elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type) && !entries_of?(declared, variable.type)
               error("the model `#{model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", model.location)
             end
           end
@@ -630,6 +630,12 @@ module Roupe
       private def elements_of?(sequence, array)
         sequence.is_a?(Types::ClassInstance) && sequence.name == [:Seq] && array.is_a?(Types::ClassInstance) && array.name == [:Array] &&
           sequence.arguments == array.arguments
+      end
+
+      # Whether the map is of the entries of the `Hash`: `Map⟨K, V⟩` of `Hash⟨K, V⟩`
+      private def entries_of?(map, hash)
+        map.is_a?(Types::ClassInstance) && map.name == [:Map] && hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] &&
+          map.arguments == hash.arguments
       end
 
       # The type without `own` and `unique`, which a model does not say

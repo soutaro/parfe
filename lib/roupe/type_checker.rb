@@ -18,6 +18,7 @@ module Roupe
       checker = Checker.new(definitions)
       sources.each { |source| checker.check_program(source) }
       checker.check_declared_contracts
+      checker.check_hashed_models
       checker.close
       # An error of a measure or of the formula of a method is read where it is declared and where it is called
       Checked.new(diagnostics: (definitions.diagnostics + checker.diagnostics).uniq, trusted: checker.trusted)

@@ -158,6 +158,22 @@ module Roupe
         end
       end
 
+      # A model of a map is of the entries of a `Hash` whose keys are compared by identity, which the contracts of
+      # `Hash` say
+      def check_hashed_models
+        @definitions.class_definitions.each do |definition|
+          definition.models.each_value do |model|
+            name = model.variable
+            variable = name ? definition.instance_variables[name] : nil
+            hash = variable ? variable.type : nil
+            keys = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && @verifier.map_types(model.type) ? hash.arguments[0] : nil
+            if keys && !hashed_by_identity?(keys)
+              error("the entries of `#{name}` are not known for the model `#{model.name}`: a hash finds keys of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", model.location)
+            end
+          end
+        end
+      end
+
       private def check_declared_contract(definition, method)
         node = method.node
         types = method.type_context
@@ -817,7 +833,8 @@ module Roupe
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
           if key && value
-            return created(hash_node(node, key, value, locals, context, expected), "hash", node.elements.empty? ? 0 : nil, nil)
+            typed, entries = hash_node(node, key, value, locals, context, expected)
+            return created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           literal = literal_value(node)
@@ -977,9 +994,9 @@ module Roupe
       end
 
       # A new collection, which can become the representation or shared as a new object, and which the method that
-      # creates it can change, even if it is `pure`. `size` is the number of its elements, and `elements` are their
-      # values, when the literal tells.
-      private def created(typed, label, size, elements)
+      # creates it can change, even if it is `pure`. `size` is the number of its elements, `elements` are their
+      # values, and `entries` the pairs of the values of the keys and of the values of a hash, when the literal tells.
+      private def created(typed, label, size, elements, entries = nil)
         created_type = typed.type
         fresh_type = created_type.is_a?(Types::ClassInstance) && created_type.ownership.nil? ? created_type.with(ownership: :fresh) : created_type
         name = @values.fresh(label, fresh_type)
@@ -992,6 +1009,12 @@ module Roupe
         contents = elements && fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
         if elements && contents
           current = current.assume(SMT.equality(contents.read(current, SMT.name(name)), @verifier.sequence_value(elements)))
+        end
+        # The entries of a hash whose keys are compared by identity
+        keyed = entries && fresh_type.is_a?(Types::ClassInstance) && hashed_by_identity?(fresh_type.arguments[0] || unknown_type)
+        mapped = keyed ? @verifier.accessor(fresh_type, :entries) : nil
+        if keyed && mapped
+          current = current.assume(SMT.equality(mapped.read(current, SMT.name(name)), @verifier.map_value(entries)))
         end
         typed.with(type: fresh_type, locals: current, value: SMT.name(name))
       end
@@ -1203,9 +1226,10 @@ module Roupe
           typed, elements = array(node, nil, locals, context, nil)
           created(typed, "array", literal_size(node.elements), elements)
         when AST::HashNode
-          created(hash_node(node, nil, nil, locals, context, nil), "hash", node.elements.empty? ? 0 : nil, nil)
+          typed, entries = hash_node(node, nil, nil, locals, context, nil)
+          created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
         when AST::KeywordHashNode
-          hash_node(AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil)
+          hash_node(AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil).fetch(0)
         when AST::RangeNode
           range(node, locals, context)
         when AST::LambdaNode
@@ -1284,7 +1308,7 @@ module Roupe
           compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
-            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, and the values of `data` written with their fields: use `assert`", node.location)
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`", node.location)
           end
           @verifier.compared.drop(compared).each do |left, right|
             other = run_equality(left, right)
@@ -1488,10 +1512,13 @@ module Roupe
         [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [Types.union(types)]), locals: current), elements]
       end
 
+      # The hash of a literal, and the pairs of the values of its keys and of its values, which are nil where one of
+      # them has no value or is a splat
       private def hash_node(node, key, value, locals, context, expected)
         current = locals
         keys = []
         values = []
+        entries = []
         taken_key = key ? @definitions.taking(key) : nil
         taken_value = value ? @definitions.taking(value) : nil
         node.elements.each do |element|
@@ -1502,6 +1529,7 @@ module Roupe
             current = value_typed.locals
             keys << read_element(widen(key_typed.type))
             values << read_element(widen(value_typed.type))
+            entries = entries && key_typed.value && value_typed.value ? entries + [[key_typed.value, value_typed.value]] : nil
           when AST::AssocSplatNode
             splatted = synthesize(element.value, current, context)
             current = splatted.locals
@@ -1514,16 +1542,17 @@ module Roupe
             end
             keys << read_element(splatted_key)
             values << read_element(splatted_value)
+            entries = nil
           end
         end
         if expected && key && value
-          return check_type(Types::ClassInstance.new(name: [:Hash], arguments: [key, value], ownership: :fresh), expected, current, node.location)
+          return [check_type(Types::ClassInstance.new(name: [:Hash], arguments: [key, value], ownership: :fresh), expected, current, node.location), entries]
         end
         if keys.empty?
           error("the type of an empty hash needs an annotation: `{} :: Hash⟨K, V⟩`", node.location)
-          return Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [unknown_type, unknown_type]), locals: current)
+          return [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [unknown_type, unknown_type]), locals: current), entries]
         end
-        Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [Types.union(keys), Types.union(values)]), locals: current)
+        [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [Types.union(keys), Types.union(values)]), locals: current), entries]
       end
 
       # `{ name: "a", age: 1 }` against `{ name: String, age: Integer }`
@@ -3158,6 +3187,37 @@ module Roupe
           :contents
         else
           :identity
+        end
+      end
+
+      # Whether a `Hash` finds the values of the type as its keys by `=` of the contracts: the integers, and the values
+      # that `==` compares by identity, whose classes take `eql?` and `hash` from `Object`. A `Hash` takes a copy of a
+      # string as a key, and finds an array or a string by its contents, so the entries of a hash of them are not known.
+      private def hashed_by_identity?(subject)
+        members(subject).all? do |member|
+          integer = (member.is_a?(Types::ClassInstance) && member.name == [:Integer]) || (member.is_a?(Types::Literal) && member.value.is_a?(Integer))
+          integer || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
+        end
+      end
+
+      # Whether a class of the type, or one that inherits it or implements it, has its own `eql?` or `hash`
+      private def own_hashing?(member)
+        paths =
+          case member
+          when Types::ClassInstance
+            related_classes(member.name)
+          when Types::Interface
+            @definitions.class_definitions.select do |definition|
+              definition.implements.any? { |implemented| implemented.is_a?(Types::Interface) && implemented.name == member.name }
+            end.map { |definition| definition.name }
+          else
+            []
+          end
+        paths.any? do |path|
+          [:eql?, :hash].any? do |name|
+            found = lookup(Types::ClassInstance.new(name: path, arguments: []), name)
+            found && found.method.owner != [:Object]
+          end
         end
       end
 
@@ -5786,9 +5846,12 @@ module Roupe
         )
         postconditions.each do |postcondition|
           compared = @verifier.block_compared.size
+          hashed = @verifier.hash_keys.size
           term = translate_given(postcondition, scope)
-          # The formula of a block says what the block gives where `=` is `==` of what it compares
-          if term && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
+          # The formula of a block says what the block gives where `=` is `==` of what it compares, and a contract of
+          # `extern` says what the entries of a `Hash` are where its keys are compared by identity
+          keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(key) }
+          if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
           end
         end
