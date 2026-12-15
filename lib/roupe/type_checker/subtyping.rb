@@ -249,8 +249,11 @@ module Roupe
           else
             subtype?(Types::ClassInstance.new(name: [:Proc], arguments: []), sup)
           end
+        when Types::Variable
+          # A value of a type parameter can be an object that is only read, which a shared `Object` is not
+          false
         else
-          # A type variable, `self`, and `instance` are subtypes only of themselves, and of the top types
+          # `self` and `instance` are subtypes only of themselves, and of the top types
           object?(sup)
         end
       end
@@ -283,6 +286,10 @@ module Roupe
           ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
           ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
         when Types::Interface
+          # An object of an interface is shared, as one of a class without an ownership is
+          unless ownership_subtype?(sub.ownership, nil) || immutable?(sub.name)
+            return false
+          end
           supertypes(sub).any? do |ancestor|
             definition = @definitions.class_definition(ancestor.name)
             if definition

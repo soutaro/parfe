@@ -2860,27 +2860,51 @@ module Roupe
         end)
       end
 
-      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype. A value of a
-      # type parameter that is of `target` is what its upper bound gives, and of `target` without a bound. An object
-      # of a class can be of a module or an interface that the class does not have, as a subclass has it.
+      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype. An object of a
+      # class can be of a module or an interface that the class does not have, as a subclass has it. A test of the
+      # class of an object does not say who changes the object: what a member is narrowed to is only read, of the
+      # representation, new, or frozen as the member is. A value of a type parameter that is of `target` is what its
+      # upper bound gives, and without a bound, as a value of `unknown`, it can be an object that is only read.
       private def intersect(subject, target)
         if subject.is_a?(Types::Unknown)
-          return target
+          return read_only(target)
         end
         Types.union(members(subject).filter_map do |member|
-          if subtype?(member, target)
+          tested = owned_as(target, member)
+          if subtype?(member, tested)
             member
-          elsif subtype?(target, member)
-            target
+          elsif subtype?(tested, member)
+            tested
           elsif member.is_a?(Types::Variable)
             bound = @subtyping.upper_bound(member)
-            bound ? intersect(bound, target) : target
+            bound ? intersect(bound, target) : read_only(target)
           elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
-            target
+            tested
           else
             nil
           end
         end)
+      end
+
+      # The class `target` of an object of `member`, which is only read, of the representation, new, or frozen as the
+      # object is
+      private def owned_as(target, member)
+        target.is_a?(Types::ClassInstance) && member.is_a?(Types::ClassInstance) ? target.with(ownership: member.ownership) : target
+      end
+
+      # The class `target` of a value of `unknown` or of a type parameter without a bound, which can be an object that
+      # is only read or of the representation of another: it is only read, unless the objects of the class do not change
+      private def read_only(target)
+        if target.is_a?(Types::ClassInstance) && target.ownership.nil? && !unchanging?(target.name)
+          target.with(ownership: :view)
+        else
+          target
+        end
+      end
+
+      # The classes whose objects do not change, which are the same for all that have them
+      private def unchanging?(name)
+        [[:Integer], [:Float], [:Symbol], [:NilClass], [:TrueClass], [:FalseClass]].include?(name) || @subtyping.immutable?(name)
       end
 
       # A class, a module, or an interface
@@ -2906,7 +2930,7 @@ module Roupe
         if subject.is_a?(Types::Unknown)
           return subject
         end
-        Types.union(members(subject).reject { |member| subtype?(member, target) })
+        Types.union(members(subject).reject { |member| subtype?(member, owned_as(target, member)) })
       end
 
       # --- Calls
