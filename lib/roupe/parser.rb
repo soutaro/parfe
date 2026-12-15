@@ -3556,6 +3556,8 @@ module Roupe
         formula
       when :"["
         parse_spec_sequence
+      when :"{"
+        parse_spec_map
       when :"⟦"
         parse_ruby_expression
       else
@@ -3582,6 +3584,31 @@ module Roupe
       end
       expect(:"]", :spec)
       ::Roupe::AST::Spec::Sequence.new(elements: elements, location: location_from(start))
+    end
+
+    # `{k => v, l => w}` and `{}`, the map of the keys to the values
+    private def parse_spec_map
+      start = peek.location.start_pos
+      advance_operator
+      entries = []
+      until peek.type == :"}"
+        entry_start = peek.location.start_pos
+        key = parse_term
+        skip_spec_newlines
+        unless peek.type == :"=>"
+          raise_expected("`=>` and the value of the key")
+        end
+        advance_operator
+        value = parse_term
+        entries << ::Roupe::AST::Spec::MapEntry.new(key: key, value: value, location: location_from(entry_start))
+        skip_spec_newlines
+        unless accept(:",", :spec)
+          break
+        end
+        skip_spec_newlines
+      end
+      expect(:"}", :spec)
+      ::Roupe::AST::Spec::Map.new(entries: entries, location: location_from(start))
     end
 
     # `| x ∈ s]` after the term of a comprehension, which reads `x`

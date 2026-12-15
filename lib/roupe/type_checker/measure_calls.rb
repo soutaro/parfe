@@ -143,6 +143,11 @@ module Roupe
           walk(node.subject, definition, bound, conditions, lets, quantified, found)
         when AST::Spec::Sequence
           node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+        when AST::Spec::Map
+          node.entries.each do |entry|
+            walk(entry.key, definition, bound, conditions, lets, quantified, found)
+            walk(entry.value, definition, bound, conditions, lets, quantified, found)
+          end
         when AST::Spec::Data
           node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
         end

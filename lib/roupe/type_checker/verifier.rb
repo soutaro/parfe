@@ -130,12 +130,17 @@ module Roupe
         @declaring = false
         # The types of the elements `(seq.nth s i)` that the formulas read, by their terms
         @elements = {}
+        # The types of the values of the maps, `(select (map.of m) k)`, by the terms in SMT-LIB
+        @map_values = {}
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
         # as `==` and `!=`
         @compared = []
         # The types of the two values of each `=` and `≠` in the formulas of the blocks that the contracts call, which
         # the program runs as `==` and `!=`
         @block_compared = []
+        # The types of the keys of the `Hash`es whose entries the formulas read: the contracts of the prelude that read
+        # them say what Ruby does where the keys are compared by identity
+        @hash_keys = []
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
         # The functions of the comprehensions that the formulas read
@@ -425,6 +430,11 @@ module Roupe
               inner = accessor(field_type, :elements)
               return inner ? Accessor.new(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
+            if declared && map_types(declared) && map_types(found.type).nil?
+              # A map is the entries of the `Hash` of the instance variable
+              inner = accessor(field_type, :entries)
+              return inner ? Accessor.new(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
+            end
             return Accessor.new(family: family, type: field_type, model: true)
           end
           if definition && model && declared && observed?(definition.name)
@@ -434,6 +444,9 @@ module Roupe
             state = state_family(definition.name)
             fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            if definition.name == [:Hash] && name == :entries
+              @hash_keys << (ancestor.arguments[0] || Types::Unknown.new)
+            end
             return Accessor.new(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
           method = definition ? definition.methods[name] : nil
@@ -762,6 +775,16 @@ module Roupe
           if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
             return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
           end
+          if (node.operator == :"∈") == truthy && (node.operator == :"∈" || node.operator == :"∉")
+            # The value of a key of a map is not nil
+            map = value(node.right, scope, {})
+            entries = map ? map_types(map.type) : nil
+            key = entries ? value(node.left, scope, {}) : nil
+            if entries && key
+              looked = SMT.apply("select", [SMT.map_of(map.term), key.term])
+              return scope.with(narrowed: scope.narrowed.merge({ looked.to_s => entries[1] }))
+            end
+          end
           scope
         when AST::Spec::Unary
           node.operator == :"¬" ? narrow(node.operand, !truthy, scope, labels) : scope
@@ -868,6 +891,8 @@ module Roupe
             )
           when AST::Spec::Sequence
             sequence_literal(node, scope, labels)
+          when AST::Spec::Map
+            map_literal(node, scope, labels)
           when AST::Spec::Comprehension
             comprehension(node, scope, labels)
           when AST::Spec::Data
@@ -899,7 +924,8 @@ module Roupe
           return nil
         end
         # A sequence is not shown with the values that break a proof
-        written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data)
+        written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data) ||
+          node.is_a?(AST::Spec::Map)
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !written
           # `result` of the formula of a method is not written
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text] = found.term
@@ -955,6 +981,10 @@ module Roupe
         elements = element_type(object.type)
         if elements
           return sequence_call(node, object, elements, scope, labels)
+        end
+        entries = map_types(object.type)
+        if entries
+          return map_call(node, object, entries, scope, labels)
         end
         if text?(object.type)
           return text_call(node, object)
@@ -1324,6 +1354,101 @@ module Roupe
         end
       end
 
+      # --- Maps
+      #
+      # A map of the specifications, `Map⟨K, V⟩`, is a value that does not change: `{k => v}`, `{}`, `m[k]`, which is
+      # nil where `k` is not a key, `k ∈ m`, and `m + {k => v}`, which has `v` for `k`. A map has no nil values: `m[k]`
+      # of a key that a map does not have is nil, and `m + {k => nil}` does not have `k`. The entries of a `Hash` are
+      # one, `h.entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
+
+      # The types of the keys and of the values of a map, or nil for another type
+      def map_types(subject)
+        found = members(subject)
+        member = found[0]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Map]
+          return [member.arguments[0] || Types::Unknown.new, member.arguments[1] || Types::Unknown.new]
+        end
+        nil
+      end
+
+      def map_type(keys, values)
+        Types::ClassInstance.new(name: [:Map], arguments: [keys, values])
+      end
+
+      # The map of the keys to the values, of the pairs of their terms, where a later one of a key takes the place of an
+      # earlier one
+      def map_value(pairs)
+        SMT.map(pairs.reduce(SMT.empty_map) { |array, (key, item)| SMT.apply("store", [array, key, item]) })
+      end
+
+      # The type without nil, which a map does not have as a value
+      private def non_nil(subject)
+        Types.union(members(subject).reject { |member| member.is_a?(Types::Nil) })
+      end
+
+      # The array of the map, with the entries stored in it, where a later one takes the place of an earlier one
+      private def stored(array, entries, scope, labels)
+        keys = []
+        values = []
+        entries.each do |entry|
+          key = value(entry.key, scope, labels)
+          item = key ? value(entry.value, scope, labels) : nil
+          unless key && item
+            return nil
+          end
+          array = SMT.apply("store", [array, key.term, item.term])
+          keys << key.type
+          values << item.type
+        end
+        [array, keys, values]
+      end
+
+      # `{k => v, l => w}` and `{}`
+      private def map_literal(node, scope, labels)
+        @ghost_reads += 1
+        written = stored(SMT.empty_map, node.entries, scope, labels)
+        unless written
+          return nil
+        end
+        array, keys, values = written
+        Bound.new(term: SMT.map(array), type: map_type(Types.union(keys), non_nil(Types.union(values))))
+      end
+
+      # `m + {k => v}`: the map with the entries written after the ones of `m`
+      private def map_update(node, left, entries, scope, labels)
+        added = node.right
+        unless added.is_a?(AST::Spec::Map)
+          error("`+` of a map takes the entries written in a map, as `#{node.left.location.text} + {k => v}`", added.location)
+          return nil
+        end
+        @ghost_reads += 1
+        written = stored(SMT.map_of(left.term), added.entries, scope, labels)
+        unless written
+          return nil
+        end
+        array, keys, values = written
+        Bound.new(
+          term: SMT.map(array),
+          type: map_type(Types.union([entries[0]] + keys), non_nil(Types.union([entries[1]] + values)))
+        )
+      end
+
+      # `m[k]`, the value of the key, or nil
+      private def map_call(node, object, entries, scope, labels)
+        unless node.name == :[] && node.arguments.size == 1
+          error("`#{node.name}` is not of a map, which has `[k]`", node.name_location)
+          return nil
+        end
+        key = value(node.arguments[0], scope, labels)
+        unless key
+          return nil
+        end
+        @ghost_reads += 1
+        term = SMT.apply("select", [SMT.map_of(object.term), key.term])
+        @map_values[term.to_s] = entries[1]
+        Bound.new(term: term, type: Types.union([entries[1], Types::Nil.new]))
+      end
+
       # --- Texts
       #
       # A text of the specifications, `Text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
@@ -1422,8 +1547,19 @@ module Roupe
       # `a + b` of integers, `s + t` of sequences, which has the elements of `s` and then of `t`, and `s + t` of texts
       private def sum(node, scope, labels)
         left = value(node.left, scope, labels)
-        right = left ? value(node.right, scope, labels) : nil
-        unless left && right
+        unless left
+          return nil
+        end
+        entries = map_types(left.type)
+        if entries
+          return map_update(node, left, entries, scope, labels)
+        end
+        right = value(node.right, scope, labels)
+        unless right
+          return nil
+        end
+        if map_types(right.type)
+          error("`#{node.left.location.text}` is `#{left.type}`, which is not a map", node.left.location)
           return nil
         end
         left_elements = element_type(left.type)
@@ -1490,6 +1626,12 @@ module Roupe
         sequence = element ? value(node.right, scope, labels) : nil
         unless element && sequence
           return nil
+        end
+        if map_types(sequence.type)
+          # A key of a map is one that has a value, which is not nil
+          @ghost_reads += 1
+          term = SMT.negation(SMT.equality(SMT.apply("select", [SMT.map_of(sequence.term), element.term]), nil_value))
+          return node.operator == :"∈" ? term : SMT.negation(term)
         end
         unless element_type(sequence.type)
           error("`#{node.right.location.text}` is `#{sequence.type}`, which is not a sequence", node.right.location)
@@ -1601,7 +1743,7 @@ module Roupe
       # A group of measures whose terms are being read in the state: a call of one of them there is of its placeholder
       Recursing = Data.define(:group, :state)
 
-      attr_reader :ghost_reads, :compared, :block_compared
+      attr_reader :ghost_reads, :compared, :block_compared, :hash_keys
 
       # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
       # `decreases`
@@ -2579,14 +2721,26 @@ module Roupe
           end
           applications << element
         end
+        # A value of a map is nil, or of the type of its values
+        looked_up = []
+        expanded.each { |assertion| collect_map_values(assertion, looked_up) }
+        looked_up.uniq.each do |looked|
+          value_type = @map_values[looked.to_s]
+          if value_type
+            type_facts << SMT.implication(SMT.negation(SMT.equality(looked, nil_value)), type_fact(looked, value_type))
+          end
+          applications << looked
+        end
         integers = []
         sequences = []
         texts = []
+        maps = []
         used = {}
         (expanded + type_facts).each do |assertion|
           collect_integers(assertion, integers)
           collect_sequences(assertion, sequences)
           collect_texts(assertion, texts)
+          collect_maps(assertion, maps)
           SMT.functions(assertion, used)
         end
         # The values shown are asked for their numbers and their characters
@@ -2597,9 +2751,11 @@ module Roupe
         numbered = !integers.empty? || used.key?("int.of")
         sequenced = !sequences.empty? || used.key?("seq.of")
         written = !texts.empty? || used.key?("text.of")
+        mapped = !maps.empty? || used.key?("map.of")
         all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
           (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) +
-          (written ? text_facts(texts.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
+          (written ? text_facts(texts.uniq, variables, applications.uniq) : []) +
+          (mapped ? map_facts(maps.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
         names = {}
         functions = {}
@@ -2652,6 +2808,11 @@ module Roupe
         if written
           commands << "(declare-fun v.text (String) Value)"
           commands << "(declare-fun text.of (Value) String)"
+        end
+        if mapped || names.key?(SMT.empty_map.name)
+          commands << "(declare-fun v.map ((Array Value Value)) Value)"
+          commands << "(declare-fun map.of (Value) (Array Value Value))"
+          commands << "(define-fun #{SMT.empty_map} () (Array Value Value) ((as const (Array Value Value)) v.nil))"
         end
         if functions.key?("int.text")
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
@@ -2952,6 +3113,26 @@ module Roupe
         end
       end
 
+      # The maps `(v.map a)` in the term
+      private def collect_maps(subject, maps)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "v.map"
+            maps << subject
+          end
+          subject.arguments.each { |argument| collect_maps(argument, maps) }
+        end
+      end
+
+      # The values of the maps, `(select (map.of m) k)`, in the term
+      private def collect_map_values(subject, found)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "select" && @map_values.key?(subject.to_s)
+            found << subject
+          end
+          subject.arguments.each { |argument| collect_map_values(argument, found) }
+        end
+      end
+
       # The texts `(v.text t)` in the term
       private def collect_texts(subject, texts)
         if subject.is_a?(SMT::Apply)
@@ -3104,6 +3285,25 @@ module Roupe
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:Seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
+        end
+        facts
+      end
+
+      # The values of a map are the array it is of, and a value of `Map` is the map of its values, so that two maps with
+      # the same keys and values are the same value
+      private def map_facts(maps, variables, applications)
+        facts = []
+        maps.each do |map|
+          array = map.arguments[0]
+          if array
+            facts << SMT.equality(SMT.apply("map.of", [map]), array)
+            facts << instance_of([:Map], map)
+          end
+        end
+        values = applications.dup
+        variables.each { |name| values << SMT.name(name) }
+        values.each do |value|
+          facts << SMT.implication(instance_of([:Map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
         end
         facts
       end

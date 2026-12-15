@@ -195,6 +195,11 @@ module Roupe
         check_formula(node.subject)
       when AST::Spec::Sequence
         node.elements.each { |element| check_formula(element) }
+      when AST::Spec::Map
+        node.entries.each do |entry|
+          check_formula(entry.key)
+          check_formula(entry.value)
+        end
       when AST::Spec::Comprehension
         check_formula(node.binder.domain)
         check_formula(node.body)

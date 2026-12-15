@@ -62,6 +62,13 @@ module Roupe
       # order. `binder` is the `Binder` of the element, whose `domain` is the term of the sequence.
       Comprehension = ::Data.define(:body, :binder, :location)
 
+      # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they
+      # are written, where a later one of a key takes the place of an earlier one.
+      Map = ::Data.define(:entries, :location)
+
+      # `k => v` of a map
+      MapEntry = ::Data.define(:key, :value, :location)
+
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
       # is the `Types::Name` of the `data`.
       Data = ::Data.define(:type, :arguments, :location)

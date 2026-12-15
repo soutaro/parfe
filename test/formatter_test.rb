@@ -859,6 +859,21 @@ class FormatterTest < Minitest::Test
     assert_equal specification, ::Roupe::Formatter.format(parsed)
   end
 
+  # A map is written with `=>` between its keys and their values
+  def test_maps
+    assert_format(<<~ROUPE, <<~INPUT)
+      lemma update(m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        ensures (m + {k => 1, :a => 2})[k] = 1
+        ensures k ∉ {} ∧ {}[k] = nil
+      end
+    ROUPE
+      lemma update(m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        ensures (m+{ k=>1 , :a=>2 })[k]=1
+        ensures k ∉ { } ∧ {}[k]=nil
+      end
+    INPUT
+  end
+
   def test_refinements_of_parameters
     assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
     assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"

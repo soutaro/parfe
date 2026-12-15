@@ -279,6 +279,11 @@ extern
   # of `s` and then of `t`, `s.size` reads it, and `n.to_s` is the digits of an integer.
   class Text
   end
+  # A map of the specifications: a value that does not change, as a sequence. `{k => v}` maps `k` to `v`, `{}` has no
+  # keys, `m[k]` is the value of `k`, or nil where `m` has no `k`, `k ∈ m` that it has, and `m + {k => v}` has `v` for
+  # `k`. A map has no nil values: `m + {k => nil}` does not have `k`.
+  class Map⟨K, out V⟩
+  end
   class Array⟨T⟩
     # The elements in their order
     model elements :: Seq⟨T⟩
@@ -425,20 +430,35 @@ extern
     pure def each_index(&blk :: λ(Integer) → void) → self
   end
   class Hash⟨K, V⟩
+    # The values of the keys, without the keys whose values are nil. The contracts that read it are known of a hash
+    # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
+    # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
+    # no default value, as nothing creates one with `Hash.new`.
+    model entries :: Map⟨K, V⟩
+
     pure def ==(other :: unknown) → bool
     pure def [](key :: K) → V?
+      ensures result = entries[key]
     def []=(key :: K, value :: V) → V
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
+      ensures entries′ = entries + {key => value}
     def compare_by_identity → self
       ensures size′ = size
+      ensures entries′ = entries
     pure def fetch(key :: K) → V
+      ensures result = entries[key]
     pure def fetch(key :: K, default :: V) → V
+      ensures key ∈ entries ⇒ result = entries[key]
     pure def key?(key :: unknown) → bool
+      ensures key ∈ entries ⇒ result
     pure def include?(key :: unknown) → bool
+      ensures key ∈ entries ⇒ result
     def delete(key :: K) → V?
       ensures size - 1 ≤ size′ ≤ size
+      ensures result = entries[key] ∧ entries′ = entries + {key => nil}
     def clear → self
       ensures size′ = 0
+      ensures entries′ = {}
     pure def keys → fresh Array⟨K⟩
     pure def values → fresh Array⟨V⟩
     pure def size → Integer
@@ -447,6 +467,7 @@ extern
       ensures result = size
     pure def empty? → bool
       ensures result ⇔ size = 0
+      ensures result ⇒ entries = {}
     pure def any?(&blk :: λ([K, V]) → unknown) → bool
     pure def all?(&blk :: λ([K, V]) → unknown) → bool
     pure def count(&blk :: λ([K, V]) → unknown) → Integer
@@ -462,6 +483,7 @@ extern
     pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
     pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
     pure def dup → fresh Hash⟨K, V⟩
+      ensures result.entries = entries
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
   end

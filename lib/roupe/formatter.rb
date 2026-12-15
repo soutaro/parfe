@@ -1146,6 +1146,11 @@ module Roupe
       when ::Roupe::AST::Spec::Sequence
         elements = node.elements.map { |element| spec_doc(element, ::Roupe::Formatter::SPEC_SUM) }
         concat("[", join(elements, ", "), "]")
+      when ::Roupe::AST::Spec::Map
+        entries = node.entries.map do |entry|
+          concat(spec_doc(entry.key, ::Roupe::Formatter::SPEC_SUM), " => ", spec_doc(entry.value, ::Roupe::Formatter::SPEC_SUM))
+        end
+        concat("{", join(entries, ", "), "}")
       when ::Roupe::AST::Spec::Comprehension
         binder = node.binder
         concat(

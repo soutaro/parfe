@@ -4,7 +4,8 @@ module Roupe
     # of the sort `Value`. An integer is the `Value` of `(v.int n)`, whose number `(int.of x)` is of the sort `Int`, and
     # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
     # `(Seq Value)`. A text of the specifications is the `Value` of `(v.text t)`, whose characters `(text.of x)` are of
-    # the sort `String`.
+    # the sort `String`, and a map is the `Value` of `(v.map a)`, whose values `(map.of x)` are of the sort
+    # `(Array Value Value)`.
     #
     # A term is a `Name`, an `Apply`, a `Number`, a `Characters`, a `Quantifier`, or a `Sum`.
     module SMT
@@ -145,6 +146,24 @@ module Roupe
       # The sequence without elements
       def self.empty_sequence
         name("seq.none")
+      end
+
+      # The `Value` of the map, which is of the sort `(Array Value Value)`, of `v.nil` where it has no key
+      def self.map(array)
+        apply("v.map", [array])
+      end
+
+      # The array of the `Value`, which is a map
+      def self.map_of(value)
+        if value.is_a?(Apply) && value.function == "v.map"
+          return value.arguments.fetch(0)
+        end
+        apply("map.of", [value])
+      end
+
+      # The map without keys
+      def self.empty_map
+        name("map.none")
       end
 
       def self.truth
