@@ -300,10 +300,15 @@ extern
     pure def ==(other :: unknown) → bool
     pure def [](index :: Integer) → T?
       ensures 0 ≤ index < size ⇒ result = elements[index]
+      ensures result ≠ nil ⇒ -size ≤ index < size
     pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
-      ensures size′ ≥ size
+      requires index ≤ size
+      ensures size′ = (if index = size then size + 1 else size)
+      ensures index = size ⇒ elements′ = elements + [value]
+      ensures 0 ≤ index < size ⇒ (elements′)[index] = value
+      ensures 0 ≤ index < size ⇒ ∀ j ∈ 0...size. j ≠ index ⇒ (elements′)[j] = elements[j]
     def <<(element :: T) → self
       ensures size′ = size + 1
       ensures elements′ = elements + [element]
@@ -425,6 +430,7 @@ extern
     def delete_at(index :: Integer) → T?
       ensures size - 1 ≤ size′ ≤ size
     def insert(index :: Integer, *added :: Array⟨T⟩) → self
+      requires index ≤ size
       ensures size′ ≥ size
     def clear → self
       ensures size′ = 0

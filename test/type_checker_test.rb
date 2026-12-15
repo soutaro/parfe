@@ -4129,6 +4129,54 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # A model of a sequence is the elements of the `Array` of its instance variable
+  # `xs[i] = v` and `xs.insert(i, v)` past the end of an array fill it with nil, which is not an element of
+  # `Array⟨Integer⟩`: the index is at most the size. `xs[i] ||= v` knows that the element is there after it.
+  def test_writes_past_the_end_of_an_array
+    assert_errors(
+      [
+        "12:6: the precondition `index ≤ size` of `[]=` does not hold, when index = 3, size = 0",
+        "19:7: the precondition `index ≤ size` of `insert` does not hold, when index = 3, size = 1"
+      ],
+      <<~ROUPE
+      class Filler
+        def run → Integer
+          ensures result = 11
+          let xs = [1, 2] :: Array⟨Integer⟩
+          xs[2] = 3
+          xs[0] = 5
+          xs.fetch(2) + xs.fetch(0) + xs.size
+        end
+
+        def holes → Integer
+          let xs = [] :: Array⟨Integer⟩
+          xs[3] = 1
+          xs.fetch(0) + 1
+        end
+
+        def inserts(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          xs.insert(xs.size, 1)
+          xs.insert(xs.size + 2, 1)
+        end
+
+        def last(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          xs[-1] = 0
+        end
+      end
+
+      class Defaults
+        def fill(names :: Array⟨String⟩) → Integer
+          modifies names
+          names[0] ||= "a"
+          names[1] ||= "b"
+          names[0].size + names.fetch(1).size
+        end
+      end
+      ROUPE
+    )
+  end
+
   def test_sequence_model
     assert_errors([], <<~ROUPE)
       class Cart
@@ -5418,8 +5466,8 @@ class TypeCheckerTest < Minitest::Test
   def test_operator_writes_of_members
     assert_errors(
       [
-        "24:17: expected `String`, but `Integer`",
-        "25:4: `+` is called on `String | nil`, which can be nil",
+        "24:4: `+` is called on `String | nil`, which can be nil",
+        "25:17: expected `String`, but `Integer`",
         "26:19: expected `Integer`, but `String`",
         "27:4: `+` is called on `Integer | nil`, which can be nil",
         "28:10: expected `Integer`, but `String`",
@@ -5463,8 +5511,8 @@ class TypeCheckerTest < Minitest::Test
 
           def types(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter) → void
             modifies names, counts, counter
-            names[0] ||= 1
             names[0] += "x"
+            names[0] ||= 1
             counts[:a] ||= "x"
             counts[:a] += 1
             names["x"] ||= "y"
@@ -6534,20 +6582,20 @@ class TypeCheckerTest < Minitest::Test
   def test_unique_instance_variables_in_use
     assert_errors(
       [
-        "82:4: `@buffer` can be assigned while `add` changes its object",
-        "83:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
-        "83:4: `@buffer` can be assigned while `update` changes its object",
-        "84:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
-        "85:25: `@buffer` is not read in the block of a method that is changing its object",
-        "86:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
-        "86:4: `@buffer` can be assigned while `update` changes its object",
-        "87:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "83:4: `@buffer` can be assigned while `add` changes its object",
+        "84:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
+        "84:4: `@buffer` can be assigned while `update` changes its object",
+        "85:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
+        "86:25: `@buffer` is not read in the block of a method that is changing its object",
+        "87:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
         "87:4: `@buffer` can be assigned while `update` changes its object",
-        "95:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
-        "97:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
-        "98:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
-        "100:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
-        "100:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
+        "88:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "88:4: `@buffer` can be assigned while `update` changes its object",
+        "96:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
+        "98:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
+        "99:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
+        "101:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
+        "101:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
       <<~ROUPE
         class Buffer
@@ -6564,7 +6612,8 @@ class TypeCheckerTest < Minitest::Test
           def update(&blk :: λ(Integer) → Integer) → void
             var i = 0
             while i < @items.size
-              @items[i] = yield @items.fetch(i)
+              let value = yield @items.fetch(i)
+              @items[i] = value if i < @items.size
               i += 1
             end
           end

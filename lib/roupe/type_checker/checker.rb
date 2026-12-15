@@ -1879,13 +1879,16 @@ module Roupe
         end
         result =
           if node.operator == :"||" || node.operator == :"&&"
-            # The value at the right is stored only where the member is not there, or is
+            # The value at the right is stored only where the member is not there, or is: `h[k] ||= v` writes where
+            # `h[k]` is nil or false, and keeps it where it is not
+            condition = value_condition(read)
+            writing, keeping = node.operator == :"||" ? [condition.falsy, condition.truthy] : [condition.truthy, condition.falsy]
             written = call_method(
-              receiver_type, writer, arguments + [node.value], types + [nil], nil, receiver_node, target.location, node.location, read.locals,
+              receiver_type, writer, arguments + [node.value], types + [nil], nil, receiver_node, target.location, node.location, writing,
               context, nil, receiver_value, values
             )
             kept = node.operator == :"||" ? truthy_part(read.type) : falsy_part(read.type)
-            Typed.new(type: Types.union([kept, written.type]), locals: read.locals.join(written.locals))
+            Typed.new(type: Types.union([kept, written.type]), locals: keeping.join(written.locals))
           else
             applied = operator_value(read.type, node, read.locals, context, read.value)
             known = values.dup
