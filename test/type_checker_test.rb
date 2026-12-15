@@ -2881,6 +2881,119 @@ class TypeCheckerTest < Minitest::Test
 
   # A test of the class of an object, by `is_a?` or by `when`, says its class, and not who changes it: the object is
   # only read, of the representation, one that nothing else changes, or frozen as it was
+  # The type checker narrows the types by `nil?`, `is_a?`, `kind_of?`, `instance_of?`, `!`, `!=`, and `===` of `when`
+  # as Ruby's methods do, so a class does not define its own
+  def test_methods_that_narrow_types
+    errors = check(<<~ROUPE)
+      class Null
+        def self.===(other :: unknown) → bool
+          true
+        end
+
+        override pure def nil? → bool
+          true
+        end
+
+        pure def is_a?(klass :: Module) → bool
+          true
+        end
+
+        override pure def kind_of?(klass :: Module) → bool
+          true
+        end
+
+        pure def instance_of?(klass :: Module) → bool
+          true
+        end
+
+        pure def ! → bool
+          true
+        end
+
+        pure def !=(other :: unknown) → bool
+          false
+        end
+
+        # `==` is the program's, which the type checker does not read as `=`
+        override pure def ==(other :: unknown) → bool
+          true
+        end
+      end
+
+      module Empty
+        pure def nil? → bool
+          true
+        end
+
+        def self.===(other :: unknown) → bool
+          true
+        end
+      end
+
+      class Blank
+        mix Empty
+      end
+
+      data Point(x :: Integer)
+        pure def is_a?(klass :: Module) → bool
+          true
+        end
+      end
+
+      class Shape
+        pure def size → Integer
+          ensures result = 1
+          1
+        end
+      end
+
+      class Square < Shape
+      end
+
+      class Stone
+        pure def size → Integer
+          ensures result = -1
+          -1
+        end
+      end
+
+      class Probe
+        # An object of a class that inherits `Shape` is not an instance of `Shape`
+        def self.instance(x :: Shape | Stone) → Integer
+          ensures result ≥ 0
+          if x.instance_of?(Shape)
+            return x.size
+          end
+          -x.size
+        end
+
+        def self.kind(x :: Shape | Stone) → Integer
+          ensures result ≥ 0
+          if x.kind_of?(Shape)
+            return x.size
+          end
+          -x.size
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "2:11: `Module#===` cannot be overridden",
+        "6:20: `Object#nil?` cannot be overridden",
+        "10:11: `Object#is_a?` cannot be overridden",
+        "14:20: `Object#kind_of?` cannot be overridden",
+        "18:11: `Object#instance_of?` cannot be overridden",
+        "22:11: `BasicObject#!` cannot be overridden",
+        "26:11: `BasicObject#!=` cannot be overridden",
+        "41:11: `Module#===` cannot be overridden",
+        "47:2: `nil?` of `Empty` overrides `Object#nil?`, which cannot be overridden",
+        "51:11: `Object#is_a?` cannot be overridden",
+        "80:4: the postcondition `result ≥ 0` of `instance` does not hold"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_tests_of_classes_keep_who_changes_the_objects
     assert_errors(
       [
