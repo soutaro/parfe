@@ -81,7 +81,7 @@ module Roupe
     ]
 
     # The types of the specifications, which are named in lower case, as `bool`
-    SPEC_TYPES = ["seq", "text", "map"].freeze
+    SPEC_TYPES = ["seq", "text", "map", "set"].freeze
 
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
@@ -3590,7 +3590,7 @@ module Roupe
       ::Roupe::AST::Spec::Sequence.new(elements: elements, location: location_from(start))
     end
 
-    # `{k => v, l => w}` and `{}`, the map of the keys to the values
+    # `{k => v, l => w}` and `{}`, the map of the keys to the values, and `{a, b}`, the set of the elements
     private def parse_spec_map
       start = peek.location.start_pos
       advance_operator
@@ -3599,6 +3599,9 @@ module Roupe
         entry_start = peek.location.start_pos
         key = parse_term
         skip_spec_newlines
+        if entries.empty? && (peek.type == :"," || peek.type == :"}")
+          return parse_spec_set(key, start)
+        end
         unless peek.type == :"=>"
           raise_expected("`=>` and the value of the key")
         end
@@ -3613,6 +3616,18 @@ module Roupe
       end
       expect(:"}", :spec)
       ::Roupe::AST::Spec::Map.new(entries: entries, location: location_from(start))
+    end
+
+    # `{a, b}` after its first element
+    private def parse_spec_set(first, start)
+      elements = [first]
+      while accept(:",", :spec)
+        skip_spec_newlines
+        elements << parse_term
+        skip_spec_newlines
+      end
+      expect(:"}", :spec)
+      ::Roupe::AST::Spec::Set.new(elements: elements, location: location_from(start))
     end
 
     # `| x ∈ s]` after the term of a comprehension, which reads `x`

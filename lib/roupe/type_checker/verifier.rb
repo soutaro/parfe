@@ -95,6 +95,12 @@ module Roupe
       # What an error says after its message, before the values of a counterexample
       VALUES_MARK = ", when "
 
+      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
+      OBSERVED = [[:Array], [:Hash], [:String], [:Set]].freeze
+
+      # The functions of the sets and of the maps, which a query defines with the arrays
+      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"].freeze
+
       def initialize(definitions, subtyping, values, diagnostics)
         @definitions = definitions
         @subtyping = subtyping
@@ -132,14 +138,16 @@ module Roupe
         @elements = {}
         # The types of the values of the maps, `(select (map.of m) k)`, by the terms in SMT-LIB
         @map_values = {}
+        # The types of the members of the sets, `(select (set.of s) x)`, by the terms of the members in SMT-LIB
+        @set_members = {}
         # The types of the two values of each `=` and `≠` that the formulas read, in their order: `check!` runs them
         # as `==` and `!=`
         @compared = []
         # The types of the two values of each `=` and `≠` in the formulas of the blocks that the contracts call, which
         # the program runs as `==` and `!=`
         @block_compared = []
-        # The types of the keys of the `Hash`es whose entries the formulas read: the contracts of the prelude that read
-        # them say what Ruby does where the keys are compared by identity
+        # The types of the keys of the `Hash`es whose entries the formulas read, and of the members of the `Set`s: the
+        # contracts of the prelude that read them say what Ruby does where the keys are compared by identity
         @hash_keys = []
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
@@ -362,7 +370,7 @@ module Roupe
               end
             end
           end
-          [[:Array], [:Hash], [:String]].each { |path| state_family(path) }
+          OBSERVED.each { |path| state_family(path) }
           @changing = true
         end
         @values.mutable_families
@@ -370,7 +378,7 @@ module Roupe
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
       def observed?(path)
-        [[:Array], [:Hash], [:String]].include?(path)
+        OBSERVED.include?(path)
       end
 
       # The field of the states of the objects of the class
@@ -435,6 +443,11 @@ module Roupe
               inner = accessor(field_type, :entries)
               return inner ? Accessor.new(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
             end
+            if declared && set_members(declared) && set_members(found.type).nil?
+              # A set is the members of the `Set` of the instance variable
+              inner = accessor(field_type, :elements)
+              return inner ? Accessor.new(family: family, type: Types.substitute(declared, mapping), model: true, inner: inner) : nil
+            end
             return Accessor.new(family: family, type: field_type, model: true)
           end
           if definition && model && declared && observed?(definition.name)
@@ -444,7 +457,7 @@ module Roupe
             state = state_family(definition.name)
             fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
-            if definition.name == [:Hash] && name == :entries
+            if (definition.name == [:Hash] && name == :entries) || (definition.name == [:Set] && name == :elements)
               @hash_keys << (ancestor.arguments[0] || Types::Unknown.new)
             end
             return Accessor.new(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
@@ -527,6 +540,9 @@ module Roupe
           end
           if operator == :"⊑"
             return prefix(node, scope, labels)
+          end
+          if operator == :"⊆"
+            return subset(node, scope, labels)
           end
           unless operator == :"∧" || operator == :"∨" || operator == :"⇒" || operator == :"⇔"
             return unsupported(node)
@@ -893,6 +909,11 @@ module Roupe
             sequence_literal(node, scope, labels)
           when AST::Spec::Map
             map_literal(node, scope, labels)
+          when AST::Spec::Set
+            set_literal(node, scope, labels)
+          when AST::Spec::EmptySet
+            @ghost_reads += 1
+            Bound.new(term: SMT.set(SMT.empty_set), type: set_type(Types.union([])))
           when AST::Spec::Comprehension
             comprehension(node, scope, labels)
           when AST::Spec::Data
@@ -909,11 +930,20 @@ module Roupe
             end
             return Bound.new(term: SMT.integer(added), type: Types::ClassInstance.new(name: [:Integer], arguments: []))
           when AST::Spec::Unary, AST::Spec::Binary
+            if node.is_a?(AST::Spec::Binary) && (node.operator == :"∪" || node.operator == :"∩")
+              return set_operation(node, scope, labels)
+            end
             unless arithmetic?(node)
               return unsupported_value(node)
             end
             if node.is_a?(AST::Spec::Binary) && node.operator == :+
               return sum(node, scope, labels)
+            end
+            if node.is_a?(AST::Spec::Binary) && node.operator == :-
+              removed = removal(node, scope, labels)
+              if removed != :number
+                return removed
+              end
             end
             computed = number(node, scope, labels)
             return computed ? Bound.new(term: SMT.integer(computed), type: Types::ClassInstance.new(name: [:Integer], arguments: [])) : nil
@@ -925,7 +955,7 @@ module Roupe
         end
         # A sequence is not shown with the values that break a proof
         written = node.is_a?(AST::Spec::Sequence) || node.is_a?(AST::Spec::Comprehension) || node.is_a?(AST::Spec::Data) ||
-          node.is_a?(AST::Spec::Map)
+          node.is_a?(AST::Spec::Map) || node.is_a?(AST::Spec::Set) || node.is_a?(AST::Spec::EmptySet)
         if !node.is_a?(AST::Spec::Nil) && !node.is_a?(AST::Spec::Literal) && !written
           # `result` of the formula of a method is not written
           labels[node.is_a?(AST::Spec::Result) ? "result" : node.location.text] = found.term
@@ -1433,10 +1463,14 @@ module Roupe
         )
       end
 
-      # `m[k]`, the value of the key, or nil
+      # `m[k]`, the value of the key, or nil, and `m.keys`, the set of the keys
       private def map_call(node, object, entries, scope, labels)
+        if node.name == :keys && node.arguments.empty?
+          @ghost_reads += 1
+          return Bound.new(term: SMT.set(SMT.apply("map.keys", [SMT.map_of(object.term)])), type: set_type(entries[0]))
+        end
         unless node.name == :[] && node.arguments.size == 1
-          error("`#{node.name}` is not of a map, which has `[k]`", node.name_location)
+          error("`#{node.name}` is not of a map, which has `[k]` and `keys`", node.name_location)
           return nil
         end
         key = value(node.arguments[0], scope, labels)
@@ -1447,6 +1481,107 @@ module Roupe
         term = SMT.apply("select", [SMT.map_of(object.term), key.term])
         @map_values[term.to_s] = entries[1]
         Bound.new(term: term, type: Types.union([entries[1], Types::Nil.new]))
+      end
+
+      # --- Sets
+      #
+      # A set of the specifications, `set⟨T⟩`, is a value that does not change: `{a, b}`, `∅`, `x ∈ s`, `s ∪ t`,
+      # `s ∩ t`, `s - t`, and `s ⊆ t`. The keys of a map are one, `m.keys`, and `m - s` is the map without the keys of
+      # `s`. Z3 reads a set as an array of `Bool`, which is true of its members. `∀ x ∈ s. φ` is of its members, which
+      # a query writes for the values that it has, in `Quantifiers`.
+
+      # The type of the members of a set, or nil for another type
+      def set_members(subject)
+        found = members(subject)
+        member = found[0]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:set]
+          return member.arguments[0] || Types::Unknown.new
+        end
+        nil
+      end
+
+      def set_type(elements)
+        Types::ClassInstance.new(name: [:set], arguments: [elements])
+      end
+
+      # `{a, b}`
+      private def set_literal(node, scope, labels)
+        array = SMT.empty_set
+        types = []
+        node.elements.each do |element|
+          member = value(element, scope, labels)
+          unless member
+            return nil
+          end
+          array = SMT.apply("store", [array, member.term, SMT.truth])
+          types << member.type
+        end
+        @ghost_reads += 1
+        Bound.new(term: SMT.set(array), type: set_type(Types.union(types)))
+      end
+
+      # The members of the set, of a set or of the keys of a map, with their type, or nil after reporting an error
+      private def members_of(bound, operand)
+        found = set_members(bound.type)
+        if found
+          array = SMT.set_of(bound.term)
+          @set_members[array.to_s] = found
+          return [array, found]
+        end
+        error("`#{operand.location.text}` is `#{bound.type}`, which is not a set", operand.location)
+        nil
+      end
+
+      # `s ∪ t` and `s ∩ t`
+      private def set_operation(node, scope, labels)
+        left = value(node.left, scope, labels)
+        right = left ? value(node.right, scope, labels) : nil
+        left_members = right ? members_of(left, node.left) : nil
+        right_members = left_members ? members_of(right, node.right) : nil
+        unless left_members && right_members
+          return nil
+        end
+        @ghost_reads += 1
+        function = node.operator == :"∪" ? "set.union" : "set.inter"
+        type = node.operator == :"∪" ? Types.union([left_members[1], right_members[1]]) : left_members[1]
+        Bound.new(term: SMT.set(SMT.apply(function, [left_members[0], right_members[0]])), type: set_type(type))
+      end
+
+      # `s - t` of sets, and `m - s`, the map without the keys of the set. It is `:number` of another value, which is
+      # an integer.
+      private def removal(node, scope, labels)
+        left = value(node.left, scope, labels)
+        unless left
+          return nil
+        end
+        entries = map_types(left.type)
+        removed = set_members(left.type)
+        unless entries || removed
+          return :number
+        end
+        right = value(node.right, scope, labels)
+        right_members = right ? members_of(right, node.right) : nil
+        unless right_members
+          return nil
+        end
+        @ghost_reads += 1
+        if entries
+          return Bound.new(term: SMT.map(SMT.apply("map.without", [SMT.map_of(left.term), right_members[0]])), type: map_type(entries[0], entries[1]))
+        end
+        Bound.new(term: SMT.set(SMT.apply("set.minus", [SMT.set_of(left.term), right_members[0]])), type: set_type(removed))
+      end
+
+      # `s ⊆ t` of two sets
+      private def subset(node, scope, labels)
+        left = value(node.left, scope, labels)
+        right = left ? value(node.right, scope, labels) : nil
+        left_members = right ? members_of(left, node.left) : nil
+        right_members = left_members ? members_of(right, node.right) : nil
+        unless left_members && right_members
+          return nil
+        end
+        @ghost_reads += 1
+        SMT.apply("set.subset", [left_members[0], right_members[0]])
       end
 
       # --- Texts
@@ -1633,6 +1768,12 @@ module Roupe
           term = SMT.negation(SMT.equality(SMT.apply("select", [SMT.map_of(sequence.term), element.term]), nil_value))
           return node.operator == :"∈" ? term : SMT.negation(term)
         end
+        if set_members(sequence.type)
+          @ghost_reads += 1
+          array, = members_of(sequence, node.right)
+          term = SMT.apply("select", [array, element.term])
+          return node.operator == :"∈" ? term : SMT.negation(term)
+        end
         unless element_type(sequence.type)
           error("`#{node.right.location.text}` is `#{sequence.type}`, which is not a sequence", node.right.location)
           return nil
@@ -1675,11 +1816,29 @@ module Roupe
           unless sequence
             return nil
           end
+          keys = map_types(sequence.type)
+          if keys || set_members(sequence.type)
+            # The members of a set, and the keys of a map, are values of the sort `Value`
+            @ghost_reads += 1
+            set = keys ? SMT.apply("map.keys", [SMT.map_of(sequence.term)]) : members_of(sequence, domain).fetch(0)
+            member_type = keys ? keys[0] : set_members(sequence.type)
+            @set_members[set.to_s] = member_type
+            @binding += 1
+            inner = scope.with(variables: scope.variables.merge({ binder.name => Bound.new(term: variable, type: member_type) }))
+            if keys
+              # The value of a key of the map is not nil
+              looked = SMT.apply("select", [SMT.map_of(sequence.term), variable])
+              inner = inner.with(narrowed: inner.narrowed.merge({ looked.to_s => keys[1] }))
+            end
+            body = quantifier(node, binders.drop(1), inner, {}, given)
+            @binding -= 1
+            return body ? SMT::Quantifier.new(kind: node.kind, variable: variable, set: set, body: body) : nil
+          end
           elements = element_type(sequence.type)
           unless elements
             text = domain.location.text
             hint = accessor(sequence.type, :elements) ? ": write `#{text}.elements`" : ""
-            error("`#{text}` is `#{sequence.type}`, which is not a sequence or a range of integers#{hint}", domain.location)
+            error("`#{text}` is `#{sequence.type}`, which is not a sequence, a set, a map, or a range of integers#{hint}", domain.location)
             return nil
           end
           @ghost_reads += 1
@@ -2740,16 +2899,29 @@ module Roupe
           end
           applications << looked
         end
+        # A member of a set is of the type of its members
+        selected = []
+        expanded.each { |assertion| collect_members(assertion, selected) }
+        selected.uniq.each do |selection|
+          member_type = @set_members[selection.arguments.fetch(0).to_s]
+          member = selection.arguments.fetch(1)
+          if member_type
+            type_facts << SMT.implication(selection, type_fact(member, member_type))
+            applications << member
+          end
+        end
         integers = []
         sequences = []
         texts = []
         maps = []
+        sets = []
         used = {}
         (expanded + type_facts).each do |assertion|
           collect_integers(assertion, integers)
           collect_sequences(assertion, sequences)
           collect_texts(assertion, texts)
           collect_maps(assertion, maps)
+          collect_sets(assertion, sets)
           SMT.functions(assertion, used)
         end
         # The values shown are asked for their numbers and their characters
@@ -2761,10 +2933,12 @@ module Roupe
         sequenced = !sequences.empty? || used.key?("seq.of")
         written = !texts.empty? || used.key?("text.of")
         mapped = !maps.empty? || used.key?("map.of")
+        setted = !sets.empty? || used.key?("set.of")
         all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
           (sequenced ? sequence_facts(sequences.uniq, variables, applications.uniq) : []) +
           (written ? text_facts(texts.uniq, variables, applications.uniq) : []) +
-          (mapped ? map_facts(maps.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
+          (mapped ? map_facts(maps.uniq, variables, applications.uniq) : []) +
+          (setted ? set_facts(sets.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
         names = {}
         functions = {}
@@ -2818,10 +2992,20 @@ module Roupe
           commands << "(declare-fun v.text (String) Value)"
           commands << "(declare-fun text.of (Value) String)"
         end
-        if mapped || names.key?(SMT.empty_map.name)
+        if mapped || setted || names.key?(SMT.empty_map.name) || names.key?(SMT.empty_set.name) || SET_FUNCTIONS.any? { |name| functions.key?(name) }
           commands << "(declare-fun v.map ((Array Value Value)) Value)"
           commands << "(declare-fun map.of (Value) (Array Value Value))"
           commands << "(define-fun #{SMT.empty_map} () (Array Value Value) ((as const (Array Value Value)) v.nil))"
+          commands << "(declare-fun v.set ((Array Value Bool)) Value)"
+          commands << "(declare-fun set.of (Value) (Array Value Bool))"
+          commands << "(define-fun #{SMT.empty_set} () (Array Value Bool) ((as const (Array Value Bool)) false))"
+          commands << "(define-fun set.union ((a (Array Value Bool)) (b (Array Value Bool))) (Array Value Bool) ((_ map or) a b))"
+          commands << "(define-fun set.inter ((a (Array Value Bool)) (b (Array Value Bool))) (Array Value Bool) ((_ map and) a b))"
+          commands << "(define-fun set.minus ((a (Array Value Bool)) (b (Array Value Bool))) (Array Value Bool) ((_ map and) a ((_ map not) b)))"
+          commands << "(define-fun set.subset ((a (Array Value Bool)) (b (Array Value Bool))) Bool (= ((_ map and) a b) a))"
+          commands << "(define-fun map.keys ((m (Array Value Value))) (Array Value Bool) (lambda ((k Value)) (not (= (select m k) v.nil))))"
+          commands << "(define-fun map.without ((m (Array Value Value)) (s (Array Value Bool))) (Array Value Value) " \
+                      "(lambda ((k Value)) (ite (select s k) v.nil (select m k))))"
         end
         if functions.key?("int.text")
           # The digits of an integer, as `to_s` writes them: `str.from_int` is of the numbers that are not negative
@@ -3132,6 +3316,26 @@ module Roupe
         end
       end
 
+      # The sets `(v.set a)` in the term
+      private def collect_sets(subject, sets)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "v.set"
+            sets << subject
+          end
+          subject.arguments.each { |argument| collect_sets(argument, sets) }
+        end
+      end
+
+      # The members of the sets that the term looks up, `(select a x)` of an array `a` of the members of a set
+      private def collect_members(subject, found)
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "select" && subject.arguments.size == 2 && @set_members.key?(subject.arguments.fetch(0).to_s)
+            found << subject
+          end
+          subject.arguments.each { |argument| collect_members(argument, found) }
+        end
+      end
+
       # The values of the maps, `(select (map.of m) k)`, in the term
       private def collect_map_values(subject, found)
         if subject.is_a?(SMT::Apply)
@@ -3313,6 +3517,25 @@ module Roupe
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
+        end
+        facts
+      end
+
+      # The members of a set are the array it is of, and a value of `set` is the set of its members, so that two sets
+      # with the same members are the same value
+      private def set_facts(sets, variables, applications)
+        facts = []
+        sets.each do |set|
+          array = set.arguments[0]
+          if array
+            facts << SMT.equality(SMT.apply("set.of", [set]), array)
+            facts << instance_of([:set], set)
+          end
+        end
+        values = applications.dup
+        variables.each { |name| values << SMT.name(name) }
+        values.each do |value|
+          facts << SMT.implication(instance_of([:set], value), SMT.equality(value, SMT.set(SMT.apply("set.of", [value]))))
         end
         facts
       end

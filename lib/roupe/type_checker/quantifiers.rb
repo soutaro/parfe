@@ -15,6 +15,10 @@ module Roupe
     # written for the new name, which the quantifiers of two sequences that are in each other, as `s` and
     # `s.select { ... }`, would otherwise make in every round.
     #
+    # A quantifier of the members of a set is written so for the values in the query: those that the assertions look up
+    # in a set or a map, `(select a x)`, those that a set or a map is written with, `x` of `(store a x v)`, and the new
+    # names, which are the members that `∃` that is true and `∀` that is false say.
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
       ROUNDS = 3
@@ -39,6 +43,8 @@ module Roupe
         @pending = []
         # The new names of the numbers, by their terms
         @indexes = {}
+        # The new names of the members of the sets, by their terms
+        @members = {}
         # The sequence and the element of `x ∈ s` that each new name is for, as `[s, x]`, by the term of the name
         @witnesses = {}
         # The new names that nothing is written for, by their terms
@@ -67,22 +73,30 @@ module Roupe
           end
           if round < ROUNDS
             indexes = @indexes.dup
-            written.each { |assertion| collect_indexes(assertion, indexes) }
+            members = @members.dup
+            written.each do |assertion|
+              collect_indexes(assertion, indexes)
+              collect_members(assertion, members)
+            end
             # The quantifiers have indexes too, which are not of their variables, and the first and the last of their
             # ranges are indexes: a range that is not empty has them
             @universals.each do |universal|
               quantifier = universal.quantifier
               low = quantifier.low
               high = quantifier.high
-              last = high.is_a?(SMT::Number) ? SMT.number(high.value - 1) : SMT.apply("-", [high, SMT.number(1)])
-              indexes[low.to_s] = low
-              indexes[last.to_s] = last
-              collect_indexes(low, indexes)
-              collect_indexes(high, indexes)
+              if low && high
+                last = high.is_a?(SMT::Number) ? SMT.number(high.value - 1) : SMT.apply("-", [high, SMT.number(1)])
+                indexes[low.to_s] = low
+                indexes[last.to_s] = last
+                collect_indexes(low, indexes)
+                collect_indexes(high, indexes)
+              end
               collect_indexes(quantifier.body, indexes)
+              collect_members(quantifier.body, members)
             end
             known = indexes.reject { |key, index| variable?(index) || @inert.key?(key) }
-            @universals.each { |universal| instantiate(universal, known) }
+            known_members = members.reject { |_, member| variable?(member) }
+            @universals.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
           end
           round += 1
           continue = !@pending.empty?
@@ -145,6 +159,15 @@ module Roupe
           @universals << Universal.new(atom: atom, quantifier: quantifier, holds: holds)
           return
         end
+        if quantifier.set
+          # A member of the set, whose type the query says of the members of its set
+          found = SMT.name(@values.fresh("member", Types::Unknown.new))
+          @members[found.to_s] = found
+          within, matter = instance(quantifier, holds, found)
+          guard = holds ? SMT.negation(atom) : atom
+          @pending << SMT.disjunction([guard, SMT.conjunction([within, matter])])
+          return
+        end
         integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
         index = SMT.apply("int.of", [SMT.name(@values.fresh("index", integer))])
         @indexes[index.to_s] = index
@@ -204,10 +227,16 @@ module Roupe
         @used[universal] = used
       end
 
-      # That the index is in the range, and the body for it, or what negates the body where the quantifier does not
-      # hold
+      # That the index is in the range, or the value in the set, and the body for it, or what negates the body where the
+      # quantifier does not hold
       private def instance(quantifier, holds, index)
-        within = SMT.conjunction([SMT.apply("<=", [quantifier.low, index]), SMT.apply("<", [index, quantifier.high])])
+        set = quantifier.set
+        within =
+          if set
+            SMT.apply("select", [set, index])
+          else
+            SMT.conjunction([SMT.apply("<=", [quantifier.low, index]), SMT.apply("<", [index, quantifier.high])])
+          end
         body = SMT.substitute(quantifier.body, quantifier.variable.name, index, @origins)
         [within, holds ? body : SMT.negation(body)]
       end
@@ -217,6 +246,19 @@ module Roupe
         names = {}
         SMT.names(subject, names)
         names.keys.any? { |name| name.start_with?("?") }
+      end
+
+      # The values in the term that a set or a map is looked up with, or written with, by their terms
+      private def collect_members(subject, found)
+        unless subject.is_a?(SMT::Apply)
+          return
+        end
+        arguments = subject.arguments
+        key = arguments[1]
+        if key && ((subject.function == "select" && arguments.size == 2) || (subject.function == "store" && arguments.size == 3))
+          found[key.to_s] = key
+        end
+        arguments.each { |argument| collect_members(argument, found) }
       end
 
       # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are

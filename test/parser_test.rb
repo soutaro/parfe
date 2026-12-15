@@ -1020,8 +1020,28 @@ end")[1][:contract][0]
 end")[1][:contract][0]
     )
     assert_syntax_error "expected `=>` and the value of the key, but found `}`", "def add(k :: Symbol) → void
-  ensures known′ = {k}
+  ensures known′ = {k => 1, j}
 end"
+  end
+
+  # `{a, b}` is a set of the specifications, and `∅` the one without members
+  def test_set
+    assert_equal(
+      [:EnsuresNode, { formula: compare(
+        [:Post, { subject: spec_var(:tags) }],
+        :"=",
+        binary(:"∪", spec_var(:tags), [:Set, { elements: [spec_var(:tag), [:Literal, { value: :a }]] }])
+      ) }],
+      statement("def add(tag :: Symbol) → void
+  ensures tags′ = tags ∪ {tag, :a}
+end")[1][:contract][0]
+    )
+    assert_equal(
+      [:EnsuresNode, { formula: binary(:"⊆", [:Set, { elements: [spec_var(:k)] }], binary(:-, spec_var(:s), [:EmptySet])) }],
+      statement("def add(k :: Symbol) → void
+  ensures {k} ⊆ s - ∅
+end")[1][:contract][0]
+    )
   end
 
   def test_class_invariant

@@ -193,7 +193,7 @@ module Roupe
         node.arguments.each { |argument| check_formula(argument) }
       when AST::Spec::Post
         check_formula(node.subject)
-      when AST::Spec::Sequence
+      when AST::Spec::Sequence, AST::Spec::Set
         node.elements.each { |element| check_formula(element) }
       when AST::Spec::Map
         node.entries.each do |entry|

@@ -635,10 +635,11 @@ module Roupe
           sequence.arguments == array.arguments
       end
 
-      # Whether the map is of the entries of the `Hash`: `map⟨K, V⟩` of `Hash⟨K, V⟩`
+      # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, or the set of the members of the
+      # `Set`, `set⟨T⟩` of `Set⟨T⟩`
       private def entries_of?(map, hash)
-        map.is_a?(Types::ClassInstance) && map.name == [:map] && hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] &&
-          map.arguments == hash.arguments
+        map.is_a?(Types::ClassInstance) && hash.is_a?(Types::ClassInstance) && map.arguments == hash.arguments &&
+          ((map.name == [:map] && hash.name == [:Hash]) || (map.name == [:set] && hash.name == [:Set]))
       end
 
       # The type without `own` and `unique`, which a model does not say
