@@ -1,0 +1,64 @@
+import RBS::TypeName
+import RBS::Resolver::{TypeNameResolver, Context, Alias}
+
+module Names
+  # The name as RBS prints it
+  def self.show(name :: TypeName?) → String
+    return "nil" unless name
+    let namespace = name.namespace
+    if namespace
+      "#{show(namespace)}::#{name.name}"
+    elsif name.absolute
+      "::#{name.name}"
+    else
+      name.name.to_s
+    end
+  end
+end
+
+let foo = new TypeName(namespace: nil, name: :Foo, absolute: true)
+let names = new Set⟨TypeName⟩
+names << foo
+names << new TypeName(namespace: foo, name: :Bar, absolute: true)
+# `module Qux = Foo`, and two aliases of each other
+let aliases = {
+  new TypeName(namespace: nil, name: :Qux, absolute: true) => new Alias(
+    old_name: new TypeName(namespace: nil, name: :Foo, absolute: false),
+    context: nil
+  ),
+  new TypeName(namespace: nil, name: :Loop, absolute: true) => new Alias(
+    old_name: new TypeName(namespace: nil, name: :Spin, absolute: false),
+    context: nil
+  ),
+  new TypeName(namespace: nil, name: :Spin, absolute: true) => new Alias(
+    old_name: new TypeName(namespace: nil, name: :Loop, absolute: false),
+    context: nil
+  )
+}
+let resolver = new TypeNameResolver(names, aliases)
+let qux = new TypeName(namespace: nil, name: :Qux, absolute: false)
+let in_foo = new Context(outer: nil, module_name: foo)
+puts Names.show(
+    resolver.resolve_namespace(
+      new TypeName(namespace: qux, name: :Bar, absolute: false),
+      context: nil
+    )
+  )
+puts Names.show(
+    resolver.resolve_namespace(
+      new TypeName(namespace: nil, name: :Bar, absolute: false),
+      context: in_foo
+    )
+  )
+puts Names.show(
+    resolver.resolve_namespace(
+      new TypeName(namespace: nil, name: :Bar, absolute: false),
+      context: nil
+    )
+  )
+puts Names.show(
+    resolver.resolve_namespace(
+      new TypeName(namespace: nil, name: :Loop, absolute: false),
+      context: nil
+    )
+  )

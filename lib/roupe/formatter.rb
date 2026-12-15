@@ -620,8 +620,8 @@ module Roupe
       when ::Roupe::AST::AssertNode
         doc = concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
         lemma = node.lemma
-        # `by` is in the line where the formula ends
-        lemma ? concat(doc, " by ", spec_doc(lemma, ::Roupe::Formatter::SPEC_QUANTIFIER)) : doc
+        # `by` is in the line where the formula ends, or begins the next line of a long `assert`
+        lemma ? group(concat(doc, nest(concat(line, "by ", spec_doc(lemma, ::Roupe::Formatter::SPEC_QUANTIFIER))))) : doc
       when ::Roupe::AST::LemmaNode
         lemma_doc(node)
       when ::Roupe::AST::CheckNode

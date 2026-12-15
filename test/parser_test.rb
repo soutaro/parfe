@@ -943,6 +943,18 @@ end")
       ],
       statement("def f(n :: Integer) → void\n  assert n ≥ 0 by total(n)\n  by(n)\nend")[1][:body][1][:body]
     )
+    # `by` can begin the next line of a long `assert`
+    assert_equal(
+      [[:AssertNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }]],
+      statement("lemma other(n :: Integer)\n  assert n ≥ 0\n    by total(n)\nend")[1][:body]
+    )
+    assert_equal(
+      [
+        [:AssertNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }],
+        call(:puts, arguments: [lvar(:n)])
+      ],
+      statement("def f(n :: Integer) → void\n  assert n ≥ 0\n    by total(n)\n  puts n\nend")[1][:body][1][:body]
+    )
     # A lemma is used by `assert`, which says what it shows
     message = "`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`"
     assert_syntax_error message, "def f(n :: Integer) → void\n  by total(n)\nend"

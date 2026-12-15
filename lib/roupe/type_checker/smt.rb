@@ -20,7 +20,7 @@ module Roupe
       # `(f a b)`
       Apply = Data.define(:function, :arguments) do
         def to_s
-          "(#{SMT.quote(function)} #{arguments.map { |argument| argument.to_s }.join(" ")})"
+          SMT.write(self, +"")
         end
       end
 
@@ -72,6 +72,71 @@ module Roupe
         def to_s
           "(sum #{variable} #{sequence} #{body})"
         end
+      end
+
+      # Adds the term to the text, as `to_s` writes it: the text of an application is written once, without the texts
+      # of its arguments on their own, which are in it
+      def self.write(subject, text)
+        unless subject.is_a?(Apply)
+          return text << subject.to_s
+        end
+        text << "(" << quote(subject.function)
+        subject.arguments.each do |argument|
+          text << " "
+          write(argument, text)
+        end
+        text << ")"
+      end
+
+      # The text of the term, where an application that is in it more than once, as the same object, is written once,
+      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term
+      def self.shared_text(subject)
+        counts = {}.compare_by_identity
+        order = []
+        count_terms(subject, counts, order)
+        shared = order.select { |term| counts[term] > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
+        names = {}.compare_by_identity
+        text = +""
+        shared.each_with_index do |term, index|
+          name = "|shared #{index}|"
+          text << "(let ((" << name << " "
+          write_named(term, text, names)
+          text << ")) "
+          names[term] = name
+        end
+        write_named(subject, text, names)
+        text << (")" * shared.size)
+      end
+
+      # The applications in the term, after those in their arguments, with how many times each is in it
+      def self.count_terms(subject, counts, order)
+        unless subject.is_a?(Apply)
+          return
+        end
+        if counts.key?(subject)
+          counts[subject] += 1
+          return
+        end
+        counts[subject] = 1
+        subject.arguments.each { |argument| count_terms(argument, counts, order) }
+        order << subject
+      end
+
+      # Adds the term to the text, with the names of the terms that have them
+      def self.write_named(subject, text, names)
+        name = names[subject]
+        if name
+          return text << name
+        end
+        unless subject.is_a?(Apply)
+          return text << subject.to_s
+        end
+        text << "(" << quote(subject.function)
+        subject.arguments.each do |argument|
+          text << " "
+          write_named(argument, text, names)
+        end
+        text << ")"
       end
 
       # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are

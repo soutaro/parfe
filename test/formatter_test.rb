@@ -880,6 +880,8 @@ class FormatterTest < Minitest::Test
         def check(n :: Integer) → void
           assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
           assert sum_to(n) ≥ 0 by sum_to_nonnegative(n) if n >= 0
+          assert sum_to(n + 1000000000000000000000000) ≥ sum_to(n + 1000000000000000000000000) - 1000000
+            by sum_to_nonnegative(n)
         end
       end
     ROUPE
@@ -902,6 +904,7 @@ class FormatterTest < Minitest::Test
         def check(n :: Integer) → void
           assert   sum_to(n) ≥ 0 by   sum_to_nonnegative(n)
           assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)   if n >= 0
+          assert sum_to(n + 1000000000000000000000000) ≥ sum_to(n + 1000000000000000000000000) - 1000000 by sum_to_nonnegative(n)
         end
       end
     INPUT

@@ -17,9 +17,13 @@ module Roupe
     # the decreases checks of the measures say of the calls that are made: so it is computed to its end, or until the
     # query has `LIMIT` of them.
     #
+    # A quantifier of the query is written later for the elements and the members of the query (`Quantifiers`), with
+    # calls of the elements, as `(rec.0.reaches d x)` of `∀ x ∈ v. ¬reaches(d, x)`: what the function is of those that
+    # the query does not have yet is written with them, its term, whose calls are not unfolded again (`unfold`).
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written: what a
-    # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a quantifier, a sum, or a
-    # comprehension of the query writes for an element, after this.
+    # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a sum or a comprehension of the
+    # query writes for an element, after this.
     class Recursions
       ROUNDS = 2
 
@@ -49,8 +53,9 @@ module Roupe
       Pending = Data.define(:term, :numbers)
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
-      # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for
-      Expanded = Data.define(:assertions, :origins)
+      # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
+      # `defined` has the calls whose terms are written, by their texts, which `unfold` adds to, as it adds to `origins`.
+      Expanded = Data.define(:assertions, :origins, :defined)
 
       def initialize
         # The names of the functions of each group, by the terms of the group
@@ -130,7 +135,28 @@ module Roupe
           pending = unfolded
           round += 1
         end
-        Expanded.new(assertions: written + taller(written), origins: origins)
+        Expanded.new(assertions: written + taller(written), origins: origins, defined: defined)
+      end
+
+      # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
+      # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
+      def unfold(term, ending, defined, origins)
+        calls = []
+        collect(term, calls)
+        written = []
+        calls.each do |call|
+          key = call.to_s
+          if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
+            next
+          end
+          defined[key] = true
+          written << definition(call, origins)
+          function = @functions.fetch(call.function)
+          if function.link
+            written << linked(function, call)
+          end
+        end
+        written
       end
 
       # That the derivation of a height of the call is one of its least predicate, or that a least function has the

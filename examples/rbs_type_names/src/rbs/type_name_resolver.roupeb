@@ -1,0 +1,246 @@
+module RBS
+  module Resolver
+    class TypeNameResolver
+      let @all_names :: own Set⟨TypeName⟩
+      let @aliases :: own Hash⟨TypeName, Alias⟩
+      model declared = @all_names
+      model aliases = @aliases
+
+      def initialize(names, aliases)
+        @all_names = names
+        @aliases = aliases
+      end
+
+      def resolve_namespace(type_name, context:)
+        return type_name if type_name.absolute && @all_names.include?(type_name)
+        let resolved = resolve_namespace0(type_name, context, new Set⟨TypeName⟩)
+        assert resolved = means(declared, aliases, type_name, context)
+          by unvisited(declared, aliases, type_name, context)
+        resolved
+      end
+
+      # The module that the name means, through the aliases that are not visited: the namespace first, and the name in
+      # the module that it means, or the first word of the name, in the context. An alias leads to what its old name
+      # means in its context.
+      private pure def resolve_namespace0(
+        type_name :: TypeName,
+        context :: Context?,
+        visited :: Set⟨TypeName⟩
+      ) → TypeName?
+        ensures result = means_from(declared, aliases, type_name, context, visited.elements)
+        let namespace = type_name.namespace
+        if namespace
+          let outer = resolve_namespace0(namespace, context, visited)
+          return nil if outer == nil
+          let full = new TypeName(namespace: outer, name: type_name.name, absolute: true)
+          return full if @all_names.include?(full)
+          let entry = @aliases[full]
+          return nil if entry == nil
+          return normalize_namespace(full, entry.old_name, entry.context, visited)
+        end
+        let head = if type_name.absolute
+          let root_name = new TypeName(namespace: nil, name: type_name.name, absolute: true)
+          if @all_names.include?(root_name) || @aliases[root_name] != nil
+            root_name
+          else
+            nil
+          end
+        else
+          resolve_head_namespace(type_name.name, context)
+        end
+        return nil if head == nil
+        let entry = @aliases[head]
+        return normalize_namespace(head, entry.old_name, entry.context, visited) if entry
+        head
+      end
+
+      # What the old name of the alias means in the context of the alias, or nil where the alias is visited, which is a
+      # cycle
+      private pure def normalize_namespace(
+        type_name :: TypeName,
+        rhs :: TypeName,
+        context :: Context?,
+        visited :: Set⟨TypeName⟩
+      ) → TypeName?
+        requires aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared
+        ensures  result = (if type_name ∈ visited.elements
+          then nil
+          else means_from(declared, aliases, rhs, context, visited.elements ∪ {type_name}))
+        return nil if visited.include?(type_name)
+        let added = visited.dup
+        added << type_name
+        resolve_namespace0(rhs, context, added)
+      end
+
+      # The first module of the context, from the innermost, that has the name, or the root
+      private pure def resolve_head_namespace(head :: Symbol, context :: Context?) → TypeName?
+        ensures result = found(declared, aliases, context, head)
+        ensures result ≠ nil ⇒ result ∈ declared ∨ result ∈ aliases
+        if context
+          let name = new TypeName(namespace: context.module_name, name: head, absolute: true)
+          return name if @all_names.include?(name) || @aliases[name] != nil
+          return resolve_head_namespace(head, context.outer)
+        end
+        let root_name = new TypeName(namespace: nil, name: head, absolute: true)
+        return root_name if @all_names.include?(root_name) || @aliases[root_name] != nil
+        nil
+      end
+
+      # `placed` and `means` that do not go through the aliases of `v`, as `resolve_namespace0` does not go through the
+      # visited ones
+      least function placed_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
+        | placed_from(d, a, TypeName(nil, x, true), ctx, v) = TypeName(nil, x, true)
+        | placed_from(d, a, TypeName(nil, x, false), ctx, v) = found(d, a, ctx, x)
+        | ns ≠ nil ⟹
+          placed_from(d, a, TypeName(ns, x, abs), ctx, v) = TypeName(
+            means_from(d, a, ns, ctx, v),
+            x,
+            true
+          )
+
+      least function means_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
+        | placed_from(d, a, name, ctx, v) = full ∧ full ∈ d ⟹ means_from(d, a, name, ctx, v) = full
+        | placed_from(d, a, name, ctx, v) = full ∧
+            full ∉ d ∧
+            full ∉ v ∧
+            a[full] = Alias(old, actx) ⟹
+          means_from(d, a, name, ctx, v) = means_from(d, a, old, actx, v ∪ {full})
+
+      # The resolution of the name goes through the alias `x`: where the name is, in the old name of the alias there, or
+      # in the namespace
+      least predicate reaches(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, x :: TypeName)
+        | placed(d, a, name, ctx) = x ∧ x ∉ d ∧ x ∈ a ⟹ reaches(d, a, name, ctx, x)
+        | placed(d, a, name, ctx) = full ∧
+            full ∉ d ∧
+            a[full] = Alias(old, actx) ∧
+            reaches(d, a, old, actx, x) ⟹
+          reaches(d, a, name, ctx, x)
+        | ns ≠ nil ∧ reaches(d, a, ns, ctx, x) ⟹ reaches(d, a, TypeName(ns, y, abs), ctx, x)
+
+      # Not visiting an alias again leaves out no module: `resolve_namespace0` with no visited aliases is `means`
+      lemma unvisited(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?)
+        ensures means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+        if means(d, a, name, ctx) ≠ nil
+          assert means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+            by means_complete(d, a, name, ctx, ∅)
+        elsif means_from(d, a, name, ctx, ∅) ≠ nil
+          assert means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
+            by means_sound(d, a, name, ctx, ∅)
+        end
+      end
+
+      # What a name means without the aliases of `v` is what it means
+      lemma means_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means_from(d, a, name, ctx, v) ≠ nil
+        ensures   means(d, a, name, ctx) = means_from(d, a, name, ctx, v)
+        decreases means_from(d, a, name, ctx, v)
+        assert placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+          by placed_sound(d, a, name, ctx, v)
+        if placed_from(d, a, name, ctx, v) ≠ nil ∧
+          placed_from(d, a, name, ctx, v) ∉ d ∧
+          placed_from(d, a, name, ctx, v) ∈ a
+          assert means(
+            d,
+            a,
+            a[placed_from(d, a, name, ctx, v)].old_name,
+            a[placed_from(d, a, name, ctx, v)].context
+          ) = means_from(
+            d,
+            a,
+            a[placed_from(d, a, name, ctx, v)].old_name,
+            a[placed_from(d, a, name, ctx, v)].context,
+            v ∪ {placed_from(d, a, name, ctx, v)}
+          )
+            by means_sound(
+              d,
+              a,
+              a[placed_from(d, a, name, ctx, v)].old_name,
+              a[placed_from(d, a, name, ctx, v)].context,
+              v ∪ {placed_from(d, a, name, ctx, v)}
+            )
+        end
+      end
+
+      lemma placed_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed_from(d, a, name, ctx, v) ≠ nil
+        ensures   placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+        decreases placed_from(d, a, name, ctx, v)
+        if name.namespace ≠ nil
+          assert means(d, a, name.namespace, ctx) = means_from(d, a, name.namespace, ctx, v)
+            by means_sound(d, a, name.namespace, ctx, v)
+        end
+      end
+
+      # A name that means a module does not go through an alias whose old name goes through it again: that derivation
+      # would be in its own
+      lemma no_cycle(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, x :: TypeName)
+        requires  means(d, a, name, ctx) ≠ nil ∧ reaches(d, a, name, ctx, x)
+        ensures   x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+        decreases means(d, a, name, ctx)
+        if name.namespace ≠ nil ∧ reaches(d, a, name.namespace, ctx, x)
+          assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+            by no_cycle(d, a, name.namespace, ctx, x)
+        elsif placed(d, a, name, ctx) ≠ nil ∧
+          placed(d, a, name, ctx) ∉ d ∧
+          placed(d, a, name, ctx) ∈ a ∧
+          reaches(d, a, a[placed(d, a, name, ctx)].old_name, a[placed(d, a, name, ctx)].context, x)
+          assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+            by no_cycle(
+              d,
+              a,
+              a[placed(d, a, name, ctx)].old_name,
+              a[placed(d, a, name, ctx)].context,
+              x
+            )
+        elsif x ∈ a ∧ reaches(d, a, a[x].old_name, a[x].context, x)
+          assert false by no_cycle(d, a, a[x].old_name, a[x].context, x)
+        end
+      end
+
+      # A name that means a module, and does not go through the aliases of `v`, means it without them
+      lemma means_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means(d, a, name, ctx) ≠ nil
+        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
+        ensures   means_from(d, a, name, ctx, v) = means(d, a, name, ctx)
+        decreases means(d, a, name, ctx)
+        assert placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+          by placed_complete(d, a, name, ctx, v)
+        if placed(d, a, name, ctx) ≠ nil ∧ placed(d, a, name, ctx) ∉ d ∧ placed(d, a, name, ctx) ∈ a
+          assert ¬reaches(
+            d,
+            a,
+            a[placed(d, a, name, ctx)].old_name,
+            a[placed(d, a, name, ctx)].context,
+            placed(d, a, name, ctx)
+          )
+            by no_cycle(d, a, name, ctx, placed(d, a, name, ctx))
+          assert means_from(
+            d,
+            a,
+            a[placed(d, a, name, ctx)].old_name,
+            a[placed(d, a, name, ctx)].context,
+            v ∪ {placed(d, a, name, ctx)}
+          ) = means(d, a, a[placed(d, a, name, ctx)].old_name, a[placed(d, a, name, ctx)].context)
+            by means_complete(
+              d,
+              a,
+              a[placed(d, a, name, ctx)].old_name,
+              a[placed(d, a, name, ctx)].context,
+              v ∪ {placed(d, a, name, ctx)}
+            )
+        end
+      end
+
+      lemma placed_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed(d, a, name, ctx) ≠ nil
+        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
+        ensures   placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+        decreases placed(d, a, name, ctx)
+        if name.namespace ≠ nil
+          assert means_from(d, a, name.namespace, ctx, v) = means(d, a, name.namespace, ctx)
+            by means_complete(d, a, name.namespace, ctx, v)
+        end
+      end
+    end
+  end
+end
