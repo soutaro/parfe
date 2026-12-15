@@ -142,6 +142,33 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  RESOLVED = "the postcondition `result = means_from(declared, aliases, type_name, context, visited.elements)` of `resolve_namespace0` does not hold"
+
+  # Three of the changes of `src/rbs/type_name_resolver.roupeb` that the README of `examples/rbs_type_names` lists,
+  # each of which takes about 20 seconds to check
+  RBS_CHANGES = [
+    Change.new(
+      name: "does not follow an alias of the first word",
+      from: "        let entry = @aliases[head]\n        return normalize_namespace(head, entry.old_name, entry.context, visited) if entry\n",
+      to: "",
+      error: RESOLVED
+    ),
+    Change.new(
+      name: "does not add the alias to the visited ones",
+      from: "        added << type_name\n",
+      to: "",
+      error: "the postcondition `result = (if type_name ∈ visited.elements then nil else means_from(declared, aliases, rhs, context, " \
+        "visited.elements ∪ {type_name}))` of `normalize_namespace` does not hold"
+    ),
+    Change.new(
+      name: "takes a declared relative name as itself",
+      from: "return type_name if type_name.absolute && @all_names.include?(type_name)",
+      to: "return type_name if @all_names.include?(type_name)",
+      error: "the postcondition `¬(type_name.absolute ∧ type_name ∈ declared) ⇒ result = means(declared, aliases, type_name, context)` " \
+        "of `resolve_namespace` does not hold"
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -194,6 +221,23 @@ class ExamplesTest < Minitest::Test
       rent, refund
       salary
     OUTPUT
+  end
+
+  def test_rbs_type_names
+    assert_equal(<<~OUTPUT, run_example("rbs_type_names"))
+      ::Foo::Bar
+      ::Foo::Bar
+      nil
+      nil
+    OUTPUT
+  end
+
+  # The rules of what a name means reject the bodies that resolve it otherwise
+  def test_rbs_type_names_rejects_the_changes_of_the_bodies
+    errors = RBS_CHANGES.to_h do |change|
+      [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.roupeb", change)]
+    end
+    assert_equal(RBS_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else

@@ -3359,6 +3359,12 @@ module Roupe
       after.match?(/\A[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
     end
 
+    # Whether the lines after the next token, a newline, begin with `by` and a call
+    private def by_after_newlines?
+      after = (@source.content.byteslice(peek.location.end_pos, 256) || "").scrub("")
+      after.match?(/\A\s*by[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
+    end
+
     # `by total_append(s, t)` without `assert`, which says nothing of what the lemma shows here
     private def raise_bare_by
       raise_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`", peek)
@@ -3397,6 +3403,10 @@ module Roupe
       keyword = advance(:spec)
       formula = parse_formula
       lemma = nil
+      # `by` can begin the next line of a long `assert`
+      if keyword.type == :assert && peek.type == :newline && by_after_newlines?
+        skip_spec_newlines
+      end
       if by_statement?
         unless keyword.type == :assert
           raise_error("`check!` runs its formula, and a lemma is used by `assert`", peek)

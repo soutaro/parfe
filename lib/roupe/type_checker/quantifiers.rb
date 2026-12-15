@@ -19,6 +19,9 @@ module Roupe
     # in a set or a map, `(select a x)`, those that a set or a map is written with, `x` of `(store a x v)`, and the new
     # names, which are the members that `∃` that is true and `∀` that is false say.
     #
+    # What is written for an index or a member has calls of the measures that call themselves for it, whose terms the
+    # query does not have yet: `expand` is given what to write with it, which `Recursions#unfold` says.
+    #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
       ROUNDS = 3
@@ -51,17 +54,20 @@ module Roupe
         @inert = {}
         @origins = []
         @count = 0
+        @unfold = ->(_term) { [] }
       end
 
       # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms in
       # SMT-LIB: the new one and the one it is written for
       attr_reader :origins
 
-      # The assertions without quantifiers
-      def expand(assertions)
+      # The assertions without quantifiers. `unfold` gives the assertions to write with what is written for an index or
+      # a member.
+      def expand(assertions, unfold = ->(_term) { [] })
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
           return assertions
         end
+        @unfold = unfold
         written = []
         @pending = assertions.dup
         round = 0
@@ -165,7 +171,7 @@ module Roupe
           @members[found.to_s] = found
           within, matter = instance(quantifier, holds, found)
           guard = holds ? SMT.negation(atom) : atom
-          @pending << SMT.disjunction([guard, SMT.conjunction([within, matter])])
+          add(SMT.disjunction([guard, SMT.conjunction([within, matter])]))
           return
         end
         integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
@@ -180,7 +186,13 @@ module Roupe
         end
         within, matter = instance(quantifier, holds, index)
         guard = holds ? SMT.negation(atom) : atom
-        @pending << SMT.disjunction([guard, SMT.conjunction([within, matter])])
+        add(SMT.disjunction([guard, SMT.conjunction([within, matter])]))
+      end
+
+      # Writes what a quantifier says of an index or a member, with what `unfold` gives of it
+      private def add(written)
+        @pending << written
+        @pending.concat(@unfold.call(written))
       end
 
       # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
@@ -222,7 +234,7 @@ module Roupe
           used[key] = true
           @count += 1
           within, matter = instance(universal.quantifier, universal.holds, index)
-          @pending << SMT.disjunction([guard, SMT.negation(within), matter])
+          add(SMT.disjunction([guard, SMT.negation(within), matter]))
         end
         @used[universal] = used
       end
