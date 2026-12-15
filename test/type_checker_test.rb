@@ -684,6 +684,178 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A lambda takes the arguments of the function that it is given as: a parameter that declares its type takes any of
+  # them, and the lambda has as many parameters as the function
+  def test_lambdas_given_as_functions
+    assert_errors(
+      [
+        "12:7: expected `λ(Integer | nil) → Integer`, but `λ(Integer) → Integer`",
+        "24:7: expected `λ(Integer | nil) → Integer`, but `λ() → Integer`",
+        "28:7: expected `λ(Integer | nil) → Integer`, but `λ(Integer | nil, Integer) → Integer`",
+        "36:13: expected `(λ(Integer | nil) → Integer) | nil`, but `λ(Integer) → Integer`"
+      ],
+      <<~ROUPE
+      module Probe
+        def self.fn(f :: λ(Integer?) → Integer) → Integer
+          ensures result ≥ 0
+          let r = f.call(nil)
+          if r.nil?
+            return -1
+          end
+          0
+        end
+
+        def self.narrow → Integer
+          fn(->(x :: Integer) { x })
+        end
+
+        def self.wide → Integer
+          fn(->(x :: Integer | String | nil) { 1 })
+        end
+
+        def self.inferred → Integer
+          fn(->(x) { 1 })
+        end
+
+        def self.fewer → Integer
+          fn(-> { 1 })
+        end
+
+        def self.more → Integer
+          fn(->(x :: Integer?, y :: Integer) { 1 })
+        end
+
+        def self.optional(f :: (λ(Integer?) → Integer)?) → Integer
+          f ? 0 : 1
+        end
+
+        def self.given → Integer
+          optional(->(x :: Integer) { x })
+        end
+      end
+      ROUPE
+    )
+  end
+
+  # A type parameter that is `out` is in the types of what the objects give only, and one that is `in` in the types of
+  # what they take only: a `Box⟨Integer⟩` given as a `Box⟨Integer?⟩` is not given nil. The private methods,
+  # `initialize`, and `with` of a `data` are not of the objects that are given so.
+  def test_variance_of_type_parameters
+    assert_errors(
+      [
+        "9:15: `T` is `out`, but `write` takes a value of it",
+        "17:15: `T` is `in`, but `read` gives a value of it",
+        "20:6: `T` is `out`, but `Box` is a `Base⟨T⟩`, which does not give values of it only",
+        "39:6: `T` is `out`, but `write` takes a value of it",
+        "44:11: `T` is `out`, but `items` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "52:11: `T` is `out`, but `listed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "56:6: `T` is `out`, but `either` takes a value of it",
+        "60:6: `T` is `out`, but `fill` takes a value of it",
+        "64:6: `T` is `out`, but `bounded` takes a value of it",
+        "68:6: `T` is `out`, but `merge` takes a value of it",
+        "72:6: `T` is `out`, but `reader` takes a value of it",
+        "20:6: `T` is `out`, but `value=` takes a value of it",
+        "86:5: `B` is `in`, but `second` gives a value of it"
+      ],
+      <<~ROUPE
+      type list⟨E⟩ = Array⟨E⟩
+
+      class Base⟨T⟩
+      end
+
+      interface Reader⟨out T⟩
+        abstract def read → T
+        abstract def each(&blk :: λ(T) → void) → void
+        abstract def write(value :: T) → void
+          modifies self
+      end
+
+      interface Writer⟨in T⟩
+        abstract def write(value :: T) → void
+          modifies self
+        abstract def fill(&blk :: λ() → T) → void
+        abstract def read → T
+      end
+
+      class Box⟨out T⟩ < Base⟨T⟩
+        implements Reader⟨T⟩
+
+        var @value :: T
+
+        attr_writer :value
+
+        def initialize(value :: T) → void
+          @value = value
+        end
+
+        pure def read → T
+          @value
+        end
+
+        def each(&blk :: λ(T) → void) → void
+          blk.call(@value)
+        end
+
+        def write(value :: T) → void
+          modifies self
+          set(value)
+        end
+
+        pure def items → Array⟨T⟩
+          [@value]
+        end
+
+        pure def maybe → T?
+          @value
+        end
+
+        pure def listed → list⟨T⟩
+          [@value]
+        end
+
+        def either(value :: T | Integer) → void
+          nil
+        end
+
+        def fill(&blk :: λ() → T) → void
+          nil
+        end
+
+        def bounded⟨U < T⟩(value :: U) → void
+          nil
+        end
+
+        def merge(other :: Box⟨T⟩) → void
+          nil
+        end
+
+        def reader(other :: Reader⟨T⟩) → void
+          nil
+        end
+
+        def writer(other :: Writer⟨T⟩) → void
+          nil
+        end
+
+        private def set(value :: T) → void
+          modifies self
+          @value = value
+        end
+      end
+
+      data Pair⟨out A, in B⟩(first :: A, second :: B)
+      end
+
+      module Probe
+        def self.paired(pair :: Pair⟨Integer, Integer⟩) → Pair⟨Integer?, Integer⟩
+          let wide = pair :: Pair⟨Integer?, Integer⟩
+          wide.with(first: nil)
+        end
+      end
+      ROUPE
+    )
+  end
+
   # An exception that is not checked stops the program: `rescue` takes the checked ones only
   def test_exceptions_that_stop_the_program
     assert_errors(

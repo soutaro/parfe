@@ -280,14 +280,17 @@ module Roupe
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
           when AST::ClassNode
             check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            check_variance(statement, current_context)
             check_initializer(statement, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::ModuleNode, AST::InterfaceNode
             check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::DataNode
             # The fields are read with the type parameters of the data
             check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
             parameters = statement.type_parameters.map { |parameter| parameter.name }
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
             class_body(statement.name, statement.body, current_context)
@@ -477,6 +480,139 @@ module Roupe
         end
         if superclass
           check_declared(superclass, TypeContext.new(scopes: context.scopes, variables: variables))
+        end
+      end
+
+      # A type parameter that is `out` is in the types of what the objects give only, and one that is `in` in the types
+      # of what they take only, so that a `Box⟨Integer⟩` given as a `Box⟨Integer?⟩` is not given nil: of the methods
+      # of the objects but the private ones, which are called on `self` with its values, and `initialize` and `with`
+      # of a `data`, which create objects, of the attributes, and of the classes and the modules that it inherits, mixes in, and
+      # implements, which it is given as
+      private def check_variance(statement, context)
+        path = context.scopes.fetch(0).namespace + [statement.name]
+        definition = @definitions.class_definition(path)
+        if definition.nil?
+          return
+        end
+        variances = {}
+        definition.type_parameters.each do |parameter|
+          if parameter.variance
+            variances[parameter.name] = parameter.variance
+          end
+        end
+        if variances.empty?
+          return
+        end
+        ancestors = []
+        if definition.superclass
+          ancestors << definition.superclass
+        end
+        definition.mixins.each { |mixin| ancestors << mixin.type }
+        ancestors.concat(definition.implements)
+        ancestors.each do |ancestor|
+          misplaced_variables(ancestor, :out, variances, []).uniq.each do |name, _position|
+            only = variances.fetch(name) == :out ? "give values of it only" : "take values of it only"
+            error("`#{name}` is `#{variances.fetch(name)}`, but `#{path.join("::")}` is a `#{ancestor}`, which does not #{only}", statement.name_location)
+          end
+        end
+        definition.methods.each_value do |method|
+          # `with` of a `data` creates an object, as `initialize` does
+          if method.owner != path || method.visibility == :private || method.name == :initialize || (definition.kind == :data && method.name == :with)
+            next
+          end
+          location = method.node.is_a?(AST::DefNode) ? method.node.name_location : statement.name_location
+          method.overloads.each do |overload|
+            found = []
+            overload.type_parameters.each do |parameter|
+              if parameter.upper_bound
+                found.concat(misplaced_variables(parameter.upper_bound, :in, variances, []))
+              end
+            end
+            parameters = overload.parameters
+            [*parameters.requireds, *parameters.optionals, parameters.rest, *parameters.required_keywords.values, *parameters.optional_keywords.values, parameters.keyword_rest].each do |parameter|
+              if parameter
+                found.concat(misplaced_variables(parameter, :in, variances, []))
+              end
+            end
+            block = overload.block
+            if block
+              found.concat(misplaced_variables(block.function, :in, variances, []))
+            end
+            found.concat(misplaced_variables(overload.return_type, :out, variances, []))
+            found.uniq.each do |name, position|
+              how =
+                case position
+                when :in
+                  "takes a value of it"
+                when :out
+                  "gives a value of it"
+                else
+                  "has it in a type argument that is neither `out` nor `in`, whose values are given and taken"
+                end
+              error("`#{name}` is `#{variances.fetch(name)}`, but `#{method.name}` #{how}", location)
+            end
+          end
+        end
+      end
+
+      # The type parameters of the variances that the type has in a place that their variance does not allow, with the
+      # place: `position` is `:out` where the values of the type are given, `:in` where they are taken, and `:both`
+      # where they are given and taken, as in a type argument of neither `out` nor `in`
+      private def misplaced_variables(subject, position, variances, expanded)
+        case subject
+        when Types::Variable
+          variance = variances[subject.name]
+          variance && variance != position ? [[subject.name, position]] : []
+        when Types::ClassInstance, Types::Interface
+          definition = @definitions.class_definition(subject.name)
+          parameters = definition ? definition.type_parameters : []
+          found = []
+          subject.arguments.each_with_index do |argument, index|
+            parameter = parameters[index]
+            inner =
+              case parameter ? parameter.variance : nil
+              when :out
+                position
+              when :in
+                opposite_position(position)
+              else
+                :both
+              end
+            found.concat(misplaced_variables(argument, inner, variances, expanded))
+          end
+          found
+        when Types::Alias
+          if expanded.include?(subject)
+            []
+          else
+            misplaced_variables(@definitions.expand(subject), position, variances, expanded + [subject])
+          end
+        when Types::Union, Types::Tuple
+          subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded) }
+        when Types::Record
+          subject.fields.values.flat_map { |field| misplaced_variables(field, position, variances, expanded) }
+        when Types::Refinement
+          misplaced_variables(subject.base, position, variances, expanded)
+        when Types::Function
+          # A function takes its parameters and `self`, and gives its result and its exceptions
+          taken = [*subject.parameters, subject.self_type].compact.flat_map do |parameter|
+            misplaced_variables(parameter, opposite_position(position), variances, expanded)
+          end
+          given = [subject.return_type, *subject.raises].flat_map { |member| misplaced_variables(member, position, variances, expanded) }
+          taken + given
+        else
+          []
+        end
+      end
+
+      private def opposite_position(position)
+        case position
+        when :out
+          :in
+        when :in
+          :out
+        else
+          :both
         end
       end
 
@@ -867,7 +1003,8 @@ module Roupe
         when AST::LambdaNode
           function = members(expected).find { |member| member.is_a?(Types::Function) }
           if function.is_a?(Types::Function)
-            return lambda_node(node, function, locals, context)
+            # The parameters that the lambda declares take what the function is given
+            return check_typed(lambda_node(node, function, locals, context), expected, node.location)
           end
         when AST::IfNode
           return if_node(node, locals, context, expected)
