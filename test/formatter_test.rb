@@ -809,6 +809,40 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # A least predicate has its rules in the lines after it, each after `|`
+  def test_least_predicates
+    assert_format(<<~ROUPE, <<~INPUT)
+      # Names and what they mean
+      least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
+        # Declared
+        | n ∈ d ⟹ means(d, a, n, n)
+
+        | n ∈ a ∧ means(d, a, a[n], t) ∧ a[n] ≠ n ∧ a[n] ∉ d ∧ n ∉ d ∧ t ∈ d ⟹
+          means(d, a, n, t) # an alias
+        | means(d, a, :x, :x)
+
+      module Names
+        least predicate even(n :: Integer)
+          | even(0)
+          | even(n) ⟹ even(n + 2)
+      end
+    ROUPE
+      # Names and what they mean
+      least predicate   means( d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol )
+        # Declared
+        |   n ∈ d   ⟹   means(d, a, n, n)
+
+        | n ∈ a ∧ means(d, a, a[n], t) ∧ a[n] ≠ n ∧ a[n] ∉ d ∧ n ∉ d ∧ t ∈ d ⟹ means(d, a, n, t) # an alias
+        |means(d,a,:x,:x)
+
+      module Names
+        least predicate even(n :: Integer)
+          | even(0)
+          | even(n)⟹even(n+2)
+      end
+    INPUT
+  end
+
   # A lemma has its clauses after the line of its name, and the statements of its proof
   def test_lemmas
     assert_format(<<~ROUPE, <<~INPUT)

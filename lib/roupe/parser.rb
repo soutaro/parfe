@@ -454,6 +454,9 @@ module Roupe
       if peek.type == :measure
         return parse_measure
       end
+      if least_predicate?
+        return parse_least_predicate
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -3075,32 +3078,7 @@ module Roupe
       start = peek.location.start_pos
       advance(:expr_end)
       name = expect(:identifier, :expr_end)
-      parameters = []
-      if peek.type == :"("
-        advance(:expr_end)
-        until peek.type == :")"
-          parameter_start = peek.location.start_pos
-          parameter = expect(:identifier, :expr_end)
-          unless peek.type == :annotation
-            raise_expected("`::` and the type of the parameter")
-          end
-          advance(:type)
-          type = parse_type
-          switch_mode(:expr_end)
-          if peek.type == :where
-            type = parse_where(parameter.value.to_sym, type)
-          end
-          parameters << ::Roupe::AST::MeasureParameterNode.new(
-            name: parameter.value.to_sym, type: type, location: location_from(parameter_start)
-          )
-          unless accept(:",", :expr_end)
-            break
-          end
-        end
-        expect(:")", :type)
-      else
-        switch_mode(:type)
-      end
+      parameters = parse_measure_parameters(:type)
       unless peek.type == :"→"
         raise_expected("`→` and the type of the measure")
       end
@@ -3123,6 +3101,101 @@ module Roupe
         name: name.value.to_sym, name_location: name.location, parameters: parameters, return_type: return_type, body: body,
         decreases: decreases, location: location_from(start)
       )
+    end
+
+    # The parameters of a measure, `(entry :: Entry)`, or none, and the token after them, which is read in `mode`
+    private def parse_measure_parameters(mode)
+      parameters = []
+      unless peek.type == :"("
+        switch_mode(mode)
+        return parameters
+      end
+      advance(:expr_end)
+      until peek.type == :")"
+        parameter_start = peek.location.start_pos
+        parameter = expect(:identifier, :expr_end)
+        unless peek.type == :annotation
+          raise_expected("`::` and the type of the parameter")
+        end
+        advance(:type)
+        type = parse_type
+        switch_mode(:expr_end)
+        if peek.type == :where
+          type = parse_where(parameter.value.to_sym, type)
+        end
+        parameters << ::Roupe::AST::MeasureParameterNode.new(
+          name: parameter.value.to_sym, type: type, location: location_from(parameter_start)
+        )
+        unless accept(:",", :expr_end)
+          break
+        end
+      end
+      expect(:")", mode)
+      parameters
+    end
+
+    # Whether the statement is `least predicate`: `least` is a name elsewhere
+    private def least_predicate?
+      token = peek
+      unless token.type == :identifier && token.value == "least"
+        return false
+      end
+      after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
+      after.match?(/\A[ \t]+predicate\b/)
+    end
+
+    # `least predicate means(n :: Symbol, t :: Symbol)`, and its rules in the lines after it, as
+    # `| n ∈ declared ⟹ means(n, n)`
+    private def parse_least_predicate
+      start = peek.location.start_pos
+      advance(:expr_end)
+      keyword = advance(:expr_end)
+      name = expect(:identifier, :expr_end)
+      parameters = parse_measure_parameters(:expr_beg)
+      if peek.type == :"→"
+        raise_error("a least predicate is a formula, of `bool`, without `→` and a type", peek)
+      end
+      return_type = ::Roupe::AST::Types::Bool.new(location: keyword.location)
+      rules = []
+      while least_rule?
+        skip_newlines
+        rule_start = peek.location.start_pos
+        advance(:spec)
+        skip_spec_newlines
+        first = parse_formula
+        premises = nil
+        conclusion = first
+        if peek.type == :"⟹"
+          advance(:spec)
+          skip_spec_newlines
+          premises = first
+          conclusion = parse_formula
+        end
+        unless conclusion.is_a?(::Roupe::AST::Spec::Call) && conclusion.receiver.nil? && conclusion.name == name.value.to_sym
+          raise ::Roupe::SyntaxError.new(
+            "the conclusion of a rule of `#{name.value}` is a call of it, after `⟹`: `| premises ⟹ #{name.value}(…)`",
+            conclusion.location
+          )
+        end
+        rules << ::Roupe::AST::RuleNode.new(premises: premises, conclusion: conclusion, location: location_from(rule_start))
+      end
+      if rules.empty?
+        raise_error("a least predicate has its rules in the lines after it, each after `|`, as `| premises ⟹ #{name.value}(…)`", peek)
+      end
+      switch_mode(:expr_end)
+      ::Roupe::AST::MeasureNode.new(
+        name: name.value.to_sym, name_location: name.location, parameters: parameters, return_type: return_type, body: nil,
+        rules: rules, location: location_from(start)
+      )
+    end
+
+    # Whether the next line, after the comments, is a rule of a least predicate, which begins with `|`
+    private def least_rule?
+      switch_mode(:expr_beg)
+      peek
+      @lexer.restore(@token_state)
+      @token = nil
+      looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*\|(?!\|)/)
     end
 
     # Whether the line after the term of a measure is `decreases`

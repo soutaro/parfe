@@ -28,12 +28,22 @@ module Roupe
 
       # The function of a measure of a group: `parameters` are the names of the parameters in `body`, `sort` is `Bool`
       # for a measure of `bool`, whose `body` is a formula, and `Value` for the others, `type` is the type of the
-      # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil
-      Function = Data.define(:name, :parameters, :body, :sort, :type, :decreases)
+      # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
+      # the function of a least predicate whose derivations of a height the function is, of its arguments after the
+      # height, which it implies, or nil.
+      Function = Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link) do
+        def initialize(link: nil, **fields)
+          super
+        end
+      end
 
       # A term of a measure of a group, with the names of the functions of the measures of its group in the calls,
       # before it has its own name
-      Template = Data.define(:measure, :parameters, :body, :sort, :type, :decreases)
+      Template = Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link) do
+        def initialize(link: nil, **fields)
+          super
+        end
+      end
 
       # A term of the query whose calls are unfolded, with the numbers of `decreases` of the call whose term it is
       Pending = Data.define(:term, :numbers)
@@ -57,7 +67,7 @@ module Roupe
       # terms
       def define(templates)
         key = templates.map do |template|
-          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || []).join(" ")}"
+          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || []).join(" ")} #{template.link}"
         end.join("\n")
         found = @groups[key]
         if found
@@ -70,7 +80,8 @@ module Roupe
           name = names.fetch(Recursions.placeholder(template.measure))
           body = rename(template.body, names)
           @functions[name] = Function.new(
-            name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases
+            name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
+            link: template.link
           )
         end
         named = {}
@@ -109,13 +120,40 @@ module Roupe
               end
               defined[key] = true
               unfolded << Pending.new(term: definition(call, origins), numbers: computed ? numbers : nil)
+              link = @functions.fetch(call.function).link
+              if link
+                unfolded << Pending.new(term: SMT.implication(call, SMT.apply(link, call.arguments.drop(1))), numbers: nil)
+              end
             end
           end
           written += unfolded.map { |entry| entry.term }
           pending = unfolded
           round += 1
         end
-        Expanded.new(assertions: written, origins: origins)
+        Expanded.new(assertions: written + taller(written), origins: origins)
+      end
+
+      # The most facts that a derivation of a height is one of a greater height too
+      TALLER = 400
+
+      # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
+      # function of the derivations of the same predicate in the assertions, whose arguments can be the same
+      private def taller(assertions)
+        calls = []
+        assertions.each { |assertion| collect(assertion, calls) }
+        derivations = calls.uniq { |call| call.to_s }.select { |call| @functions.fetch(call.function).link }
+        facts = []
+        derivations.each do |lower|
+          derivations.each do |higher|
+            if facts.size >= TALLER || lower.equal?(higher) || lower.function != higher.function
+              next
+            end
+            same = lower.arguments.drop(1).zip(higher.arguments.drop(1)).map { |left, right| SMT.equality(left, right) }
+            heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))])
+            facts << SMT.implication(SMT.conjunction([heights] + same + [lower]), higher)
+          end
+        end
+        facts
       end
 
       # The integers of `decreases` of the call, which it computes of its arguments, or nil when one is not a number
