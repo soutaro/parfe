@@ -540,6 +540,11 @@ module Roupe
         text("model #{node.name} = #{node.variable}")
       when ::Roupe::AST::MeasureNode
         parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
+        rules = node.rules
+        if rules
+          header = concat("least predicate #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"))
+          return concat(header, nest(hardline, lines_doc(rules, node.location.end_pos) { |rule| rule_doc(rule) }))
+        end
         header = concat(
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
@@ -1336,6 +1341,16 @@ module Roupe
         clause?(member) ? clause_doc(member, width) : proof_doc(member)
       end
       body_with_end(header, inner)
+    end
+
+    # `| premises ⟹ means(n, t)` of a least predicate, which breaks its lines after the operators of the premises
+    private def rule_doc(node)
+      conclusion = spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_QUANTIFIER)
+      premises = node.premises
+      unless premises
+        return concat("| ", conclusion)
+      end
+      group(concat("| ", nest(concat(spec_doc(premises, ::Roupe::Formatter::SPEC_QUANTIFIER), " ⟹", line, conclusion))))
     end
 
     # A statement of the proof of a lemma

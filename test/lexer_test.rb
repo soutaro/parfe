@@ -115,6 +115,7 @@ class LexerTest < Minitest::Test
       lex("exists s in xs. s is Circle", :spec)
     )
     assert_equal [[:identifier, "n"], [:"≜", ":="], [:integer, "1"]], lex("n := 1", :spec)
+    assert_equal [[:"|", "|"], [:identifier, "p"], [:"⟹", "⟹"], [:identifier, "q"]], lex("| p ⟹ q", :spec)
   end
 
   def test_spec_words_are_identifiers_in_ruby

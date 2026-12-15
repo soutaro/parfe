@@ -823,6 +823,47 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
   end
 
+  def test_least_predicate
+    assert_equal(
+      [:MeasureNode, {
+        name: :means,
+        parameters: [[:MeasureParameterNode, { name: :n, type: named(:Symbol) }], [:MeasureParameterNode, { name: :t, type: named(:Symbol) }]],
+        return_type: [:Bool],
+        rules: [
+          [:RuleNode, {
+            premises: binary(:"∈", spec_var(:n), spec_var(:declared)),
+            conclusion: [:Call, { name: :means, arguments: [spec_var(:n), spec_var(:n)] }]
+          }],
+          [:RuleNode, {
+            premises: binary(:"∧", [:Call, { name: :means, arguments: [spec_var(:n), spec_var(:t)] }], compare(spec_var(:n), :"≠", spec_var(:t))),
+            conclusion: [:Call, { name: :means, arguments: [spec_var(:n), spec_var(:t)] }]
+          }],
+          [:RuleNode, { conclusion: [:Call, { name: :means, arguments: [[:Literal, { value: :a }], [:Literal, { value: :a }]] }] }]
+        ]
+      }],
+      statement("least predicate means(n :: Symbol, t :: Symbol)
+  # Declared
+  | n ∈ declared ⟹ means(n, n)
+
+  | means(n, t) ∧
+    n ≠ t ⟹ means(n, t)
+  | means(:a, :a)")
+    )
+    # `least` is a name elsewhere
+    assert_equal(
+      [:StatementsNode, { body: [[:LocalVariableWriteNode, { name: :least, value: [:IntegerNode, { value: 1 }] }], [:LocalVariableReadNode, { name: :least }]] }],
+      statement("def f(least :: Integer) → Integer\n  least = 1\n  least\nend")[1][:body]
+    )
+    message = "the conclusion of a rule of `p` is a call of it, after `⟹`: `| premises ⟹ p(…)`"
+    assert_syntax_error message, "least predicate p(n :: Integer)\n  | q(n)"
+    assert_syntax_error message, "least predicate p(n :: Integer)\n  | n > 0 ⟹ p(n).x"
+    message = "a least predicate has its rules in the lines after it, each after `|`, as `| premises ⟹ p(…)`"
+    assert_syntax_error message, "least predicate p(n :: Integer)\n"
+    assert_syntax_error message, "least predicate p(n :: Integer)\n  || p(0)"
+    assert_syntax_error "a least predicate is a formula, of `bool`, without `→` and a type", "least predicate p(n :: Integer) → bool\n  | p(0)"
+    assert_syntax_error "unexpected `⟹`", "def f → void\n  assert n > 0 ⟹ true\nend"
+  end
+
   def test_lemma
     assert_equal(
       [:LemmaNode, {

@@ -9031,6 +9031,310 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A least predicate holds of what its rules derive: a proof has the formula of its rules of the arguments of the
+  # calls, as of a measure, without `decreases`
+  def test_least_predicates
+    assert_errors(
+      [
+        "21:6: the proof of `wrong` does not show `n ∈ d`, when means(d, a, n, t) = true",
+        "36:6: the proof of `six` does not show `even(6)`, when even(6) = false",
+        "50:4: the postcondition `even(result)` of `odd` does not hold, when result = 1, even(result) = false",
+        "64:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
+      ],
+      <<~ROUPE
+        # The names that mean a declared name, through aliases
+        least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
+          | n ∈ d ⟹ means(d, a, n, n)
+          | n ∈ a ∧ means(d, a, a[n], t) ⟹ means(d, a, n, t)
+
+        lemma declared_means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
+          requires n ∈ d
+          ensures means(d, a, n, n)
+        end
+
+        lemma through_alias(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
+          requires a = {:B => :A} ∧ d = {:A}
+          ensures means(d, a, :B, :A)
+        end
+
+        lemma declared_or_alias(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
+          requires means(d, a, n, t) ∧ n ∉ d
+          ensures n ∈ a
+        end
+
+        lemma wrong(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
+          requires means(d, a, n, t)
+          ensures n ∈ d
+        end
+
+        least predicate even(n :: Integer)
+          | even(0)
+          | even(n) ⟹ even(n + 2)
+
+        lemma four
+          ensures even(4)
+          assert even(2)
+        end
+
+        # A proof has the rules of the calls that its facts and its goal write, and of the calls in their formulas
+        lemma six
+          ensures even(6)
+        end
+
+        class Steps
+          def step(n :: Integer) → Integer
+            requires even(n)
+            ensures even(result)
+            n + 2
+          end
+
+          def odd(n :: Integer) → Integer
+            requires even(n)
+            ensures even(result)
+            n + 1
+          end
+
+          def count(limit :: Integer) → Integer
+            ensures even(result)
+            var i = 0
+            while i < limit
+              invariant even(i)
+              i = i + 2
+            end
+            i
+          end
+
+          def inside → void
+            least predicate inside(n :: Integer)
+              | inside(0)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The conclusion of a rule has variables and the shapes of the arguments, and its premises read the predicates of its
+  # group where they hold
+  def test_rules_of_least_predicates
+    assert_errors(
+      [
+        "26:6: the proof of `inner` does not show `full = [:h]`, when found(known, [[:A]], :h, full) = true",
+        "56:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "57:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "58:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
+        "59:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
+        "60:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
+        "64:17: `k` is not a variable of the rule, which are the names of its conclusion: a name of its premises only is not supported yet",
+        "69:16: `mixed` and `size_of` call each other: a least predicate and a measure do not call each other",
+        "73:14: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "76:4: `arity` takes 1 argument"
+      ],
+      <<~ROUPE
+        data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
+        end
+
+        # A context, outermost first, finds a name where it is declared, innermost first
+        least predicate found(known :: set⟨seq⟨Symbol⟩⟩, ctx :: seq⟨seq⟨Symbol⟩⟩, head :: Symbol, full :: seq⟨Symbol⟩)
+          | [head] ∈ known ⟹ found(known, [], head, [head])
+          | m + [head] ∈ known ⟹ found(known, ctx + [m], head, m + [head])
+          | m + [head] ∉ known ∧ found(known, ctx, head, full) ⟹ found(known, ctx + [m], head, full)
+
+        lemma innermost(known :: set⟨seq⟨Symbol⟩⟩)
+          requires [:A, :h] ∈ known ∧ [:h] ∈ known
+          ensures found(known, [[:A]], :h, [:A, :h])
+          ensures found(known, [], :h, [:h])
+        end
+
+        lemma outer(known :: set⟨seq⟨Symbol⟩⟩)
+          requires [:A, :h] ∉ known ∧ [:h] ∈ known
+          ensures found(known, [[:A]], :h, [:h])
+        end
+
+        lemma not_inner(known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩)
+          requires found(known, [[:A]], :h, full) ∧ [:A, :h] ∉ known
+          ensures full = [:h]
+        end
+
+        lemma inner(known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩)
+          requires found(known, [[:A]], :h, full)
+          ensures full = [:h]
+        end
+
+        least predicate first(s :: seq⟨Integer⟩)
+          | first([0] + s)
+          | first(s) ⟹ first([x] + s)
+
+        lemma second
+          ensures first([1, 0])
+          ensures ¬first([])
+        end
+
+        least predicate placed(n :: Name, ns :: seq⟨Symbol⟩)
+          | placed(Name(ns, x), ns)
+
+        lemma placed_of(n :: Name)
+          ensures placed(n, n.namespace)
+        end
+
+        least predicate same(a :: Integer, b :: Integer)
+          | same(a, a)
+
+        lemma same_of(a :: Integer, b :: Integer)
+          requires same(a, b)
+          ensures a = b
+        end
+
+        least predicate negated(n :: Integer)
+          | ¬negated(n - 1) ⟹ negated(n)
+          | (negated(n + 1) ⇒ n > 0) ⟹ negated(n)
+          | (negated(n + 1) ⇔ n > 0) ⟹ negated(n)
+          | (if negated(n + 1) then n > 0 else n < 0) ⟹ negated(n)
+          | [negated(n + 1)] = [true] ⟹ negated(n)
+          | negated(n + 1) ∨ (n > 0 ⇒ negated(n + 2)) ⟹ negated(n)
+
+        least predicate witness(n :: Integer)
+          | witness(n) ∧ k > 0 ⟹ witness(n)
+
+        measure size_of(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else size_of(n - 1) + (if mixed(n) then 1 else 0)
+          decreases n
+
+        least predicate mixed(n :: Integer)
+          | size_of(n) > 0 ⟹ mixed(n)
+
+        least predicate all_of(s :: seq⟨Integer⟩, n :: Integer)
+          | (∀ x ∈ s. all_of(s, x)) ⟹ all_of(s, n)
+
+        least predicate arity(n :: Integer)
+          | arity(n, n)
+      ROUPE
+    )
+  end
+
+  # A lemma with `decreases` of a call of a least predicate is proved by induction on its derivations: its
+  # preconditions show the call, and the lemmas of its group are used of the derivations before the last rule
+  def test_induction_on_derivations
+    assert_errors(
+      [
+        "49:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 21655, even(n) = true",
+        "54:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 28881, even(n) = false",
+        "55:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
+        "63:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
+        "72:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
+        "106:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers"
+      ],
+      <<~ROUPE
+        least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
+          | n ∈ d ⟹ means(d, a, n, n)
+          | n ∈ a ∧ means(d, a, a[n], t) ⟹ means(d, a, n, t)
+
+        # A name means one name at most
+        lemma only_one(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t1 :: Symbol, t2 :: Symbol)
+          requires ∀ x ∈ a. x ∉ d
+          requires means(d, a, n, t1) ∧ means(d, a, n, t2)
+          ensures t1 = t2
+          decreases means(d, a, n, t1)
+          if n ∈ a
+            assert t1 = t2 by only_one(d, a, a[n], t1, t2)
+          end
+        end
+
+        # A cycle of two aliases means nothing
+        lemma cycle(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, t :: Symbol)
+          requires a[:A] = :B ∧ a[:B] = :A ∧ :A ∉ d ∧ :B ∉ d
+          requires means(d, a, :A, t)
+          ensures false
+          decreases means(d, a, :A, t)
+          assert false by cycle(d, a, t)
+        end
+
+        least predicate even(n :: Integer)
+          | even(0)
+          | even(n) ⟹ even(n + 2)
+
+        lemma even_mod(n :: Integer)
+          requires even(n)
+          ensures n % 2 = 0
+          decreases even(n)
+          if n ≠ 0
+            assert (n - 2) % 2 = 0 by even_mod(n - 2)
+          end
+        end
+
+        lemma not_three
+          ensures ¬even(3)
+          if even(3)
+            assert false by even_mod(3)
+          end
+        end
+
+        lemma same(n :: Integer)
+          requires even(n)
+          ensures n % 2 = 0
+          decreases even(n)
+          assert n % 2 = 0 by same(n)
+        end
+
+        lemma unshown(n :: Integer)
+          ensures n % 2 = 0
+          decreases even(n)
+          assert n % 2 = 0 by unshown(n - 2)
+        end
+
+        lemma ping(n :: Integer)
+          requires even(n)
+          ensures n ≥ 0
+          decreases even(n)
+          if n ≠ 0
+            assert n - 2 ≥ 0 by pong(n - 2)
+          end
+        end
+
+        lemma pong(n :: Integer)
+          requires even(n)
+          ensures n ≥ 0
+          decreases n
+          if n ≠ 0
+            assert n - 2 ≥ 0 by ping(n - 2)
+          end
+        end
+
+        # Least predicates that call each other, and lemmas of their derivations
+        least predicate ev(n :: Integer)
+          | ev(0)
+          | od(n - 1) ⟹ ev(n)
+
+        least predicate od(n :: Integer)
+          | ev(n - 1) ⟹ od(n)
+
+        lemma ev_nonnegative(n :: Integer)
+          requires ev(n)
+          ensures n ≥ 0
+          decreases ev(n)
+          if n ≠ 0
+            assert n - 1 ≥ 1 by od_positive(n - 1)
+          end
+        end
+
+        lemma od_positive(n :: Integer)
+          requires od(n)
+          ensures n ≥ 1
+          decreases od(n)
+          assert n - 1 ≥ 0 by ev_nonnegative(n - 1)
+        end
+
+        least predicate zero(n :: Integer)
+          | zero(0)
+
+        lemma nothing_smaller(n :: Integer)
+          requires zero(n)
+          ensures n = 0
+          decreases zero(n)
+          assert n = 0 by nothing_smaller(n)
+        end
+      ROUPE
+    )
+  end
+
   def test_invariants_before_pure_methods
     assert_errors(
       [

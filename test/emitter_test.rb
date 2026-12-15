@@ -275,6 +275,31 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  # A least predicate is erased, with its rules, as a measure is
+  def test_least_predicates
+    assert_emit(<<~RUBY, <<~ROUPE)
+
+
+
+
+      class Steps
+        def step(n)
+          n + 2
+        end
+      end
+    RUBY
+      least predicate even(n :: Integer)
+        | even(0)
+        # More
+        | even(n) ⟹ even(n + 2)
+      class Steps
+        def step(n :: Integer) → Integer
+          n + 2
+        end
+      end
+    ROUPE
+  end
+
   # A lemma and `assert φ by` are erased, as the program does not run them
   def test_lemmas
     assert_emit(<<~RUBY, <<~ROUPE)

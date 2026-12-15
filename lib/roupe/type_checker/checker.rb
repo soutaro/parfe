@@ -1294,7 +1294,8 @@ module Roupe
         when AST::AssertNode
           assert_node(node, locals, context)
         when AST::MeasureNode
-          error("a measure is declared at the top of a file, or in the body of a module or a class", node.location)
+          kind = node.rules ? "a least predicate" : "a measure"
+          error("#{kind} is declared at the top of a file, or in the body of a module or a class", node.location)
           Typed.new(type: nil_type, locals: locals)
         when AST::LemmaNode
           error("a lemma is declared at the top of a file, or in the body of a module or a class", node.location)

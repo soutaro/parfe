@@ -360,11 +360,20 @@ module Roupe
     # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`: a
     # function of the specifications, which the contracts call and the code does not. `body` is a term or a formula of
     # `Spec`. `decreases` is the `DecreasesNode` in the line after the term, of a measure that calls itself.
-    MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :location) do
-      def initialize(decreases: nil, **fields)
+    #
+    # `least predicate means(n :: Symbol, t :: Symbol)`, with its rules in the lines after it, is a measure of `bool`
+    # too, whose `rules` are `RuleNode`s and whose `body` is nil: it holds of the arguments that the rules derive, and
+    # of no others. `return_type` is its `bool`.
+    MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :rules, :location) do
+      def initialize(decreases: nil, rules: nil, **fields)
         super
       end
     end
+
+    # `| n ∈ aliases ∧ means(aliases[n], t) ⟹ means(n, t)` of a least predicate: the `conclusion`, a `Spec::Call` of
+    # the predicate, holds where the formula of `premises` does, which is nil of a rule that is its conclusion only.
+    # The names of the conclusion are the variables of the rule.
+    RuleNode = ::Data.define(:premises, :conclusion, :location)
 
     # `entry :: Entry` of a measure
     MeasureParameterNode = ::Data.define(:name, :type, :location)

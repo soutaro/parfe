@@ -36,7 +36,7 @@ module Roupe
         names = {}
         group.each { |member| names[member.name] = member }
         found = []
-        walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
+        walk_terms(definition, found)
         found.select { |site| names.key?(site.callee.name) }
       end
 
@@ -54,7 +54,7 @@ module Roupe
         calls = {}
         definitions.each do |definition|
           found = []
-          walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
+          walk_terms(definition, found)
           calls[definition.name] = found.map { |site| site.callee }.uniq
         end
         state = Tarjan.new(calls)
@@ -74,6 +74,45 @@ module Roupe
         names = {}
         definition.node.parameters.each { |parameter| names[parameter.name] = true }
         names
+      end
+
+      # The calls in the term of the measure, or in the rules of a least predicate, whose variables are the names of
+      # their conclusions
+      private def walk_terms(definition, found)
+        rules = definition.node.rules
+        unless rules
+          walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
+          return
+        end
+        rules.each do |rule|
+          bound = {}
+          rule.conclusion.arguments.each { |argument| MeasureCalls.variables(argument, bound) }
+          rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [], [], false, found) }
+          walk(rule.premises, definition, bound, [], [], false, found)
+        end
+      end
+
+      # The names of the variables in a term of the conclusion of a rule, without the names that are called
+      def self.variables(node, found)
+        case node
+        when AST::Spec::Variable
+          found[node.name] = true
+        when AST::Spec::Binary
+          variables(node.left, found)
+          variables(node.right, found)
+        when AST::Spec::Unary
+          variables(node.operand, found)
+        when AST::Spec::Call
+          receiver = node.receiver
+          if receiver
+            variables(receiver, found)
+          end
+          node.arguments.each { |argument| variables(argument, found) }
+        when AST::Spec::Sequence, AST::Spec::Set
+          node.elements.each { |element| variables(element, found) }
+        when AST::Spec::Data
+          node.arguments.each { |argument| variables(argument, found) }
+        end
       end
 
       # The calls of the measures in the node, with the conditions where they are
