@@ -14,7 +14,7 @@ module Roupe
     # The statements at the top of a file that are not code
     DECLARATIONS = [
       AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
-      AST::ImportNode, AST::TypeAliasNode, AST::MeasureNode, AST::ExternNode
+      AST::ImportNode, AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode
     ].freeze
 
     # `checked` is what the type checker gives for the files of `loaded`

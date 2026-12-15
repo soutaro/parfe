@@ -8206,6 +8206,311 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A lemma states what holds of its parameters where its preconditions hold, and its proof shows it; `by` of a call
+  # proves the preconditions of the arguments, and gives the postconditions
+  def test_lemmas
+    assert_errors(
+      [
+        "13:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 21657, sum_to(n) = -1",
+        "27:4: cannot prove `sum_to(n) ≥ 0`, when n = 23613, sum_to(n) = -1",
+        "31:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1"
+      ],
+      <<~ROUPE
+        measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+          decreases n
+
+        lemma sum_to_nonnegative(n :: Integer)
+          requires n ≥ 0
+          ensures sum_to(n) ≥ 0
+          decreases n
+          if n > 0
+            by sum_to_nonnegative(n - 1)
+          end
+        end
+
+        lemma no_proof(n :: Integer)
+          requires n ≥ 0
+          ensures sum_to(n) ≥ 0
+        end
+
+        class Sums
+          def check(n :: Integer) → void
+            requires n ≥ 0
+            by sum_to_nonnegative(n)
+            assert sum_to(n) ≥ 0
+          end
+
+          def without(n :: Integer) → void
+            requires n ≥ 0
+            assert sum_to(n) ≥ 0
+          end
+
+          def unproved(n :: Integer) → void
+            by sum_to_nonnegative(n)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A proof is written with `assert`, `by`, and `if`, whose branches give what they show under their conditions
+  def test_proofs_of_lemmas
+    assert_errors(
+      [],
+      <<~ROUPE
+        measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+          decreases n
+
+        measure total(s :: Seq⟨Integer⟩) → Integer ≜
+          if s = [] then 0 else total(s.first(s.size - 1)) + s[s.size - 1]
+          decreases s.size
+
+        lemma at_least(n :: Integer)
+          requires n ≥ 0
+          ensures sum_to(n) ≥ n
+          decreases n
+          if n = 0
+            assert sum_to(0) = 0
+          elsif n = 1
+            assert sum_to(1) = 1
+          else
+            by at_least(n - 1)
+            assert sum_to(n) = sum_to(n - 1) + n
+          end
+        end
+
+        lemma nonnegative_total(s :: Seq⟨Integer⟩)
+          requires ∀ i ∈ 0...s.size. s[i] ≥ 0
+          ensures total(s) ≥ 0
+          decreases s.size
+          if s ≠ []
+            by nonnegative_total(s.first(s.size - 1))
+          end
+        end
+
+        # A refinement of a parameter is proved of the argument as a precondition is
+        lemma refined(n :: Integer where n ≥ 0)
+          ensures sum_to(n) ≥ 0
+          decreases n
+          if n > 0
+            by refined(n - 1)
+          end
+        end
+
+        class Counter
+          model count :: Integer
+          var @count :: Integer
+          model count = @count
+
+          def initialize → void
+            @count = 0
+          end
+
+          # A lemma of a class is called by its name in the class, and reads the models of its parameters
+          lemma counted(counter :: Counter)
+            requires counter.count ≥ 0
+            ensures sum_to(counter.count) ≥ 0
+            by refined(counter.count)
+          end
+
+          def bump → void
+            modifies count
+            requires count ≥ 0
+            ensures sum_to(count′) ≥ 0
+            @count = @count + 1
+            by counted(self)
+          end
+
+          def check(xs :: Array⟨Integer⟩) → void
+            requires ∀ i ∈ 0...xs.size. xs.elements[i] ≥ 0
+            by nonnegative_total(xs.elements)
+            assert total(xs.elements) ≥ 0
+            xs.each do |x|
+              if x >= 0
+                by nonnegative_total([x, x])
+              end
+            end
+            var i = 0
+            while i < 3
+              invariant 0 ≤ i ≤ 3
+              by refined(i)
+              i = i + 1
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_errors_of_proofs
+    assert_errors(
+      [
+        "4:6: the proof of `one_branch` does not show `sum_to(n) ≥ n`, when n = 14682, sum_to(n) = 14681, sum_to(0) = 0, sum_to(1) = 1",
+        "15:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
+        "27:5: `refined` takes 1 argument",
+        "28:13: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
+        "29:13: `n - 1` may not be `{ n :: Integer where n ≥ 0 }`, when n = 0",
+        "30:5: `sum_to` is not a lemma",
+        "31:5: `missing` is not a lemma",
+        "35:10: `self` is not an object of a class here",
+        "39:10: `result` is only in `ensures`",
+        "43:10: `′` is only in `ensures`",
+        "46:14: the parameter `n` of `untyped` has no type",
+        "51:4: a lemma is declared at the top of a file, or in the body of a module or a class"
+      ],
+      <<~ROUPE
+        measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+          decreases n
+
+        lemma one_branch(n :: Integer)
+          requires n ≥ 0
+          ensures sum_to(n) ≥ n
+          if n = 0
+            assert sum_to(0) = 0
+          elsif n = 1
+            assert sum_to(1) = 1
+          end
+        end
+
+        lemma failing(n :: Integer)
+          assert sum_to(n) = 0
+        end
+
+        lemma refined(n :: Integer where n ≥ 0)
+          ensures sum_to(n) ≥ 0
+          decreases n
+          if n > 0
+            by refined(n - 1)
+          end
+        end
+
+        lemma wrong_calls(n :: Integer)
+          by refined(n, n)
+          by refined(:a)
+          by refined(n - 1)
+          by sum_to(n)
+          by missing(n)
+        end
+
+        lemma with_self(n :: Integer)
+          ensures self = self
+        end
+
+        lemma with_result(n :: Integer)
+          ensures result = 1
+        end
+
+        lemma with_prime(n :: Integer)
+          ensures n′ = n
+        end
+
+        lemma untyped(n)
+        end
+
+        class Sums
+          def inside → void
+            lemma nested(n :: Integer)
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A lemma that calls itself, directly or through others, is proved by induction: `decreases` of each call is smaller
+  def test_decreases_of_lemmas
+    assert_errors(
+      [
+        "26:2: `none` does not call itself, and has no `decreases`",
+        "29:6: `again` calls itself: write `decreases` with the integers that its calls make smaller",
+        "36:2: `decreases n` of `same` does not decrease at `by same(n)`, when n = 0",
+        "42:4: `decreases n` of `negative` does not decrease at `by negative(n - 1)`, when n = -1",
+        "58:2: the lemmas that call each other have as many terms in `decreases`",
+        "63:2: the lemmas that call each other have as many terms in `decreases`",
+        "68:2: a lemma has one `decreases`",
+        "69:2: `decreases n` of `twice` does not decrease at `by twice(n - 1)`, when n = -1",
+        "73:12: `decreases` of a lemma takes integers, and `:a` is `:a`"
+      ],
+      <<~ROUPE
+        measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
+          decreases n
+
+        measure odd(n :: Integer) → bool ≜ if n ≤ 0 then false else even(n - 1)
+          decreases n
+
+        lemma even_or_odd(n :: Integer)
+          requires n ≥ 0
+          ensures even(n) ∨ odd(n)
+          decreases n
+          if n > 0
+            by odd_or_even(n - 1)
+          end
+        end
+
+        lemma odd_or_even(n :: Integer)
+          requires n ≥ 0
+          ensures odd(n) ∨ even(n)
+          decreases n
+          if n > 0
+            by even_or_odd(n - 1)
+          end
+        end
+
+        lemma none(n :: Integer)
+          decreases n
+        end
+
+        lemma again(n :: Integer)
+          by again(n)
+        end
+
+        lemma same(n :: Integer)
+          requires n ≥ 0
+          decreases n
+          by same(n)
+        end
+
+        lemma negative(n :: Integer)
+          decreases n
+          if n ≤ 0
+            by negative(n - 1)
+          end
+        end
+
+        lemma pair(a :: Integer, b :: Integer)
+          requires a ≥ 0 ∧ b ≥ 0
+          decreases a, b
+          if b > 0
+            by pair(a, b - 1)
+          elsif a > 0
+            by pair(a - 1, 10)
+          end
+        end
+
+        lemma ping(n :: Integer)
+          decreases n, 0
+          by pong(n - 1)
+        end
+
+        lemma pong(n :: Integer)
+          decreases n
+          by ping(n - 1)
+        end
+
+        lemma twice(n :: Integer)
+          decreases n
+          decreases n
+          by twice(n - 1)
+        end
+
+        lemma label(n :: Integer)
+          decreases :a
+          by label(n - 1)
+        end
+      ROUPE
+    )
+  end
+
   def test_invariants_before_pure_methods
     assert_errors(
       [

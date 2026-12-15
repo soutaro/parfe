@@ -608,6 +608,10 @@ module Roupe
         concat("constraint ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
         concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      when ::Roupe::AST::ByNode
+        concat("by ", spec_doc(node.call, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      when ::Roupe::AST::LemmaNode
+        lemma_doc(node)
       when ::Roupe::AST::CheckNode
         concat("check! ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       else
@@ -1301,6 +1305,59 @@ module Roupe
         header_doc = concat(header_doc, header_comment(header_line, first_pos))
         body_with_end(header_doc, contract_and_statements_doc(contract, body, node.location.end_pos))
       end
+    end
+
+    # A lemma with its clauses, and with its proof and `end` in an implementation
+    private def lemma_doc(node)
+      parameters = node.parameters.map do |parameter|
+        type = parameter.type
+        type ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, type)) : text(parameter.name.to_s)
+      end
+      header = concat("lemma #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"))
+      contract = node.contract
+      width = clause_width(contract)
+      body = node.body
+      unless body
+        if contract.empty?
+          return header
+        end
+        return concat(header, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
+      end
+      inner = lines_doc(contract + body, node.location.end_pos) do |member|
+        clause?(member) ? clause_doc(member, width) : proof_doc(member)
+      end
+      body_with_end(header, inner)
+    end
+
+    # A statement of the proof of a lemma
+    private def proof_doc(node)
+      if node.is_a?(::Roupe::AST::ProofIfNode)
+        return concat(proof_branches_doc(node, "if"), hardline, "end")
+      end
+      statement_doc(node)
+    end
+
+    # `if φ` or `elsif φ` with the statements of its case, and those of the other cases, before `end`
+    private def proof_branches_doc(node, keyword)
+      else_body = node.else_body
+      then_limit = else_body.empty? ? node.location.end_pos : else_body[0].location.start_pos
+      first_then = node.then_body[0]
+      comment = header_comment(node.location.start_line, first_then ? first_then.location.start_pos : then_limit)
+      parts = [concat("#{keyword} ", spec_doc(node.condition, ::Roupe::Formatter::SPEC_QUANTIFIER), comment)]
+      then_doc = lines_doc(node.then_body, then_limit) { |statement| proof_doc(statement) }
+      unless empty?(then_doc)
+        parts << nest(hardline, then_doc)
+      end
+      first = else_body[0]
+      if first.is_a?(::Roupe::AST::ProofIfNode) && else_body.size == 1 && first.location.text.start_with?("elsif")
+        parts << hardline
+        parts << proof_branches_doc(first, "elsif")
+      elsif first
+        parts << hardline
+        parts << text("else")
+        parts << nest(hardline, lines_doc(else_body, node.location.end_pos) { |statement| proof_doc(statement) })
+      end
+      concat(*parts)
     end
 
     private def parameters_empty?(node)

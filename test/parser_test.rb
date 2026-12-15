@@ -628,7 +628,7 @@ class ParserTest < Minitest::Test
   end
 
   def test_not_supported_yet
-    assert_syntax_error "`lemma` is not supported yet", "class A\n  lemma size_is_one\nend"
+    assert_syntax_error "`axiom` is not supported yet", "class A\n  axiom size_is_one\nend"
   end
 
   def test_refinements
@@ -816,6 +816,74 @@ end")[1][:body][1][:body][0]
     )
     assert_syntax_error "expected `→` and the type of the measure, but found `≜`", "measure limit ≜ 100"
     assert_syntax_error "expected `::` and the type of the parameter, but found `)`", "measure twice(x) → Integer ≜ x"
+  end
+
+  def test_lemma
+    assert_equal(
+      [:LemmaNode, {
+        name: :total,
+        parameters: [
+          [:LemmaParameterNode, { name: :s, type: named(:Seq, arguments: [named(:Integer)]) }],
+          [:LemmaParameterNode, { name: :n, type: [:Refinement, { name: :n, type: named(:Integer), formula: compare(spec_var(:n), :"≥", spec_int(0)) }] }]
+        ],
+        contract: [
+          [:RequiresNode, { formula: compare(spec_var(:n), :>, spec_int(0)) }],
+          [:EnsuresNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)) }],
+          [:DecreasesNode, { terms: [spec_var(:n)] }]
+        ],
+        body: [
+          [:AssertNode, { formula: compare(spec_var(:n), :>, spec_int(0)) }],
+          [:ProofIfNode, {
+            condition: compare(spec_var(:n), :>, spec_int(1)),
+            then_body: [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:s), binary(:-, spec_var(:n), spec_int(1))] }] }]],
+            else_body: [[:ProofIfNode, {
+              condition: compare(spec_var(:n), :"=", spec_int(1)),
+              else_body: [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:s), spec_int(0)] }] }]]
+            }]]
+          }]
+        ]
+      }],
+      statement("lemma total(s :: Seq⟨Integer⟩, n :: Integer where n ≥ 0)
+  requires n > 0
+  ensures n ≥ 0
+  decreases n
+  assert n > 0
+  if n > 1 then
+    by total(s, n - 1)
+  elsif n = 1
+  else
+    by total(s, 0)
+  end
+end")
+    )
+    # `by` and a call is a statement of a method too, and `by(n)` is a call of `by`
+    assert_equal(
+      [[:ByNode, { call: [:Call, { name: :total, arguments: [spec_var(:n)] }] }], call(:by, arguments: [lvar(:n)])],
+      statement("def f(n :: Integer) → void\n  by total(n)\n  by(n)\nend")[1][:body][1][:body]
+    )
+    # A specification states a lemma, without its proof and `end`
+    stated = ::Roupe::Parser.parse(::Roupe::Source.from_string("lemma total(n :: Integer)
+  ensures n ≥ 0
+
+lemma other
+  requires 1 > 0", name: "sums.roupe"), specification: true).program.statements.body.map { |node| dump(node) }
+    assert_equal(
+      [
+        [:LemmaNode, {
+          name: :total, parameters: [[:LemmaParameterNode, { name: :n, type: named(:Integer) }]],
+          contract: [[:EnsuresNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)) }]]
+        }],
+        [:LemmaNode, { name: :other, contract: [[:RequiresNode, { formula: compare(spec_int(1), :>, spec_int(0)) }]] }]
+      ],
+      stated
+    )
+    assert_syntax_error(
+      "a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`",
+      "lemma total(n :: Integer)\n  modifies n\nend"
+    )
+    assert_syntax_error "the proof of a lemma is written with `assert`, `by`, and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
+    assert_syntax_error "`by` takes a call of a lemma, as `by total_append(s, t)`", "lemma total(n :: Integer)\n  by foo(1).bar\nend"
+    assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total(n :: Integer) ensures n > 0\nend"
   end
 
   def test_raises_when

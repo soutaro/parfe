@@ -369,6 +369,23 @@ module Roupe
     # `entry :: Entry` of a measure
     MeasureParameterNode = ::Data.define(:name, :type, :location)
 
+    # `lemma total_append(s :: Seq⟨Entry⟩, t :: Seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
+    # lines after it: a statement of the specifications that its body proves, and that `by total_append(a, b)` uses.
+    # `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof, the
+    # `AssertNode`s, `ByNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has none.
+    LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location)
+
+    # `s :: Seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
+    LemmaParameterNode = ::Data.define(:name, :type, :location)
+
+    # `by total_append(s, t)`: what the lemma states of the arguments, which `call`, a `Spec::Call`, gives it, holds
+    # here, after its preconditions are proved
+    ByNode = ::Data.define(:call, :location)
+
+    # `if φ … else … end` in the body of a lemma: the statements of each case, with the formula or its negation.
+    # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.
+    ProofIfNode = ::Data.define(:condition, :then_body, :else_body, :location)
+
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`
     InvariantNode = ::Data.define(:formula, :location)
 

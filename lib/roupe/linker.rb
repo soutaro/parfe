@@ -49,6 +49,9 @@ module Roupe
 
     def initialize
       @specified = {}
+      # The lemmas of the specifications by their paths, and whether each has a body in an implementation
+      @lemmas = {}
+      @proved = {}
       @linkage = Linkage.new
       @diagnostics = []
     end
@@ -89,6 +92,14 @@ module Roupe
     private def collect(statements, namespace)
       statements.body.each do |statement|
         case statement
+        when AST::LemmaNode
+          path = namespace + [statement.name]
+          if @lemmas.key?(path)
+            error("`#{path.join("::")}` is already declared", statement.name_location)
+          else
+            @lemmas[path] = statement
+          end
+          statement.contract.each { |clause| check_clause(clause) }
         when AST::ClassNode, AST::ModuleNode, AST::DataNode
           path = namespace + [statement.name]
           specified = (@specified[path] ||= Specified.new(path: path, methods: {}, implemented: {}, models: {}, modeled: {}))
@@ -220,6 +231,8 @@ module Roupe
         when AST::ExternNode
           error("`extern` is written in a specification, a `.roupe` file", statement.location)
           nil
+        when AST::LemmaNode
+          lemma(statement, namespace)
         else
           statement
         end
@@ -264,6 +277,8 @@ module Roupe
             attributes(statement, path, specified)
           end
           statement
+        when AST::LemmaNode
+          lemma(statement, path)
         when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::ExternNode
           implement(AST::StatementsNode.new(body: [statement], location: statement.location), path).body[0]
         else
@@ -366,6 +381,44 @@ module Roupe
         formula: declaration.formula,
         contract: declaration.contract + node.contract
       )
+      @linkage.link(declaration, linked)
+      linked
+    end
+
+    # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
+    # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
+    private def lemma(node, namespace)
+      path = namespace + [node.name]
+      declaration = @lemmas[path]
+      unless declaration
+        return node
+      end
+      name = path.join("::")
+      if @proved[path]
+        error("`#{name}` is already proved", node.name_location)
+        return nil
+      end
+      @proved[path] = true
+      count = @diagnostics.size
+      written = node.parameters.map { |parameter| parameter.name }
+      declared = declaration.parameters.map { |parameter| parameter.name }
+      if written != declared
+        error("the parameters of `#{name}` are (#{declared.join(", ")}) in the specification", node.name_location)
+      end
+      typed = node.parameters.find { |parameter| parameter.type }
+      if typed
+        error("the types of the parameters of `#{name}` are written in the specification", typed.location)
+      end
+      node.contract.each do |clause|
+        unless clause.is_a?(AST::DecreasesNode)
+          keyword = clause.is_a?(AST::RequiresNode) ? "requires" : "ensures"
+          error("`#{keyword}` of `#{name}` is written in the specification", clause.location)
+        end
+      end
+      unless @diagnostics.size == count
+        return nil
+      end
+      linked = node.with(parameters: declaration.parameters, contract: declaration.contract + node.contract)
       @linkage.link(declaration, linked)
       linked
     end

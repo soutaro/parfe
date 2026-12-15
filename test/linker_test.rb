@@ -1045,4 +1045,92 @@ class LinkerTest < Minitest::Test
       check({ "journal.roupe" => specification, "journal.roupeb" => implementation, "main.roupeb" => main.sub("= [2, 3]", "= [1, 2]") })
     )
   end
+
+  LEMMA_SPECIFICATION = <<~ROUPE
+    # The sum of the numbers up to n
+    measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+      decreases n
+
+    # The sum is not negative
+    lemma sum_to_nonnegative(n :: Integer)
+      requires n ≥ 0
+      ensures sum_to(n) ≥ 0
+
+    class Sums
+      def initialize → void
+
+      lemma sum_to_one
+        ensures sum_to(1) = 1
+
+      def sum(n :: Integer) → Integer
+        requires n ≥ 0
+        ensures result = sum_to(n) ∧ result ≥ 0
+    end
+  ROUPE
+
+  LEMMA_IMPLEMENTATION = <<~ROUPE
+    lemma sum_to_nonnegative(n)
+      decreases n
+      if n > 0
+        by sum_to_nonnegative(n - 1)
+      end
+    end
+
+    class Sums
+      def initialize
+      end
+
+      def sum(n)
+        var total = 0
+        var i = 0
+        while i < n
+          invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+          i = i + 1
+          total = total + i
+        end
+        by sum_to_nonnegative(n)
+        total
+      end
+    end
+  ROUPE
+
+  # A lemma of a specification is stated there, and proved in the implementation, which can add `decreases`; one
+  # without a proof is proved without statements, and one of an implementation is internal
+  def test_lemmas
+    lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
+    assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
+    assert_equal(
+      ["src/sums.roupeb:20:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 7178, sum_to(n) = -1"],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    by sum_to_nonnegative(n)\n", "")))
+    )
+    assert_equal(
+      [
+        "src/sums.roupeb:2:2: `sum_to_nonnegative` does not call itself, and has no `decreases`",
+        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 15923, sum_to(n) = -1"
+      ],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("by sum_to_nonnegative(n - 1)", "assert n > 0")))
+    )
+    assert_equal(
+      ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 283, sum_to(n) = -1"],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub(/\Alemma.*?^end\n/m, "")))
+    )
+    assert_equal(
+      [
+        "src/sums.roupeb:1:25: the types of the parameters of `sum_to_nonnegative` are written in the specification",
+        "src/sums.roupeb:2:2: `ensures` of `sum_to_nonnegative` is written in the specification"
+      ],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)\n", "lemma sum_to_nonnegative(n :: Integer)\n  ensures n = n\n")))
+    )
+    assert_equal(
+      ["src/sums.roupeb:1:6: the parameters of `sum_to_nonnegative` are (n) in the specification"],
+      check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)", "lemma sum_to_nonnegative(m)").sub("(n - 1)", "(m - 1)")))
+    )
+    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  by sum_to_nonnegative(n - 1)\nend\n\n"
+    implementation = internal + LEMMA_IMPLEMENTATION.sub("    by sum_to_nonnegative(n)\n", "    by sum_to_nonnegative(n)\n    by positive(n) if n > 0\n")
+    assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, implementation))
+    assert_equal(
+      ["src/sums.roupe:9:2: a specification has no code: write it in the implementation, the `.roupeb` file"],
+      check(lemma_files.call(LEMMA_SPECIFICATION.sub("  ensures sum_to(n) ≥ 0\n", "  ensures sum_to(n) ≥ 0\n  by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
+    )
+  end
 end

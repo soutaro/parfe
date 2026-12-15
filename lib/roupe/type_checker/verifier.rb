@@ -115,6 +115,7 @@ module Roupe
         @recursions = Recursions.new
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = []
+        @lemma_calls = LemmaCalls.new(definitions)
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
         # their calls
         @ending = []
@@ -1845,10 +1846,6 @@ module Roupe
         unless called
           return
         end
-        alternatives = caller.each_index.map do |index|
-          same = (0...index).map { |before| SMT.equality(called.fetch(before), caller.fetch(before)) }
-          SMT.conjunction(same + [SMT.apply("<=", [SMT.number(0), caller.fetch(index)]), SMT.apply("<", [called.fetch(index), caller.fetch(index)])])
-        end
         terms = definition.node.decreases.terms.map { |term| term.location.text }.join(", ")
         message = "`decreases #{terms}` of `#{definition.node.name}` does not decrease at the call `#{text}`"
         # What a call of the group is, which is what the measure is where the calls end, is not known here: the calls
@@ -1856,27 +1853,248 @@ module Roupe
         # types of the measures. The measures of the other groups are known, as their calls end.
         functions = recursive_functions(@measure_calls.group(definition), scope.state)
         @ending = functions ? functions.values : []
-        proved = prove(facts, SMT.disjunction(alternatives), labels)
+        proved = prove(facts, smaller(called, caller), labels)
         @ending = []
         report(proved, message, site.node.location, labels)
       end
 
       # The numbers of the terms of `decreases` of the measure
       private def decreases_numbers(definition, scope)
+        integer_terms(definition.node.decreases.terms, scope, "a measure")
+      end
+
+      # The numbers of the terms of `decreases` of a measure or a lemma, which are integers
+      private def integer_terms(terms, scope, kind)
         integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
         numbers = []
-        definition.node.decreases.terms.each do |term|
+        terms.each do |term|
           bound = value(term, scope, {})
           unless bound
             return nil
           end
           unless @subtyping.subtype?(bound.type, integer)
-            error("`decreases` of a measure takes integers, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            error("`decreases` of #{kind} takes integers, and `#{term.location.text}` is `#{bound.type}`", term.location)
             return nil
           end
           numbers << SMT.number_of(bound.term)
         end
         numbers
+      end
+
+      # That the numbers of `decreases` of a call are smaller than those where it is made: one of them is smaller and
+      # the one of the caller is not negative, after those that are the same
+      private def smaller(called, caller)
+        alternatives = caller.each_index.map do |index|
+          same = (0...index).map { |before| SMT.equality(called.fetch(before), caller.fetch(before)) }
+          SMT.conjunction(same + [SMT.apply("<=", [SMT.number(0), caller.fetch(index)]), SMT.apply("<", [called.fetch(index), caller.fetch(index)])])
+        end
+        SMT.disjunction(alternatives)
+      end
+
+      # --- Lemmas
+      #
+      # A lemma states what holds of its parameters where its preconditions hold, and its body proves it with `assert`,
+      # `by`, and `if`, which the program does not run. `by total_append(s, t)` proves the preconditions of the lemma of
+      # the arguments, and gives what it states of them: in a method, in the state where it is written, and in a proof,
+      # where a call of a lemma that calls it, directly or through others, is the hypothesis of an induction, whose
+      # `decreases` decreases.
+
+      # A lemma whose proof is being checked, with the lemmas of its group and the numbers of its `decreases`, of which
+      # the calls of the group are smaller
+      Proving = Data.define(:definition, :group, :numbers)
+
+      # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
+      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
+      # its `decreases`, or nil
+      Stated = Data.define(:definition, :refined, :requires, :ensures, :numbers)
+
+      # Reports the errors of a lemma and of its proof, whose statements are written in `scopes`
+      def check_lemma(definition, scopes)
+        node = definition.node
+        name = node.name
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        variables = {}
+        node.parameters.each do |parameter|
+          if variables.key?(parameter.name)
+            error("the parameter `#{parameter.name}` is already declared", parameter.location)
+          end
+          type = parameter.type
+          unless type
+            error("the parameter `#{parameter.name}` of `#{name}` has no type", parameter.location)
+            return
+          end
+          declared = @definitions.resolve(type, context)
+          variables[parameter.name] = Bound.new(term: fresh(parameter.name.to_s, declared), type: declared)
+        end
+        scope = SpecScope.new(variables: variables, receiver: nil, state: Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {})
+        labels = {}
+        variables.each { |variable, bound| labels[variable.to_s] = bound.term }
+        facts = []
+        ensures = []
+        node.contract.each do |clause|
+          case clause
+          when AST::RequiresNode
+            term = formula(clause.formula, scope, labels)
+            if term
+              facts << term
+            end
+          when AST::EnsuresNode
+            term = formula(clause.formula, scope, labels)
+            if term
+              ensures << [clause, term]
+            end
+          end
+        end
+        proving = lemma_proving(definition, scope)
+        proved = proof(node.body || [], scope.with(type_context: TypeContext.new(scopes: scopes, variables: [])), facts, labels, proving)
+        # The errors are of the proof, which is where the lemma is written with its body
+        ensures.each do |clause, term|
+          message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ")}`"
+          report(prove(proved, term, labels), message, node.name_location, labels)
+        end
+      end
+
+      # The lemma as its proof is checked, with the numbers of its `decreases` where it calls itself
+      private def lemma_proving(definition, scope)
+        node = definition.node
+        group = @lemma_calls.group(definition)
+        clauses = node.contract.select { |clause| clause.is_a?(AST::DecreasesNode) }
+        if clauses.size > 1
+          error("a lemma has one `decreases`", clauses.fetch(1).location)
+        end
+        decreases = clauses[0]
+        unless group
+          if decreases
+            error("`#{node.name}` does not call itself, and has no `decreases`", decreases.location)
+          end
+          return nil
+        end
+        unless decreases
+          others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
+          through = others.empty? ? "" : " through #{others.join(", ")}"
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
+          return Proving.new(definition: definition, group: group, numbers: nil)
+        end
+        numbers = integer_terms(decreases.terms, scope, "a lemma")
+        Proving.new(definition: definition, group: group, numbers: numbers)
+      end
+
+      # The facts after the statements of a proof, which are proved from the facts before them
+      private def proof(statements, scope, facts, labels, proving)
+        statements.each do |statement|
+          case statement
+          when AST::AssertNode
+            term = formula(statement.formula, scope, labels)
+            if term
+              report(prove(facts, term, labels), "cannot prove `#{statement.formula.location.text.gsub(/\s+/, " ")}`", statement.location, labels)
+              facts += [term]
+            end
+          when AST::ByNode
+            facts += by_lemma(statement, facts, scope, labels, proving)
+          when AST::ProofIfNode
+            condition = formula(statement.condition, scope, labels)
+            unless condition
+              next
+            end
+            negation = SMT.negation(condition)
+            then_facts = proof(statement.then_body, scope, facts + [condition], labels, proving).drop(facts.size + 1)
+            else_facts = proof(statement.else_body, scope, facts + [negation], labels, proving).drop(facts.size + 1)
+            facts += [SMT.disjunction([SMT.conjunction([condition] + then_facts), SMT.conjunction([negation] + else_facts)])]
+          else
+            error("the proof of a lemma is written with `assert`, `by`, and `if`", statement.location)
+          end
+        end
+        facts
+      end
+
+      # `by L(a, b)` with the facts where it is written: the preconditions of the lemma of the arguments are proved, and
+      # what it states of them is given. In the proof of a lemma of its group, `proving`, its `decreases` decreases.
+      def by_lemma(node, facts, scope, labels, proving)
+        call = node.call
+        stated = lemma_call(call, scope, labels)
+        unless stated
+          return []
+        end
+        name = stated.definition.node.name
+        stated.refined.each do |argument, declared, term|
+          text = argument.location.text.gsub(/\s+/, " ")
+          report(prove(facts, term, labels), "`#{text}` may not be `#{declared}`", argument.location, labels)
+        end
+        stated.requires.each do |clause, term|
+          message = "the precondition `#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{name}` does not hold"
+          report(prove(facts, term, labels), message, node.location, labels)
+        end
+        if proving && proving.group.any? { |member| member.name == stated.definition.name }
+          caller = proving.numbers
+          called = stated.numbers
+          if caller && called && caller.size == called.size
+            terms = proving.definition.node.contract.find { |clause| clause.is_a?(AST::DecreasesNode) }.terms.map { |term| term.location.text }
+            message = "`decreases #{terms.join(", ")}` of `#{proving.definition.node.name}` does not decrease at `by #{call.location.text}`"
+            report(prove(facts, smaller(called, caller), labels), message, node.location, labels)
+          elsif caller && called
+            error("the lemmas that call each other have as many terms in `decreases`", node.location)
+          end
+        end
+        stated.ensures
+      end
+
+      # What the lemma of a call states of its arguments, in the state of the scope
+      def lemma_call(call, scope, labels)
+        definition = @definitions.resolve_lemma(call.name, scope.type_context.scopes)
+        unless definition
+          error("`#{call.name}` is not a lemma", call.name_location)
+          return nil
+        end
+        node = definition.node
+        name = node.name
+        parameters = node.parameters
+        arguments = call.arguments
+        unless parameters.size == arguments.size
+          error("`#{name}` takes #{parameters.size} #{parameters.size == 1 ? "argument" : "arguments"}", call.location)
+          return nil
+        end
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        variables = {}
+        # A refinement of a parameter is proved of the argument from the facts, as a precondition is
+        refined = []
+        parameters.each_with_index do |parameter, index|
+          type = parameter.type
+          argument = arguments.fetch(index)
+          bound = value(argument, scope, labels)
+          unless type && bound
+            return nil
+          end
+          declared = @definitions.resolve(type, context)
+          unless given?(bound, declared)
+            unless @subtyping.subtype?(bound.type, Types.union(plain_members(declared)))
+              error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
+              return nil
+            end
+            refined << [argument, declared, type_fact(bound.term, declared)]
+          end
+          variables[parameter.name] = Bound.new(term: bound.term, type: declared)
+        end
+        called = SpecScope.new(variables: variables, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {})
+        requires = []
+        ensures = []
+        numbers = nil
+        node.contract.each do |clause|
+          case clause
+          when AST::RequiresNode, AST::EnsuresNode
+            term = formula(clause.formula, called, {})
+            unless term
+              return nil
+            end
+            if clause.is_a?(AST::RequiresNode)
+              requires << [clause, term]
+            else
+              ensures << term
+            end
+          when AST::DecreasesNode
+            numbers ||= integer_terms(clause.terms, called, "a lemma")
+          end
+        end
+        Stated.new(definition: definition, refined: refined, requires: requires, ensures: ensures, numbers: numbers)
       end
 
       # --- Methods with formulas
