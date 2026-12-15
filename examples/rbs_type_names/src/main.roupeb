@@ -1,5 +1,5 @@
 import RBS::{TypeName, name_kind}
-import RBS::Resolver::{TypeNameResolver, Context, Alias}
+import RBS::Resolver::{TypeNameResolver, Context, Alias, Resolution}
 
 module Names
   # The name as RBS prints it
@@ -23,6 +23,12 @@ module Names
   def self.relative(namespace :: TypeName?, name :: Symbol, kind :: name_kind) → TypeName
     ensures result = TypeName(namespace, name, false, kind)
     new TypeName(namespace: namespace, name: name, absolute: false, kind: kind)
+  end
+
+  # What the name resolves to, and the names that the resolution looks up
+  def self.show_dependencies(resolution :: Resolution) → String
+    let names = resolution.names.to_a.map { |name| show(name) }
+    "#{show(resolution.type_name)} <- #{names.join(", ")}"
   end
 end
 
@@ -67,3 +73,10 @@ puts Names.show(
   )
 puts Names.show(resolver.resolve(Names.relative(nil, :_Each, :interface), context: nil))
 puts Names.show(resolver.resolve(Names.relative(nil, :Loop, :class), context: nil))
+# The names that RBS resolves `_Each` again after an edit of: those in `Bar` and in `Foo`, and the modules
+puts Names.show_dependencies(
+    resolver.resolve_with_dependencies(Names.relative(nil, :_Each, :interface), context: in_bar)
+  )
+puts Names.show_dependencies(
+    resolver.resolve_with_dependencies(Names.relative(nil, :Loop, :class), context: nil)
+  )
