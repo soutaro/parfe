@@ -359,8 +359,12 @@ module Roupe
 
     # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`: a
     # function of the specifications, which the contracts call and the code does not. `body` is a term or a formula of
-    # `Spec`.
-    MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :location)
+    # `Spec`. `decreases` is the `DecreasesNode` in the line after the term, of a measure that calls itself.
+    MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :location) do
+      def initialize(decreases: nil, **fields)
+        super
+      end
+    end
 
     # `entry :: Entry` of a measure
     MeasureParameterNode = ::Data.define(:name, :type, :location)

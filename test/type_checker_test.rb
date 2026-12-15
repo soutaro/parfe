@@ -3465,7 +3465,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "4:39: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
         "5:42: `symbol` is `Symbol`, and its term is `Integer`",
-        "6:42: the measure `again` calls itself, which is not supported yet",
+        "6:10: `again` calls itself: write `decreases` with the integers that its calls make smaller",
         "7:42: `@x` is not declared in the class",
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
@@ -7997,29 +7997,211 @@ class TypeCheckerTest < Minitest::Test
   def test_measures_that_call_each_other
     assert_errors(
       [
-        "3:38: the measure `even` calls itself, which is not supported yet",
-        "1:39: the measure `odd` calls itself, which is not supported yet"
+        "1:8: `even` calls itself through `odd`: write `decreases` with the integers that its calls make smaller",
+        "3:8: `odd` calls itself through `even`: write `decreases` with the integers that its calls make smaller"
       ],
       <<~ROUPE
         measure even(n :: Integer) → Integer ≜ odd(n)
 
         measure odd(n :: Integer) → Integer ≜ even(n)
+      ROUPE
+    )
+  end
 
-        class Counter
-          var @count :: Integer
+  # A measure that calls itself is a function of the queries, which they unfold at their calls
+  def test_recursive_measures
+    assert_errors(
+      [
+        "43:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 7068, n = 17403, total = 14135, sum_to(i) = 14134",
+        "53:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
+        "62:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
+      ],
+      <<~ROUPE
+        type nat = { n :: Integer where n ≥ 0 }
 
-          def initialize → void
-            @count = 0
+        measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+          decreases n
+
+        measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
+          decreases n
+
+        measure odd(n :: Integer) → bool ≜ if n ≤ 0 then false else even(n - 1)
+          decreases n
+
+        measure joined(lines :: Seq⟨Text⟩) → Text ≜
+          if lines = [] then "" else joined(lines.first(lines.size - 1)) + lines[lines.size - 1] + "\\n"
+          decreases lines.size
+
+        measure steps(a :: Integer, b :: Integer) → Integer ≜
+          if a ≤ 0 then b else (if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1)
+          decreases a, b
+
+        measure exclaimed(t :: Text, n :: Integer) → Text ≜ if n ≤ 0 then t else exclaimed(t + "!", n - 1)
+          decreases n
+
+        class Sums
+          def sum(n :: Integer) → Integer
+            requires n ≥ 0
+            ensures result = sum_to(n)
+            var total = 0
+            var i = 0
+            while i < n
+              invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+              i = i + 1
+              total = total + i
+            end
+            total
           end
 
-          # A contract that calls them is not one that holds
-          def bump(n :: Integer) → Integer
-            modifies @count
-            ensures even(n) = 3
-            @count = @count + 1
-            2
+          def skip(n :: Integer) → Integer
+            requires n ≥ 0
+            ensures result = sum_to(n)
+            var total = 0
+            var i = 0
+            while i < n
+              invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+              i = i + 1
+              total = total + i + 1
+            end
+            total
+          end
+
+          def wrong(n :: Integer) → Integer
+            requires n ≥ 0
+            ensures result = sum_to(n)
+            0
+          end
+
+          def literals → void
+            assert sum_to(3) = 6
+            assert even(4) ∧ odd(3) ∧ ¬even(3)
+            assert joined(["a", "b"]) = "a\\nb\\n"
+            assert steps(1, 2) = 5
+            assert exclaimed("a", 2) = "a!!"
+            assert joined(["a", "b"]) = "b\\na\\n"
+          end
+
+          def parity(n :: Integer) → void
+            requires n ≥ 0 ∧ even(n)
+            assert odd(n + 1)
           end
         end
+      ROUPE
+    )
+  end
+
+  # What a measure of sequences is of the sequences written with parts, by its term of the parts
+  def test_recursive_measures_of_sequences
+    assert_errors(
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 69121, total(entries) = 45639"],
+      <<~ROUPE
+        data Entry(amount :: Integer, memo :: String)
+        end
+
+        measure total(entries :: Seq⟨Entry⟩) → Integer ≜
+          if entries = [] then 0 else total(entries.first(entries.size - 1)) + entries[entries.size - 1].amount
+          decreases entries.size
+
+        measure positive(s :: Seq⟨Integer⟩) → bool ≜ s = [] ∨ (s[0] > 0 ∧ positive(s.last(s.size - 1)))
+          decreases s.size
+
+        class Checks
+          def sums(entries :: Seq⟨Entry⟩, entry :: Entry, s :: Seq⟨Integer⟩) → void
+            assert total(entries + [entry]) = total(entries) + entry.amount
+            assert total([]) = 0
+            assert positive(s) ∧ s.size > 0 ⇒ s[0] > 0
+            assert total(entries + [entry]) = total(entries)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A measure that reads the state is a function of each state, and a call whose `decreases` is a number is unfolded
+  # to its end, whatever its other arguments
+  def test_recursive_measures_of_states
+    assert_errors(
+      ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 2, weight(self, 2) = 0"],
+      <<~ROUPE
+        class Cart
+          model items :: Seq⟨Integer⟩
+          var @items :: own Array⟨Integer⟩
+          model items = @items
+
+          measure weight(cart :: Cart, n :: Integer) → Integer ≜ if n ≤ 0 then 0 else weight(cart, n - 1) + cart.items.size
+            decreases n
+
+          def initialize → void
+            @items = []
+          end
+
+          def add(item :: Integer) → void
+            modifies items
+            ensures weight(self, 2)′ = weight(self, 2) + 2
+            @items << item
+          end
+
+          def wrong(item :: Integer) → void
+            modifies items
+            ensures weight(self, 2)′ = weight(self, 2) + 1
+            @items << item
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_decreases_of_measures
+    assert_errors(
+      [
+        "1:59: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+        "4:60: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
+        "8:2: `same` does not call itself, and has no `decreases`",
+        "11:12: `decreases` of a measure takes integers, and `:a` is `:a`",
+        "13:52: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "17:2: the measures that call each other have as many terms in `decreases`",
+        "20:2: the measures that call each other have as many terms in `decreases`",
+        "23:12: `decreases` of `deep` calls `deep`, and its terms do not call the measures that call each other",
+        "29:61: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 30613"
+      ],
+      <<~ROUPE
+        measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
+          decreases n
+
+        measure down(n :: Integer) → Integer ≜ if n = 0 then 0 else down(n - 1)
+          decreases n
+
+        measure same(n :: Integer) → Integer ≜ n
+          decreases n
+
+        measure label(n :: Integer) → Symbol ≜ if n ≤ 0 then :zero else label(n - 1)
+          decreases :a
+
+        measure inside(s :: Seq⟨Integer⟩) → bool ≜ ∀ x ∈ s. inside([x])
+          decreases s.size
+
+        measure ping(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else pong(n - 1)
+          decreases n, 0
+
+        measure pong(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else ping(n - 1)
+          decreases n
+
+        measure deep(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else deep(n - 1)
+          decreases deep(n)
+
+        # The proof that a call ends knows the values of the calls before it, and not what the measures of the group are
+        measure nested(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else (if nested(n - 1) ≥ n then 0 else nested(nested(n - 1)))
+          decreases n
+
+        measure inner(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else inner(inner(n - 1))
+          decreases n
+
+        # and what those of the other groups are
+        measure before(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else (if before(n - 1) = 0 then n - 1 else n - 1)
+          decreases n
+
+        measure count(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else count(before(n)) + 1
+          decreases n
       ROUPE
     )
   end

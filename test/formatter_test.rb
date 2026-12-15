@@ -783,6 +783,32 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # `decreases` of a measure is in the line after its term
+  def test_decreases_of_measures
+    assert_formatted "measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n\n  decreases n\n"
+    assert_format(<<~ROUPE, <<~INPUT)
+      module Steps
+        measure steps(a :: Integer, b :: Integer) → Integer ≜
+          if a ≤ 0 then b else if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1
+          decreases a, b
+
+        # The number of the elements
+        measure count(s :: Seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
+          decreases s.size
+      end
+    ROUPE
+      module Steps
+        measure steps(a :: Integer, b :: Integer) → Integer ≜ if a ≤ 0 then b else (if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1)
+
+            decreases  a,b
+
+        # The number of the elements
+        measure count(s :: Seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
+        decreases s.size
+      end
+    INPUT
+  end
+
   def test_refinements_of_parameters
     assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
     assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"

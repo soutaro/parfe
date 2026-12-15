@@ -110,8 +110,14 @@ module Roupe
         @givers = {}
         # The names of the ancestors of the classes
         @ancestors = {}
-        # The measures whose terms are being read, which do not call themselves
-        @measuring = []
+        # The groups of the measures that call each other, and the functions of their terms in the queries
+        @measure_calls = MeasureCalls.new(definitions)
+        @recursions = Recursions.new
+        # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
+        @recursing = []
+        # The functions of the group whose calls are proved to end, which the queries do not say what they are of
+        # their calls
+        @ending = []
         # The methods whose formulas are being read, as their classes and names
         @defining = []
         # Whether the values that formulas write with literals are of the refinements, by the values and the types
@@ -1586,12 +1592,18 @@ module Roupe
 
       # --- Measures
       #
-      # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure
-      # does not call itself.
+      # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure of a
+      # group, which calls itself directly or through the others of the group, is a function of the queries instead,
+      # which says what it is of the arguments of the calls that it is given (`Recursions`), and its `decreases`
+      # decreases at each call of a measure of the group, so that the calls end.
+
+      # A group of measures whose terms are being read in the state: a call of one of them there is of its placeholder
+      Recursing = Data.define(:group, :state)
 
       attr_reader :ghost_reads, :compared, :block_compared
 
-      # Reports the errors of the declaration of a measure, with any values of the types of its parameters
+      # Reports the errors of the declaration of a measure, with any values of the types of its parameters, and of its
+      # `decreases`
       def check_measure(definition)
         context = TypeContext.new(scopes: definition.scopes, variables: [])
         variables = {}
@@ -1603,6 +1615,13 @@ module Roupe
           variables[parameter.name] = Bound.new(term: fresh(parameter.name.to_s, declared), type: declared)
         end
         measure_term(definition, variables, Locals.empty(@values))
+        group = @measure_calls.group(definition)
+        decreases = definition.node.decreases
+        if group
+          check_decreases(definition, group, variables)
+        elsif decreases
+          error("`#{definition.node.name}` does not call itself, and has no `decreases`", decreases.location)
+        end
       end
 
       # `signed(entry)`, and `limit` of a measure without parameters
@@ -1635,9 +1654,9 @@ module Roupe
           end
           variables[parameter.name] = Bound.new(term: bound.term, type: declared)
         end
-        if @measuring.include?(definition.name)
-          error("the measure `#{name}` calls itself, which is not supported yet", node.location)
-          return nil
+        group = @measure_calls.group(definition)
+        if group
+          return recursive_call(definition, group, variables, scope.state)
         end
         # The errors of the term are of the declaration, which `check_measure` reports too
         measure_term(definition, variables, scope.state)
@@ -1649,21 +1668,215 @@ module Roupe
         node = definition.node
         scope = SpecScope.new(variables: variables, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {})
         declared = @definitions.resolve(node.return_type, context)
-        @measuring << definition.name
-        found =
-          if @subtyping.subtype?(declared, Types::Bool.new)
-            term = formula(node.body, scope, {})
-            term ? Bound.new(term: SMT.condition(term, true_value, false_value), type: declared) : nil
-          else
-            bound = value(node.body, scope, {})
-            if bound && !@subtyping.subtype?(bound.type, declared)
-              error("`#{node.name}` is `#{declared}`, and its term is `#{bound.type}`", node.body.location)
-              bound = nil
-            end
-            bound ? bound.with(type: declared) : nil
+        if @subtyping.subtype?(declared, Types::Bool.new)
+          term = formula(node.body, scope, {})
+          term ? Bound.new(term: SMT.condition(term, true_value, false_value), type: declared) : nil
+        else
+          bound = value(node.body, scope, {})
+          if bound && !@subtyping.subtype?(bound.type, declared)
+            error("`#{node.name}` is `#{declared}`, and its term is `#{bound.type}`", node.body.location)
+            bound = nil
           end
-        @measuring.pop
-        found
+          bound ? bound.with(type: declared) : nil
+        end
+      end
+
+      # The call of a measure of a group: the function of the measure in the state, of the arguments
+      private def recursive_call(definition, group, variables, state)
+        functions = recursive_functions(group, state)
+        unless functions
+          return nil
+        end
+        arguments = definition.node.parameters.map { |parameter| variables.fetch(parameter.name).term }
+        application = SMT.apply(functions.fetch(definition.name), arguments)
+        declared = @definitions.resolve(definition.node.return_type, TypeContext.new(scopes: definition.scopes, variables: []))
+        if @subtyping.subtype?(declared, Types::Bool.new)
+          Bound.new(term: SMT.condition(application, true_value, false_value), type: declared)
+        else
+          Bound.new(term: application, type: declared)
+        end
+      end
+
+      # The names of the functions of the measures of the group in the state, by the names of the measures. While the
+      # terms of the group are read in the state, they are the placeholders.
+      private def recursive_functions(group, state)
+        if @recursing.any? { |entry| entry.group.equal?(group) && entry.state.equal?(state) }
+          placeholders = {}
+          group.each { |member| placeholders[member.name] = Recursions.placeholder(member.name) }
+          return placeholders
+        end
+        @recursing << Recursing.new(group: group, state: state)
+        templates = group.map { |member| recursive_template(member, state) }
+        @recursing.pop
+        if templates.any? { |template| template.nil? }
+          return nil
+        end
+        @recursions.define(templates.compact)
+      end
+
+      # The term of a measure of a group in the state, with the names of its parameters in the queries
+      private def recursive_template(definition, state)
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        variables = {}
+        parameters = []
+        definition.node.parameters.each_with_index do |parameter, index|
+          parameter_name = "?r.#{index}"
+          parameters << parameter_name
+          variables[parameter.name] = Bound.new(term: SMT.name(parameter_name), type: @definitions.resolve(parameter.type, context))
+        end
+        found = measure_term(definition, variables, state)
+        unless found
+          return nil
+        end
+        decreases = recursive_decreases(definition, variables, state)
+        declared = @definitions.resolve(definition.node.return_type, context)
+        unless @subtyping.subtype?(declared, Types::Bool.new)
+          return Recursions::Template.new(
+            measure: definition.name, parameters: parameters, body: found.term, sort: "Value", type: declared, decreases: decreases
+          )
+        end
+        term = found.term
+        body =
+          if term.is_a?(SMT::Apply) && term.function == "ite" && term.arguments[1] == true_value && term.arguments[2] == false_value
+            term.arguments.fetch(0)
+          else
+            SMT.equality(term, true_value)
+          end
+        Recursions::Template.new(measure: definition.name, parameters: parameters, body: body, sort: "Bool", type: declared, decreases: decreases)
+      end
+
+      # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
+      # in the queries, and nil where `check_decreases` reports an error of them: of a group whose measures do not have
+      # as many of them, and of terms that call a measure of the group
+      private def recursive_decreases(definition, variables, state)
+        decreases = definition.node.decreases
+        group = @measure_calls.group(definition)
+        unless decreases && group && group.all? { |member| member.node.decreases && member.node.decreases.terms.size == decreases.terms.size }
+          return nil
+        end
+        if @measure_calls.calls(decreases.terms, definition).any? { |site| group.any? { |member| member.name == site.callee.name } }
+          return nil
+        end
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        decreases_numbers(definition, SpecScope.new(variables: variables, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}))
+      end
+
+      # That the terms of `decreases` of the measure, which are integers, decrease at each call of a measure of its
+      # group in its term, in their order: a term is not negative and decreases, after the terms before it that are
+      # the same. The measures of a group have as many terms.
+      private def check_decreases(definition, group, variables)
+        node = definition.node
+        decreases = node.decreases
+        unless decreases
+          others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
+          through = others.empty? ? "" : " through #{others.join(", ")}"
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
+          return
+        end
+        if group.any? { |member| member.node.decreases && member.node.decreases.terms.size != decreases.terms.size }
+          error("the measures that call each other have as many terms in `decreases`", decreases.location)
+          return
+        end
+        called = @measure_calls.calls(decreases.terms, definition).find { |site| group.any? { |member| member.name == site.callee.name } }
+        if called
+          error(
+            "`decreases` of `#{node.name}` calls `#{called.callee.node.name}`, and its terms do not call the measures that call each other",
+            called.node.location
+          )
+          return
+        end
+        state = Locals.empty(@values)
+        context = TypeContext.new(scopes: definition.scopes, variables: [])
+        scope = SpecScope.new(variables: variables, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {})
+        caller = decreases_numbers(definition, scope)
+        unless caller
+          return
+        end
+        labels = {}
+        variables.each { |name, bound| labels[name.to_s] = bound.term }
+        @measure_calls.sites(definition, group).each do |site|
+          check_site(definition, site, scope, caller, labels)
+        end
+      end
+
+      # That `decreases` decreases at the call of the site
+      private def check_site(definition, site, scope, caller, labels)
+        callee = site.callee
+        text = site.node.location.text
+        if site.quantified
+          error("`#{definition.node.name}` calls `#{callee.node.name}` in a quantifier, a sum, or a comprehension, which is not supported yet", site.node.location)
+          return
+        end
+        callee_decreases = callee.node.decreases
+        unless callee_decreases && callee_decreases.terms.size == caller.size
+          return
+        end
+        scopes = [scope]
+        site.lets.each do |let|
+          bound = value(let.value, scopes.last, {})
+          unless bound
+            return
+          end
+          scopes << scopes.last.with(variables: scopes.last.variables.merge({ let.name => bound }))
+        end
+        facts = []
+        site.conditions.each do |condition|
+          term = formula(condition.formula, scopes.fetch(condition.lets), {})
+          unless term
+            return
+          end
+          facts << (condition.holds ? term : SMT.negation(term))
+        end
+        arguments = site.node.is_a?(AST::Spec::Call) ? site.node.arguments : []
+        unless arguments.size == callee.node.parameters.size
+          return
+        end
+        context = TypeContext.new(scopes: callee.scopes, variables: [])
+        variables = {}
+        callee.node.parameters.each_with_index do |parameter, index|
+          bound = value(arguments.fetch(index), scopes.last, {})
+          unless bound
+            return
+          end
+          variables[parameter.name] = Bound.new(term: bound.term, type: @definitions.resolve(parameter.type, context))
+        end
+        called_scope = SpecScope.new(variables: variables, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {})
+        called = decreases_numbers(callee, called_scope)
+        unless called
+          return
+        end
+        alternatives = caller.each_index.map do |index|
+          same = (0...index).map { |before| SMT.equality(called.fetch(before), caller.fetch(before)) }
+          SMT.conjunction(same + [SMT.apply("<=", [SMT.number(0), caller.fetch(index)]), SMT.apply("<", [called.fetch(index), caller.fetch(index)])])
+        end
+        terms = definition.node.decreases.terms.map { |term| term.location.text }.join(", ")
+        message = "`decreases #{terms}` of `#{definition.node.name}` does not decrease at the call `#{text}`"
+        # What a call of the group is, which is what the measure is where the calls end, is not known here: the calls
+        # before this one, in its conditions and its arguments, are of the values that they are of, which are of the
+        # types of the measures. The measures of the other groups are known, as their calls end.
+        functions = recursive_functions(@measure_calls.group(definition), scope.state)
+        @ending = functions ? functions.values : []
+        proved = prove(facts, SMT.disjunction(alternatives), labels)
+        @ending = []
+        report(proved, message, site.node.location, labels)
+      end
+
+      # The numbers of the terms of `decreases` of the measure
+      private def decreases_numbers(definition, scope)
+        integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
+        numbers = []
+        definition.node.decreases.terms.each do |term|
+          bound = value(term, scope, {})
+          unless bound
+            return nil
+          end
+          unless @subtyping.subtype?(bound.type, integer)
+            error("`decreases` of a measure takes integers, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            return nil
+          end
+          numbers << SMT.number_of(bound.term)
+        end
+        numbers
       end
 
       # --- Methods with formulas
@@ -2065,13 +2278,17 @@ module Roupe
         # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
         # shown are of the functions
         sums = Sums.new
+        # The measures that call themselves are functions, with what they are of the calls of the query, except those
+        # of a group whose calls are proved to end
+        recursion = @recursions.expand(given, @ending)
+        stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
-        described = @maps.describe(given)
+        described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
-        assertions = sums.expand(quantifiers.expand(given + described.facts + same_sequences(@maps.equalities(given))))
+        assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated))))
         shown = wanted.map { |term| sums.replace(term) }
-        (described.origins + quantifiers.origins + sums.origins).each do |written, original|
+        (recursion.origins + described.origins + quantifiers.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
           if element_type
             @elements[written] = element_type
@@ -2112,6 +2329,16 @@ module Roupe
           version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
           if version
             type_facts << type_fact(application, version.type)
+          end
+        end
+        # The values of the measures that call themselves are of their types
+        recursive = []
+        expanded.each { |assertion| collect_recursive(assertion, recursive) }
+        recursive.uniq.each do |application|
+          function = @recursions.function(application.function)
+          if function && function.sort == "Value"
+            type_facts << type_fact(application, function.type)
+            applications << application
           end
         end
         observations.uniq.each do |observation|
@@ -2183,6 +2410,10 @@ module Roupe
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
         sums.functions.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
         functions.each_key do |name|
+          recursive_function = @recursions.function(name)
+          if recursive_function
+            commands << "(declare-fun #{SMT.quote(name)} (#{recursive_function.parameters.map { "Value" }.join(" ")}) #{recursive_function.sort})"
+          end
           if @maps.function?(name)
             commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) (Seq Value))"
           end
@@ -3145,6 +3376,21 @@ module Roupe
       end
 
       # The terms that apply the versions of fields
+      # The calls of the measures that call themselves, without the variables of the terms
+      private def collect_recursive(subject, found)
+        unless subject.is_a?(SMT::Apply)
+          return
+        end
+        if @recursions.function(subject.function)
+          names = {}
+          SMT.names(subject, names)
+          unless names.keys.any? { |name| name.start_with?("?") }
+            found << subject
+          end
+        end
+        subject.arguments.each { |argument| collect_recursive(argument, found) }
+      end
+
       private def collect_applications(subject, applications)
         if subject.is_a?(SMT::Apply)
           if @values.version(subject.function)
