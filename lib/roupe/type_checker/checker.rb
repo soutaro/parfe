@@ -4903,17 +4903,19 @@ module Roupe
         end
         superclass = definition.superclass
         parent = superclass ? singleton_lookup(superclass.name, node.name) : nil
+        # The class is a `Class`, and the module a `Module`: a method of it takes the place of their public method of the
+        # name, which is called on a value of `Class` or `Module` too
+        object = parent ? nil : lookup(class_type(definition.kind == :module ? :Module : :Class), node.name)
+        if object && object.method.visibility != :private
+          parent = object
+        end
         unless parent
-          # The class is a `Class`, and the module a `Module`, whose `final` methods narrow the types, as `===` of `when`
-          inherited = lookup(class_type(definition.kind == :module ? :Module : :Class), node.name)
-          if inherited && !overridable?(inherited.method)
-            error("`#{inherited.method.owner.join("::")}##{node.name}` cannot be overridden", node.name_location)
-          elsif node.modifier == :override
+          if node.modifier == :override
             error("`self.#{node.name}` overrides no method: remove `override`", node.name_location)
           end
           return
         end
-        parent_name = "#{parent.method.owner.join("::")}.#{node.name}"
+        parent_name = "#{parent.method.owner.join("::")}#{parent.method.singleton ? "." : "#"}#{node.name}"
         unless overridable?(parent.method)
           error("`#{parent_name}` cannot be overridden", node.name_location)
           return

@@ -19613,6 +19613,69 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # `new self` creates an object of the class of `self`, and runs the `initialize` of that class
+  # A class is a `Class`, and a module a `Module`: a method of either of the name of one of their public methods is
+  # called on a value of `Class` or of `Module` too, so it overrides that method
+  def test_class_methods_of_the_names_of_the_methods_of_classes
+    errors = check(<<~ROUPE)
+      class Wrong
+        def self.name → Integer
+          -1
+        end
+
+        override def self.to_s → Symbol
+          :wrong
+        end
+
+        override def self.inspect → String
+          "wrong"
+        end
+      end
+
+      class Right
+        override pure def self.name → String
+          "right"
+        end
+
+        # `puts` of `Kernel` is private, which no value of `Class` is called with
+        def self.puts(text :: String) → String
+          text
+        end
+      end
+
+      class Below < Right
+        override pure def self.name → String
+          "below"
+        end
+      end
+
+      module Named
+        override pure def self.name → String?
+          nil
+        end
+
+        def self.<(other :: Module) → bool
+          false
+        end
+      end
+
+      class Probe
+        def self.length(c :: Class) → Integer
+          let n = c.name
+          n.nil? ? 0 : n.size
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "2:11: `self.name` overrides `Module#name`: write `override`",
+        "6:20: `self.to_s` is not compatible with `Module#to_s`: it returns `Symbol`, not `String`",
+        "10:20: `self.inspect` is not compatible with `Object#inspect`: it is not `pure`, which the parent is",
+        "37:11: `self.<` overrides `Module#<`: write `override`"
+      ],
+      errors
+    )
+  end
+
   def test_new_self_runs_the_initialize_of_the_class_of_self
     errors = check(<<~'ROUPE')
       class Base
