@@ -874,6 +874,21 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # A set is written with its elements in braces, and the empty one as `∅`
+  def test_sets
+    assert_format(<<~ROUPE, <<~INPUT)
+      lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
+        ensures {k, :a} ∪ s ∩ ∅ ⊆ s - {k}
+        ensures ∀ j ∈ m. (m - {k}).keys = m.keys - {k}
+      end
+    ROUPE
+      lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
+        ensures { k,:a }∪s∩∅ ⊆ s-{ k }
+        ensures ∀ j ∈ m. (m-{k}).keys = m.keys-{k}
+      end
+    INPUT
+  end
+
   def test_refinements_of_parameters
     assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
     assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"

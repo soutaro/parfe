@@ -333,9 +333,7 @@ module Roupe
             calls << subject
           end
         when SMT::Quantifier
-          collect(subject.low, calls)
-          collect(subject.high, calls)
-          collect(subject.body, calls)
+          [subject.low, subject.high, subject.set, subject.body].compact.each { |part| collect(part, calls) }
         when SMT::Sum
           collect(subject.sequence, calls)
           collect(subject.body, calls)
@@ -356,7 +354,10 @@ module Roupe
         when SMT::Apply
           SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
         when SMT::Quantifier
-          subject.with(low: rename(subject.low, names), high: rename(subject.high, names), body: rename(subject.body, names))
+          subject.with(
+            low: subject.low && rename(subject.low, names), high: subject.high && rename(subject.high, names),
+            set: subject.set && rename(subject.set, names), body: rename(subject.body, names)
+          )
         when SMT::Sum
           subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
         else

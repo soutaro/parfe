@@ -141,7 +141,7 @@ module Roupe
           end
         when AST::Spec::Post
           walk(node.subject, definition, bound, conditions, lets, quantified, found)
-        when AST::Spec::Sequence
+        when AST::Spec::Sequence, AST::Spec::Set
           node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
         when AST::Spec::Map
           node.entries.each do |entry|

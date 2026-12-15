@@ -5,7 +5,8 @@ module Roupe
     # a sequence of the specifications is the `Value` of `(v.seq s)`, whose elements `(seq.of x)` are of the sort
     # `(Seq Value)`. A text of the specifications is the `Value` of `(v.text t)`, whose characters `(text.of x)` are of
     # the sort `String`, and a map is the `Value` of `(v.map a)`, whose values `(map.of x)` are of the sort
-    # `(Array Value Value)`.
+    # `(Array Value Value)`. A set is the `Value` of `(v.set a)`, whose members `(set.of x)` are of the sort
+    # `(Array Value Bool)`.
     #
     # A term is a `Name`, an `Apply`, a `Number`, a `Characters`, a `Quantifier`, or a `Sum`.
     module SMT
@@ -50,11 +51,17 @@ module Roupe
       end
 
       # `∀ i. low ≤ i < high ⇒ body` and `∃ i. low ≤ i < high ∧ body`, of the numbers between the two. `kind` is
-      # `:forall` or `:exists`, and `variable` is the `Name` of the number in `body`, which is of the sort `Int`. A query
-      # is written without it, with the numbers that it has for the variable, so Z3 does not read it.
-      Quantifier = Data.define(:kind, :variable, :low, :high, :body) do
+      # `:forall` or `:exists`, and `variable` is the `Name` of the number in `body`, which is of the sort `Int`. Of a
+      # set, `set` is its members, of the sort `(Array Value Bool)`, and the variable is of the sort `Value`, without
+      # `low` and `high`: `∀ x. (select set x) ⇒ body`. A query is written without it, with the numbers and the values
+      # that it has for the variable, so Z3 does not read it.
+      Quantifier = Data.define(:kind, :variable, :low, :high, :body, :set) do
+        def initialize(kind:, variable:, body:, low: nil, high: nil, set: nil)
+          super
+        end
+
         def to_s
-          "(#{kind} #{variable} #{low} #{high} #{body})"
+          set ? "(#{kind} #{variable} #{set} #{body})" : "(#{kind} #{variable} #{low} #{high} #{body})"
         end
       end
 
@@ -166,6 +173,24 @@ module Roupe
         name("map.none")
       end
 
+      # The `Value` of the set, which is of the sort `(Array Value Bool)`, true of its members
+      def self.set(members)
+        apply("v.set", [members])
+      end
+
+      # The members of the `Value`, which is a set
+      def self.set_of(value)
+        if value.is_a?(Apply) && value.function == "v.set"
+          return value.arguments.fetch(0)
+        end
+        apply("set.of", [value])
+      end
+
+      # The set without members
+      def self.empty_set
+        name("set.none")
+      end
+
       def self.truth
         name("true")
       end
@@ -247,8 +272,7 @@ module Roupe
         when Apply
           subject.arguments.each { |argument| names(argument, found) }
         when Quantifier
-          names(subject.low, found)
-          names(subject.high, found)
+          [subject.low, subject.high, subject.set].compact.each { |part| names(part, found) }
           names(subject.body, found)
         when Sum
           names(subject.sequence, found)
@@ -263,8 +287,7 @@ module Roupe
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         when Quantifier
-          functions(subject.low, found)
-          functions(subject.high, found)
+          [subject.low, subject.high, subject.set].compact.each { |part| functions(part, found) }
           functions(subject.body, found)
         when Sum
           functions(subject.sequence, found)
@@ -294,7 +317,7 @@ module Roupe
         when Apply
           subject.arguments.any? { |argument| summed?(argument) }
         when Quantifier
-          summed?(subject.low) || summed?(subject.high) || summed?(subject.body)
+          [subject.low, subject.high, subject.set, subject.body].compact.any? { |part| summed?(part) }
         else
           false
         end
@@ -316,7 +339,9 @@ module Roupe
         when Quantifier
           # The variable of a quantifier is its own in its body
           subject.with(
-            low: substitute(subject.low, variable, value, origins), high: substitute(subject.high, variable, value, origins),
+            low: subject.low && substitute(subject.low, variable, value, origins),
+            high: subject.high && substitute(subject.high, variable, value, origins),
+            set: subject.set && substitute(subject.set, variable, value, origins),
             body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
           )
         when Sum

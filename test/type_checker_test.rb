@@ -3470,7 +3470,7 @@ class TypeCheckerTest < Minitest::Test
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
         "16:13: `thrice` is not a measure",
-        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         module Main
@@ -3507,7 +3507,7 @@ class TypeCheckerTest < Minitest::Test
   # `check!` runs when the program runs, where the models are not
   def test_check_of_model
     assert_errors(
-      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"],
+      ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"],
       <<~ROUPE
         class Door
           model state :: :open | :closed
@@ -3561,7 +3561,7 @@ class TypeCheckerTest < Minitest::Test
         "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
         "4:15: `reverse` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`",
         "5:15: `a` is `Integer`, which is not a sequence",
-        "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
+        "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
       ],
       <<~ROUPE
@@ -7063,10 +7063,10 @@ class TypeCheckerTest < Minitest::Test
         "43:4: the invariant `∀ counter ∈ @counters.elements. counter.count ≥ 0` does not hold when `drop` returns",
         "73:4: the invariant `∀ item ∈ items. item > 0` does not hold when `add_any` returns",
         "83:4: the postcondition `result ≠ nil ⇒ result > 1` of `last` does not hold, when result = 1",
-        "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence or a range of integers: write `xs.elements`",
+        "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence, a set, a map, or a range of integers: write `xs.elements`",
         "98:32: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
         "102:23: `xs` is `Array⟨Integer⟩`, which is not an integer",
-        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
+        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "112:11: `x` is not a parameter or a variable"
       ],
       <<~ROUPE
@@ -7346,7 +7346,7 @@ class TypeCheckerTest < Minitest::Test
         "21:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "22:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
-        "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
+        "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
@@ -8940,7 +8940,7 @@ class TypeCheckerTest < Minitest::Test
         "55:17: `Counter` is not a `data`, and a formula writes only a value of a `data` with its fields",
         "57:17: `amount` is not a measure",
         "58:13: `Entry(:deposit, 1, memo)` is `Entry`, which is not a condition",
-        "59:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
+        "59:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "59:4: `check!` runs `=` as `==`, which is not `=` of `Entry`: use `assert`",
         "64:24: `n` is `Integer`, and the field `price` of `Priced` is `amount`",
         "65:24: `0` is `0`, and the field `price` of `Priced` is `amount`",
@@ -11149,7 +11149,7 @@ class TypeCheckerTest < Minitest::Test
         "39:4: `symbols` does not return `lines.first(1)`",
         "42:47: `first` of a sequence takes the number of the elements, as `s.first(2)`",
         "74:4: cannot prove `journal.recent(2) = [1, 2]`",
-        "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
+        "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "85:4: cannot prove `recent.size = count`",
         "99:4: the postcondition `xs.elements.last(n).size = n + 1` of `parts` does not hold",
         "111:4: cannot prove `back.elements = front.elements`"
@@ -11452,7 +11452,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
         "58:6: cannot prove `first.size ≤ 2`",
-        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
+        "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "71:4: the postcondition `result.size ≤ xs.size` of `given` does not hold",
         "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
         "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
@@ -12027,10 +12027,10 @@ class TypeCheckerTest < Minitest::Test
         "11:23: `\"b\"` is `text`, which is not an integer",
         "12:11: `n.to_s(2)` is not supported in contracts yet",
         "13:11: `\"\\u{10FFFF}\"` has a character that is not supported in contracts yet",
-        "15:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
-        "16:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
-        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
-        "18:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
+        "15:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "16:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "18:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~'ROUPE'
         class Probe
@@ -12314,8 +12314,8 @@ class TypeCheckerTest < Minitest::Test
         "15:4: cannot prove `∀ t ∈ [s, s]. [x | x ∈ s] = t`",
         "16:4: cannot prove `∀ k ∈ s. [x | x ∈ s] ≠ [k, k]`",
         "18:14: `size` of `Integer` is not a reader, a field of `data`, or a method with a formula",
-        "20:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
-        "21:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
+        "20:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "21:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~'ROUPE'
         class Probe
@@ -12481,10 +12481,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "2:14: `+` of a map takes the entries written in a map, as `m + {k => v}`",
-        "3:12: `size` is not of a map, which has `[k]`",
+        "3:12: `size` is not of a map, which has `[k]` and `keys`",
         "4:10: `m[k]` can be nil, which is not an integer: write `m[k] ≠ nil ⇒` before it",
         "5:21: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
-        "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
+        "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
         lemma errors(m :: map⟨Symbol, Integer⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
@@ -12680,6 +12680,162 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  # A set of the specifications is its members, and `∀` and `∃` of a set or of the keys of a map are written for the
+  # values of a query
+  def test_sets
+    assert_errors(
+      [
+        "42:6: the proof of `wrong` does not show `a ∈ s ∪ t ⇒ a ∈ s`",
+        "46:6: the proof of `wrong_forall` does not show `∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0`"
+      ],
+      <<~ROUPE
+        data Decl(name :: Symbol, depth :: Integer)
+        end
+
+        lemma sets(s :: set⟨Symbol⟩, t :: set⟨Symbol⟩, a :: Symbol, b :: Symbol)
+          ensures a ∈ {a, b}
+          ensures a ∉ ∅
+          ensures s ∪ t = t ∪ s
+          ensures a ∈ s ⇒ a ∈ s ∪ t
+          ensures a ∈ s ∩ t ⇔ a ∈ s ∧ a ∈ t
+          ensures a ∉ s - {a}
+          ensures s ⊆ s ∪ t
+          ensures s - t ⊆ s
+          ensures s ∩ ∅ = ∅
+          ensures {a, b} = {b, a}
+        end
+
+        # The keys of a map are a set, and `m - s` is the map without the keys of `s`
+        lemma keys(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
+          ensures k ∈ (m + {k => v}).keys
+          ensures (m + {k => v}).keys = m.keys ∪ {k}
+          ensures k ∉ m - {k}
+          ensures (m - {k}).keys = m.keys - {k}
+          ensures {}.keys = ∅
+        end
+
+        lemma quantifiers(s :: set⟨Decl⟩, a :: Decl)
+          requires ∀ x ∈ s. x.depth > 0
+          requires a ∈ s
+          ensures  a.depth > 0
+          ensures  ∀ x ∈ s ∪ {Decl(:b, 1)}. x.depth > 0
+          ensures  ∃ x ∈ s. x.depth ≥ 1
+        end
+
+        # `∀ j ∈ m` is of the keys of `m`, whose values are not nil
+        lemma map_quantifiers(m :: map⟨Symbol, Decl⟩, k :: Symbol, d :: Decl)
+          requires ∀ j ∈ m. m[j].depth ≥ 0
+          requires d.depth = 3
+          ensures  ∀ j ∈ m + {k => d}. (m + {k => d})[j].depth ≥ 0
+          ensures  k ∈ m ⇒ m[k].depth ≥ 0
+        end
+
+        lemma wrong(s :: set⟨Symbol⟩, t :: set⟨Symbol⟩, a :: Symbol)
+          ensures a ∈ s ∪ t ⇒ a ∈ s
+        end
+
+        lemma wrong_forall(s :: set⟨Decl⟩)
+          requires ∀ x ∈ s. x.depth > 0
+          ensures  ∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0
+        end
+      ROUPE
+    )
+  end
+
+  def test_sets_that_are_not_written
+    assert_errors(
+      [
+        "2:14: `1` is `1`, which is not a set",
+        "3:16: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
+        "4:14: `k` is `Symbol`, which is not a set",
+        "5:10: `[1]` is `seq⟨1⟩`, which is not a set",
+        "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
+      ],
+      <<~ROUPE
+        lemma errors(s :: set⟨Integer⟩, m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer)
+          ensures s ∪ 1 = s
+          ensures ∀ x ∈ n. x > 0
+          ensures m - k = m
+          ensures [1] ⊆ s
+        end
+
+        class Probe
+          pure def run(k :: Symbol) → void
+            check! k ∈ {k}
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The members of a Ruby `Set` are a set, which the contracts of the prelude say of a set whose members are compared by
+  # identity, as the keys of a `Hash`
+  def test_members_of_sets
+    errors = check(<<~ROUPE)
+      class Tags
+        model tags :: set⟨Symbol⟩
+        let @tags :: own Set⟨Symbol⟩
+        model tags = @tags
+
+        def initialize → void
+          ensures tags′ = ∅
+          @tags = new Set⟨Symbol⟩()
+        end
+
+        def tag(name :: Symbol) → void
+          ensures tags′ = tags ∪ {name}
+          @tags << name
+        end
+
+        def untag(name :: Symbol) → void
+          ensures name ∉ tags′
+          @tags.delete(name)
+        end
+
+        pure def tagged?(name :: Symbol) → bool
+          ensures result ⇔ name ∈ tags
+          @tags.include?(name)
+        end
+
+        pure def common(other :: Set⟨Symbol⟩) → fresh Set⟨Symbol⟩
+          ensures result.elements ⊆ tags
+          @tags & other
+        end
+      end
+
+      class User
+        def run(tags :: Tags) → void
+          requires tags.tags = ∅
+          modifies tags
+          ensures  tags.tags′ = {:a, :b}
+          tags.tag(:a)
+          tags.tag(:b)
+          tags.tag(:a)
+          let tagged = tags.tagged?(:b)
+          assert tagged
+        end
+
+        pure def strings(set :: Set⟨String⟩, s :: String) → bool
+          ensures result ⇔ s ∈ set.elements
+          set.include?(s)
+        end
+      end
+
+      class Names
+        model names :: set⟨String⟩
+        let @names :: own Set⟨String⟩
+        model names = @names
+
+        def initialize → void
+          @names = new Set⟨String⟩()
+        end
+      end
+    ROUPE
+    assert_equal 2, errors.size, errors.join("\n")
+    assert_match(/\A46:4: the postcondition `result ⇔ s ∈ set.elements` of `strings` does not hold/, errors[0])
+    assert_equal "51:8: the members of `@names` are not known for the model `names`: a set finds members of `String` by `eql?` and `hash`, which do not compare them by identity", errors[1]
   end
 
   def test_blocks_that_give_strings

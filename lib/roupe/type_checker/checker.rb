@@ -159,16 +159,19 @@ module Roupe
       end
 
       # A model of a map is of the entries of a `Hash` whose keys are compared by identity, which the contracts of
-      # `Hash` say
+      # `Hash` say, and a model of a set of the members of such a `Set`
       def check_hashed_models
         @definitions.class_definitions.each do |definition|
           definition.models.each_value do |model|
             name = model.variable
             variable = name ? definition.instance_variables[name] : nil
             hash = variable ? variable.type : nil
-            keys = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && @verifier.map_types(model.type) ? hash.arguments[0] : nil
+            mapped = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && @verifier.map_types(model.type)
+            setted = hash.is_a?(Types::ClassInstance) && hash.name == [:Set] && @verifier.set_members(model.type)
+            keys = hash.is_a?(Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
             if keys && !hashed_by_identity?(keys)
-              error("the entries of `#{name}` are not known for the model `#{model.name}`: a hash finds keys of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", model.location)
+              what = mapped ? "entries" : "members"
+              error("the #{what} of `#{name}` are not known for the model `#{model.name}`: #{mapped ? "a hash" : "a set"} finds #{mapped ? "keys" : "members"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", model.location)
             end
           end
         end
@@ -1308,7 +1311,7 @@ module Roupe
           compared = @verifier.compared.size
           term = translate(node.formula, state_scope(locals, type_context(context)), {}, true)
           if @verifier.ghost_reads > reads
-            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`", node.location)
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`", node.location)
           end
           @verifier.compared.drop(compared).each do |left, right|
             other = run_equality(left, right)
@@ -5844,13 +5847,17 @@ module Roupe
           narrowed: {},
           blocks: block_functions(method, block, reads, pre, context)
         )
+        # The type arguments of the receiver, for the type parameters of the class of the method
+        owner = @subtyping.ancestors(object_type).find { |ancestor| ancestor.name == method.owner }
+        owner_definition = @definitions.class_definition(method.owner)
+        arguments_of = owner && owner_definition ? @subtyping.mapping(owner_definition.type_parameters, owner.arguments) : {}
         postconditions.each do |postcondition|
           compared = @verifier.block_compared.size
           hashed = @verifier.hash_keys.size
           term = translate_given(postcondition, scope)
           # The formula of a block says what the block gives where `=` is `==` of what it compares, and a contract of
           # `extern` says what the entries of a `Hash` are where its keys are compared by identity
-          keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(key) }
+          keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(Types.substitute(key, arguments_of)) }
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
             current = current.assume(term)
           end

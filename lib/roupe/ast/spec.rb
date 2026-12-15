@@ -69,6 +69,9 @@ module Roupe
       # `k => v` of a map
       MapEntry = ::Data.define(:key, :value, :location)
 
+      # `{a, b}`: the set of the elements, which is not empty. `∅` is the empty one.
+      Set = ::Data.define(:elements, :location)
+
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
       # is the `Types::Name` of the `data`.
       Data = ::Data.define(:type, :arguments, :location)

@@ -287,6 +287,12 @@ extern
   # `k`. A map has no nil values: `m + {k => nil}` does not have `k`.
   class map⟨K, out V⟩
   end
+  # A set of the specifications: a value that does not change, as a sequence. `{a, b}` is one, `∅` has no members,
+  # `x ∈ s` that `s` has `x`, `s ∪ t`, `s ∩ t`, and `s - t` have the members of both, of each, and of `s` that `t` does
+  # not have, and `s ⊆ t` that `t` has every member of `s`. `m.keys` are the keys of a map, and `m - s` is the map
+  # without the keys of `s`.
+  class set⟨out T⟩
+  end
   class Array⟨T⟩
     # The elements in their order
     model elements :: seq⟨T⟩
@@ -501,8 +507,45 @@ extern
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
     pure def to_a → fresh Array⟨T⟩
   end
-  class Set
+  class Set⟨T⟩
+    # The members. The contracts that read them are known of a set whose members are compared by identity, as the keys
+    # of a `Hash`.
+    model elements :: set⟨T⟩
+
+    def initialize → void
+      ensures elements′ = ∅
     pure def ==(other :: unknown) → bool
+    pure def include?(element :: unknown) → bool
+      ensures result ⇔ element ∈ elements
+    pure def member?(element :: unknown) → bool
+      ensures result ⇔ element ∈ elements
+    def add(element :: T) → self
+      ensures elements′ = elements ∪ {element}
+    def <<(element :: T) → self
+      ensures elements′ = elements ∪ {element}
+    def delete(element :: unknown) → self
+      ensures elements′ = elements - {element}
+    def clear → self
+      ensures elements′ = ∅
+    pure def size → Integer
+      ensures result ≥ 0
+    pure def length → Integer
+      ensures result = size
+    pure def empty? → bool
+      ensures result ⇔ elements = ∅
+    pure def subset?(other :: Set⟨T⟩) → bool
+      ensures result ⇔ elements ⊆ other.elements
+    pure def |(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      ensures result.elements = elements ∪ other.elements
+    pure def &(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      ensures result.elements = elements ∩ other.elements
+    pure def -(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      ensures result.elements = elements - other.elements
+    pure def dup → fresh Set⟨T⟩
+      ensures result.elements = elements
+    pure def each(&blk :: λ(T) → void) → self
+    pure def to_a → fresh Array⟨T⟩
+      ensures ∀ x ∈ result.elements. x ∈ elements
   end
   class Regexp
     MULTILINE :: Integer

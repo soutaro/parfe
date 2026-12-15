@@ -176,9 +176,7 @@ module Roupe
           end
           subject.arguments.each { |argument| collect(argument, found) }
         when SMT::Quantifier
-          collect(subject.low, found)
-          collect(subject.high, found)
-          collect(subject.body, found)
+          [subject.low, subject.high, subject.set, subject.body].compact.each { |part| collect(part, found) }
         when SMT::Sum
           collect(subject.sequence, found)
           collect(subject.body, found)
@@ -216,9 +214,7 @@ module Roupe
           end
           subject.arguments.each { |argument| collect_sequences(argument, found) }
         when SMT::Quantifier
-          collect_sequences(subject.low, found)
-          collect_sequences(subject.high, found)
-          collect_sequences(subject.body, found)
+          [subject.low, subject.high, subject.set, subject.body].compact.each { |part| collect_sequences(part, found) }
         when SMT::Sum
           collect_sequences(subject.sequence, found)
           collect_sequences(subject.body, found)
