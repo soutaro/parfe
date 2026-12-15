@@ -18807,6 +18807,224 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `new self` creates an object of the class of `self`, and runs the `initialize` of that class
+  def test_new_self_runs_the_initialize_of_the_class_of_self
+    errors = check(<<~'ROUPE')
+      class Base
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize(count :: Integer) → void
+          requires count ≥ 0
+          ensures @count′ = count
+          @count = count
+        end
+
+        def self.create → Base
+          ensures result.count = 1
+          new self(1)
+        end
+
+        def copy → Base
+          requires count ≥ 0
+          ensures result.count = count
+          new self(count)
+        end
+      end
+
+      # It inherits `initialize`, which `new self` reads
+      class Same < Base
+      end
+
+      # It says what `Base#initialize` says, and needs less
+      class Kept < Base
+        var @extra :: Integer
+
+        def initialize(count :: Integer) → void
+          ensures count ≥ 0 ⇒ @count′ = count
+          @extra = 0
+          super(count >= 0 ? count : 0)
+        end
+      end
+
+      class Zero < Base
+        def initialize(count :: Integer) → void
+          ensures @count′ = 0
+          super(0)
+        end
+      end
+
+      class Strict < Base
+        def initialize(count :: Integer) → void
+          requires count > 5
+          ensures @count′ = count
+          super(count)
+        end
+      end
+
+      class Other < Base
+        def initialize(name :: String) → void
+          super(0)
+        end
+      end
+
+      # Its objects run the `initialize` of `Zero`, which is compared once
+      class Below < Zero
+      end
+
+      class Log
+        var @size :: Integer
+
+        def initialize → void
+          @size = 0
+        end
+
+        def note → void
+          modifies @size
+          @size = @size + 1
+        end
+      end
+
+      # A class without `initialize` has the one of `BasicObject`
+      class Plain
+        def self.make → Plain
+          new self()
+        end
+      end
+
+      class Noted < Plain
+        def initialize(log :: Log) → void
+          modifies log
+          log.note
+        end
+      end
+
+      class Quiet < Plain
+        def initialize → void
+        end
+      end
+
+      # `new` that names the class runs its `initialize`
+      class Named
+        var @count :: Integer
+        attr_reader :count
+
+        def initialize(count :: Integer) → void
+          ensures @count′ = count
+          @count = count
+        end
+
+        def self.create → Named
+          ensures result.count = 1
+          new Named(1)
+        end
+      end
+
+      class Reset < Named
+        def initialize(count :: Integer) → void
+          ensures @count′ = 0
+          super(0)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "13:8: `new self` can run `Zero#initialize`, which is not compatible with `Base#initialize`: it does not ensure `@count′ = count`, which the parent does",
+        "13:8: `new self` can run `Strict#initialize`, which is not compatible with `Base#initialize`: it requires `count > 5`, which the parent does not",
+        "13:8: `new self` can run `Other#initialize`, which is not compatible with `Base#initialize`: the parameter 1 takes `String`, not `Integer`",
+        "19:8: `new self` can run `Zero#initialize`, which is not compatible with `Base#initialize`: it does not ensure `@count′ = count`, which the parent does",
+        "19:8: `new self` can run `Strict#initialize`, which is not compatible with `Base#initialize`: it requires `count > 5`, which the parent does not",
+        "19:8: `new self` can run `Other#initialize`, which is not compatible with `Base#initialize`: the parameter 1 takes `String`, not `Integer`",
+        "79:8: `new self` can run `Noted#initialize`, which is not compatible with `BasicObject#initialize`: the parameters are different"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  def test_new_self_and_the_objects_that_initialize_changes
+    errors = check(<<~'ROUPE')
+      class Log
+        var @size :: Integer
+        attr_reader :size
+
+        def initialize → void
+          @size = 0
+        end
+
+        def note → void
+          modifies @size
+          ensures size′ = size + 1
+          @size = @size + 1
+        end
+      end
+
+      class Recorder
+        def initialize(log :: Log, other :: Log) → void
+          modifies log
+          ensures log.size′ = log.size + 1
+          log.note
+        end
+
+        def self.make(log :: Log, other :: Log) → Recorder
+          modifies log
+          ensures log.size′ = log.size + 1
+          new self(log, other)
+        end
+      end
+
+      class Loud < Recorder
+        def initialize(log :: Log, other :: Log) → void
+          modifies log, other
+          super(log, other)
+          other.note
+        end
+      end
+
+      # The parameters are compared by their order, whatever their names
+      class Renamed < Recorder
+        def initialize(first :: Log, second :: Log) → void
+          modifies first
+          ensures first.size′ = first.size + 1
+          super(first, second)
+        end
+      end
+
+      # The type arguments that the class gives its superclass
+      class Box⟨T⟩
+        let @value :: T
+        attr_reader :value
+
+        def initialize(value :: T) → void
+          @value = value
+        end
+
+        def again → Box⟨T⟩
+          new self(@value)
+        end
+      end
+
+      class Numbers < Box⟨Integer⟩
+        def initialize(value :: Integer) → void
+          super(value)
+        end
+      end
+
+      class Words < Box⟨Integer⟩
+        def initialize(value :: String) → void
+          super(value.size)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "26:8: `new self` can run `Loud#initialize`, which is not compatible with `Recorder#initialize`: it modifies `other`, which the parent does not",
+        "26:8: `new self` can run `Loud#initialize`, which is not compatible with `Recorder#initialize`: it does not ensure `log.size′ = log.size + 1`, which the parent does",
+        "57:8: `new self` can run `Words#initialize`, which is not compatible with `Box#initialize`: the parameter 1 takes `String`, not `Integer`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_modifies_self
     errors = check(<<~'ROUPE')
       class Log
