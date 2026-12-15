@@ -1,8 +1,9 @@
 module Roupe
   # What a person reads to review a project, which `roupe review` prints: the specifications; what their proofs trust,
-  # the methods of `extern` that the bodies of the methods call, with their contracts, and the `trusted` methods, whose
-  # `pure` is not checked; the public methods of the specifications that say nothing of what they return or change;
-  # and the code without a specification, at the top of the files.
+  # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
+  # `pure` is not checked, and the `redefine` methods, which the methods that their classes inherit call unchecked; the
+  # public methods of the specifications that say nothing of what they return or change; and the code without a
+  # specification, at the top of the files.
   class Review
     # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
@@ -66,7 +67,9 @@ module Roupe
       @loaded.units.select { |unit| unit.name.end_with?(Builder::IMPLEMENTATION) }
     end
 
-    # The methods of `extern` that the proofs called, and the `trusted` methods of the specifications
+    # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, and the `redefine`
+    # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
+    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked
     private def trusted_methods
       called = @checked.trusted.map do |method|
         node = method.node
@@ -80,6 +83,16 @@ module Roupe
         declared_methods(unit.program.statements, [], false).each do |path, node|
           if node.trusted
             declared << Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked"])
+          end
+        end
+      end
+      (specifications + implementations).each do |unit|
+        declared_methods(unit.program.statements, [], false).each do |path, node|
+          if node.modifier == :redefine
+            declared << Trusted.new(
+              origin: unit.name, name: method_name(path, node),
+              clauses: ["redefine, which the methods that the class inherits call unchecked"]
+            )
           end
         end
       end
