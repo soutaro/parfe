@@ -11590,6 +11590,369 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The invariants of the classes that inherit a class hold where its methods call what can run their methods
+  # and they begin with: a call that is not `pure`, a `pure def` of the program, the block, and `new`
+  def test_invariants_of_the_classes_that_inherit
+    errors = check(<<~'ROUPE')
+      class Log
+        var @size :: Integer
+
+        def initialize → void
+          @size = 0
+        end
+
+        def note → void
+          modifies @size
+          @size = @size + 1
+        end
+      end
+
+      class Gauge
+        var @level :: Integer
+        attr_reader :level
+
+        def initialize → void
+          ensures level′ = 0
+          @level = 0
+        end
+
+        overridable def step → Integer
+          ensures result ≥ 0
+          0
+        end
+
+        overridable pure def half → Integer
+          0
+        end
+
+        overridable def bump → void
+          modifies @level
+          @level = @level - 1
+        end
+
+        def reset → void
+          modifies @level
+          ensures level′ = 0
+          @level = 0
+        end
+
+        # `step` is the method of a `Careful` too, which begins with `level ≥ 0`
+        def work → Integer
+          modifies @level
+          ensures level′ = 0
+          @level = -5
+          let n = step
+          @level = 0
+          n
+        end
+
+        # Another object can call the object back
+        def tell(log :: Log) → void
+          modifies @level, log
+          ensures level′ = 0
+          @level = -5
+          log.note
+          @level = 0
+        end
+
+        # The block is the code of the caller, which calls the methods of the object
+        def each_tick(&blk :: λ() → void) → void
+          modifies @level
+          ensures level′ = 0
+          @level = -5
+          yield
+          @level = 0
+        end
+
+        # The `initialize` of a class of the program can read the object
+        def spawn → Log
+          modifies @level
+          ensures level′ = 0
+          @level = -5
+          let log = new Log()
+          @level = 0
+          log
+        end
+
+        # A `pure def` of the program reads the object as it is
+        def read → Integer
+          modifies @level
+          ensures level′ = 0
+          @level = -5
+          let n = half
+          @level = 0
+          n
+        end
+
+        private def drop → void
+          modifies @level
+          ensures level′ = 0
+          @level = -5
+          step
+          @level = 0
+        end
+
+        def sink → void
+          modifies @level
+          ensures level′ = 0
+          @level = -9
+          step
+          @level = 0
+        end
+
+        # The object is as its class needs it where the calls are
+        def settle → Integer
+          modifies @level
+          ensures level′ = 0
+          @level = 5
+          let n = step + half
+          @level = 0
+          n
+        end
+
+        def twice → Integer
+          step + step
+        end
+
+        # An object of the class is not one of every class that inherits it
+        def floor → Integer
+          ensures result ≥ 0
+          @level
+        end
+
+        def calm(&blk :: λ() → void) → void
+          yield
+          yield
+        end
+
+        # `bump` returns with the invariants of the class of the object, whatever its contract says
+        def shake → void
+          modifies @level
+          ensures level′ = 0
+          bump
+          bump
+          @level = 0
+        end
+      end
+
+      class Careful < Gauge
+        # The invariant is read where the class is written
+        measure least → Integer ≜ 0
+
+        invariant level ≥ least
+
+        override def step → Integer
+          ensures result ≥ 0
+          level
+        end
+
+        override pure def half → Integer
+          ensures result ≥ 0
+          level
+        end
+
+        override def bump → void
+          modifies @level
+          ensures level′ = 0
+          reset
+        end
+      end
+
+      class Mid < Gauge
+        var @extra :: Integer
+        attr_reader :extra
+
+        def initialize → void
+          ensures level′ = 0
+          ensures extra′ = 1
+          @extra = 1
+          super()
+        end
+
+        def lower → void
+          modifies @extra
+          ensures extra′ = 1
+          @extra = -1
+          step
+          @extra = 1
+        end
+      end
+
+      # An invariant of the state of `Mid`, which the methods of `Gauge` do not change
+      class Deep < Mid
+        invariant extra ≥ 0
+
+        override def step → Integer
+          ensures result ≥ 0
+          extra
+        end
+      end
+
+      # The invariants of `Careful` are not those of an object of another class that inherits `Gauge`
+      class Loose < Gauge
+        def dip → Integer
+          modifies @level
+          bump
+          step
+        end
+      end
+
+      # A class with type parameters, whose invariant the other methods keep
+      class Box⟨T⟩ < Gauge
+        invariant level ≥ -5
+
+        override def bump → void
+          modifies @level
+          ensures level′ = 0
+          reset
+        end
+      end
+
+      class Tank
+        var @fill :: Integer
+        invariant @fill ≥ 0
+
+        def initialize → void
+          @fill = 0
+        end
+
+        def pour → void
+          modifies @fill
+          @fill = @fill + 1
+        end
+      end
+
+      # The methods of `Tank` keep its invariant, which a class that inherits it does not prove again
+      class Twin < Tank
+        def pour_twice → void
+          modifies @fill
+          pour
+          pour
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "48:12: the invariant `level ≥ least` of `Careful` does not hold before calling `step`",
+        "58:8: the invariant `level ≥ least` of `Careful` does not hold before calling `note`",
+        "67:4: the invariant `level ≥ least` of `Careful` does not hold before `yield`",
+        "76:18: the invariant `level ≥ least` of `Careful` does not hold before `new` of `Log`",
+        "86:12: the invariant `level ≥ least` of `Careful` does not hold before calling `half`",
+        "95:4: the invariant `level ≥ least` of `Careful` does not hold before calling `step`",
+        "103:4: the invariant `level ≥ least` of `Careful` does not hold before calling `step`",
+        "103:4: the invariant `level ≥ -5` of `Box` does not hold before calling `step`",
+        "124:4: the postcondition `result ≥ 0` of `floor` does not hold",
+        "180:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `step`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # An object that is being made has the invariants of the classes with an `initialize` of their own where the
+  # `initialize` of a superclass begins, and those of the others once the `initialize` that they inherit has run
+  def test_invariants_of_the_classes_that_inherit_in_initialize
+    errors = check(<<~'ROUPE')
+      class Gauge
+        var @level :: Integer
+        var @hint :: Integer?
+        attr_reader :level, :hint
+
+        def initialize(start :: Integer) → void
+          requires start ≥ 0
+          ensures level′ = start
+          @level = start
+          setup
+          @level = -1
+          setup
+          @level = start
+        end
+
+        overridable def setup → void
+        end
+      end
+
+      # The `initialize` that it inherits gives its objects their first state, and calls `setup` on them
+      class Careful < Gauge
+        invariant level ≥ 0
+
+        override def setup → void
+          assert level ≥ 0
+        end
+      end
+
+      # Its own `initialize` proves its invariant before `super`, so `Gauge#initialize` begins with it
+      class Counted < Gauge
+        var @extra :: Integer
+        invariant @extra ≥ 0
+
+        def initialize → void
+          @extra = 0
+          super(0)
+        end
+
+        override def setup → void
+          assert @extra ≥ 0
+        end
+      end
+
+      class Mid < Gauge
+        var @extra :: Integer
+        attr_reader :extra
+
+        def initialize → void
+          ensures level′ = 0
+          ensures extra′ = 1
+          @extra = 1
+          super(0)
+          setup
+          @extra = -1
+          setup
+          @extra = 1
+        end
+      end
+
+      # It inherits the `initialize` of `Mid`, whose `super` is before its invariants hold. `Gauge#initialize` does not know
+      # what `Mid#initialize` assigned before, so `extra ≥ 0` is not known where it calls `setup`
+      class Deep < Mid
+        invariant level ≥ 0
+        invariant extra ≥ 0
+      end
+
+      class Marked < Gauge
+        var @mark :: Integer?
+        attr_reader :mark
+
+        def initialize → void
+          ensures mark′ = nil
+          @mark = -1
+          super(0)
+          @mark = nil
+        end
+      end
+
+      # What its own `initialize` proves before `super` holds where the `initialize` of `Marked` calls `super`
+      class Own < Marked
+        invariant mark = nil ∨ mark ≥ 0
+
+        def initialize → void
+          super()
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "10:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
+        "12:4: the invariant `level ≥ 0` of `Careful` does not hold before calling `setup`",
+        "12:4: the invariant `level ≥ 0` of `Deep` does not hold before calling `setup`",
+        "12:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
+        "55:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
+        "74:4: the invariant `mark = nil ∨ mark ≥ 0` of `Own` does not hold before calling `initialize`",
+        "84:4: the invariant `mark = nil ∨ mark ≥ 0` does not hold before calling `initialize`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_refinements_of_parameters
     errors = check(<<~ROUPE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n

@@ -36,7 +36,9 @@ module Roupe
     # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
     # with the type of `self` that its formula reads, and the context of the types in its
     # contract
-    Frame = Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :constraints, :type_context, :return_type)
+    Frame = Data.define(
+      :method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type
+    )
 
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
@@ -121,6 +123,8 @@ module Roupe
         @related = {}
         # The classes whose instance variables an object of each class, module, or interface can have
         @field_classes = {}
+        # The invariants of the classes that inherit each class
+        @subclass_invariants = {}
         # What `==` of the objects of each class compares, by the path of the class
         @equalities = {}
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
@@ -613,6 +617,7 @@ module Roupe
           footprint: declared_modifies(node, definition, locals),
           initializer: node.name == :initialize,
           invariants: node.singleton ? [] : definition.invariants,
+          subclass_invariants: node.singleton ? [] : subclass_invariants(definition),
           constraints: constrained?(found) ? class_constraints(definition.self_type) : [],
           type_context: found.type_context || TypeContext.new(scopes: context.scopes, variables: variables),
           return_type: method_type.return_type
@@ -4991,9 +4996,9 @@ module Roupe
       # The state with the invariants of a class for the object
       private def assume_class_invariants(invariants, bound, locals, types)
         current = locals
-        invariants.each do |clause|
+        invariants.each do |invariant|
           scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: types, narrowed: {})
-          term = translate(clause.formula, scope, {}, false)
+          term = translate(invariant.node.formula, scope, {}, false)
           if term
             current = current.assume(term)
           end
@@ -5292,7 +5297,7 @@ module Roupe
             end
           end
         end
-        frame.initializer ? current : assume_invariants(frame, current)
+        frame.initializer ? assume_subclass_invariants(frame, current, true) : assume_invariants(frame, current)
       end
 
       # The postconditions and the invariants hold where the method returns
@@ -5322,7 +5327,7 @@ module Roupe
             end
           end
         end
-        check_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_own_invariants(frame, current, "when `#{frame.method.name}` returns", location)
         check_constraints(frame, current, "when `#{frame.method.name}` returns", location)
         check_taken(current, "when `#{frame.method.name}` returns", location)
         unless current.unassigned.empty?
@@ -5355,7 +5360,7 @@ module Roupe
             end
           end
         end
-        check_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_own_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_constraints(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
         check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
       end
@@ -5451,11 +5456,71 @@ module Roupe
         current
       end
 
-      private def check_invariants(frame, locals, place, location)
-        frame.invariants.each do |clause|
-          scope = SpecScope.new(variables: {}, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context, narrowed: {})
-          prove_formula(locals, clause.formula, scope, "the invariant `#{text_of(clause.formula)}` does not hold #{place}", location)
+      # The invariants hold where the code calls what can read `self` with them: those of the class of the method, and of
+      # an object of a class that inherits it those of that class too, as the methods of that class are what a call can
+      # run, and they begin with them. Where the method returns or raises, the invariants of those classes are proved of
+      # its contract, where they are written.
+      #
+      # `making` is where `super` calls the `initialize` of the superclass, on an object that is being made: of the
+      # classes that inherit the class, those with an `initialize` of their own have their invariants there, as that
+      # `initialize` proved them before its `super`, and the others get theirs from the `initialize` that they inherit.
+      private def check_invariants(frame, locals, place, location, making = false)
+        check_own_invariants(frame, locals, place, location)
+        receiver = locals.receiver
+        unless receiver
+          return
         end
+        frame.subclass_invariants.each do |invariant, definition|
+          if making && !definition.methods.key?(:initialize)
+            next
+          end
+          bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
+          inside = locals.assume(@verifier.instance_of(definition.name, bound.term))
+          scope = SpecScope.new(variables: {}, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant.type_context, narrowed: {})
+          formula = invariant.node.formula
+          message = "the invariant `#{text_of(formula)}` of `#{definition.name.join("::")}` does not hold #{place}"
+          prove_formula(inside, formula, scope, message, location)
+        end
+      end
+
+      private def check_own_invariants(frame, locals, place, location)
+        frame.invariants.each do |invariant|
+          formula = invariant.node.formula
+          scope = SpecScope.new(variables: {}, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context, narrowed: {})
+          prove_formula(locals, formula, scope, "the invariant `#{text_of(formula)}` does not hold #{place}", location)
+        end
+      end
+
+      # The invariants of the classes of the program that inherit the class, each with its class: an object of the class
+      # can be one of theirs
+      private def subclass_invariants(definition)
+        known = @subclass_invariants[definition.name]
+        if known
+          return known
+        end
+        found = []
+        @definitions.class_definitions.each do |other|
+          if inherits?(other, definition.name)
+            other.invariants.each { |invariant| found << [invariant, other] }
+          end
+        end
+        @subclass_invariants[definition.name] = found
+        found
+      end
+
+      # Whether the class has the other among its superclasses
+      private def inherits?(definition, path)
+        current = definition.superclass
+        seen = []
+        while current && !seen.include?(current.name)
+          if current.name == path
+            return true
+          end
+          seen << current.name
+          found = @definitions.class_definition(current.name)
+          current = found ? found.superclass : nil
+        end
+        false
       end
 
       private def check_loop_invariants(invariants, locals, place, context)
@@ -5467,11 +5532,34 @@ module Roupe
       # The state with the facts of the invariants of the class
       private def assume_invariants(frame, locals)
         current = locals
-        frame.invariants.each do |clause|
+        frame.invariants.each do |invariant|
           scope = SpecScope.new(variables: {}, receiver: receiver_bound(current), state: current, post: nil, result: nil, type_context: frame.type_context, narrowed: {})
-          term = translate(clause.formula, scope, {}, false)
+          term = translate(invariant.node.formula, scope, {}, false)
           if term
             current = current.assume(term)
+          end
+        end
+        assume_subclass_invariants(frame, current, false)
+      end
+
+      # The state with the invariants of the classes that inherit the class, each of an object of its class. `making` is
+      # where `initialize` begins: they hold of the classes with an `initialize` of their own, which calls this one by
+      # `super`, with its invariants.
+      private def assume_subclass_invariants(frame, locals, making)
+        current = locals
+        receiver = current.receiver
+        unless receiver
+          return current
+        end
+        frame.subclass_invariants.each do |invariant, definition|
+          if making && !definition.methods.key?(:initialize)
+            next
+          end
+          bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
+          scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: invariant.type_context, narrowed: {})
+          term = translate(invariant.node.formula, scope, {}, false)
+          if term
+            current = current.assume(SMT.implication(@verifier.instance_of(definition.name, bound.term), term))
           end
         end
         current
@@ -5516,8 +5604,8 @@ module Roupe
         created = method.name == :initialize
         unless created
           # The invariants of the class hold where the method begins
-          definition.invariants.each do |clause|
-            term = translate(clause.formula, state_scope(before, types), {}, false)
+          definition.invariants.each do |invariant|
+            term = translate(invariant.node.formula, state_scope(before, types), {}, false)
             if term
               before = before.assume(term)
             end
@@ -5769,16 +5857,17 @@ module Roupe
             field = :"@#{argument.value}"
             receiver = @values.fresh("self", definition.self_type)
             before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
-            definition.invariants.each do |clause|
-              term = translate(clause.formula, state_scope(before, types), {}, false)
+            definition.invariants.each do |invariant|
+              term = translate(invariant.node.formula, state_scope(before, types), {}, false)
               if term
                 before = before.assume(term)
               end
             end
             after = before.havoc_fields([field])
             place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
-            definition.invariants.each do |clause|
-              prove_formula(after, clause.formula, state_scope(after, types), "the invariant `#{text_of(clause.formula)}` does not hold #{place}", argument.location)
+            definition.invariants.each do |invariant|
+              formula = invariant.node.formula
+              prove_formula(after, formula, state_scope(after, types), "the invariant `#{text_of(formula)}` does not hold #{place}", argument.location)
             end
             constraints.each do |constraint, self_type|
               scope = SpecScope.new(
@@ -5809,7 +5898,8 @@ module Roupe
         self_value = current.receiver
         on_self = receiver.nil? || receiver.is_a?(AST::SelfNode)
         if frame && needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
-          check_invariants(frame, entry, "before calling `#{method.name}`", location)
+          # A call of `initialize` is `super` of an `initialize`
+          check_invariants(frame, entry, "before calling `#{method.name}`", location, frame.initializer && method.name == :initialize)
         end
         unless reads
           check_taken(current, "before calling `#{method.name}`", location)
