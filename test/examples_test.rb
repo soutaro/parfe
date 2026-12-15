@@ -142,36 +142,34 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
-  RESOLVED = "the postcondition `result = means_from(declared, aliases, type_name, context, visited.elements)` of `resolve_namespace0` does not hold"
-
   # Four of the changes of `src/rbs/type_name_resolver.roupeb` that the README of `examples/rbs_type_names` lists,
-  # each of which takes about 25 seconds to check
+  # each of which takes about a minute to check
   RBS_CHANGES = [
-    Change.new(
-      name: "does not follow an alias of the first word",
-      from: "        let entry = @aliases[head]\n        return normalize_namespace(head, entry.old_name, entry.context, visited) if entry\n",
-      to: "",
-      error: RESOLVED
-    ),
     Change.new(
       name: "does not add the alias to the visited ones",
       from: "        added << type_name\n",
       to: "",
-      error: "the postcondition `result = (if type_name ∈ visited.elements then nil else means_from(declared, aliases, rhs, context, " \
-        "visited.elements ∪ {type_name}))` of `normalize_namespace` does not hold"
+      error: "the postcondition `result.type_name = (if type_name ∈ visited.elements then nil else means_from(declared, aliases, rhs, " \
+        "context, visited.elements ∪ {type_name}))` of `normalize_namespace` does not hold"
     ),
     Change.new(
       name: "takes a declared relative name as itself",
       from: "return type_name if type_name.absolute && @all_names.include?(type_name)\n        resolve0",
       to: "return type_name if @all_names.include?(type_name)\n        resolve0",
-      error: "the postcondition `¬(type_name.absolute ∧ type_name ∈ declared) ⇒ result = means(declared, aliases, type_name, context)` " \
-        "of `resolve` does not hold"
+      error: "the postcondition `result = resolved(declared, aliases, type_name, context)` of `resolve` does not hold"
     ),
     Change.new(
       name: "stops at a module that RBS does not declare",
-      from: "          return resolve_type_name(name, kind, context.outer)\n",
-      to: "          return nil unless inner\n          return resolve_type_name(name, kind, context.outer)\n",
-      error: "the postcondition `result = found(declared, aliases, context, name, kind)` of `resolve_type_name` does not hold"
+      from: "          return resolve_type_name(name, kind, context.outer, names)\n",
+      to: "          return new Resolution(type_name: nil, names: names)\n",
+      error: "the postcondition `result.type_name = found(declared, aliases, context, name, kind)` of `resolve_type_name` does not hold"
+    ),
+    Change.new(
+      name: "does not record a name that a module of the context does not declare",
+      from: "            return resolve_type_name(name, kind, context.outer, looked)\n",
+      to: "            return resolve_type_name(name, kind, context.outer, names)\n",
+      error: "the postcondition `found_within(declared, aliases, result.names.elements′, context, name, kind)` of `resolve_type_name` " \
+        "does not hold"
     )
   ]
 
@@ -239,6 +237,8 @@ class ExamplesTest < Minitest::Test
       ::Foo::Bar::size
       nil
       nil
+      ::Foo::_Each <- ::Foo::Bar, ::Foo::Bar::_Each, ::Foo, ::Foo::_Each
+      nil <- ::Loop, ::Spin
     OUTPUT
   end
 
