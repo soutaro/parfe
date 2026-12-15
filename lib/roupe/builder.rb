@@ -127,24 +127,25 @@ module Roupe
     #
     # A constant it uses needs the file of its definition, or the first file that declares it when it has none, which
     # creates it, and the files that implement it, which have its methods. A namespace it opens needs only its
-    # definition: opening creates the namespace too.
+    # definition: opening creates the namespace too. A class is created after its superclass and the modules that it
+    # mixes in, without their methods, which an object finds when it is called; but the code in the body of a class in
+    # an implementation can call the methods that the class has from them, so it needs their implementations too.
     private def load_order(units, results, environment, diagnostics)
       indexes = {}
       units.each_with_index { |unit, index| indexes[unit.name] = index }
+      ancestors = {}
+      results.each do |result|
+        result.ancestors.each { |pair| (ancestors[pair[0]] ||= []) << pair[1] }
+      end
       dependencies = results.each_with_index.map do |result, index|
-        used = result.load_references.filter_map do |path|
-          declaration = environment.declaration(path)
-          if declaration && !declaration.extern
-            [indexes[declaration.location.source.name]] + environment.implementations(path).map { |name| indexes[name] }
-          end
+        used = result.load_references.flat_map { |path| with_methods(path, environment, indexes) }
+        created = result.ancestors.map { |pair| creating(pair[1], environment, indexes) }
+        implementation = units[index].name.end_with?(::Roupe::Builder::IMPLEMENTATION)
+        opened = result.namespaces.flat_map do |path|
+          inherited = implementation ? (ancestors[path] || []).flat_map { |ancestor| with_methods(ancestor, environment, indexes) } : []
+          [defining(path, environment, indexes)] + inherited
         end
-        opened = result.namespaces.filter_map do |path|
-          declaration = environment.declaration(path)
-          if declaration && declaration.definition && !declaration.extern
-            indexes[declaration.location.source.name]
-          end
-        end
-        (used.flatten + opened).compact.uniq - [index]
+        (used + created + opened).compact.uniq - [index]
       end
 
       order = []
@@ -168,6 +169,24 @@ module Roupe
         remaining.delete(ready)
       end
       order
+    end
+
+    # The index of the file that defines the class, module, or constant of the program, or nil
+    private def defining(path, environment, indexes)
+      declaration = environment.declaration(path)
+      declaration && declaration.definition && !declaration.extern ? indexes[declaration.location.source.name] : nil
+    end
+
+    # The index of the file that creates the constant of the program, or nil
+    private def creating(path, environment, indexes)
+      declaration = environment.declaration(path)
+      declaration && !declaration.extern ? indexes[declaration.location.source.name] : nil
+    end
+
+    # The indexes of the file that creates the constant of the program and of the files that implement it
+    private def with_methods(path, environment, indexes)
+      created = creating(path, environment, indexes)
+      created ? [created] + environment.implementations(path).map { |name| indexes[name] } : []
     end
 
     private def loader_source(features, outputs)
