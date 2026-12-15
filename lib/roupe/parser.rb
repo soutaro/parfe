@@ -87,7 +87,10 @@ module Roupe
     METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases]
 
     # The keywords of specifications that are not supported yet
-    SPECIFICATION_KEYWORDS = [:predicate, :opaque, :lemma, :axiom, :ghost, :proof, :where]
+    SPECIFICATION_KEYWORDS = [:predicate, :opaque, :axiom, :ghost, :proof, :where]
+
+    # The clauses of a lemma
+    LEMMA_CLAUSES = [:requires, :ensures, :decreases]
 
     UNSUPPORTED_KEYWORDS = {
       alias: "`alias` is not supported",
@@ -110,7 +113,7 @@ module Roupe
       ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
       ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
-      ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode,
+      ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode,
       ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
     ]
 
@@ -448,6 +451,9 @@ module Roupe
       if peek.type == :measure
         return parse_measure
       end
+      if peek.type == :lemma
+        return parse_lemma
+      end
       outer = @declaration_body
       @declaration_body = false
       begin
@@ -506,6 +512,9 @@ module Roupe
         return parse_multi_write([], start)
       when :assert, :check!
         return parse_assertion
+      end
+      if by_statement?
+        return parse_by
       end
 
       node = parse_expression
@@ -3119,6 +3128,135 @@ module Roupe
       @lexer.restore(@token_state)
       @token = nil
       looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*decreases\b/)
+    end
+
+    # `lemma total_append(s :: Seq⟨Entry⟩, t :: Seq⟨Entry⟩)` and the clauses in the lines after it, and in an
+    # implementation the statements of its proof before `end`
+    private def parse_lemma
+      start = peek.location.start_pos
+      advance(:expr_end)
+      name = expect(:identifier, :expr_end)
+      parameters = []
+      if peek.type == :"("
+        advance(:expr_end)
+        until peek.type == :")"
+          parameter_start = peek.location.start_pos
+          parameter = expect(:identifier, :expr_end)
+          type = nil
+          if peek.type == :annotation
+            advance(:type)
+            type = parse_type
+            switch_mode(:expr_end)
+            if peek.type == :where
+              type = parse_where(parameter.value.to_sym, type)
+            end
+          end
+          parameters << ::Roupe::AST::LemmaParameterNode.new(name: parameter.value.to_sym, type: type, location: location_from(parameter_start))
+          unless accept(:",", :expr_end)
+            break
+          end
+        end
+        expect(:")", :expr_beg)
+      else
+        switch_mode(:expr_beg)
+      end
+      unless separator?(peek) || peek.type == :eof
+        raise_expected("a newline after the lemma")
+      end
+      end_pos = @previous.location.end_pos
+      skip_separators
+      contract = []
+      while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
+        contract << parse_method_clause
+        end_pos = @previous.location.end_pos
+        end_clause
+      end
+      if peek.type == :modifies || peek.type == :raises
+        raise_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`", peek)
+      end
+      body = nil
+      unless @specification
+        body = parse_proof_statements([:end])
+        expect(:end)
+        end_pos = @previous.location.end_pos
+      end
+      ::Roupe::AST::LemmaNode.new(
+        name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
+        location: location(start, end_pos)
+      )
+    end
+
+    # The statements of the proof of a lemma: `assert`, `by`, and `if`
+    private def parse_proof_statements(terminators)
+      skip_separators
+      body = []
+      until terminators.include?(peek.type)
+        if peek.type == :eof
+          raise_expected("`end`")
+        end
+        body << parse_proof_statement
+        unless terminators.include?(peek.type) || separator?(peek) || peek.type == :eof
+          raise_unexpected
+        end
+        skip_separators
+      end
+      body
+    end
+
+    private def parse_proof_statement
+      if peek.type == :assert
+        return parse_assertion
+      end
+      if peek.type == :if
+        start = peek.location.start_pos
+        node = parse_proof_branches
+        expect(:end)
+        return node.with(location: location_from(start))
+      end
+      if by_statement?
+        return parse_by
+      end
+      raise_error("the proof of a lemma is written with `assert`, `by`, and `if`", peek)
+    end
+
+    # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
+    private def parse_proof_branches
+      start = peek.location.start_pos
+      advance(:spec)
+      condition = parse_formula
+      switch_mode(:expr_beg)
+      parse_then
+      then_body = parse_proof_statements([:elsif, :else, :end])
+      else_body = []
+      if peek.type == :elsif
+        else_body = [parse_proof_branches]
+      elsif accept(:else)
+        else_body = parse_proof_statements([:end])
+      end
+      ::Roupe::AST::ProofIfNode.new(condition: condition, then_body: then_body, else_body: else_body, location: location_from(start))
+    end
+
+    # Whether the statement is `by` and a call, as `by total_append(s, t)`
+    private def by_statement?
+      token = peek
+      unless token.type == :identifier && token.value == "by"
+        return false
+      end
+      # The bytes can end in a character
+      after = (@source.content.byteslice(token.location.end_pos, 256) || "").scrub("")
+      after.match?(/\A[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
+    end
+
+    # `by total_append(s, t)`
+    private def parse_by
+      start = peek.location.start_pos
+      advance(:spec)
+      call = parse_formula
+      switch_mode(:expr_end)
+      unless call.is_a?(::Roupe::AST::Spec::Call) && call.receiver.nil?
+        raise ::Roupe::SyntaxError.new("`by` takes a call of a lemma, as `by total_append(s, t)`", call.location)
+      end
+      ::Roupe::AST::ByNode.new(call: call, location: location_from(start))
     end
 
     private def parse_invariant

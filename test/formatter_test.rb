@@ -809,6 +809,56 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # A lemma has its clauses after the line of its name, and the statements of its proof
+  def test_lemmas
+    assert_format(<<~ROUPE, <<~INPUT)
+      # Sums are not negative
+      lemma sum_to_nonnegative(n :: Integer where n ≥ 0)
+        requires  n ≥ 0
+        ensures   sum_to(n) ≥ 0
+        decreases n
+        # The base case
+        if n > 0
+          by sum_to_nonnegative(n - 1)
+        elsif n = 0 # zero
+          assert sum_to(0) = 0
+        else
+          by other(n)
+        end
+      end
+
+      class Sums
+        def check(n :: Integer) → void
+          by sum_to_nonnegative(n)
+        end
+      end
+    ROUPE
+      # Sums are not negative
+      lemma   sum_to_nonnegative( n :: Integer where n≥0 )
+          requires n >= 0
+        ensures sum_to(n)>=0
+            decreases n
+        # The base case
+        if n>0 then
+          by sum_to_nonnegative( n-1 )
+        elsif n = 0   # zero
+          assert sum_to(0)=0
+        else
+          by other( n )
+        end
+      end
+
+      class Sums
+        def check(n :: Integer) → void
+          by   sum_to_nonnegative(n)
+        end
+      end
+    INPUT
+    specification = "lemma sum_to_nonnegative(n :: Integer)\n  requires n ≥ 0\n  ensures  sum_to(n) ≥ 0\n\nlemma none\n"
+    parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(specification, name: "sums.roupe"), specification: true)
+    assert_equal specification, ::Roupe::Formatter.format(parsed)
+  end
+
   def test_refinements_of_parameters
     assert_formatted "def take(count :: Integer where count ≥ 0, by = 1 :: Integer where by > 0) → Integer\n  count\nend\n"
     assert_formatted "def take(offset: 0 :: Integer where offset ≥ 0, limit: :: Integer where limit > 0) → Integer\n  limit\nend\n"

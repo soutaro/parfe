@@ -65,6 +65,10 @@ module Roupe
     # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
     MeasureDefinition = Data.define(:name, :node, :scopes)
 
+    # A lemma, `lemma total_append(s :: Seq⟨Entry⟩, t :: Seq⟨Entry⟩)`, with its proof where the implementation has one,
+    # and the scopes where it is written
+    LemmaDefinition = Data.define(:name, :node, :scopes)
+
     # Where a type is written: the namespaces for the names, and the type parameters
     TypeContext = Data.define(:scopes, :variables)
 
@@ -170,6 +174,7 @@ module Roupe
         @classes = {}
         @aliases = {}
         @measures = {}
+        @lemmas = {}
         @constants = {}
         # The types declared with `private`, which only their namespace sees
         @private_types = {}
@@ -230,6 +235,25 @@ module Roupe
         nil
       end
 
+      def lemma_definitions
+        @lemmas.values
+      end
+
+      # The lemma of the name, which is looked up as a measure is
+      def resolve_lemma(name, scopes)
+        scopes.each do |scope|
+          path = scope.namespace + [name]
+          if @lemmas.key?(path)
+            return @lemmas[path]
+          end
+          imported = scope.imports[name]
+          if imported && @lemmas.key?(imported)
+            return @lemmas[imported]
+          end
+        end
+        nil
+      end
+
       def top_scopes
         [Environment::Scope.new(namespace: [], imports: {})].freeze
       end
@@ -264,10 +288,21 @@ module Roupe
             )
           when AST::MeasureNode
             name = namespace + [statement.name]
-            if @measures.key?(name) || @aliases.key?(name)
+            if @measures.key?(name) || @aliases.key?(name) || @lemmas.key?(name)
               error("`#{name.join("::")}` is already declared", statement.name_location)
             else
               @measures[name] = MeasureDefinition.new(name: name, node: statement, scopes: current)
+            end
+          when AST::LemmaNode
+            # The lemma of a specification is the one with the proof of the implementation, which is not declared again
+            unless @linkage.linked?(statement)
+              name = namespace + [statement.name]
+              if @measures.key?(name) || @lemmas.key?(name)
+                error("`#{name.join("::")}` is already declared", statement.name_location)
+              else
+                node = @linkage.implementation(statement) || statement
+                @lemmas[name] = LemmaDefinition.new(name: name, node: node, scopes: current)
+              end
             end
           when AST::ExternNode
             declare(statement.statements, namespace, current)
@@ -302,7 +337,7 @@ module Roupe
         imports = scopes.fetch(0).imports.dup
         node.names.each do |imported|
           path = base + [imported.name]
-          if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path)
+          if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path) || @lemmas.key?(path)
             imports[imported.alias_name || imported.name] = path
           end
         end

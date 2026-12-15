@@ -291,6 +291,12 @@ module Roupe
             if measure && measure.node.equal?(statement)
               @verifier.check_measure(measure)
             end
+          when AST::LemmaNode
+            # A lemma of a specification is checked where the implementation proves it
+            lemma = @definitions.resolve_lemma(statement.name, current_context.scopes)
+            if lemma && lemma.node.equal?(statement)
+              @verifier.check_lemma(lemma, current_context.scopes)
+            end
           when AST::CallNode
             if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
               check_attributes(statement, current_context)
@@ -1266,6 +1272,13 @@ module Roupe
         when AST::MeasureNode
           error("a measure is declared at the top of a file, or in the body of a module or a class", node.location)
           Typed.new(type: nil_type, locals: locals)
+        when AST::LemmaNode
+          error("a lemma is declared at the top of a file, or in the body of a module or a class", node.location)
+          Typed.new(type: nil_type, locals: locals)
+        when AST::ByNode
+          labels = {}
+          facts = @verifier.by_lemma(node, locals.facts, state_scope(locals, type_context(context)), labels, nil)
+          Typed.new(type: nil_type, locals: facts.reduce(locals) { |current, fact| current.assume(fact) })
         when AST::CheckNode
           reads = @verifier.ghost_reads
           compared = @verifier.compared.size

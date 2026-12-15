@@ -22,7 +22,7 @@ module Roupe
       ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::ConstantDeclarationNode, ::Roupe::AST::InterfaceNode,
       ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ExternNode,
       ::Roupe::AST::ImportNode, ::Roupe::AST::InvariantNode, ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode,
-      ::Roupe::AST::ModelValueNode, ::Roupe::AST::MeasureNode
+      ::Roupe::AST::ModelValueNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
     ]
 
     # The exceptions of the core that are not `StandardError`s, which stop the program
@@ -124,7 +124,7 @@ module Roupe
       when ::Roupe::AST::BeginNode
         stop_unchecked(node)
         node.to_h.each_value { |value| visit(value, context) }
-      when ::Roupe::AST::AssertNode
+      when ::Roupe::AST::AssertNode, ::Roupe::AST::ByNode
         # Where a statement is needed, as in `assert x if c`
         replace(node.location.start_pos, node.location.end_pos, "nil")
       when ::Roupe::AST::CheckNode
@@ -357,11 +357,11 @@ module Roupe
       body(node.body, inner_context(path, context))
     end
 
-    # `assert` is erased, unless it is the last statement, whose value is the value of the statements
+    # `assert` and `by` are erased, unless one is the last statement, whose value is the value of the statements
     private def statements(node, context)
       last = node.body.size - 1
       node.body.each_with_index do |statement, index|
-        if statement.is_a?(::Roupe::AST::AssertNode) && index < last
+        if (statement.is_a?(::Roupe::AST::AssertNode) || statement.is_a?(::Roupe::AST::ByNode)) && index < last
           erase_lines(statement.location.start_pos, statement.location.end_pos)
         else
           visit(statement, context)

@@ -275,6 +275,57 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  # A lemma and `by` are erased, as the program does not run them
+  def test_lemmas
+    assert_emit(<<~RUBY, <<~ROUPE)
+
+
+
+
+
+
+
+
+
+
+
+      class Sums
+        def sum(n)
+
+          total = n
+          nil if n > 0
+          total
+        end
+        def check(n)
+          nil
+        end
+      end
+    RUBY
+      lemma sum_to_nonnegative(n :: Integer)
+        requires n ≥ 0
+        ensures sum_to(n) ≥ 0
+        decreases n
+        if n > 0
+          by sum_to_nonnegative(n - 1)
+        else
+          assert n = 0
+        end
+      end
+
+      class Sums
+        def sum(n :: Integer) → Integer
+          by sum_to_nonnegative(n)
+          total = n
+          by sum_to_nonnegative(n) if n > 0
+          total
+        end
+        def check(n :: Integer) → void
+          by sum_to_nonnegative(n)
+        end
+      end
+    ROUPE
+  end
+
   def test_check
     assert_emit(<<~RUBY, <<~ROUPE)
       raise "check! failed: x ≠ nil ∧ x is Integer" unless ((x != nil) && x.is_a?(::Integer))
