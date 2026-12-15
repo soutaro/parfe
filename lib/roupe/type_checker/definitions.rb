@@ -65,7 +65,7 @@ module Roupe
     # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
     MeasureDefinition = Data.define(:name, :node, :scopes)
 
-    # A lemma, `lemma total_append(s :: Seq⟨Entry⟩, t :: Seq⟨Entry⟩)`, with its proof where the implementation has one,
+    # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
     LemmaDefinition = Data.define(:name, :node, :scopes)
 
@@ -280,6 +280,9 @@ module Roupe
             declare_class(namespace + [statement.name], :interface, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::TypeAliasNode
             name = namespace + [statement.name]
+            if Parser::SPEC_TYPES.include?(statement.name.to_s)
+              error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
+            end
             if statement.visibility != :public
               @private_types[name] = true
             end
@@ -626,15 +629,15 @@ module Roupe
         end
       end
 
-      # Whether the sequence is of the elements of the `Array`: `Seq⟨T⟩` of `Array⟨T⟩`
+      # Whether the sequence is of the elements of the `Array`: `seq⟨T⟩` of `Array⟨T⟩`
       private def elements_of?(sequence, array)
-        sequence.is_a?(Types::ClassInstance) && sequence.name == [:Seq] && array.is_a?(Types::ClassInstance) && array.name == [:Array] &&
+        sequence.is_a?(Types::ClassInstance) && sequence.name == [:seq] && array.is_a?(Types::ClassInstance) && array.name == [:Array] &&
           sequence.arguments == array.arguments
       end
 
-      # Whether the map is of the entries of the `Hash`: `Map⟨K, V⟩` of `Hash⟨K, V⟩`
+      # Whether the map is of the entries of the `Hash`: `map⟨K, V⟩` of `Hash⟨K, V⟩`
       private def entries_of?(map, hash)
-        map.is_a?(Types::ClassInstance) && map.name == [:Map] && hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] &&
+        map.is_a?(Types::ClassInstance) && map.name == [:map] && hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] &&
           map.arguments == hash.arguments
       end
 
@@ -932,6 +935,13 @@ module Roupe
           return Types::Variable.new(name: path.fetch(0))
         end
         last = path[-1].to_s
+        # A type of the specifications, as `seq⟨T⟩`, which `extern` declares in lower case
+        if !node.absolute && path.size == 1 && Parser::SPEC_TYPES.include?(last)
+          spec = @environment.declaration(path)
+          if spec && spec.kind == :class
+            return Types::ClassInstance.new(name: path, arguments: arguments)
+          end
+        end
         if last.match?(/\A[a-z_]/)
           name = resolve_alias(path, node.absolute, context.scopes)
           unless name

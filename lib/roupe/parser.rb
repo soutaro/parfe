@@ -80,6 +80,9 @@ module Roupe
       :"!", :"~", :"<<", :">>", :"&", :"|", :"^"
     ]
 
+    # The types of the specifications, which are named in lower case, as `bool`
+    SPEC_TYPES = ["seq", "text", "map"].freeze
+
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
 
@@ -2276,7 +2279,8 @@ module Roupe
       if peek.type == :"<<"
         raise_error("`class << self` is not supported; use `def self.name`", peek)
       end
-      name_token = expect(:constant)
+      # A type of the specifications, as `seq⟨T⟩`, which `extern` declares, is named in lower case
+      name_token = @in_extern && peek.type == :identifier && SPEC_TYPES.include?(peek.value) ? advance(:expr_end) : expect(:constant)
       if looking_at?(/::/)
         raise_error("`class A::B` is not supported; nest the declarations", name_token)
       end
@@ -3130,7 +3134,7 @@ module Roupe
       looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*decreases\b/)
     end
 
-    # `lemma total_append(s :: Seq⟨Entry⟩, t :: Seq⟨Entry⟩)` and the clauses in the lines after it, and in an
+    # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)` and the clauses in the lines after it, and in an
     # implementation the statements of its proof before `end`
     private def parse_lemma
       start = peek.location.start_pos

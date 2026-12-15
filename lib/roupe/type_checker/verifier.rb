@@ -1211,7 +1211,7 @@ module Roupe
 
       # --- Sequences
       #
-      # A sequence of the specifications, `Seq⟨T⟩`, is a value that does not change: `[a, b]`, `s + t`, `s.size`, and
+      # A sequence of the specifications, `seq⟨T⟩`, is a value that does not change: `[a, b]`, `s + t`, `s.size`, and
       # `s[i]`, which is not known when `i` is not within the size. The elements of an `Array` are a sequence, which is
       # of its state.
 
@@ -1219,14 +1219,14 @@ module Roupe
       def element_type(subject)
         found = members(subject)
         member = found[0]
-        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Seq]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:seq]
           return member.arguments[0] || Types::Unknown.new
         end
         nil
       end
 
       def sequence_type(elements)
-        Types::ClassInstance.new(name: [:Seq], arguments: [elements])
+        Types::ClassInstance.new(name: [:seq], arguments: [elements])
       end
 
       # The sequence of the values, in their order
@@ -1308,7 +1308,7 @@ module Roupe
           first = SMT.sequence_of(left)
           second = SMT.sequence_of(right)
           same = SMT.conjunction([SMT.equality(SMT.apply("seq.len", [first]), SMT.apply("seq.len", [second])), Maps.same_elements(first, second)])
-          SMT.implication(SMT.conjunction([instance_of([:Seq], left), instance_of([:Seq], right)]), SMT.apply("=", [SMT.equality(left, right), same]))
+          SMT.implication(SMT.conjunction([instance_of([:seq], left), instance_of([:seq], right)]), SMT.apply("=", [SMT.equality(left, right), same]))
         end
       end
 
@@ -1356,7 +1356,7 @@ module Roupe
 
       # --- Maps
       #
-      # A map of the specifications, `Map⟨K, V⟩`, is a value that does not change: `{k => v}`, `{}`, `m[k]`, which is
+      # A map of the specifications, `map⟨K, V⟩`, is a value that does not change: `{k => v}`, `{}`, `m[k]`, which is
       # nil where `k` is not a key, `k ∈ m`, and `m + {k => v}`, which has `v` for `k`. A map has no nil values: `m[k]`
       # of a key that a map does not have is nil, and `m + {k => nil}` does not have `k`. The entries of a `Hash` are
       # one, `h.entries`, which is of its state. Z3 reads a map as an array of the values, of nil where it has no key.
@@ -1365,14 +1365,14 @@ module Roupe
       def map_types(subject)
         found = members(subject)
         member = found[0]
-        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Map]
+        if found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:map]
           return [member.arguments[0] || Types::Unknown.new, member.arguments[1] || Types::Unknown.new]
         end
         nil
       end
 
       def map_type(keys, values)
-        Types::ClassInstance.new(name: [:Map], arguments: [keys, values])
+        Types::ClassInstance.new(name: [:map], arguments: [keys, values])
       end
 
       # The map of the keys to the values, of the pairs of their terms, where a later one of a key takes the place of an
@@ -1451,18 +1451,18 @@ module Roupe
 
       # --- Texts
       #
-      # A text of the specifications, `Text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
+      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
       # the digits of an integer. The text of a `String` is one, `memo.text`, which is of its state.
 
       # Whether the type is of the texts
       def text?(subject)
         found = members(subject)
         member = found[0]
-        found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:Text]
+        found.size == 1 && member.is_a?(Types::ClassInstance) && member.name == [:text]
       end
 
       def text_type
-        Types::ClassInstance.new(name: [:Text], arguments: [])
+        Types::ClassInstance.new(name: [:text], arguments: [])
       end
 
       # The text of the characters, or nil of one with a character that Z3 does not have, which has those to U+2FFFF
@@ -2587,7 +2587,7 @@ module Roupe
           constant = constants.find { |candidate| answer.values[candidate] == model }
           number = answer.values[SMT.apply("int.of", [term]).to_s]
           characters = answer.values[SMT.text_of(term).to_s]
-          written = characters && answer.values[instance_of([:Text], term).to_s] == "true" ? written_text(characters) : nil
+          written = characters && answer.values[instance_of([:text], term).to_s] == "true" ? written_text(characters) : nil
           if model && constant
             shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
@@ -2840,7 +2840,7 @@ module Roupe
         # The numbers of the values shown, which are integers
         numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : []
         # The characters of those that are texts
-        characters = written ? shown.flat_map { |term| [SMT.text_of(term), instance_of([:Text], term)] } : []
+        characters = written ? shown.flat_map { |term| [SMT.text_of(term), instance_of([:text], term)] } : []
         asked = shown + numbers + characters
         asked_texts = asked.map { |term| numbered_classes(name_texts(term, text_names), intervals).to_s }
         text_names.each_value do |name|
@@ -3154,7 +3154,7 @@ module Roupe
 
       # The term with a name for each text `(v.text t)` whose characters are written: Z3 does not decide a query where
       # a function of the values is of characters as those of `n.to_s`, and it decides the one where a name has them.
-      # `named` has the names by the characters, and a name is the text of its characters, as any value of `Text` is.
+      # `named` has the names by the characters, and a name is the text of its characters, as any value of `text` is.
       private def name_texts(subject, named)
         unless subject.is_a?(SMT::Apply)
           return subject
@@ -3279,7 +3279,7 @@ module Roupe
         end
       end
 
-      # The elements of a sequence are the elements it is of, and a value of `Seq` is the sequence of its elements, so
+      # The elements of a sequence are the elements it is of, and a value of `seq` is the sequence of its elements, so
       # that two sequences with the same elements are the same value
       private def sequence_facts(sequences, variables, applications)
         facts = []
@@ -3287,13 +3287,13 @@ module Roupe
           elements = sequence.arguments[0]
           if elements
             facts << SMT.equality(SMT.apply("seq.of", [sequence]), elements)
-            facts << instance_of([:Seq], sequence)
+            facts << instance_of([:seq], sequence)
           end
         end
         values = applications.dup
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
-          facts << SMT.implication(instance_of([:Seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
+          facts << SMT.implication(instance_of([:seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
         end
         facts
       end
@@ -3306,18 +3306,18 @@ module Roupe
           array = map.arguments[0]
           if array
             facts << SMT.equality(SMT.apply("map.of", [map]), array)
-            facts << instance_of([:Map], map)
+            facts << instance_of([:map], map)
           end
         end
         values = applications.dup
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
-          facts << SMT.implication(instance_of([:Map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
+          facts << SMT.implication(instance_of([:map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
         end
         facts
       end
 
-      # The characters of a text are the characters it is of, and a value of `Text` is the text of its characters, so
+      # The characters of a text are the characters it is of, and a value of `text` is the text of its characters, so
       # that two texts with the same characters are the same value. Z3 does not find that of two texts whose characters
       # it computes, as the digits of an integer that another fact gives: it is said of each two of the texts that are
       # written, the first `COMPARED_TEXTS` of them, which Z3 then decides by their characters.
@@ -3327,7 +3327,7 @@ module Roupe
           characters = text.arguments[0]
           if characters
             facts << SMT.equality(SMT.apply("text.of", [text]), characters)
-            facts << instance_of([:Text], text)
+            facts << instance_of([:text], text)
           end
         end
         compared = texts.first(COMPARED_TEXTS)
@@ -3340,7 +3340,7 @@ module Roupe
         values = applications.dup
         variables.each { |name| values << SMT.name(name) }
         values.each do |value|
-          facts << SMT.implication(instance_of([:Text], value), SMT.equality(value, SMT.text(SMT.apply("text.of", [value]))))
+          facts << SMT.implication(instance_of([:text], value), SMT.equality(value, SMT.text(SMT.apply("text.of", [value]))))
         end
         facts
       end

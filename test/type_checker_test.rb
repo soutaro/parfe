@@ -3652,7 +3652,7 @@ class TypeCheckerTest < Minitest::Test
   def test_sequence_model
     assert_errors([], <<~ROUPE)
       class Cart
-        model items :: Seq⟨Integer⟩
+        model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
         model items = @items
 
@@ -3699,7 +3699,7 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     errors = check(<<~ROUPE)
       class Cart
-        model items :: Seq⟨Integer⟩
+        model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
         model items = @items
 
@@ -3730,10 +3730,10 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A18:4: the postcondition `items′ = items \+ \[item\]` of `other` does not hold/, errors[2])
     assert_match(/\A23:4: the postcondition `items.size > 0 ⇒ result = items\[items.size - 1\]` of `newest` does not hold/, errors[3])
     assert_errors(
-      ["2:8: the model `items` is `Seq⟨Integer⟩`, and `@items` is `own Array⟨String⟩`"],
+      ["2:8: the model `items` is `seq⟨Integer⟩`, and `@items` is `own Array⟨String⟩`"],
       <<~ROUPE
         class Cart
-          model items :: Seq⟨Integer⟩
+          model items :: seq⟨Integer⟩
           let @items :: own Array⟨String⟩
           model items = @items
 
@@ -4523,7 +4523,7 @@ class TypeCheckerTest < Minitest::Test
         class Journal
           let @lines :: own Array⟨Integer⟩
           let @log :: Array⟨Integer⟩
-          model lines :: Seq⟨Integer⟩
+          model lines :: seq⟨Integer⟩
           model lines = @lines
 
           def initialize(log :: Array⟨Integer⟩) → void
@@ -6569,7 +6569,7 @@ class TypeCheckerTest < Minitest::Test
       <<~ROUPE
         class Lexer
           var @tokens :: unique Array⟨Integer⟩
-          model tokens :: Seq⟨Integer⟩
+          model tokens :: seq⟨Integer⟩
           model tokens = @tokens
 
           def initialize → void
@@ -6825,7 +6825,7 @@ class TypeCheckerTest < Minitest::Test
         "95:4: cannot prove `∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]`, when xs.size = 4"
       ],
       <<~ROUPE
-        measure positive(numbers :: Seq⟨Integer⟩) → bool ≜ ∀ number ∈ numbers. number > 0
+        measure positive(numbers :: seq⟨Integer⟩) → bool ≜ ∀ number ∈ numbers. number > 0
 
         class Search
           def all_positive?(xs :: Array⟨Integer⟩) → bool
@@ -7123,7 +7123,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Positives
-          model items :: Seq⟨Integer⟩
+          model items :: seq⟨Integer⟩
           let @items :: own Array⟨Integer⟩
           model items = @items
 
@@ -7200,7 +7200,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Account
-          model entries :: Seq⟨Entry⟩
+          model entries :: seq⟨Entry⟩
           let @entries :: own Array⟨Entry⟩
           model entries = @entries
 
@@ -7256,9 +7256,9 @@ class TypeCheckerTest < Minitest::Test
         "72:6: the postcondition `(Σ x ∈ s. x) = 5` of `by_size` does not hold"
       ],
       <<~ROUPE
-        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+        measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
-        measure positives(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. if number > 0 then 1 else 0
+        measure positives(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. if number > 0 then 1 else 0
 
         class Sums
           # The sum of a sequence that is written with its elements
@@ -7271,7 +7271,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # The sum of a sequence that is written with its parts
-          def parts(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩, a :: Integer) → void
+          def parts(s :: seq⟨Integer⟩, t :: seq⟨Integer⟩, a :: Integer) → void
             ensures total(s + t) = total(s) + total(t)
             ensures total(s + [a]) = total(s) + a
             ensures total([a] + s + t) = total(t) + a + total(s)
@@ -7281,21 +7281,21 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # Equal sequences have equal sums
-          def equal(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩) → void
+          def equal(s :: seq⟨Integer⟩, t :: seq⟨Integer⟩) → void
             ensures s = t ⇒ total(s) = total(t)
             ensures s.size = 0 ⇒ total(s) = 0
             ensures s = t + [1] ⇒ total(s) = total(t) + 1
           end
 
           # Several binders are the sum of the sums
-          def binders(s :: Seq⟨Integer⟩, a :: Integer, b :: Integer) → void
+          def binders(s :: seq⟨Integer⟩, a :: Integer, b :: Integer) → void
             ensures (Σ x ∈ [a, b]. Σ y ∈ [x, 1]. x + y) = 3 * a + 3 * b + 2
             ensures (Σ x ∈ [a, b], y ∈ [x, 1]. x + y) = 3 * a + 3 * b + 2
             ensures (Σ x ∈ [a, b], y ∈ s + [x]. y) = 2 * total(s) + a + b
           end
 
           # A sum in a quantifier is of the sequence for each index, and the same term is the same sum there
-          def quantified(s :: Seq⟨Integer⟩, t :: Seq⟨Integer⟩) → void
+          def quantified(s :: seq⟨Integer⟩, t :: seq⟨Integer⟩) → void
             requires ∀ i ∈ 0...3. total(s + [i]) = total(t) + i
             requires ∀ i ∈ 0...2. (Σ x ∈ s, y ∈ [x, i]. y) = 7 + i
             ensures total(s) = total(t)
@@ -7307,7 +7307,7 @@ class TypeCheckerTest < Minitest::Test
             ensures total([a, 2]) = 2
           end
 
-          def wrong_part(s :: Seq⟨Integer⟩) → void
+          def wrong_part(s :: seq⟨Integer⟩) → void
             ensures (Σ x ∈ s + [1]. x) = (Σ x ∈ s. x)
           end
 
@@ -7317,17 +7317,17 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # Two terms are two sums, and a sum is not known from every element
-          def other_term(s :: Seq⟨Integer⟩) → void
+          def other_term(s :: seq⟨Integer⟩) → void
             ensures (Σ x ∈ s. x) = (Σ x ∈ s. x + 0)
           end
 
-          def every(s :: Seq⟨Integer⟩) → void
+          def every(s :: seq⟨Integer⟩) → void
             requires ∀ x ∈ s. x > 0
             ensures (Σ x ∈ s. x) ≥ 0
           end
 
           # A sum is not known for a sequence that is not written with its parts
-          def by_size(s :: Seq⟨Integer⟩) → void
+          def by_size(s :: seq⟨Integer⟩) → void
             requires s.size = 1 ∧ s[0] = 5
             ensures (Σ x ∈ s. x) = 5
           end
@@ -7349,7 +7349,7 @@ class TypeCheckerTest < Minitest::Test
         "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
-        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+        measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
         class Sums
           def range(n :: Integer) → void
@@ -7364,16 +7364,16 @@ class TypeCheckerTest < Minitest::Test
             ensures (Σ x ∈ n. x) = 0
           end
 
-          def strings(names :: Seq⟨String⟩) → void
+          def strings(names :: seq⟨String⟩) → void
             ensures (Σ name ∈ names. name) = 0
           end
 
-          def quantifiers(s :: Seq⟨Integer⟩) → void
+          def quantifiers(s :: seq⟨Integer⟩) → void
             ensures (Σ x ∈ s. if x ∈ s then 1 else 0) = s.size
             ensures (Σ x ∈ s. if (∀ i ∈ 0...x. i < 3) then 1 else 0) = 0
           end
 
-          def condition(s :: Seq⟨Integer⟩) → void
+          def condition(s :: seq⟨Integer⟩) → void
             ensures Σ x ∈ s. x
           end
 
@@ -7392,7 +7392,7 @@ class TypeCheckerTest < Minitest::Test
         "79:4: the postcondition `(Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)` of `wrong_push` does not hold"
       ],
       <<~ROUPE
-        measure total(numbers :: Seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
+        measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
         class Counter
           var @count :: Integer
@@ -7491,10 +7491,10 @@ class TypeCheckerTest < Minitest::Test
 
         measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount
 
-        measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
+        measure signed_sum(entries :: seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
 
         class Account
-          model entries :: Seq⟨Entry⟩
+          model entries :: seq⟨Entry⟩
           invariant signed_sum(entries) ≥ 0
 
           var @balance :: Integer
@@ -7576,7 +7576,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
         class Cart
-          model items :: Seq⟨Integer⟩
+          model items :: seq⟨Integer⟩
           let @items :: own Array⟨Integer⟩
           model items = @items
 
@@ -7665,10 +7665,10 @@ class TypeCheckerTest < Minitest::Test
 
         measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount
 
-        measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
+        measure signed_sum(entries :: seq⟨Entry⟩) → Integer ≜ Σ entry ∈ entries. signed(entry)
 
         class Account
-          model entries :: Seq⟨Entry⟩
+          model entries :: seq⟨Entry⟩
           invariant balance ≥ 0
 
           var @balance :: Integer
@@ -8028,7 +8028,7 @@ class TypeCheckerTest < Minitest::Test
         measure odd(n :: Integer) → bool ≜ if n ≤ 0 then false else even(n - 1)
           decreases n
 
-        measure joined(lines :: Seq⟨Text⟩) → Text ≜
+        measure joined(lines :: seq⟨text⟩) → text ≜
           if lines = [] then "" else joined(lines.first(lines.size - 1)) + lines[lines.size - 1] + "\\n"
           decreases lines.size
 
@@ -8036,7 +8036,7 @@ class TypeCheckerTest < Minitest::Test
           if a ≤ 0 then b else (if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1)
           decreases a, b
 
-        measure exclaimed(t :: Text, n :: Integer) → Text ≜ if n ≤ 0 then t else exclaimed(t + "!", n - 1)
+        measure exclaimed(t :: text, n :: Integer) → text ≜ if n ≤ 0 then t else exclaimed(t + "!", n - 1)
           decreases n
 
         class Sums
@@ -8098,15 +8098,15 @@ class TypeCheckerTest < Minitest::Test
         data Entry(amount :: Integer, memo :: String)
         end
 
-        measure total(entries :: Seq⟨Entry⟩) → Integer ≜
+        measure total(entries :: seq⟨Entry⟩) → Integer ≜
           if entries = [] then 0 else total(entries.first(entries.size - 1)) + entries[entries.size - 1].amount
           decreases entries.size
 
-        measure positive(s :: Seq⟨Integer⟩) → bool ≜ s = [] ∨ (s[0] > 0 ∧ positive(s.last(s.size - 1)))
+        measure positive(s :: seq⟨Integer⟩) → bool ≜ s = [] ∨ (s[0] > 0 ∧ positive(s.last(s.size - 1)))
           decreases s.size
 
         class Checks
-          def sums(entries :: Seq⟨Entry⟩, entry :: Entry, s :: Seq⟨Integer⟩) → void
+          def sums(entries :: seq⟨Entry⟩, entry :: Entry, s :: seq⟨Integer⟩) → void
             assert total(entries + [entry]) = total(entries) + entry.amount
             assert total([]) = 0
             assert positive(s) ∧ s.size > 0 ⇒ s[0] > 0
@@ -8124,7 +8124,7 @@ class TypeCheckerTest < Minitest::Test
       ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 2, weight(self, 2) = 0"],
       <<~ROUPE
         class Cart
-          model items :: Seq⟨Integer⟩
+          model items :: seq⟨Integer⟩
           var @items :: own Array⟨Integer⟩
           model items = @items
 
@@ -8177,7 +8177,7 @@ class TypeCheckerTest < Minitest::Test
         measure label(n :: Integer) → Symbol ≜ if n ≤ 0 then :zero else label(n - 1)
           decreases :a
 
-        measure inside(s :: Seq⟨Integer⟩) → bool ≜ ∀ x ∈ s. inside([x])
+        measure inside(s :: seq⟨Integer⟩) → bool ≜ ∀ x ∈ s. inside([x])
           decreases s.size
 
         measure ping(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else pong(n - 1)
@@ -8257,12 +8257,12 @@ class TypeCheckerTest < Minitest::Test
   # A goal of a lemma that does not read every parameter is proved without them
   def test_lemma_goals_without_every_parameter
     assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~ROUPE)
-      lemma texts(t :: Text, u :: Text, m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+      lemma texts(t :: text, u :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m + {k => 1})[k] = 1
         ensures (t + u).size = t.size + u.size
       end
 
-      lemma parts(t :: Text, m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+      lemma parts(t :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures t.size ≥ 0
         ensures m[k] = 2
       end
@@ -8276,7 +8276,7 @@ class TypeCheckerTest < Minitest::Test
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
-        measure total(s :: Seq⟨Integer⟩) → Integer ≜
+        measure total(s :: seq⟨Integer⟩) → Integer ≜
           if s = [] then 0 else total(s.first(s.size - 1)) + s[s.size - 1]
           decreases s.size
 
@@ -8294,7 +8294,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma nonnegative_total(s :: Seq⟨Integer⟩)
+        lemma nonnegative_total(s :: seq⟨Integer⟩)
           requires ∀ i ∈ 0...s.size. s[i] ≥ 0
           ensures total(s) ≥ 0
           decreases s.size
@@ -8532,37 +8532,37 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       ["90:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
       <<~ROUPE
-        data Alias(name :: Seq⟨Symbol⟩, old :: Seq⟨Symbol⟩)
+        data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
         end
 
         # The module that a walk reaches, or none
-        data Res(found :: bool, path :: Seq⟨Symbol⟩)
+        data Res(found :: bool, path :: seq⟨Symbol⟩)
         end
 
-        measure declared_from(names :: Seq⟨Seq⟨Symbol⟩⟩, k :: Integer, p :: Seq⟨Symbol⟩) → bool ≜
+        measure declared_from(names :: seq⟨seq⟨Symbol⟩⟩, k :: Integer, p :: seq⟨Symbol⟩) → bool ≜
           if k < 0 ∨ k ≥ names.size then false else names[k] = p ∨ declared_from(names, k + 1, p)
           decreases names.size - k
 
-        measure alias_index(aliases :: Seq⟨Alias⟩, k :: Integer, p :: Seq⟨Symbol⟩) → Integer ≜
+        measure alias_index(aliases :: seq⟨Alias⟩, k :: Integer, p :: seq⟨Symbol⟩) → Integer ≜
           if k < 0 ∨ k ≥ aliases.size then -1 else (if aliases[k].name = p then k else alias_index(aliases, k + 1, p))
           decreases aliases.size - k
 
-        measure denote(names :: Seq⟨Seq⟨Symbol⟩⟩, aliases :: Seq⟨Alias⟩, p :: Seq⟨Symbol⟩, fuel :: Integer) → Res ≜
+        measure denote(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, p :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
           if declared_from(names, 0, p) then Res(true, p) else (if alias_index(aliases, 0, p) < 0 ∨ fuel ≤ 0 then Res(false, []) else walk(names, aliases, [], aliases[alias_index(aliases, 0, p)].old, fuel - 1))
           decreases fuel, 0
 
-        measure walk(names :: Seq⟨Seq⟨Symbol⟩⟩, aliases :: Seq⟨Alias⟩, cur :: Seq⟨Symbol⟩, rest :: Seq⟨Symbol⟩, fuel :: Integer) → Res ≜
+        measure walk(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, cur :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, fuel :: Integer) → Res ≜
           if rest = [] then Res(true, cur) else (if denote(names, aliases, cur + rest.first(1), fuel).found then walk(names, aliases, denote(names, aliases, cur + rest.first(1), fuel).path, rest.last(rest.size - 1), fuel) else Res(false, []))
           decreases fuel, rest.size + 1
 
-        measure step(names :: Seq⟨Seq⟨Symbol⟩⟩, aliases :: Seq⟨Alias⟩, r :: Res, x :: Symbol, fuel :: Integer) → Res ≜
+        measure step(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, r :: Res, x :: Symbol, fuel :: Integer) → Res ≜
           if r.found then denote(names, aliases, r.path + [x], fuel) else Res(false, [])
 
         # The same module, or none of both
         measure same(r :: Res, t :: Res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
 
         # One name more after a walk is one step more, by induction on the names
-        lemma walk_snoc(names :: Seq⟨Seq⟨Symbol⟩⟩, aliases :: Seq⟨Alias⟩, c :: Seq⟨Symbol⟩, s :: Seq⟨Symbol⟩, x :: Symbol, f :: Integer)
+        lemma walk_snoc(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, c :: seq⟨Symbol⟩, s :: seq⟨Symbol⟩, x :: Symbol, f :: Integer)
           ensures same(walk(names, aliases, c, s + [x], f), step(names, aliases, walk(names, aliases, c, s, f), x, f))
           decreases s.size
           if s ≠ [] ∧ denote(names, aliases, c + s.first(1), f).found
@@ -8571,7 +8571,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # One round of the loop of `resolve`
-        lemma round(names :: Seq⟨Seq⟨Symbol⟩⟩, aliases :: Seq⟨Alias⟩, start :: Seq⟨Symbol⟩, rest :: Seq⟨Symbol⟩, current :: Seq⟨Symbol⟩, found :: Seq⟨Symbol⟩, i :: Integer, fuel :: Integer)
+        lemma round(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, start :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, current :: seq⟨Symbol⟩, found :: seq⟨Symbol⟩, i :: Integer, fuel :: Integer)
           requires 0 ≤ i < rest.size
           requires same(walk(names, aliases, start, rest.first(i), fuel), Res(true, current))
           requires denote(names, aliases, current + [rest[i]], fuel).found
@@ -8582,9 +8582,9 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The modules `A` and `A::B`, and `C` for `A`
-        measure names → Seq⟨Seq⟨Symbol⟩⟩ ≜ [[:A], [:A, :B]]
+        measure names → seq⟨seq⟨Symbol⟩⟩ ≜ [[:A], [:A, :B]]
 
-        measure aliases → Seq⟨Alias⟩ ≜ [Alias([:C], [:A])]
+        measure aliases → seq⟨Alias⟩ ≜ [Alias([:C], [:A])]
 
         measure fuel → Integer ≜ 3
 
@@ -8824,7 +8824,7 @@ class TypeCheckerTest < Minitest::Test
         measure twice(n :: amount) → Integer ≜ n + n
 
         class Account
-          model entries :: Seq⟨Entry⟩
+          model entries :: seq⟨Entry⟩
 
           let @entries :: own Array⟨Entry⟩
           model entries = @entries
@@ -10317,7 +10317,7 @@ class TypeCheckerTest < Minitest::Test
       class Journal
         let @lines :: own Array⟨Integer⟩
         var @count :: Integer
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
         model lines = @lines
         model count :: Integer
         model count = @count
@@ -10632,7 +10632,7 @@ class TypeCheckerTest < Minitest::Test
         let @marks :: own Array⟨Integer⟩
         model steps :: Integer
         model steps = @steps
-        model marks :: Seq⟨Integer⟩
+        model marks :: seq⟨Integer⟩
         model marks = @marks
 
         constraint level ≤ level′
@@ -10669,7 +10669,7 @@ class TypeCheckerTest < Minitest::Test
         let @marks :: own Array⟨Integer⟩
         model reads :: Integer
         model reads = @reads
-        model marks :: Seq⟨Integer⟩
+        model marks :: seq⟨Integer⟩
         model marks = @marks
 
         constraint reads ≤ reads′
@@ -10833,7 +10833,7 @@ class TypeCheckerTest < Minitest::Test
         var @tag :: Integer
         model floor :: Integer
         model floor = @floor
-        model marks :: Seq⟨Integer⟩
+        model marks :: seq⟨Integer⟩
         model marks = @marks
         model size :: Integer
         model size = @size
@@ -10897,7 +10897,7 @@ class TypeCheckerTest < Minitest::Test
 
       class Window
         let @entries :: own Array⟨Integer⟩
-        model entries :: Seq⟨Integer⟩
+        model entries :: seq⟨Integer⟩
         model entries = @entries
 
         def initialize → void
@@ -11027,7 +11027,7 @@ class TypeCheckerTest < Minitest::Test
     errors = check(<<~ROUPE)
       class Journal
         let @lines :: own Array⟨Integer⟩
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
         model lines = @lines
 
         def initialize → void
@@ -11143,9 +11143,9 @@ class TypeCheckerTest < Minitest::Test
       [
         "27:4: `wrong` does not return `lines.last(count)`",
         "31:4: `longer` does not return `lines.last(count)`",
-        "34:57: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `Seq⟨Integer⟩`",
+        "34:57: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Integer⟩`",
         "35:4: `same` does not return `xs`",
-        "38:43: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `Seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `Seq⟨Symbol⟩`",
+        "38:43: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Symbol⟩`",
         "39:4: `symbols` does not return `lines.first(1)`",
         "42:47: `first` of a sequence takes the number of the elements, as `s.first(2)`",
         "74:4: cannot prove `journal.recent(2) = [1, 2]`",
@@ -11373,7 +11373,7 @@ class TypeCheckerTest < Minitest::Test
       class Journal
         let @entries :: own Array⟨Entry⟩
         let @floor :: Integer
-        model entries :: Seq⟨Entry⟩
+        model entries :: seq⟨Entry⟩
         model entries = @entries
 
         def initialize(floor :: Integer) → void
@@ -11642,7 +11642,7 @@ class TypeCheckerTest < Minitest::Test
 
       class Account
         let @entries :: own Array⟨Entry⟩
-        model entries :: Seq⟨Entry⟩
+        model entries :: seq⟨Entry⟩
         model entries = @entries
 
         def initialize → void
@@ -11703,16 +11703,16 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A text is a value of the specifications, as a sequence is
-        measure sign(entry :: Entry) → Text ≜ if entry.kind = :deposit then "+" else "-"
+        measure sign(entry :: Entry) → text ≜ if entry.kind = :deposit then "+" else "-"
 
-        measure line(entry :: Entry) → Text ≜ sign(entry) + entry.amount.to_s + " " + entry.memo.text
+        measure line(entry :: Entry) → text ≜ sign(entry) + entry.amount.to_s + " " + entry.memo.text
 
-        measure shout(text :: Text) → Text ≜ text + "!"
+        measure shout(text :: text) → text ≜ text + "!"
 
-        measure wide(text :: Text) → bool ≜ text.size > 3
+        measure wide(text :: text) → bool ≜ text.size > 3
 
         # A text has no owner
-        measure viewed(text :: view Text) → Text ≜ shout(text)
+        measure viewed(text :: view text) → text ≜ shout(text)
 
         class Probe
           pure def texts(entry :: Entry, n :: Integer) → void
@@ -11769,7 +11769,7 @@ class TypeCheckerTest < Minitest::Test
         data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
         end
 
-        measure line(entry :: Entry) → Text ≜
+        measure line(entry :: Entry) → text ≜
           (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 
         class Printer
@@ -12023,8 +12023,8 @@ class TypeCheckerTest < Minitest::Test
         "8:30: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
         "9:21: `upcase` is not of a text, which has `size`",
         "10:21: `size` of a text takes no arguments",
-        "11:11: `memo.text` is `Text`, which is not an integer",
-        "11:23: `\"b\"` is `Text`, which is not an integer",
+        "11:11: `memo.text` is `text`, which is not an integer",
+        "11:23: `\"b\"` is `text`, which is not an integer",
         "12:11: `n.to_s(2)` is not supported in contracts yet",
         "13:11: `\"\\u{10FFFF}\"` has a character that is not supported in contracts yet",
         "15:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`",
@@ -12069,7 +12069,7 @@ class TypeCheckerTest < Minitest::Test
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
         end
 
-        measure line(entry :: Entry) → Text ≜
+        measure line(entry :: Entry) → text ≜
           (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 
         class Probe
@@ -12107,7 +12107,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A comprehension is the sequence of its term for the elements of a sequence, in their order
-        measure amounts(entries :: Seq⟨Entry⟩) → Seq⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
+        measure amounts(entries :: seq⟨Entry⟩) → seq⟨Integer⟩ ≜ [entry.amount | entry ∈ entries]
 
         class Counter
           var @count :: Integer
@@ -12128,7 +12128,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Journal
           let @entries :: own Array⟨Entry⟩
-          model entries :: Seq⟨Entry⟩
+          model entries :: seq⟨Entry⟩
           model entries = @entries
 
           def initialize() → void
@@ -12166,7 +12166,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Probe
-          pure def proved(s :: Seq⟨Integer⟩, entries :: Seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩, pairs :: Seq⟨Seq⟨Integer⟩⟩) → void
+          pure def proved(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry, i :: Integer, xs :: Array⟨Integer⟩, pairs :: seq⟨seq⟨Integer⟩⟩) → void
             # It has the size of the sequence, and the term of each element
             assert [x + 1 | x ∈ s].size = s.size
             assert 0 ≤ i < s.size ⇒ [x + 1 | x ∈ s][i] = s[i] + 1
@@ -12203,7 +12203,7 @@ class TypeCheckerTest < Minitest::Test
             assert [x + 1 | x ∈ [x + 1 | x ∈ s + [5]]] = [x + 1 | x ∈ [x + 1 | x ∈ s]] + [7]
           end
 
-          pure def rejected(s :: Seq⟨Integer⟩, entries :: Seq⟨Entry⟩, e :: Entry) → void
+          pure def rejected(s :: seq⟨Integer⟩, entries :: seq⟨Entry⟩, e :: Entry) → void
             assert [x + 1 | x ∈ s] = [x + 2 | x ∈ s]
             assert [x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]
             assert [x + 1 | x ∈ [1, 2]] = [3, 2]
@@ -12235,14 +12235,14 @@ class TypeCheckerTest < Minitest::Test
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
       end
 
-      measure line(entry :: Entry) → Text ≜
+      measure line(entry :: Entry) → text ≜
         (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 
-      measure lines(entries :: Seq⟨Entry⟩) → Seq⟨Text⟩ ≜ [line(entry) | entry ∈ entries]
+      measure lines(entries :: seq⟨Entry⟩) → seq⟨text⟩ ≜ [line(entry) | entry ∈ entries]
 
       class Journal
         let @entries :: own Array⟨Entry⟩
-        model entries :: Seq⟨Entry⟩
+        model entries :: seq⟨Entry⟩
         model entries = @entries
 
         def initialize() → void
@@ -12270,7 +12270,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Probe
-        pure def texts(entries :: Seq⟨Entry⟩, e :: Entry, strings :: Seq⟨String⟩) → void
+        pure def texts(entries :: seq⟨Entry⟩, e :: Entry, strings :: seq⟨String⟩) → void
           assert lines(entries + [e]) = lines(entries) + [line(e)]
           assert lines([e]) = [line(e)]
           assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ lines([e, e]) = ["+5 rent", "+5 rent"]
@@ -12279,7 +12279,7 @@ class TypeCheckerTest < Minitest::Test
           assert [n.to_s | n ∈ [1, 20]] = ["1", "20"]
         end
 
-        pure def rejected(entries :: Seq⟨Entry⟩, e :: Entry) → void
+        pure def rejected(entries :: seq⟨Entry⟩, e :: Entry) → void
           assert [entry.memo.text | entry ∈ entries + [e]] = [e.memo.text] + [entry.memo.text | entry ∈ entries]
           assert lines(entries) = [entry.memo.text | entry ∈ entries]
           assert [n.to_s | n ∈ [1, 20]] = ["1", "2"]
@@ -12319,7 +12319,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~'ROUPE'
         class Probe
-          pure def errors(s :: Seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
+          pure def errors(s :: seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
             # A comprehension is of a sequence
             assert [x + 1 | x ∈ n].size = 0
             assert [x + 1 | x ∈ xs].size = 0
@@ -12397,6 +12397,40 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The types of the specifications are named in lower case, so a class of a program can have their names
+  def test_types_of_the_specifications_in_lower_case
+    assert_errors(
+      [
+        "22:0: `map` is a type of the specifications, and a type alias has another name",
+        "17:19: `size` of `Text` is not a reader, a field of `data`, or a method with a formula"
+      ],
+      <<~ROUPE
+        class Text
+          let @body :: String
+
+          def initialize(body :: String) → void
+            @body = body
+          end
+
+          attr_reader :body
+        end
+
+        measure shout(text :: text) → text ≜ text + "!"
+
+        class Labels
+          # A parameter can be named `text`, and `Text` is the class above, not a text of the specifications
+          def label(text :: String) → Text
+            ensures shout(text.text) = text.text + "!"
+            ensures result.size = 0
+            new Text(text)
+          end
+        end
+
+        type map = Integer
+      ROUPE
+    )
+  end
+
   # A map of the specifications is the values of its keys, without nil values
   def test_maps
     assert_errors(
@@ -12408,9 +12442,9 @@ class TypeCheckerTest < Minitest::Test
         data Alias(old :: Symbol)
         end
 
-        measure known(m :: Map⟨Symbol, Alias⟩, k :: Symbol) → bool ≜ k ∈ m
+        measure known(m :: map⟨Symbol, Alias⟩, k :: Symbol) → bool ≜ k ∈ m
 
-        lemma lookups(m :: Map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer, j :: Symbol)
+        lemma lookups(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer, j :: Symbol)
           requires k ≠ j
           ensures (m + {k => v})[k] = v
           ensures (m + {k => v})[j] = m[j]
@@ -12424,16 +12458,16 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # Nothing says what `m` has
-        lemma wrong(m :: Map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
+        lemma wrong(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
           ensures m[k] = v
         end
 
-        lemma wrong_update(m :: Map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
+        lemma wrong_update(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
           ensures m + {k => v} = m
         end
 
         # `k ∈ m` narrows `m[k]` to the type of the values
-        lemma values(m :: Map⟨Symbol, Alias⟩, n :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        lemma values(m :: map⟨Symbol, Alias⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
           ensures k ∈ n ⇒ n[k] + 1 > n[k]
           ensures k ∈ n ∧ n[k] > 0 ⇒ n[k] ≥ 1
           ensures known(m, k) ⇒ m[k] ≠ nil
@@ -12453,7 +12487,7 @@ class TypeCheckerTest < Minitest::Test
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, and the values of `data` written with their fields: use `assert`"
       ],
       <<~ROUPE
-        lemma errors(m :: Map⟨Symbol, Integer⟩, n :: Map⟨Symbol, Integer⟩, k :: Symbol)
+        lemma errors(m :: map⟨Symbol, Integer⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
           ensures m + n = n
           ensures m.size ≥ 0
           ensures m[k] + 1 > 0
@@ -12595,7 +12629,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Registry
-          model known :: Map⟨Symbol, Decl⟩
+          model known :: map⟨Symbol, Decl⟩
           let @known :: own Hash⟨Symbol, Decl⟩
           model known = @known
 
@@ -12636,7 +12670,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Named
-          model index :: Map⟨String, Integer⟩
+          model index :: map⟨String, Integer⟩
           let @index :: own Hash⟨String, Integer⟩
           model index = @index
 
@@ -12655,13 +12689,13 @@ class TypeCheckerTest < Minitest::Test
       data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
       end
 
-      measure line(entry :: Entry) → Text ≜
+      measure line(entry :: Entry) → text ≜
         (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 
       class Account
         let @entries :: own Array⟨Entry⟩
         let @title :: String
-        model entries :: Seq⟨Entry⟩
+        model entries :: seq⟨Entry⟩
         model entries = @entries
 
         def initialize(title :: String) → void
@@ -13000,7 +13034,7 @@ class TypeCheckerTest < Minitest::Test
 
       class Journal
         let @entries :: own Array⟨Integer⟩
-        model entries :: Seq⟨Integer⟩
+        model entries :: seq⟨Integer⟩
         model entries = @entries
 
         def initialize → void
@@ -14754,7 +14788,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Cart
-        model items :: Seq⟨Integer⟩
+        model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
         model items = @items
 
@@ -14771,10 +14805,10 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Seeded
-        model items :: Seq⟨Integer⟩
+        model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
         model items = @items
-        model buffered :: Seq⟨Integer⟩
+        model buffered :: seq⟨Integer⟩
         var @buffer :: own Array⟨Integer⟩
         model buffered = @buffer
 
@@ -14872,7 +14906,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class SeededWrong
-        model items :: Seq⟨Integer⟩
+        model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
         model items = @items
 
@@ -16329,7 +16363,7 @@ class TypeCheckerTest < Minitest::Test
         var @other :: Integer
         let @log :: Log
         let @marks :: own Array⟨Integer⟩
-        model marks :: Seq⟨Integer⟩
+        model marks :: seq⟨Integer⟩
         model marks = @marks
         attr_reader :count, :other
 

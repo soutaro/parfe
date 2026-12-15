@@ -10,10 +10,10 @@ module Ledger
   end
 
   # What the entries add up to: deposits count up and withdrawals down
-  measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜
+  measure signed_sum(entries :: seq⟨Entry⟩) → Integer ≜
     Σ entry ∈ entries. (if entry.kind = :deposit then entry.amount else -entry.amount)
 
   # How an entry is printed in a statement
-  measure line(entry :: Entry) → Text ≜
+  measure line(entry :: Entry) → text ≜
     (if entry.kind = :deposit then "+" else "-") + entry.amount.to_s + " " + entry.memo.text
 end

@@ -161,7 +161,7 @@ class LinkerTest < Minitest::Test
   def test_sequence_model
     specification = <<~ROUPE
       class Log
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
@@ -210,10 +210,10 @@ class LinkerTest < Minitest::Test
   # A sum over a model of a sequence is what the callers know of the state, and what the implementation keeps
   def test_sum_of_a_sequence_model
     specification = <<~ROUPE
-      measure total(lines :: Seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
+      measure total(lines :: seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
 
       class Log
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
@@ -276,7 +276,7 @@ class LinkerTest < Minitest::Test
   def test_comprehension_of_a_sequence_model
     specification = <<~ROUPE
       class Log
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
@@ -337,7 +337,7 @@ class LinkerTest < Minitest::Test
   def test_modifies_of_a_sequence_model
     specification = <<~ROUPE
       class Log
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
@@ -555,10 +555,10 @@ class LinkerTest < Minitest::Test
 
   def test_methods_with_formulas
     specification = <<~ROUPE
-      measure total(lines :: Seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
+      measure total(lines :: seq⟨Integer⟩) → Integer ≜ Σ line ∈ lines. line
 
       class Log
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
@@ -650,7 +650,7 @@ class LinkerTest < Minitest::Test
       end
 
       class Account
-        model entries :: Seq⟨Entry⟩
+        model entries :: seq⟨Entry⟩
 
         def initialize → void
           ensures entries′ = []
@@ -808,7 +808,7 @@ class LinkerTest < Minitest::Test
   def test_constraints
     specification = <<~ROUPE
       class Journal
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         constraint lines ⊑ lines′
 
@@ -883,7 +883,7 @@ class LinkerTest < Minitest::Test
     specification = <<~ROUPE
       # The entries that a window shows
       class Window
-        model entries :: Seq⟨Integer⟩
+        model entries :: seq⟨Integer⟩
 
         def initialize → void
           ensures entries′ = []
@@ -990,7 +990,7 @@ class LinkerTest < Minitest::Test
   def test_formulas_of_methods_that_return_arrays
     specification = <<~ROUPE
       class Journal
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         def initialize → void
           ensures lines′ = []
