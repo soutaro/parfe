@@ -3877,6 +3877,114 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # `check!` runs when the program runs, where the models are not
+  # Ruby runs a `def` and a `class` in code where the code runs, so one there would put a method that no proof
+  # checks in the place of one of its class: `Box#work` would return the -1 of the `step` of `replace`
+  def test_declarations_in_code
+    assert_errors(
+      [
+        "1:0: a method is declared in the body of a module or a class, not at the top of a file",
+        "17:4: a method is declared in the body of a module or a class, not in code",
+        "25:6: a method is declared in the body of a module or a class, not in code",
+        "33:4: a method is declared in the body of a module or a class, not in code",
+        "40:2: a class is declared at the top of a file, or in the body of a module or a class, not in code",
+        "48:2: a method is declared in the body of a module or a class, not in code"
+      ],
+      <<~ROUPE
+      def double(n :: Integer) → Integer
+        n * 2
+      end
+
+      class Box
+        def step → Integer
+          ensures result ≥ 0
+          1
+        end
+
+        def work → Integer
+          ensures result ≥ 0
+          step
+        end
+
+        def replace → nil
+          def step → Integer
+            -1
+          end
+          nil
+        end
+
+        def each_round(xs :: Array⟨Integer⟩) → nil
+          xs.each do |x|
+            def round → Integer
+              x
+            end
+          end
+          nil
+        end
+
+        if true
+          def step → Integer
+            -1
+          end
+        end
+      end
+
+      if true
+        class Box
+          def step → Integer
+            -1
+          end
+        end
+      end
+
+      let make = -> (n :: Integer) do
+        def made → Integer
+          n
+        end
+        n
+      end
+      ROUPE
+    )
+    assert_errors(
+      [
+        "9:4: a class is declared at the top of a file, or in the body of a module or a class, not in code",
+        "11:4: a module is declared at the top of a file, or in the body of a module or a class, not in code",
+        "13:4: a type alias is declared at the top of a file, or in the body of a module or a class, not in code",
+        "14:4: `mix` is written in the body of a module or a class, not in code",
+        "15:4: `implements` is written in the body of a class, not in code",
+        "16:4: an instance variable is declared in the body of a class, not in code",
+        "17:4: `import` is written at the top of a file, or in the body of a module or a class, not in code",
+        "18:4: an extension is declared at the top of a file, or in the body of a module or a class, not in code",
+        "20:4: `extern` is written at the top of a file, or in the body of a module or a class, not in code"
+      ],
+      <<~ROUPE
+      module Helpers
+        def self.twice(n :: Integer) → Integer
+          n * 2
+        end
+      end
+
+      class Box
+        def run → Integer
+          class Inner
+          end
+          module Nested
+          end
+          type count = Integer
+          mix Comparable⟨Box⟩
+          implements _Each⟨Integer⟩
+          var @extra :: Integer
+          import Helpers::Other
+          extension Array⟨T⟩
+          end
+          extern class Outside
+          end
+          Helpers.twice(1)
+        end
+      end
+      ROUPE
+    )
+  end
+
   def test_check_of_model
     assert_errors(
       ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"],
