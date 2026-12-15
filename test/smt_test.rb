@@ -30,6 +30,28 @@ class SMTTest < Minitest::Test
     refute_equal quote("v.:a|b"), quote("v.:a%7Cb")
   end
 
+  # A term that is in a term more than once, as the same object, is written once, in `let`, after the terms in it
+  def test_shared_text
+    smt = ::Roupe::TypeChecker::SMT
+    inner = smt.apply("f", [smt.name("x")])
+    outer = smt.apply("g", [inner, inner])
+    term = smt.apply("and", [smt.apply("p", [outer]), smt.apply("q", [outer, inner])])
+    assert_equal "(and (p (g (f x) (f x))) (q (g (f x) (f x)) (f x)))", term.to_s
+    assert_equal "(let ((|shared 0| (g (f x) (f x)))) (and (p |shared 0|) (q |shared 0| (f x))))", smt.shared_text(term)
+    # Equal terms that are different objects are written each time
+    assert_equal "(h (f x) (f x))", smt.shared_text(smt.apply("h", [inner, smt.apply("f", [smt.name("x")])]))
+    solver = smt::Solver.new
+    begin
+      commands = ["(declare-fun f (Int) Int)", "(declare-fun g (Int Int) Int)", "(declare-const x Int)"]
+      shared = smt.apply("g", [smt.apply("f", [smt.name("x")]), smt.apply("f", [smt.name("x")])])
+      written = smt.apply("and", [smt.apply("=", [shared, smt.number(3)]), smt.apply("not", [smt.apply("=", [shared, smt.number(3)])])])
+      answer = ::Timeout.timeout(60) { solver.check(commands + ["(assert #{smt.shared_text(written)})"], []) }
+      assert_equal :unsat, answer.status, answer.message
+    ensure
+      solver.close
+    end
+  end
+
   # Z3 reads each name as one symbol, and writes it as it is written here
   def test_names
     names = (0..127).map { |byte| "n#{byte.chr}" } + (0..127).map { |byte| "#{byte.chr}.1" } + ["é", "日本語", "v.:😀", "a|b", "a%7Cb", "\\|", "|\\"]

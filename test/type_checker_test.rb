@@ -8925,7 +8925,7 @@ class TypeCheckerTest < Minitest::Test
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks
     assert_errors(
-      ["90:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
+      ["90:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 5, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
       <<~ROUPE
         data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
         end
@@ -9386,6 +9386,40 @@ class TypeCheckerTest < Minitest::Test
         least function first(s :: seq⟨Integer⟩) → Integer?
           | first([x] + s) = x
           | first(s + [x]) = x
+      ROUPE
+    )
+  end
+
+  # A quantifier writes calls for the members that it is written for, whose rules a proof has, but not those of the
+  # calls in them
+  def test_calls_that_quantifiers_write
+    assert_errors(
+      ["12:6: the proof of `two_up` does not show `n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)`"],
+      <<~ROUPE
+        least predicate reach(a :: map⟨Symbol, Symbol⟩, n :: Symbol, x :: Symbol)
+          | n ∈ a ∧ a[n] = x ⟹ reach(a, n, x)
+          | n ∈ a ∧ a[n] = m ∧ reach(a, m, x) ⟹ reach(a, n, x)
+
+        # What the next name reaches, the name reaches
+        lemma up(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
+          requires n ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
+          ensures n ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[n], x)
+        end
+
+        # The call that a quantifier writes is unfolded once
+        lemma two_up(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
+          requires n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
+          ensures n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)
+        end
+
+        lemma two_up_by_steps(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
+          requires n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
+          ensures n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)
+          if n ∈ a ∧ a[n] ∈ a
+            assert ∀ x ∈ v. ¬reach(a, a[n], x) by up(a, n, v)
+            assert ∀ x ∈ v. ¬reach(a, a[a[n]], x) by up(a, a[n], v)
+          end
+        end
       ROUPE
     )
   end
@@ -12969,14 +13003,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 16",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 17",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 13",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 11",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"

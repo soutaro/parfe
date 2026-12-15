@@ -3460,7 +3460,9 @@ module Roupe
         # is written with quantifiers
         described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
-        assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated))))
+        # What a quantifier writes for an element has what the measures that call themselves are of its calls too
+        unfold = ->(term) { @recursions.unfold(term, @ending, recursion.defined, recursion.origins) }
+        assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), unfold))
         shown = wanted.map { |term| sums.replace(term) }
         (recursion.origins + described.origins + quantifiers.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
@@ -3490,7 +3492,8 @@ module Roupe
         # What a field was where the method began is said only of a field that is read so
         read = assertions.reject { |assertion| unread?(assertion, applied) }
         known = known_objects(read, named.keys, making)
-        expanded_assertions = read.map { |assertion| expand(assertion, objects, known, making) }
+        terms = {}.compare_by_identity
+        expanded_assertions = read.map { |assertion| expand(assertion, objects, known, making, terms) }
         state_applications = []
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         expanded = expanded_assertions + observer_facts(state_applications.uniq)
@@ -3673,8 +3676,10 @@ module Roupe
         integers.uniq.each { |integer| terms << integer }
         # The texts that are written have names, which the terms are written with
         text_names = {}
+        texts_written = {}.compare_by_identity
+        classes_written = {}.compare_by_identity
         asserted = (class_facts(paths, constants, terms, intervals) + all).map do |assertion|
-          "(assert #{numbered_classes(name_texts(assertion, text_names), intervals)})"
+          "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
         end
         # The numbers of the values shown, which are integers
         numbers = numbered ? shown.flat_map { |term| [SMT.apply("int.of", [term]), instance_of([:Integer], term)] } : []
@@ -3760,19 +3765,34 @@ module Roupe
       end
 
       # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
-      private def numbered_classes(subject, intervals)
+      # `written` has the terms that are written so, by the terms, which are the same objects in many places of a query,
+      # and a term without them is itself
+      private def numbered_classes(subject, intervals, written = {}.compare_by_identity)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals) }
+        found = written[subject]
+        if found
+          return found
+        end
+        arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals, written) }
         interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
         value = arguments[0]
-        if interval && value
-          first, last = interval
-          number = SMT.apply("class.of", [value])
-          return SMT.apply("and", [SMT.apply("<=", [SMT.number(first), number]), SMT.apply("<=", [number, SMT.number(last)])])
-        end
-        SMT.apply(subject.function, arguments)
+        written[subject] =
+          if interval && value
+            first, last = interval
+            number = SMT.apply("class.of", [value])
+            SMT.apply("and", [SMT.apply("<=", [SMT.number(first), number]), SMT.apply("<=", [number, SMT.number(last)])])
+          elsif same_terms?(arguments, subject.arguments)
+            subject
+          else
+            SMT.apply(subject.function, arguments)
+          end
+      end
+
+      # Whether the terms are the objects of the others
+      private def same_terms?(terms, others)
+        terms.each_index.all? { |index| terms.fetch(index).equal?(others.fetch(index)) }
       end
 
       # The postconditions of the observers about the states of the objects in the assertions: `size ≥ 0`, and
@@ -4014,14 +4034,22 @@ module Roupe
       # The term with a name for each text `(v.text t)` whose characters are written: Z3 does not decide a query where
       # a function of the values is of characters as those of `n.to_s`, and it decides the one where a name has them.
       # `named` has the names by the characters, and a name is the text of its characters, as any value of `text` is.
-      private def name_texts(subject, named)
+      private def name_texts(subject, named, written = {}.compare_by_identity)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        arguments = subject.arguments.map { |argument| name_texts(argument, named) }
+        found = written[subject]
+        if found
+          return found
+        end
+        written[subject] = name_text(subject, named, written)
+      end
+
+      private def name_text(subject, named, written)
+        arguments = subject.arguments.map { |argument| name_texts(argument, named, written) }
         characters = arguments[0]
         unless subject.function == "v.text" && characters && !(characters.is_a?(SMT::Apply) && characters.function == "text.of")
-          return SMT.apply(subject.function, arguments)
+          return same_terms?(arguments, subject.arguments) ? subject : SMT.apply(subject.function, arguments)
         end
         key = characters.to_s
         name = named[key]
@@ -4304,10 +4332,20 @@ module Roupe
       end
 
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
-      private def expand(subject, objects, known, making)
+      # `expanded` has the terms that are written so, by the terms, which are the same objects in many places of a
+      # query, and a term without them is itself.
+      private def expand(subject, objects, known, making, expanded = {}.compare_by_identity)
         unless subject.is_a?(SMT::Apply)
           return subject
         end
+        found = expanded[subject]
+        if found
+          return found
+        end
+        expanded[subject] = expand_term(subject, objects, known, making, expanded)
+      end
+
+      private def expand_term(subject, objects, known, making, expanded)
         arguments = subject.arguments
         first = arguments[0]
         second = arguments[1]
@@ -4353,7 +4391,8 @@ module Roupe
           end
           return SMT.conjunction(facts)
         end
-        SMT.apply(subject.function, arguments.map { |argument| expand(argument, objects, known, making) })
+        written = arguments.map { |argument| expand(argument, objects, known, making, expanded) }
+        same_terms?(written, arguments) ? subject : SMT.apply(subject.function, written)
       end
 
       # Whether the object is the string of a literal that is written after the object that changes was there: the
@@ -4681,19 +4720,24 @@ module Roupe
       end
 
       # The terms that apply the versions of fields
-      # The calls of the measures that call themselves, without the variables of the terms
+      # The calls of the measures that call themselves, without the variables of the terms, whose names begin with `?`.
+      # Whether the term has such a variable.
       private def collect_recursive(subject, found)
-        unless subject.is_a?(SMT::Apply)
-          return
-        end
-        if @recursions.function(subject.function)
-          names = {}
-          SMT.names(subject, names)
-          unless names.keys.any? { |name| name.start_with?("?") }
+        case subject
+        when SMT::Apply
+          bound = false
+          subject.arguments.each { |argument| bound = collect_recursive(argument, found) || bound }
+          if !bound && @recursions.function(subject.function)
             found << subject
           end
+          bound
+        when SMT::Name
+          subject.name.start_with?("?")
+        else
+          names = {}
+          SMT.names(subject, names)
+          names.keys.any? { |name| name.start_with?("?") }
         end
-        subject.arguments.each { |argument| collect_recursive(argument, found) }
       end
 
       private def collect_applications(subject, applications)
