@@ -1011,6 +1011,68 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # A private type is seen only in its namespace, and not in public signatures
+  # `loop` takes a `StopIteration` that its block raises, and returns, where the proofs read it as an exception of the
+  # core that stops the program: no `StopIteration` is created
+  def test_stop_iteration_is_not_created
+    errors = check(<<~ROUPE)
+      class Gauge
+        var @level :: Integer
+        invariant @level ≥ 0
+
+        def initialize → void
+          @level = 0
+        end
+
+        def run → void
+          modifies @level
+          loop do
+            @level = -5
+            raise new StopIteration()
+          end
+        end
+
+        pure def level → Integer
+          ensures result ≥ 0
+          @level
+        end
+      end
+
+      class Probe
+        def self.go → Integer
+          ensures result ≥ 0
+          let g = new Gauge()
+          g.run
+          g.level
+        end
+      end
+
+      class Done < StopIteration
+      end
+
+      class Later < Done
+      end
+
+      class Other
+        def self.closed → void
+          raise new ClosedQueueError("closed")
+        end
+
+        def self.missing → void
+          raise new KeyError("missing")
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "13:16: `StopIteration` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "32:13: `Done` does not inherit `StopIteration`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "35:14: `Later` does not inherit `Done`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "40:14: `ClosedQueueError` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`"
+      ],
+      errors
+    )
+  end
+
   def test_visibility
     assert_errors(
       [

@@ -480,7 +480,17 @@ module Roupe
         end
         if superclass
           check_declared(superclass, TypeContext.new(scopes: context.scopes, variables: variables))
+          inherited = definition.superclass
+          if inherited && stop_iteration?(inherited)
+            error("`#{name}` does not inherit `#{inherited}`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`", superclass.location)
+          end
         end
+      end
+
+      # Whether the objects of the class are a `StopIteration`, which `loop` takes where its block raises one: it ends
+      # the loop as a `break` does, where the proofs read an exception that the core raises as one that stops the program
+      private def stop_iteration?(instance_type)
+        @subtyping.ancestors(instance_type).any? { |ancestor| ancestor.name == [:StopIteration] }
       end
 
       # A type parameter that is `out` is in the types of what the objects give only, and one that is `in` in the types
@@ -4563,6 +4573,9 @@ module Roupe
         end
         if definition.private_new && context.class_name != definition.name
           error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
+        end
+        if stop_iteration?(resolved_instance)
+          error("`#{resolved_instance}` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`", type_node.location)
         end
         abstract_names = abstract_methods(resolved_instance)
         unless abstract_names.empty?
