@@ -549,8 +549,8 @@ class EmitterTest < Minitest::Test
     end
   end
 
-  # What a file needs when it is loaded: the namespaces it opens, the superclasses, the mixins, and the constants in
-  # the bodies outside methods
+  # What a file needs when it is loaded: the namespaces it opens, the constants in the bodies outside methods, and the
+  # superclasses and the mixins, which create the classes
   def test_references
     result = emit(<<~ROUPE, ["module Shop\n  class Base\n    def x → void\n    end\n  end\n  module Tags\n    def y → void\n    end\n  end\n  LIMIT = 1 :: Integer\n  class Part\n    def z → void\n    end\n  end\nend\n"])
       module Shop
@@ -564,7 +564,8 @@ class EmitterTest < Minitest::Test
       end
     ROUPE
     assert_equal [[:Shop], [:Shop, :Item]], result.namespaces
-    assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT]], result.load_references
+    assert_equal [[:Shop, :LIMIT]], result.load_references
+    assert_equal [[[:Shop, :Item], [:Shop, :Base]], [[:Shop, :Item], [:Shop, :Tags]]], result.ancestors
     assert_equal [[:Shop, :Base], [:Shop, :Tags], [:Shop, :LIMIT], [:Shop, :Part]], result.references
   end
 
