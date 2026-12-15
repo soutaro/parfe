@@ -1,15 +1,22 @@
-# How RBS resolves the name of a module, `RBS::Resolver::TypeNameResolver#resolve_namespace`, with the aliases of
-# modules, `module Foo = Bar`, and without the cache. What a name means is written as rules, of the parts of the name.
+# How RBS resolves a type name, `RBS::Resolver::TypeNameResolver#resolve`, and the name of a module,
+# `#resolve_namespace`, with the aliases of modules, `module Foo = Bar`, and without the cache. What a name means is
+# written as rules, of the parts of the name.
 module RBS
-  # A type name: its namespace, as a type name, or nil, its name, and whether it is absolute, which the type names in
-  # its namespace are too. `::Foo::Bar` is `TypeName(TypeName(nil, :Foo, true), :Bar, true)`, and `Bar` is
-  # `TypeName(nil, :Bar, false)`.
-  data TypeName(namespace :: TypeName?, name :: Symbol, absolute :: bool)
+  # A type name: its namespace, as a type name, or nil, its name, whether it is absolute, which the type names in its
+  # namespace are too, and what it names, which RBS reads from the first letter of the name: a class or a module, as
+  # `Foo`, an interface, as `_Each`, or a type alias, as `foo`. `::Foo::Bar` is
+  # `TypeName(TypeName(nil, :Foo, true, :class), :Bar, true, :class)`, and `_Each` is
+  # `TypeName(nil, :_Each, false, :interface)`.
+  data TypeName(namespace :: TypeName?, name :: Symbol, absolute :: bool, kind :: name_kind)
   end
 
+  # What a type name names
+  type name_kind = :class | :interface | :alias
+
   module Resolver
-    # The modules around a declaration: the innermost one, and the context around it
-    data Context(outer :: Context?, module_name :: TypeName)
+    # The modules around a declaration: the innermost one, or nil for a module that RBS does not declare, which RBS
+    # writes `false`, and the context around it
+    data Context(outer :: Context?, module_name :: TypeName?)
     end
 
     # `module Foo = Bar`: the old name, `Bar`, and the context of the declaration
@@ -17,50 +24,58 @@ module RBS
     end
 
     class TypeNameResolver
-      # The absolute names of the declared classes and modules
+      # The absolute names of the declared classes, modules, interfaces, and type aliases
       model declared :: set⟨TypeName⟩
       # The aliases of modules, by their absolute names
       model aliases :: map⟨TypeName, Alias⟩
 
-      # A name is not both declared and an alias
-      invariant ∀ x ∈ aliases. x ∉ declared
+      # An alias is the name of a module, which is not declared
+      invariant ∀ x ∈ aliases. x ∉ declared ∧ x.kind = :class
 
       # A name that is declared or is an alias
       measure known(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName) → bool ≜
         name ∈ d ∨ name ∈ a
 
-      # Where a relative name of one word is: in the innermost module of the context that has it, or at the root
-      least function found(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, ctx :: Context?, head :: Symbol) → TypeName?
-        | known(d, a, TypeName(nil, head, true)) ⟹
-          found(d, a, nil, head) = TypeName(nil, head, true)
-        | known(d, a, TypeName(m, head, true)) ⟹
-          found(d, a, Context(outer, m), head) = TypeName(m, head, true)
-        | ¬known(d, a, TypeName(m, head, true)) ⟹
-          found(d, a, Context(outer, m), head) = found(d, a, outer, head)
+      # Where a relative name of one word is: in the innermost module of the context that has it, or at the root. A
+      # module that RBS does not declare has none.
+      least function found(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, ctx :: Context?, x :: Symbol, k :: name_kind) → TypeName?
+        | known(d, a, TypeName(nil, x, true, k)) ⟹
+          found(d, a, nil, x, k) = TypeName(nil, x, true, k)
+        | m ≠ nil ∧ known(d, a, TypeName(m, x, true, k)) ⟹
+          found(d, a, Context(outer, m), x, k) = TypeName(m, x, true, k)
+        | m = nil ∨ ¬known(d, a, TypeName(m, x, true, k)) ⟹
+          found(d, a, Context(outer, m), x, k) = found(d, a, outer, x, k)
 
       # Where a name is: an absolute name of one word at the root, a relative one where it is found, and a name with a
       # namespace in the module that the namespace means
       least function placed(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName?
-        | placed(d, a, TypeName(nil, x, true), ctx) = TypeName(nil, x, true)
-        | placed(d, a, TypeName(nil, x, false), ctx) = found(d, a, ctx, x)
+        | placed(d, a, TypeName(nil, x, true, k), ctx) = TypeName(nil, x, true, k)
+        | placed(d, a, TypeName(nil, x, false, k), ctx) = found(d, a, ctx, x, k)
         | ns ≠ nil ⟹
-          placed(d, a, TypeName(ns, x, abs), ctx) = TypeName(means(d, a, ns, ctx), x, true)
+          placed(d, a, TypeName(ns, x, abs, k), ctx) = TypeName(means(d, a, ns, ctx), x, true, k)
 
-      # The module that a name means: the declared module where the name is, or what the old name of the alias there
-      # means in the context of the alias. A name that leads to no module, or to the alias that it goes through again,
-      # means none.
+      # What a name means: the declared class, module, interface, or type alias where the name is, or what the old name
+      # of the alias there means in the context of the alias. A name that leads to nothing declared, or to the alias
+      # that it goes through again, means nothing.
       least function means(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName?
         | placed(d, a, name, ctx) = full ∧ full ∈ d ⟹ means(d, a, name, ctx) = full
         | placed(d, a, name, ctx) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹
           means(d, a, name, ctx) = means(d, a, old, actx)
 
       def initialize(names :: unique Set⟨TypeName⟩, aliases :: unique Hash⟨TypeName, Alias⟩) → void
-        requires ∀ x ∈ aliases.entries. x ∉ names.elements
+        requires ∀ x ∈ aliases.entries. x ∉ names.elements ∧ x.kind = :class
 
-      # A declared absolute name is itself, and another name is the module that it means, or nil
-      pure def resolve_namespace(type_name :: TypeName, context: :: Context?) → TypeName?
+      # A declared absolute name is itself, and another name is what it means, or nil
+      pure def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
         ensures type_name.absolute ∧ type_name ∈ declared ⇒ result = type_name
         ensures ¬(type_name.absolute ∧ type_name ∈ declared) ⇒
+          result = means(declared, aliases, type_name, context)
+
+      # The same of the name of a class or a module
+      pure def resolve_namespace(type_name :: TypeName, context: :: Context?) → TypeName?
+        requires type_name.kind = :class
+        ensures  type_name.absolute ∧ type_name ∈ declared ⇒ result = type_name
+        ensures  ¬(type_name.absolute ∧ type_name ∈ declared) ⇒
           result = means(declared, aliases, type_name, context)
     end
   end
