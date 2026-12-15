@@ -388,11 +388,16 @@ module Roupe
     # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
     # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
-    # the `AssertNode`s and `ProofIfNode`s before its `end`, and nil in a specification, where it has none.
+    # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
+    # none.
     LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location)
 
     # `s :: seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
     LemmaParameterNode = ::Data.define(:name, :type, :location)
+
+    # `let full = placed(d, a, n)` in the body of a lemma: the name of the value of the term in the statements after it,
+    # to the end of the proof or of the case of `if` where it is written
+    ProofLetNode = ::Data.define(:name, :name_location, :value, :location)
 
     # `if φ … else … end` in the body of a lemma: the statements of each case, with the formula or its negation.
     # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.

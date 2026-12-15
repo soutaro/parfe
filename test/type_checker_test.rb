@@ -8752,6 +8752,69 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `let` of a proof names a term for the statements after it
+  def test_names_in_proofs
+    assert_errors(
+      [
+        "33:6: `n` is already a parameter or a name of the proof",
+        "37:9: `m` is not a parameter or a variable",
+        "42:9: `v` can be nil, which is not an integer: write `v ≠ nil ⇒` before it",
+        "47:10: `missing` is not a parameter or a variable"
+      ],
+      <<~ROUPE
+        measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+          decreases n
+
+        # The facts after the case where a name is written are of its term
+        lemma at_least(n :: Integer)
+          requires n ≥ 0
+          ensures sum_to(n) ≥ n
+          decreases n
+          if n ≥ 2
+            let m = n - 1
+            assert sum_to(m) ≥ m by at_least(m)
+          elsif n = 1
+            assert sum_to(1) = 1
+          end
+        end
+
+        # A name has the type of its term, which a condition narrows
+        lemma narrowed(a :: map⟨Symbol, Integer⟩, k :: Symbol)
+          requires ∀ j ∈ a. a[j] ≥ 0
+          ensures k ∈ a ⇒ a[k] + 1 > 0
+          let v = a[k]
+          if v ≠ nil
+            assert v + 1 > 0
+          end
+          if k ∈ a
+            let w = a[k]
+            assert w ≥ 0
+          end
+        end
+
+        # A name is not written again, and is not known after the case where it is written
+        lemma names(n :: Integer)
+          let n = 3
+          if n > 0
+            let m = n
+          end
+          assert m = n
+        end
+
+        lemma nullable(a :: map⟨Symbol, Integer⟩, k :: Symbol)
+          let v = a[k]
+          assert v ≥ 0
+        end
+
+        # The statements after a name whose term has an error are not checked
+        lemma failing(n :: Integer)
+          let m = missing + 1
+          assert false
+        end
+      ROUPE
+    )
+  end
+
   def test_errors_of_proofs
     assert_errors(
       [

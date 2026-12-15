@@ -136,28 +136,12 @@ module RBS
         decreases means_from(d, a, name, ctx, v)
         assert placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
           by placed_sound(d, a, name, ctx, v)
-        if placed_from(d, a, name, ctx, v) ≠ nil ∧
-          placed_from(d, a, name, ctx, v) ∉ d ∧
-          placed_from(d, a, name, ctx, v) ∈ a
-          assert means(
-            d,
-            a,
-            a[placed_from(d, a, name, ctx, v)].old_name,
-            a[placed_from(d, a, name, ctx, v)].context
-          ) = means_from(
-            d,
-            a,
-            a[placed_from(d, a, name, ctx, v)].old_name,
-            a[placed_from(d, a, name, ctx, v)].context,
-            v ∪ {placed_from(d, a, name, ctx, v)}
-          )
-            by means_sound(
-              d,
-              a,
-              a[placed_from(d, a, name, ctx, v)].old_name,
-              a[placed_from(d, a, name, ctx, v)].context,
-              v ∪ {placed_from(d, a, name, ctx, v)}
-            )
+        let full = placed_from(d, a, name, ctx, v)
+        if full ≠ nil ∧ full ∉ d ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert means(d, a, old, actx) = means_from(d, a, old, actx, v ∪ {full})
+            by means_sound(d, a, old, actx, v ∪ {full})
         end
       end
 
@@ -177,21 +161,15 @@ module RBS
         requires  means(d, a, name, ctx) ≠ nil ∧ reaches(d, a, name, ctx, x)
         ensures   x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
         decreases means(d, a, name, ctx)
+        let full = placed(d, a, name, ctx)
         if name.namespace ≠ nil ∧ reaches(d, a, name.namespace, ctx, x)
           assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
             by no_cycle(d, a, name.namespace, ctx, x)
-        elsif placed(d, a, name, ctx) ≠ nil ∧
-          placed(d, a, name, ctx) ∉ d ∧
-          placed(d, a, name, ctx) ∈ a ∧
-          reaches(d, a, a[placed(d, a, name, ctx)].old_name, a[placed(d, a, name, ctx)].context, x)
+        elsif full ≠ nil ∧ full ∉ d ∧ full ∈ a ∧ reaches(d, a, a[full].old_name, a[full].context, x)
+          let old = a[full].old_name
+          let actx = a[full].context
           assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
-            by no_cycle(
-              d,
-              a,
-              a[placed(d, a, name, ctx)].old_name,
-              a[placed(d, a, name, ctx)].context,
-              x
-            )
+            by no_cycle(d, a, old, actx, x)
         elsif x ∈ a ∧ reaches(d, a, a[x].old_name, a[x].context, x)
           assert false by no_cycle(d, a, a[x].old_name, a[x].context, x)
         end
@@ -205,29 +183,13 @@ module RBS
         decreases means(d, a, name, ctx)
         assert placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
           by placed_complete(d, a, name, ctx, v)
-        if placed(d, a, name, ctx) ≠ nil ∧ placed(d, a, name, ctx) ∉ d ∧ placed(d, a, name, ctx) ∈ a
-          assert ¬reaches(
-            d,
-            a,
-            a[placed(d, a, name, ctx)].old_name,
-            a[placed(d, a, name, ctx)].context,
-            placed(d, a, name, ctx)
-          )
-            by no_cycle(d, a, name, ctx, placed(d, a, name, ctx))
-          assert means_from(
-            d,
-            a,
-            a[placed(d, a, name, ctx)].old_name,
-            a[placed(d, a, name, ctx)].context,
-            v ∪ {placed(d, a, name, ctx)}
-          ) = means(d, a, a[placed(d, a, name, ctx)].old_name, a[placed(d, a, name, ctx)].context)
-            by means_complete(
-              d,
-              a,
-              a[placed(d, a, name, ctx)].old_name,
-              a[placed(d, a, name, ctx)].context,
-              v ∪ {placed(d, a, name, ctx)}
-            )
+        let full = placed(d, a, name, ctx)
+        if full ≠ nil ∧ full ∉ d ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert ¬reaches(d, a, old, actx, full) by no_cycle(d, a, name, ctx, full)
+          assert means_from(d, a, old, actx, v ∪ {full}) = means(d, a, old, actx)
+            by means_complete(d, a, old, actx, v ∪ {full})
         end
       end
 
