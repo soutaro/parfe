@@ -868,7 +868,8 @@ class FormatterTest < Minitest::Test
         decreases n
         # The base case
         if n > 0
-          assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
+          let m = n - 1
+          assert sum_to(m) ≥ 0 by sum_to_nonnegative(m)
         elsif n = 0 # zero
           assert sum_to(0) = 0
         else
@@ -892,7 +893,9 @@ class FormatterTest < Minitest::Test
             decreases n
         # The base case
         if n>0 then
-          assert sum_to(n-1)>=0   by   sum_to_nonnegative( n-1 )
+          let   m =
+            n-1
+          assert sum_to(m)>=0   by   sum_to_nonnegative( m )
         elsif n = 0   # zero
           assert sum_to(0)=0
         else
