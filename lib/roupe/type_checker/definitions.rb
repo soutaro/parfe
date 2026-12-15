@@ -75,6 +75,9 @@ module Roupe
     # A constraint of a class, with the context of the types and the measures of its formula
     Constraint = Data.define(:node, :type_context)
 
+    # An invariant of a class, with the context of the types and the measures of its formula
+    Invariant = Data.define(:node, :type_context)
+
     # A field of a `data`, as it is declared
     FieldDefinition = Data.define(:name, :type, :visibility)
 
@@ -126,8 +129,8 @@ module Roupe
         @instance_variables[variable.name] = variable
       end
 
-      def add_invariant(node)
-        @invariants << node
+      def add_invariant(invariant)
+        @invariants << invariant
       end
 
       def add_constraint(constraint)
@@ -549,7 +552,7 @@ module Roupe
           when AST::InstanceVariableDeclarationNode
             definition.add_instance_variable(InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
-            definition.add_invariant(statement)
+            definition.add_invariant(Invariant.new(node: statement, type_context: context))
           when AST::ConstraintNode
             definition.add_constraint(Constraint.new(node: statement, type_context: context))
           when AST::ModelNode
