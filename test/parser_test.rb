@@ -823,7 +823,7 @@ end")[1][:body][1][:body][0]
       [:LemmaNode, {
         name: :total,
         parameters: [
-          [:LemmaParameterNode, { name: :s, type: named(:Seq, arguments: [named(:Integer)]) }],
+          [:LemmaParameterNode, { name: :s, type: named(:seq, arguments: [named(:Integer)]) }],
           [:LemmaParameterNode, { name: :n, type: [:Refinement, { name: :n, type: named(:Integer), formula: compare(spec_var(:n), :"≥", spec_int(0)) }] }]
         ],
         contract: [
@@ -843,7 +843,7 @@ end")[1][:body][1][:body][0]
           }]
         ]
       }],
-      statement("lemma total(s :: Seq⟨Integer⟩, n :: Integer where n ≥ 0)
+      statement("lemma total(s :: seq⟨Integer⟩, n :: Integer where n ≥ 0)
   requires n > 0
   ensures n ≥ 0
   decreases n

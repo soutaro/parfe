@@ -259,7 +259,7 @@ module Roupe
       # owners
       def immutable?(name)
         definition = @definitions.class_definition(name)
-        definition ? definition.kind == :data || name == [:Seq] || name == [:Text] || name == [:Map] : false
+        definition ? definition.kind == :data || name == [:seq] || name == [:text] || name == [:map] : false
       end
 
       # A new object can be any, and any can be read. An object that nothing else changes can be of the

@@ -1,7 +1,7 @@
 module Ledger
   # An account keeps every entry, and its balance is what the entries add up to
   class Account
-    model entries :: Seq⟨Entry⟩
+    model entries :: seq⟨Entry⟩
 
     invariant  signed_sum(entries) ≥ 0   # the balance is never negative
     constraint entries ⊑ entries′        # the history only grows

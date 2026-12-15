@@ -592,7 +592,7 @@ class FormatterTest < Minitest::Test
         ∃ j ∈ 0...xs.size. some_long_predicate_name(xs[i], xs[j]) ∧ another_long_predicate_name(xs[j])
     ROUPE
     assert_formatted(<<~ROUPE)
-      measure signed_sum(entries :: Seq⟨Entry⟩) → Integer ≜
+      measure signed_sum(entries :: seq⟨Entry⟩) → Integer ≜
         Σ entry ∈ entries. if entry.kind = :deposit then entry.amount else -entry.amount
     ROUPE
   end
@@ -768,14 +768,14 @@ class FormatterTest < Minitest::Test
   def test_constraints
     assert_format(<<~ROUPE, <<~INPUT)
       class Journal
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         invariant lines.size ≥ 0
         constraint lines ⊑ lines′ ∧ (lines + [1] ⊑ lines′ ∨ lines′ = lines)
       end
     ROUPE
       class Journal
-        model lines :: Seq⟨Integer⟩
+        model lines :: seq⟨Integer⟩
 
         invariant   lines.size >= 0
         constraint  lines ⊑ lines′ && ((lines + [1]) ⊑ lines′ || lines′ == lines)
@@ -793,7 +793,7 @@ class FormatterTest < Minitest::Test
           decreases a, b
 
         # The number of the elements
-        measure count(s :: Seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
+        measure count(s :: seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
           decreases s.size
       end
     ROUPE
@@ -803,7 +803,7 @@ class FormatterTest < Minitest::Test
             decreases  a,b
 
         # The number of the elements
-        measure count(s :: Seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
+        measure count(s :: seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
         decreases s.size
       end
     INPUT
@@ -862,12 +862,12 @@ class FormatterTest < Minitest::Test
   # A map is written with `=>` between its keys and their values
   def test_maps
     assert_format(<<~ROUPE, <<~INPUT)
-      lemma update(m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+      lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m + {k => 1, :a => 2})[k] = 1
         ensures k ∉ {} ∧ {}[k] = nil
       end
     ROUPE
-      lemma update(m :: Map⟨Symbol, Integer⟩, k :: Symbol)
+      lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m+{ k=>1 , :a=>2 })[k]=1
         ensures k ∉ { } ∧ {}[k]=nil
       end

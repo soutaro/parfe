@@ -190,7 +190,7 @@ extern
   end
   class String
     # The characters of the string, which the contracts read
-    model text :: Text
+    model text :: text
 
     pure def ==(other :: unknown) → bool
     pure def +(other :: String) → fresh String
@@ -271,22 +271,25 @@ extern
     pure def length → Integer
     pure def inspect → String
   end
+  # The types of the specifications are named in lower case, as `bool`, so that no class of Ruby or of a program has
+  # their names. Only `extern` declares a class of such a name.
+  #
   # A sequence of the specifications: a value that does not change, which the contracts read and the code does not
   # have. `[a, b]` is one, `s + t` has the elements of `s` and then of `t`, and `s.size` and `s[i]` read it.
-  class Seq⟨out T⟩
+  class seq⟨out T⟩
   end
   # A text of the specifications: a value that does not change, as a sequence. `"a"` is one, `s + t` has the characters
   # of `s` and then of `t`, `s.size` reads it, and `n.to_s` is the digits of an integer.
-  class Text
+  class text
   end
   # A map of the specifications: a value that does not change, as a sequence. `{k => v}` maps `k` to `v`, `{}` has no
   # keys, `m[k]` is the value of `k`, or nil where `m` has no `k`, `k ∈ m` that it has, and `m + {k => v}` has `v` for
   # `k`. A map has no nil values: `m + {k => nil}` does not have `k`.
-  class Map⟨K, out V⟩
+  class map⟨K, out V⟩
   end
   class Array⟨T⟩
     # The elements in their order
-    model elements :: Seq⟨T⟩
+    model elements :: seq⟨T⟩
 
     pure def ==(other :: unknown) → bool
     pure def [](index :: Integer) → T?
@@ -434,7 +437,7 @@ extern
     # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
     # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
     # no default value, as nothing creates one with `Hash.new`.
-    model entries :: Map⟨K, V⟩
+    model entries :: map⟨K, V⟩
 
     pure def ==(other :: unknown) → bool
     pure def [](key :: K) → V?
