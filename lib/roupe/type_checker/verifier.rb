@@ -2660,6 +2660,15 @@ module Roupe
           collect_objects(assertion, objects)
           SMT.names(assertion, named)
         end
+        # The values shown are of the values that the query names: a lemma shows its parameters, which a goal of it can
+        # leave out
+        kept = wanted.each_index.select do |index|
+          used = {}
+          SMT.names(shown.fetch(index), used)
+          used.keys.all? { |name| named.key?(name) || @values.type_of(name).nil? }
+        end
+        wanted = kept.map { |index| wanted.fetch(index) }
+        shown = kept.map { |index| shown.fetch(index) }
         # Whether the facts are of `initialize`, which is making its `self`
         making = named.keys.any? { |name| @values.initializing?(name) }
         applied = {}
