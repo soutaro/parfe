@@ -454,8 +454,9 @@ module Roupe
       if peek.type == :measure
         return parse_measure
       end
-      if least_predicate?
-        return parse_least_predicate
+      least = least_definition
+      if least
+        return parse_least(least)
       end
       if peek.type == :lemma
         return parse_lemma
@@ -3137,59 +3138,90 @@ module Roupe
       parameters
     end
 
-    # Whether the statement is `least predicate`: `least` is a name elsewhere
-    private def least_predicate?
+    # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name
+    # elsewhere
+    private def least_definition
       token = peek
       unless token.type == :identifier && token.value == "least"
-        return false
+        return nil
       end
       after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
-      after.match?(/\A[ \t]+predicate\b/)
+      found = after.match(/\A[ \t]+(predicate|function)\b/)
+      found ? found[1] : nil
     end
 
     # `least predicate means(n :: Symbol, t :: Symbol)`, and its rules in the lines after it, as
-    # `| n ∈ declared ⟹ means(n, n)`
-    private def parse_least_predicate
+    # `| n ∈ declared ⟹ means(n, n)`, or `least function means(n :: Symbol) → Symbol?` with rules that give its value,
+    # as `| n ∈ declared ⟹ means(n) = n`
+    private def parse_least(kind)
       start = peek.location.start_pos
       advance(:expr_end)
       keyword = advance(:expr_end)
       name = expect(:identifier, :expr_end)
-      parameters = parse_measure_parameters(:expr_beg)
-      if peek.type == :"→"
-        raise_error("a least predicate is a formula, of `bool`, without `→` and a type", peek)
+      function = kind == "function"
+      parameters = parse_measure_parameters(function ? :type : :expr_beg)
+      if function
+        unless peek.type == :"→"
+          raise_expected("`→` and the type of the least function, as `#{name.value}(…) → Symbol?`")
+        end
+        advance(:type)
+        return_type = parse_type
+      else
+        if peek.type == :"→"
+          raise_error("a least predicate is a formula, of `bool`, without `→` and a type", peek)
+        end
+        return_type = ::Roupe::AST::Types::Bool.new(location: keyword.location)
       end
-      return_type = ::Roupe::AST::Types::Bool.new(location: keyword.location)
       rules = []
       while least_rule?
-        skip_newlines
-        rule_start = peek.location.start_pos
-        advance(:spec)
-        skip_spec_newlines
-        first = parse_formula
-        premises = nil
-        conclusion = first
-        if peek.type == :"⟹"
-          advance(:spec)
-          skip_spec_newlines
-          premises = first
-          conclusion = parse_formula
-        end
-        unless conclusion.is_a?(::Roupe::AST::Spec::Call) && conclusion.receiver.nil? && conclusion.name == name.value.to_sym
-          raise ::Roupe::SyntaxError.new(
-            "the conclusion of a rule of `#{name.value}` is a call of it, after `⟹`: `| premises ⟹ #{name.value}(…)`",
-            conclusion.location
-          )
-        end
-        rules << ::Roupe::AST::RuleNode.new(premises: premises, conclusion: conclusion, location: location_from(rule_start))
+        rules << parse_rule(name.value.to_sym, function)
       end
       if rules.empty?
-        raise_error("a least predicate has its rules in the lines after it, each after `|`, as `| premises ⟹ #{name.value}(…)`", peek)
+        example = function ? "`| premises ⟹ #{name.value}(…) = value`" : "`| premises ⟹ #{name.value}(…)`"
+        raise_error("a least #{kind} has its rules in the lines after it, each after `|`, as #{example}", peek)
       end
       switch_mode(:expr_end)
       ::Roupe::AST::MeasureNode.new(
         name: name.value.to_sym, name_location: name.location, parameters: parameters, return_type: return_type, body: nil,
         rules: rules, location: location_from(start)
       )
+    end
+
+    # A rule of a least predicate, `| premises ⟹ means(n, t)`, or of a least function, `| premises ⟹ means(n) = t`
+    private def parse_rule(name, function)
+      skip_newlines
+      rule_start = peek.location.start_pos
+      advance(:spec)
+      skip_spec_newlines
+      first = parse_formula
+      premises = nil
+      conclusion = first
+      if peek.type == :"⟹"
+        advance(:spec)
+        skip_spec_newlines
+        premises = first
+        conclusion = parse_formula
+      end
+      written = conclusion
+      value = nil
+      if function
+        if conclusion.is_a?(::Roupe::AST::Spec::Comparison) && conclusion.operators == [:"="]
+          value = conclusion.operands.fetch(1)
+          conclusion = conclusion.operands.fetch(0)
+        else
+          conclusion = nil
+        end
+      end
+      unless conclusion.is_a?(::Roupe::AST::Spec::Call) && conclusion.receiver.nil? && conclusion.name == name
+        message =
+          if function
+            "the conclusion of a rule of `#{name}` is its value of the arguments, after `⟹`: `| premises ⟹ #{name}(…) = value`"
+          else
+            "the conclusion of a rule of `#{name}` is a call of it, after `⟹`: `| premises ⟹ #{name}(…)`"
+          end
+        raise ::Roupe::SyntaxError.new(message, written.location)
+      end
+      ::Roupe::AST::RuleNode.new(premises: premises, conclusion: conclusion, value: value, location: location_from(rule_start))
     end
 
     # Whether the next line, after the comments, is a rule of a least predicate, which begins with `|`

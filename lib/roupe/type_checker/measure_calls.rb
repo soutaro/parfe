@@ -85,10 +85,52 @@ module Roupe
           return
         end
         rules.each do |rule|
-          bound = {}
-          rule.conclusion.arguments.each { |argument| MeasureCalls.variables(argument, bound) }
+          bound = MeasureCalls.rule_variables(rule)
           rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [], [], false, found) }
           walk(rule.premises, definition, bound, [], [], false, found)
+          walk(rule.value, definition, bound, [], [], false, found)
+        end
+      end
+
+      # The names of the variables of a rule: those of its conclusion, and those that the equations of its premises
+      # give, as `full` of `placed(n) = full`
+      def self.rule_variables(rule)
+        bound = {}
+        rule.conclusion.arguments.each { |argument| variables(argument, bound) }
+        conjuncts(rule.premises).each do |conjunct|
+          equation = binding(conjunct, bound)
+          if equation
+            variables(equation.fetch(0), bound)
+          end
+        end
+        bound
+      end
+
+      # The formulas that the premises of a rule join with `∧`, in their order
+      def self.conjuncts(node)
+        if node.is_a?(AST::Spec::Binary) && node.operator == :"∧"
+          return conjuncts(node.left) + conjuncts(node.right)
+        end
+        node ? [node] : []
+      end
+
+      # The term of an equation of the premises of a rule that names variables that are not `bound` yet, and the term of
+      # the other side, whose names are, as `full` and `placed(n)` of `placed(n) = full`, or nil
+      def self.binding(conjunct, bound)
+        unless conjunct.is_a?(AST::Spec::Comparison) && conjunct.operators == [:"="]
+          return nil
+        end
+        left, right = conjunct.operands
+        left_names = {}
+        right_names = {}
+        variables(left, left_names)
+        variables(right, right_names)
+        left_new = left_names.keys.any? { |name| !bound.key?(name) }
+        right_new = right_names.keys.any? { |name| !bound.key?(name) }
+        if left_new && !right_new
+          [left, right]
+        elsif right_new && !left_new
+          [right, left]
         end
       end
 

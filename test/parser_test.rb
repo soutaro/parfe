@@ -864,6 +864,36 @@ end")[1][:body][1][:body][0]
     assert_syntax_error "unexpected `⟹`", "def f → void\n  assert n > 0 ⟹ true\nend"
   end
 
+  def test_least_function
+    assert_equal(
+      [:MeasureNode, {
+        name: :means,
+        parameters: [[:MeasureParameterNode, { name: :n, type: named(:Symbol) }]],
+        return_type: [:Optional, { type: named(:Symbol) }],
+        rules: [
+          [:RuleNode, {
+            premises: binary(:"∈", spec_var(:n), spec_var(:declared)),
+            conclusion: [:Call, { name: :means, arguments: [spec_var(:n)] }],
+            value: spec_var(:n)
+          }],
+          [:RuleNode, {
+            conclusion: [:Call, { name: :means, arguments: [[:Literal, { value: :a }]] }],
+            value: [:Call, { name: :means, arguments: [[:Literal, { value: :b }]] }]
+          }]
+        ]
+      }],
+      statement("least function means(n :: Symbol) → Symbol?
+  | n ∈ declared ⟹ means(n) = n
+  | means(:a) = means(:b)")
+    )
+    message = "the conclusion of a rule of `f` is its value of the arguments, after `⟹`: `| premises ⟹ f(…) = value`"
+    assert_syntax_error message, "least function f(n :: Integer) → Integer?\n  | n > 0 ⟹ f(n)"
+    assert_syntax_error message, "least function f(n :: Integer) → Integer?\n  | g(n) = 1"
+    assert_syntax_error message, "least function f(n :: Integer) → Integer?\n  | f(n) ≤ 1"
+    assert_syntax_error "expected `→` and the type of the least function, as `f(…) → Symbol?`, but found newline", "least function f(n :: Integer)\n  | f(n) = 1"
+    assert_syntax_error "a least function has its rules in the lines after it, each after `|`, as `| premises ⟹ f(…) = value`", "least function f(n :: Integer) → Integer?\n"
+  end
+
   def test_lemma
     assert_equal(
       [:LemmaNode, {
