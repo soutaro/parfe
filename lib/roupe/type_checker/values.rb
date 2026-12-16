@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an

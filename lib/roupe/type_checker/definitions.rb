@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
@@ -14,8 +16,17 @@ module Roupe
       end
     end
 
-    # The block of a method. `function` is nil when the method takes no block.
-    Block = Data.define(:function, :required, :escaping)
+    # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
+    # does not change each time it is called, as `blk keeps self, xs` says.
+    Block = Data.define(:function, :required, :escaping, :kept) do
+      def initialize(kept: [], **fields)
+        super
+      end
+    end
+
+    # An object that the block of a method keeps: `self`, of the name `:self` and no index, a positional parameter, of
+    # its index in the required and the optional parameters, or a keyword parameter, of its name and no index
+    KeptObject = Data.define(:name, :index)
 
     MethodType = Data.define(:type_parameters, :parameters, :block, :return_type, :raises) do
       def initialize(block: nil, **fields)
@@ -40,6 +51,15 @@ module Roupe
           return self
         end
         with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
+      end
+
+      # The method as it is declared, without its body
+      def outline
+        declared = node
+        unless declared && declared.body
+          return self
+        end
+        with(node: declared.with(body: AST::ElidedNode.new(location: declared.location)))
       end
     end
 
@@ -67,7 +87,12 @@ module Roupe
 
     # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
-    LemmaDefinition = Data.define(:name, :node, :scopes)
+    LemmaDefinition = Data.define(:name, :node, :scopes) do
+      # The lemma as it is stated, without its proof
+      def outline
+        node.body ? with(node: node.with(body: AST::ElidedNode.new(location: node.location))) : self
+      end
+    end
 
     # Where a type is written: the namespaces for the names, and the type parameters
     TypeContext = Data.define(:scopes, :variables)
@@ -162,6 +187,27 @@ module Roupe
       def self_type
         Types::ClassInstance.new(name: @name, arguments: @type_parameters.map { |parameter| Types::Variable.new(name: parameter.name) })
       end
+
+      # The class as it is declared, with its methods without their bodies
+      def outline
+        definition = dup
+        definition.elide
+        Ractor.make_shareable(definition)
+      end
+
+      # The methods lose their bodies
+      def elide
+        @methods = @methods.transform_values { |method| method.outline }
+        @singleton_methods = @singleton_methods.transform_values { |method| method.outline }
+      end
+
+      # All that the class has, for a digest of the declarations
+      def contents
+        [
+          @name, @kind, @type_parameters, @superclass, @mixins, @implements, @methods, @singleton_methods, @instance_variables,
+          @redefines, @private_new, @invariants, @constraints, @models, @fields
+        ]
+      end
     end
 
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
@@ -173,6 +219,7 @@ module Roupe
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
+        definitions.finish
         definitions
       end
 
@@ -187,6 +234,9 @@ module Roupe
         @constants = {}
         # The types declared with `private`, which only their namespace sees
         @private_types = {}
+        # The classes and the modules whose methods give `self` to another object, which is read from the bodies of the
+        # methods when the declarations are all read
+        @self_givers = []
         # The types of the aliases, which are resolved once
         @expanded = {}
         @diagnostics = []
@@ -210,7 +260,7 @@ module Roupe
         scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
-      attr_reader :environment, :diagnostics
+      attr_reader :environment, :diagnostics, :self_givers
 
       # The type of the constant at the absolute path
       def constant(path)
@@ -253,6 +303,11 @@ module Roupe
         @lemmas.values
       end
 
+      # The lemma at the absolute path
+      def lemma_definition(name)
+        @lemmas[name]
+      end
+
       # The lemma of the name, which is looked up as a measure is
       def resolve_lemma(name, scopes)
         scopes.each do |scope|
@@ -274,6 +329,64 @@ module Roupe
 
       def error(message, location)
         @diagnostics << Diagnostic.new(message: message, location: location)
+      end
+
+      # The definitions of the same declarations with no error reported: they report the errors of the types that are
+      # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
+      # whatever was checked before it.
+      def fresh
+        definitions = dup
+        definitions.restart
+        definitions
+      end
+
+      # No error is reported, and no alias is read. The differences read the ancestors of the classes with these
+      # definitions, and not with those that these are a copy of.
+      def restart
+        @expanded = {}
+        @diagnostics = []
+        if @difference_subtyping
+          @difference_subtyping = Subtyping.new(self)
+        end
+      end
+
+      # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
+      # Ractor. The syntax trees and the environment are frozen with them.
+      def finish
+        Ractor.make_shareable(@environment)
+        Ractor.make_shareable(@linkage)
+        Ractor.make_shareable(@classes)
+        Ractor.make_shareable(@aliases)
+        Ractor.make_shareable(@measures)
+        Ractor.make_shareable(@lemmas)
+        Ractor.make_shareable(@constants)
+        Ractor.make_shareable(@private_types)
+        @self_givers = Ractor.make_shareable(SelfGivers.new(self).classes)
+      end
+
+      # The definitions of the declarations only, with no error reported: the methods are without their bodies and the
+      # lemmas without their proofs, and what is read from the bodies where the declarations are read, the classes
+      # whose methods give `self`, is as it was read. The check of a body or of a proof reads them and the code that
+      # it checks, so what it finds is the same whatever the other bodies and proofs are.
+      def outline
+        definitions = dup
+        definitions.elide
+        definitions
+      end
+
+      # The bodies and the proofs are left out, with the links to them
+      def elide
+        @linkage = Ractor.make_shareable(Linker::Linkage.new)
+        @classes = Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
+        @lemmas = Ractor.make_shareable(@lemmas.transform_values { |lemma| lemma.outline })
+        restart
+      end
+
+      # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
+      # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
+      # aliases, and the ancestors of the classes that the differences read
+      def contents
+        [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
 
       # --- The first pass: the names and the type parameters
@@ -914,7 +1027,7 @@ module Roupe
         method_type = MethodType.new(
           type_parameters: type_parameters,
           parameters: parameters_type(node.parameters, inner),
-          block: block_type(node.parameters, inner),
+          block: block_type(node, inner),
           return_type: return_type ? resolve(return_type, inner) : Types::Invalid.new,
           raises: raised_types(node).map { |exception| resolve(exception, inner) }
         )
@@ -973,9 +1086,12 @@ module Roupe
         )
       end
 
-      private def block_type(node, context)
+      private def block_type(definition, context)
+        node = definition.parameters
         parameter = node ? node.block : nil
+        keeps = definition.contract.select { |clause| clause.is_a?(AST::KeepsNode) }
         unless parameter
+          keeps.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} keeps` is of", clause.block_location) }
           return nil
         end
         block = parameter_type(parameter.type, parameter.name_location, context)
@@ -986,7 +1102,53 @@ module Roupe
           error("the type of a block is a function: `&#{parameter.name} :: λ() → void`", parameter.name_location)
           return nil
         end
-        Block.new(function: function, required: !members.any? { |member| member.is_a?(Types::Nil) }, escaping: parameter.escaping)
+        Block.new(
+          function: function, required: !members.any? { |member| member.is_a?(Types::Nil) }, escaping: parameter.escaping,
+          kept: kept_objects(definition, parameter, keeps)
+        )
+      end
+
+      # The objects of `blk keeps self, xs`, which the block of the method does not change each time it is called
+      private def kept_objects(definition, parameter, keeps)
+        kept = []
+        keeps.each do |clause|
+          if clause.block != parameter.name
+            error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} keeps`", clause.block_location)
+            next
+          end
+          if parameter.escaping
+            error("`#{parameter.name}` escapes, and changes only the objects that it creates, so it keeps every other", clause.block_location)
+            next
+          end
+          clause.targets.each do |target|
+            found = kept_object(definition, target)
+            if found.nil?
+              error("`#{target.name}` is not a parameter of `#{definition.name}`, and `#{clause.block}` keeps `self` and the parameters", target.location)
+            elsif kept.include?(found)
+              error("`#{clause.block}` keeps `#{target.is_a?(AST::Spec::Self) ? "self" : target.name}` once", target.location)
+            else
+              kept << found
+            end
+          end
+        end
+        kept.freeze
+      end
+
+      private def kept_object(definition, target)
+        if target.is_a?(AST::Spec::Self)
+          return KeptObject.new(name: :self, index: nil)
+        end
+        parameters = definition.parameters
+        unless parameters
+          return nil
+        end
+        positional = parameters.requireds.select { |parameter| parameter.is_a?(AST::RequiredParameterNode) } + parameters.optionals
+        index = positional.index { |parameter| parameter.name == target.name }
+        if index
+          return KeptObject.new(name: target.name, index: index)
+        end
+        keyword = parameters.keywords.find { |parameter| parameter.name == target.name }
+        keyword ? KeptObject.new(name: target.name, index: nil) : nil
       end
 
       private def parameter_type(node, location, context)

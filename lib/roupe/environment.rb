@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # The constants a program declares: the classes, modules, data, interfaces, and constants of its files and of the
   # `extern` declarations.
@@ -77,6 +79,12 @@ module Roupe
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
     def erased?(path)
       @erased.key?(path)
+    end
+
+    # All that the environment has of the declarations, for a digest of them: not their errors, and not the names of
+    # the files of the implementations, as the digest of a location is whether it is of one of them
+    def contents
+      [@declarations, @implementations, @internal, @erased]
     end
 
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first

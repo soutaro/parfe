@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Prints a syntax tree as Roupe source in one canonical layout.
   #
@@ -434,7 +436,7 @@ module Roupe
     # Whether a block is in the nodes, which would need `{ }` if the call has no parentheses
     private def contains_block?(value)
       case value
-      when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode
+      when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
         true
       when ::Array
         value.any? { |element| contains_block?(element) }
@@ -633,6 +635,9 @@ module Roupe
         parenthesize(doc, ::Roupe::Formatter::RESCUE, min)
       when ::Roupe::AST::DynamicNode
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
+      when ::Roupe::AST::RactorNode
+        variables = node.variables.map { |variable| variable.name.to_s }.join(", ")
+        concat("ractor [", variables, "]", block_body_doc(node.body, node.location, true, concat))
       when ::Roupe::AST::InvariantNode
         clause_doc(node, 0)
       when ::Roupe::AST::ConstraintNode
@@ -1117,7 +1122,7 @@ module Roupe
     private def clause?(node)
       node.is_a?(::Roupe::AST::RequiresNode) || node.is_a?(::Roupe::AST::EnsuresNode) || node.is_a?(::Roupe::AST::ModifiesNode) ||
         node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::DivergesNode) ||
-        node.is_a?(::Roupe::AST::InvariantNode)
+        node.is_a?(::Roupe::AST::KeepsNode) || node.is_a?(::Roupe::AST::CallsNode) || node.is_a?(::Roupe::AST::InvariantNode)
     end
 
     private def clause_keyword(node)
@@ -1132,15 +1137,23 @@ module Roupe
       end
     end
 
-    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column
+    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
+    # `blk keeps self` begins with the name of the block, and `calls to_s of elements` with a name, and they are not
+    # padded.
     private def clause_width(contract)
-      contract.map { |clause| clause_keyword(clause).size }.max || 0
+      contract.reject { |clause| clause.is_a?(::Roupe::AST::KeepsNode) || clause.is_a?(::Roupe::AST::CallsNode) }.map { |clause| clause_keyword(clause).size }.max || 0
     end
 
     private def clause_doc(node, width)
       # `diverges` is a clause of one word
       if node.is_a?(::Roupe::AST::DivergesNode)
         return text("diverges")
+      end
+      if node.is_a?(::Roupe::AST::KeepsNode)
+        return concat("#{node.block} keeps ", join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_POSTFIX) }, ", "))
+      end
+      if node.is_a?(::Roupe::AST::CallsNode)
+        return concat("calls #{node.names.join(", ")} of ", spec_doc(node.target, ::Roupe::Formatter::SPEC_QUANTIFIER))
       end
       keyword = text(clause_keyword(node).ljust(width) + " ")
       case node

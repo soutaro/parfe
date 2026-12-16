@@ -154,6 +154,15 @@ class FormatterTest < Minitest::Test
     assert_formatted "xs.each {}\n"
     assert_formatted "f = ->(x :: Integer) { x + 1 }\n"
     assert_formatted "dynamic { obj.send(:foo) }\n"
+    assert_formatted "r = ractor [n, xs] { n + xs.size }\n"
+    assert_format "r = ractor [] { 1 }\n", "r = ractor [ ] do 1 end"
+    assert_format "r = ractor [n, xs] { 1 }\n", "r = ractor [\n  n,\n  xs\n] { 1 }"
+    assert_formatted(<<~ROUPE)
+      r = ractor [n] do
+        puts n
+        n + 1
+      end
+    ROUPE
 
     # `do` in the condition of `while` would be the `do` of `while`
     assert_formatted(<<~ROUPE)
@@ -868,6 +877,54 @@ class FormatterTest < Minitest::Test
             puts port
             print port
           end
+        end
+      end
+    INPUT
+  end
+
+  # `blk keeps self` begins with the name of the block, and is not padded with the keywords of the other clauses
+  def test_keeps
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps self, xs
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    ROUPE
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk   keeps self,
+            xs
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    INPUT
+  end
+
+  def test_calls_clauses
+    assert_format(<<~ROUPE, <<~INPUT)
+      extern
+        class Bag⟨T⟩
+          model elements :: seq⟨T⟩
+
+          pure def joined(other :: Bag⟨T⟩) → String
+            calls to_s, == of elements
+            calls hash of other.elements
+            requires other ≠ self
+        end
+      end
+    ROUPE
+      extern
+        class Bag⟨T⟩
+          model elements :: seq⟨T⟩
+
+          pure def joined(other :: Bag⟨T⟩) → String
+            calls   to_s ,  == of  elements
+            calls  hash  of other.elements
+            requires other ≠ self
         end
       end
     INPUT

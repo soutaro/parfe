@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   class Formatter
     # The documents of the pretty printer, after Wadler's "A prettier printer".

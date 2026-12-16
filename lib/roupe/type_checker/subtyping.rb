@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it

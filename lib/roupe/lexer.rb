@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Reads one token at a time. The parser passes the mode of each token, because the same characters
   # mean different things depending on where they appear:
@@ -33,19 +35,19 @@ module Roupe
     ROUPE_KEYWORDS = [
       "let", "var", "new", "interface", "extension", "implements", "data", "type", "import", "as", "extern",
       "mix", "overridable", "abstract", "override", "redefine", "final", "pure", "escaping", "private",
-      "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
+      "protected", "dynamic", "ractor", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
       "frozen", "trusted",
       # Contracts and refinements
       "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant", "constraint", "where", "result", "model",
       "measure", "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
     ]
 
-    KEYWORDS = ::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS
+    KEYWORDS = ::Ractor.make_shareable(::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS)
 
     # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
     KEYWORDS_BEFORE_PARENTHESES = [
-      "new", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant",
+      "new", "ractor", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant",
       "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final", "pure",
       "trusted"
     ]

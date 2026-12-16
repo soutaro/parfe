@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   ParseResult = ::Data.define(:program, :comments)
 
@@ -46,7 +48,7 @@ module Roupe
     # Tokens that start an argument of a call without parentheses, after a space
     ARGUMENT_START = [
       :identifier, :constant, :ivar, :integer, :float, :string_begin, :heredoc_begin, :symbol, :symbol_begin,
-      :regexp_begin, :words_begin, :symbols_begin, :character, :label, :"(", :"->", :nil, :true, :false, :self, :new, :yield
+      :regexp_begin, :words_begin, :symbols_begin, :character, :label, :"(", :"->", :nil, :true, :false, :self, :new, :ractor, :yield
     ]
 
     # Tokens that cannot start an expression: what follows `return` when it has no value
@@ -81,7 +83,7 @@ module Roupe
     ]
 
     # The types of the specifications, which are named in lower case, as `bool`
-    SPEC_TYPES = ["seq", "text", "map", "set"].freeze
+    SPEC_TYPES = ["seq", "text", "map", "set"]
 
     # What a default value of a field of a `data` can be
     FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
@@ -1355,6 +1357,7 @@ module Roupe
       when :mix then parse_mix
       when :extern then parse_extern
       when :dynamic then parse_dynamic
+      when :ractor then parse_ractor
       when :let, :var
         raise_error("`#{token.value}` must start a statement", token)
       when :not
@@ -2022,6 +2025,45 @@ module Roupe
       )
     end
 
+    # `ractor [n, xs] { ... }`, whose body sees the variables that it lists, as `ractor [] { ... }` sees none
+    private def parse_ractor
+      start = peek.location.start_pos
+      advance
+      variables = []
+      list_start = expect(:"[").location.start_pos
+      skip_newlines
+      until peek.type == :"]"
+        token = expect(:identifier, :expr_end)
+        variables << ::Roupe::AST::LocalVariableReadNode.new(name: token.value.to_sym, location: token.location)
+        skip_newlines
+        unless accept(:",")
+          break
+        end
+        skip_newlines
+      end
+      expect(:"]", :expr_end)
+      list_location = location_from(list_start)
+      opening = peek
+      closing_type =
+        if opening.type == :"{"
+          :"}"
+        elsif opening.type == :do && !@no_do_block
+          :end
+        else
+          raise_expected("`{`")
+        end
+      advance
+      with_scope(::Roupe::Parser::Scope.new(@scope)) do
+        variables.each { |variable| @scope.declare(variable.name) }
+        body = allowing_do_block { closing_type == :end ? parse_body : parse_statements([:"}"]) }
+        closing = expect(closing_type)
+        ::Roupe::AST::RactorNode.new(
+          variables: variables, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
+          location: location_from(start)
+        )
+      end
+    end
+
     # --- Declarations
 
     # `def`, and the declarations after `private` and the method modifiers
@@ -2157,7 +2199,7 @@ module Roupe
           end
           skip_separators
           contract_start = peek.location.start_pos
-          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type)
+          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || calls_clause?
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -3137,8 +3179,70 @@ module Roupe
       when :diverges
         advance(:spec)
         ::Roupe::AST::DivergesNode.new(location: location_from(start))
+      when :identifier
+        keeps_clause? ? parse_keeps_clause : parse_calls_clause
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+      end
+    end
+
+    # Whether the next clause is `blk keeps self`, whose first word is the name of the block parameter: `keeps` is a
+    # name elsewhere
+    private def keeps_clause?
+      if peek.type != :identifier
+        return false
+      end
+      # The source after the name, which code reads in other modes
+      @lexer.looking_at?(/[ \t]+keeps(?![\w?!])/)
+    end
+
+    # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
+    private def calls_clause?
+      if peek.type != :identifier || peek.value != "calls"
+        return false
+      end
+      @lexer.looking_at?(/[ \t]+[^\s,]+(?:[ \t]*,[ \t]*[^\s,]+)*[ \t]+of(?![\w?!])/)
+    end
+
+    # `calls hash, eql? of key`: the methods that a method of `extern` calls of the values of the term
+    private def parse_calls_clause
+      start = peek.location.start_pos
+      advance(:expr_end)
+      names = [parse_def_name]
+      while accept(:",", :expr_end)
+        names << parse_def_name
+      end
+      unless peek.type == :identifier && peek.value == "of"
+        raise_expected("`of`")
+      end
+      advance(:spec)
+      ::Roupe::AST::CallsNode.new(names: names, target: parse_term, location: location_from(start))
+    end
+
+    # `blk keeps self, xs`: the objects that the block of the method does not change
+    private def parse_keeps_clause
+      start = peek.location.start_pos
+      block = advance(:spec)
+      advance(:spec)
+      targets = [parse_keeps_target]
+      while accept(:",", :spec)
+        skip_spec_newlines
+        targets << parse_keeps_target
+      end
+      ::Roupe::AST::KeepsNode.new(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
+    end
+
+    private def parse_keeps_target
+      token = peek
+      case token.type
+      when :self
+        advance(:spec)
+        ::Roupe::AST::Spec::Self.new(location: token.location)
+      when :identifier
+        advance(:spec)
+        ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+      else
+        raise_expected("`self` or a parameter that the block keeps")
       end
     end
 

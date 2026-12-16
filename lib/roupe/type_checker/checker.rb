@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # Where the code is: the class whose instance variables it sees, `self`, the namespaces of the names, the type
@@ -9,7 +11,8 @@ module Roupe
     # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
     #   clauses take, and `loop_invariants` the invariants of the enclosing loop, and `loop_decreasing` the terms of
-    #   its `decreases` where the round begins.
+    #   its `decreases` where the round begins. `keeping` are the objects that the enclosing block keeps, as the method
+    #   of its call says, with their states where the round begins.
     # - `cleanup` is what the code leaves the method through, the innermost last: the enclosing `ensure` clauses, which
     #   run then, and the calls whose blocks it is in. `round_cleanup` are the `ensure` clauses inside the enclosing loop
     #   or block, which run where `break` and `next` leave it.
@@ -21,14 +24,16 @@ module Roupe
     # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
     #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
     #   call that is checked does while its block runs, for its block.
+    # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :held, :takes, :in_use, :keeps, :during
+      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
+      :during, :isolated
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil,
-        **fields
+        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [], in_use: nil, keeps: false,
+        during: nil, isolated: false, **fields
       )
         super
       end
@@ -91,16 +96,54 @@ module Roupe
     # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
     # `entry` is the state where the method begins: after the arguments, and before the block, which the method calls.
     # `changes` is whether the block can change an object that is there while the method runs.
-    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes) do
-      def initialize(block: nil, broken: false, changes: false, **fields)
+    #
+    # `type_arguments` has the types inferred for the type parameters of the method, by their names.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes, :type_arguments) do
+      def initialize(block: nil, broken: false, changes: false, type_arguments: {}, **fields)
         super
       end
     end
 
     # What the method of a call does while its block runs: `families` are the fields that it can change before it
     # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
-    # where the block begins and where a round of it ends, where the method goes on
-    During = Data.define(:families, :keeps)
+    # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
+    # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
+    # values that the block is given, by their indexes, where they are known.
+    During = Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
+      def initialize(receiver: nil, kept: [], callee: nil, given: {}, **fields)
+        super
+      end
+    end
+
+    # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
+    # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
+    Keeping = Data.define(:bound, :label, :method_name, :pairs, :hint) do
+      def initialize(method_name: nil, pairs: [], hint: "", **fields)
+        super
+      end
+    end
+
+    # A part of the program that is checked on its own: the body of a method, a lemma with its proof, or a measure,
+    # which `node` is, with the context of the body of the class or of the file where it is written. `group` is the
+    # names of the lemmas that call each other with a lemma in their proofs, in the order they are declared, or nil.
+    # Its check reads them, the declarations, which are the definitions without the bodies and the proofs, and its own
+    # code, and nothing that the check of another task finds, so the tasks are checked in any order, each by a checker
+    # of its own, and what is found of one is the same whatever the other bodies and proofs are.
+    # `declared`, `reported`, and `trusted` are the numbers of the errors of the definitions, of the errors of the
+    # checker, and of the methods that the proofs trust, which the code before the task in the files has: those of the
+    # task are after them.
+    Task = Data.define(:node, :context, :group, :declared, :reported, :trusted) do
+      # The bytes of the code, which tell the tasks that take long
+      def size
+        location = node.location
+        location.end_pos - location.start_pos
+      end
+    end
+
+    # What a checker has found: the errors of the definitions and its own, the methods of `extern` that the code calls,
+    # the error of the first proof that Z3 did not run for, and the calls of the methods of the program in the bodies
+    # that it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other
+    Outcome = Data.define(:declared, :reported, :trusted, :unavailable, :calls)
 
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
@@ -120,7 +163,7 @@ module Roupe
       # What an error of an `ensure` clause says after its message, before how the code has left
       CLEANUP_MARK = ", where the `ensure` clause runs after "
 
-      def initialize(definitions)
+      def initialize(definitions, solver)
         @definitions = definitions
         # The subtyping with the type parameters where the checked code is
         @subtyping = Subtyping.new(definitions)
@@ -128,7 +171,7 @@ module Roupe
         @counter = 0
         @values = Values.new
         # The contracts are read without the type parameters of the code
-        @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics)
+        @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics, solver)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
         @represented = {}
         # Whether each `initialize`, by its node, can give `self` to another object
@@ -149,27 +192,77 @@ module Roupe
         # The methods of `extern` that the bodies of the methods call, by their declarations
         @trusted = {}
         @trusted.compare_by_identity
+        # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
+        @tasks = []
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = MethodCalls.new
         @dispatched = {}
+        # The types of the arguments of the calls, by their nodes, which a method of `extern` can call methods of
+        @argument_types = {}.compare_by_identity
+        # The lemmas that call each other in their proofs, which are read where the files are
+        @lemma_calls = LemmaCalls.new(definitions)
       end
 
-      attr_reader :diagnostics
-
-      # The methods of `extern` that the bodies of the methods call, in the order of the calls: no proof reads their
-      # bodies, so the proofs of the specifications take their types and their contracts as they are declared
-      def trusted
-        @trusted.values
+      # What is found so far. The methods of `extern` that the bodies of the methods call are in the order of the
+      # calls: no proof reads their bodies, so the proofs of the specifications take their types and their contracts as
+      # they are declared.
+      def outcome
+        Outcome.new(
+          declared: @definitions.diagnostics, reported: @diagnostics, trusted: @trusted.values, unavailable: @verifier.unavailable,
+          calls: @method_calls.calls
+        )
       end
 
-      # Stops Z3
-      def close
-        @verifier.close
+      # The method bodies, the lemmas, and the measures of the files that are read, in their order, which
+      # `check_program` does not check. They are frozen copies, with the syntax trees themselves: the check of a task
+      # changes nothing of it, and a Ractor reads it.
+      def tasks
+        Ractor.make_shareable(@tasks, copy: true)
       end
 
       def check_program(program)
         body(program.statements, Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, []))
+      end
+
+      # Checks the task, with the definitions of the declarations only: the body of the method and the proof of the
+      # lemma are those of the task
+      def check_task(task)
+        node = task.node
+        context = task.context
+        case node
+        when AST::DefNode
+          method_body(node, context)
+        when AST::MeasureNode
+          measure = @definitions.resolve_measure(node.name, context.scopes)
+          if measure
+            @verifier.check_measure(measure)
+          end
+        when AST::LemmaNode
+          lemma = @definitions.resolve_lemma(node.name, context.scopes)
+          if lemma
+            @verifier.check_lemma(lemma.with(node: node), context.scopes, task.group)
+          end
+        end
+      end
+
+      # The task of the statement, which is checked after the files are read
+      private def add_task(statement, context, group)
+        @tasks << Task.new(
+          node: statement, context: context, group: group, declared: @definitions.diagnostics.size, reported: @diagnostics.size,
+          trusted: @trusted.size
+        )
+      end
+
+      # Whether the `def` is the one that the class has its method from, and not one that another `def` replaces
+      private def defining?(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition
+          return false
+        end
+        found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
+        found ? found.node.equal?(node) : false
       end
 
       # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
@@ -181,6 +274,7 @@ module Roupe
               method.overloads.each_index do |index|
                 overload = method.overload(index)
                 check_divergence(overload)
+                check_calls_clauses(overload)
                 check_declared_contract(definition, overload)
               end
             end
@@ -245,6 +339,23 @@ module Roupe
           when AST::DecreasesNode
             # What the calls of a body make smaller
             error("`#{node.name}` has no body, and has no `decreases`", clause.location)
+          when AST::CallsNode
+            unless block_values(method, clause.target)
+              @verifier.check_callback_target(clause.target, entry)
+            end
+          end
+        end
+      end
+
+      # `calls` says what a method of `extern` calls, whose body is not read
+      private def check_calls_clauses(method)
+        node = method.node
+        unless node && !(extern_method?(method) && node.body.nil?)
+          return
+        end
+        node.contract.each do |clause|
+          if clause.is_a?(AST::CallsNode)
+            error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
           end
         end
       end
@@ -323,7 +434,9 @@ module Roupe
               check_signature(statement, current_context)
               check_override(statement, current_context)
               check_formula_method(statement, current_context)
-              method_body(statement, current_context)
+              if statement.body && defining?(statement, current_context)
+                add_task(statement, current_context, nil)
+              end
             else
               # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
               # object, and no class declares
@@ -351,13 +464,14 @@ module Roupe
           when AST::MeasureNode
             measure = @definitions.resolve_measure(statement.name, current_context.scopes)
             if measure && measure.node.equal?(statement)
-              @verifier.check_measure(measure)
+              add_task(statement, current_context, nil)
             end
           when AST::LemmaNode
             # A lemma of a specification is checked where the implementation proves it
             lemma = @definitions.resolve_lemma(statement.name, current_context.scopes)
             if lemma && lemma.node.equal?(statement)
-              @verifier.check_lemma(lemma, current_context.scopes)
+              group = @lemma_calls.group(lemma)
+              add_task(statement, current_context, group ? group.map { |member| member.name } : nil)
             end
           when AST::CallNode
             if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -788,7 +902,7 @@ module Roupe
           return
         end
         found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
-        unless found && found.node == node
+        unless found
           return
         end
         method_type = found.overloads.fetch(0)
@@ -1062,6 +1176,8 @@ module Roupe
           if members.any? { |member| member.is_a?(Types::Literal) && member.value == literal }
             return Typed.new(type: Types::Literal.new(value: literal), locals: locals, value: simple_value(node, locals))
           end
+        when AST::RactorNode
+          return check_typed(ractor_node(node, locals, context, expected), expected, node.location)
         when AST::LambdaNode
           function = members(expected).find { |member| member.is_a?(Types::Function) }
           if function.is_a?(Types::Function)
@@ -1557,6 +1673,8 @@ module Roupe
         when AST::DynamicNode
           # The code in `dynamic` is not checked, and its value is `unknown`
           Typed.new(type: unknown_type, locals: locals)
+        when AST::RactorNode
+          ractor_node(node, locals, context, nil)
         when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
           AST::TypeAliasNode, AST::ImportNode, AST::ExternNode, AST::MixNode, AST::ImplementsNode,
           AST::InstanceVariableDeclarationNode, AST::SelfTypeNode, AST::ConstantDeclarationNode
@@ -1610,10 +1728,12 @@ module Roupe
               # An interpolation reads the variable, and does not take its object
               read = local_read(only, current)
               current = read.locals
+              check_implicit_call(:to_s, read, part.location, current, context)
               pieces << read
             elsif embedded
               typed = statements(embedded, current, context, nil)
               current = typed.locals
+              check_implicit_call(:to_s, typed, part.location, current, context)
               pieces << typed
             else
               pieces << ""
@@ -1625,6 +1745,13 @@ module Roupe
           end
         end
         Interpolated.new(locals: current, pieces: pieces)
+      end
+
+      # A call of a method of the value that the syntax makes, which can be a method of the program: `to_s` of `#{x}`
+      # of a value that is not a string, `===` of `when x`, `hash` and `eql?` of a key of a hash literal, and `<=>` of
+      # the ends of a range
+      private def check_implicit_call(name, typed, location, locals, context)
+        callback(name, Bound.new(term: typed.value || @verifier.fresh("value", typed.type), type: typed.type), locals, locals, location, context, 0)
       end
 
       # The string of a literal, with its characters as its text. It is not a new object, as it is frozen in the future.
@@ -1699,7 +1826,7 @@ module Roupe
       # An escaping block or a lambda cannot assign the variables outside it
       private def check_outer_assignment(name, location, context)
         if context.escaping && context.outer.include?(name)
-          place = context.escaping == :lambda ? "a lambda" : "an escaping block"
+          place = escaping_place(context)
           error("`#{name}` is outside #{place}, which cannot assign it", location)
         end
       end
@@ -1784,6 +1911,8 @@ module Roupe
           case element
           when AST::AssocNode
             key_typed = taken_key ? check(element.key, taken_key, current, context) : synthesize(element.key, current, context)
+            check_implicit_call(:hash, key_typed, element.key.location, key_typed.locals, context)
+            check_implicit_call(:eql?, key_typed, element.key.location, key_typed.locals, context)
             value_typed = taken_value ? check(element.value, taken_value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
             current = value_typed.locals
             keys << read_element(widen(key_typed.type))
@@ -1846,8 +1975,10 @@ module Roupe
         types = []
         left = node.left
         right = node.right
+        first = nil
         if left
           typed = synthesize(left, current, context)
+          first = typed
           current = typed.locals
           types << widen(typed.type)
         end
@@ -1855,6 +1986,10 @@ module Roupe
           typed = synthesize(right, current, context)
           current = typed.locals
           types << widen(typed.type)
+          # A range of two ends compares them by `<=>` of the first
+          if first
+            check_implicit_call(:<=>, first, node.location, current, context)
+          end
         else
           # A range without an end has nil as its end
           types << nil_type
@@ -1896,7 +2031,7 @@ module Roupe
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
           escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-          loop_decreasing: nil, takes: [], keeps: false
+          loop_decreasing: nil, keeping: [], takes: [], keeps: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2174,10 +2309,28 @@ module Roupe
         )
       end
 
+      # A lambda, an escaping block, or the body of `ractor`, which the errors of the code there name
+      private def escaping_place(context)
+        if context.escaping == :lambda
+          "a lambda"
+        elsif context.isolated
+          "the body of `ractor`"
+        else
+          "an escaping block"
+        end
+      end
+
+      # The code that ends, though it is called from code that may not
+      private def ending_place(context)
+        context.isolated && context.escaping != :lambda ? "the body of `ractor`" : "a lambda or an escaping block"
+      end
+
       # The instance variables of a class are seen only in its own body
       private def instance_variable(name, location, context)
         variable = declared_instance_variable(name, context)
-        unless variable
+        if variable.nil? && context.isolated
+          error("the body of `ractor` runs with the Ractor as `self`, which has no `#{name}`", location)
+        elsif variable.nil?
           error("`#{name}` is not declared in the class", location)
         end
         variable
@@ -2367,7 +2520,7 @@ module Roupe
           take_sites(taken, sites, context)
         when Array
           value.each { |element| take_sites(element, sites, context) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| take_sites(field, sites, context) }
@@ -2456,7 +2609,7 @@ module Roupe
       private def check_field_assignment(variable, location, context)
         place = context.escaping
         if place
-          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot assign `#{variable.name}`", location)
+          error("#{escaping_place(context)} cannot assign `#{variable.name}`", location)
           return
         end
         frame = context.frame
@@ -2575,6 +2728,10 @@ module Roupe
           clause.conditions.each do |when_condition|
             typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| Typed.new(type: nil_type, locals: truthy) }
             branch = typed.locals
+            # `when x` calls `x === subject`
+            if subject_node
+              check_implicit_call(:===, typed, when_condition.location, branch, context)
+            end
             checked = typed.type
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, Types::ClassInstance.new(name: checked.name, arguments: []))
@@ -2639,6 +2796,13 @@ module Roupe
         entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], locals, context))
         keeps = keeps_invariants([condition_node, body], locals, "before the loop", condition_node.location, context)
         entry = kept_invariants(entry, keeps, context)
+        # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
+        kept = context.keeping.map do |keeping|
+          keeping.with(pairs: kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)] })
+        end
+        kept.each do |keeping|
+          keeping.pairs.each { |family, object, value| entry = entry.assume(SMT.equality(entry.read(family, object), value)) }
+        end
         invariants.each do |clause|
           term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -2651,14 +2815,15 @@ module Roupe
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
           breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants,
-          loop_decreasing: loop_decreasing(contract, round, location, context), held: context.held + locals.variables.keys, takes: takes,
-          keeps: keeps
+          loop_decreasing: loop_decreasing(contract, round, location, context), keeping: kept, held: context.held + locals.variables.keys,
+          takes: takes, keeps: keeps
         )
         body_typed = statements(body, round, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
           check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop")
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
+          check_keeping(body_typed.locals, loop_context, "at the end of the loop", location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
         # invariants of the loop need not hold
@@ -2688,7 +2853,7 @@ module Roupe
             breaks << Typed.new(type: typed.type, locals: left)
           end
         elsif context.escaping == :block
-          error("an escaping block cannot `break`", node.location)
+          error("#{escaping_place(context)} cannot `break`", node.location)
         else
           error("`break` is outside a loop or a block", node.location)
         end
@@ -2720,6 +2885,7 @@ module Roupe
         end
         if left
           check_round(left, context, "at `next`", node.location)
+          check_keeping(left, context, "at `next`", node.location)
         end
         to_bottom(typed)
       end
@@ -2742,7 +2908,7 @@ module Roupe
 
       private def return_node(node, locals, context)
         if context.escaping == :block
-          error("an escaping block cannot `return`", node.location)
+          error("#{escaping_place(context)} cannot `return`", node.location)
         end
         value = node.value
         return_type = context.return_type
@@ -2987,7 +3153,7 @@ module Roupe
           collect_assigned(value.value, names)
         when Array
           value.each { |element| collect_assigned(element, names) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_assigned(field, names) }
@@ -3712,7 +3878,7 @@ module Roupe
           narrowed = element ? typed.with(type: element) : typed
           contracted = call_contract(
             chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
-            unknown_return?(called, chosen), call: location
+            unknown_return?(called, chosen), call: location, inferred: called.type_arguments
           )
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
@@ -3722,6 +3888,7 @@ module Roupe
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
           check_call_decreases(member_found.method, member_bound, member_receiver, arguments, values, locals, called.entry, true, location, context)
+          check_callbacks(member_found.method, member_bound, arguments, values, locals, called.entry, location, context, called.type_arguments)
         end
         changed = typed
         found.each do |member_receiver, member_found|
@@ -3987,6 +4154,7 @@ module Roupe
             splatted = synthesize(argument, current, context)
             current = splatted.locals
             elements = splat_elements(splatted.type)
+            @argument_types[argument] = Types.union(elements || [splat_element(splatted.type)])
             count += elements ? elements.size : 0
             if elements && position
               # The elements of a tuple are the arguments in their order
@@ -4008,6 +4176,7 @@ module Roupe
           elsif position.nil?
             count += 1
             typed = given ? Typed.new(type: given, locals: current) : synthesize(argument, current, context)
+            @argument_types[argument] = typed.type
             current = typed.locals
             candidates = (positional_parameters.drop(spread || 0) + [parameters.rest]).compact.map { |parameter| prepare.call(parameter) }
             check_spread(argument, typed.type, candidates, free, inferred, current, context)
@@ -4019,6 +4188,7 @@ module Roupe
               current = given ? current : synthesize(argument, current, context).locals
             else
               checked = check_argument(argument, given, prepare_argument.call(parameter), free, inferred, current, context)
+              @argument_types[argument] = checked.type
               current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
               value = checked.value
               if value
@@ -4106,6 +4276,22 @@ module Roupe
         end
 
         method_block = method_type.block
+        # The objects that the block keeps, as the method says
+        if method_block && !method_block.kept.empty? && !method_block.escaping
+          targets = keeping_targets(name, method_block.kept, during, positional, keywords, parameters, values, splat, current, prepare)
+          during = during ? during.with(kept: targets) : During.new(families: [], keeps: false, kept: targets)
+        end
+        # A block in a round of another block keeps what that one keeps
+        if during && !context.keeping.empty? && method_block && !method_block.escaping
+          during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
+        end
+        # `each_with_object` gives its block the object that it is given, after each element
+        if during && during.callee == "Array#each_with_object" && positional.size == 1 && !splat
+          object = values[positional[0]] || simple_value(positional[0], current)
+          if object
+            during = during.with(given: { 1 => object })
+          end
+        end
         breaks = []
         # The method begins after its arguments, and calls the block
         entry = current
@@ -4157,6 +4343,9 @@ module Roupe
             end
             check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
+            if during
+              check_kept_given(during.kept, during.callee || name.to_s, expression.name, current, context, expression.location)
+            end
             current = after_block(current, expression.location, context)
             changes = true
           else
@@ -4206,9 +4395,10 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks.map { |broken| broken.type })
+        type_arguments = method_type.type_parameters.to_h { |parameter| [parameter.name, Types.substitute(renaming.fetch(parameter.name), inferred)] }
         Called.new(
           type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?, entry: entry,
-          changes: changes
+          changes: changes, type_arguments: type_arguments
         )
       end
 
@@ -4513,6 +4703,9 @@ module Roupe
         keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block", node.location, context))
         changed = during ? (families + during.families).uniq : families
         inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
+        unless escapes
+          inner = held_rounds(inner, released, node, fields, during, context)
+        end
         takes = escapes ? [] : taken_names(node.body, context)
         parameters = node.parameters
         if parameters
@@ -4528,6 +4721,11 @@ module Roupe
               annotation = parameter.type
               declared = annotation ? resolve(annotation, context) : parameter_type
               inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
+              known = during ? during.given[index] : nil
+              local = inner.get(parameter.name)
+              if known && local && local.value
+                inner = inner.assume(SMT.equality(local.value, known))
+              end
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
             end
@@ -4543,14 +4741,15 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-              loop_decreasing: nil, held: context.held + locals.variables.keys, takes: [], keeps: false
+              loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false
             )
           else
             # The code that leaves the block leaves the method that runs it
             running = during && (needed || !during.families.empty?) ? [Running.new(context: context, families: during.families, keeps: needed)] : []
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [],
-              loop_invariants: nil, loop_decreasing: nil, held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+              loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during),
+              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         raised_count = context.raised.size
@@ -4561,6 +4760,7 @@ module Roupe
         end
         unless body.type.is_a?(Types::Bottom)
           check_round(body.locals, block_context, "at the end of the block", node.location)
+          check_keeping(body.locals, block_context, "at the end of the block", node.location)
         end
         if open
           infer(return_type, widen(Types.union([body.type] + nexts)), free, inferred)
@@ -4570,7 +4770,20 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        escapes ? after : kept_after(after, released, during)
+      end
+
+      # What the block of a call keeps is as it was before the call after its rounds, as each round keeps it
+      private def kept_after(after, before, during)
+        unless during
+          return after
+        end
+        during.kept.reduce(after) do |current, keeping|
+          kept_state(keeping.bound, before).reduce(current) do |state, (family, object)|
+            state.assume(SMT.equality(state.read(family, object), before.read(family, object)))
+          end
+        end
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -4688,6 +4901,10 @@ module Roupe
           error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
+        if resolved_instance.name == [:Ractor]
+          error("a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists", type_node.location)
+          return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
         if definition.private_new && context.class_name != definition.name
           error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
         end
@@ -4743,6 +4960,131 @@ module Roupe
           found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
           dispatch: type_node.is_a?(AST::Types::Self), call: node.location
         )
+      end
+
+      # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
+      # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
+      # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
+      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, and `puts`
+      # and the other methods of `Kernel` on `self`, ends, and raises no checked exception, which `value` would give
+      # as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which `value` waits for, and
+      # so `diverges`: a call of a method that `diverges` is not in an escaping block, so no Ractor waits for another
+      # but the code that may not end.
+      private def ractor_node(node, locals, context, expected)
+        listed = []
+        node.variables.each do |variable|
+          if listed.any? { |name, _type| name == variable.name }
+            error("`#{variable.name}` is listed twice", variable.location)
+            next
+          end
+          read = local_read(variable, locals)
+          if members(read.type).any? { |member| member.is_a?(Types::Function) }
+            error("a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda", variable.location)
+          end
+          listed << [variable.name, copied(read.type)]
+        end
+        given = ractor_result(expected)
+        # The variables of the body are its own: it uses none of those outside it, which Ruby would not copy
+        names = listed.map { |name, _type| name }
+        found = []
+        outer_variables(node.body, locals.variables.keys, names, found)
+        outside = found.uniq { |variable| variable.name }
+        outside.each do |variable|
+          error("the body of `ractor` runs in another Ractor, and cannot use `#{variable.name}`, which is outside it: list it in `ractor […]`", variable.location)
+        end
+        # The Ractor is `self`, an object of its own, on which the body calls the methods of `Kernel`
+        receiver = @values.fresh("ractor", class_type(:Object))
+        @values.declare_created(receiver)
+        inner = locals.with(
+          variables: {}, heap: {}, facts: [], fresh: [receiver], receiver: receiver, owner: nil, taken: [], lent: [], written: [],
+          unassigned: [], began: nil
+        )
+        listed.each { |name, type| inner = inner.declare(name, :let, type) }
+        # A variable from outside is read as one with an error, which the body does not declare again
+        outside.each do |variable|
+          unless variable.is_a?(AST::LocalVariableTargetNode)
+            inner = inner.declare(variable.name, :var, invalid)
+          end
+        end
+        nexts = []
+        raised = []
+        body_context = context.with(
+          class_name: nil, self_type: class_type(:Object), method_name: nil, return_type: nil, block: nil, raised: raised,
+          rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [], frame: nil, rescues: [],
+          cleanup: [], round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil,
+          keeps: false, during: nil, isolated: true
+        )
+        body = body_statements(node.body, inner, body_context, given)
+        raised.each do |exception|
+          error("`#{exception.type}` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there", exception.location)
+        end
+        result = given || widen(Types.union([body.type] + nexts))
+        created_type = Types::ClassInstance.new(name: [:Ractor], arguments: [result], ownership: :fresh)
+        name = @values.fresh("ractor", created_type)
+        @values.declare_created(name)
+        Typed.new(type: created_type, locals: locals.created(name), value: SMT.name(name))
+      end
+
+      # What the body of `ractor` is given for a variable of the type: a copy, which nothing else has, or the object
+      # itself where it does not change. Its variable is of the type, shared, or frozen where the variable is.
+      private def copied(subject)
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership != :frozen ? member.with(ownership: nil) : member
+        end)
+      end
+
+      # The type of what the body of `ractor` returns, where the expected type says it
+      private def ractor_result(expected)
+        unless expected
+          return nil
+        end
+        ractor = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [:Ractor] }
+        ractor ? ractor.arguments.fetch(0, nil) : nil
+      end
+
+      # The names of the parameters of a block or a lambda
+      private def block_parameter_names(parameters)
+        names = []
+        collect_parameter_names(parameters, names)
+        names
+      end
+
+      private def collect_parameter_names(value, names)
+        case value
+        when AST::RequiredParameterNode, AST::OptionalParameterNode, AST::RestParameterNode, AST::RequiredKeywordParameterNode,
+          AST::OptionalKeywordParameterNode, AST::KeywordRestParameterNode, AST::BlockParameterNode, AST::LocalVariableTargetNode
+          names << value.name
+        when AST::ParametersNode, AST::MultiTargetNode
+          value.to_h.each_value { |field| collect_parameter_names(field, names) }
+        when Array
+          value.each { |element| collect_parameter_names(element, names) }
+        end
+      end
+
+      # The variables of `outer` that the code reads or assigns, without the parameters of the blocks and the lambdas in
+      # it, which are their own
+      private def outer_variables(value, outer, shadowed, found)
+        case value
+        when AST::LocalVariableReadNode, AST::LocalVariableWriteNode, AST::LocalVariableTargetNode
+          if outer.include?(value.name) && !shadowed.include?(value.name)
+            found << value
+          end
+          if value.is_a?(AST::LocalVariableWriteNode)
+            outer_variables(value.value, outer, shadowed, found)
+          end
+        when AST::BlockNode, AST::LambdaNode
+          inner = shadowed + block_parameter_names(value.parameters)
+          value.to_h.each_value { |field| outer_variables(field, outer, inner, found) }
+        when AST::RactorNode
+          outer_variables(value.variables, outer, shadowed, found)
+          outer_variables(value.body, outer, shadowed + value.variables.map { |variable| variable.name }, found)
+        when Array
+          value.each { |element| outer_variables(element, outer, shadowed, found) }
+        when Location
+          nil
+        when Data
+          value.to_h.each_value { |field| outer_variables(field, outer, shadowed, found) }
+        end
       end
 
       # `new self` creates an object of the class of `self`, which can be a class of the program that inherits the class,
@@ -4921,7 +5263,7 @@ module Roupe
         place = context.escaping
         owner = method.owner.join("::")
         if place && !outside.empty?
-          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+          error("#{escaping_place(context)} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         elsif node && node.pure && !node.trusted && !outside.empty?
           error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         end
@@ -4967,7 +5309,7 @@ module Roupe
         chosen = found.method.overload(called.overload)
         contracted = call_contract(
           chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, node.location,
-          locals, context, true, called.block, unknown_return?(called, chosen), exact: true
+          locals, context, true, called.block, unknown_return?(called, chosen), exact: true, inferred: called.type_arguments
         )
         unless method_name == :initialize
           return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
@@ -5303,6 +5645,12 @@ module Roupe
         if child.escaping && !parent.escaping
           reasons << "its block is `escaping`, which the block of the parent is not"
         end
+        # The callers of the parent give it a block that keeps what the parent says only
+        child.kept.each do |object|
+          unless parent.kept.any? { |found| object.index ? object.index == found.index : found.index.nil? && found.name == object.name }
+            reasons << "its block keeps `#{object.name}`, which the block of the parent does not"
+          end
+        end
         reasons
       end
 
@@ -5491,8 +5839,12 @@ module Roupe
       # `yield` calls the block of the method
       private def yield_node(node, locals, context)
         block = context.block
-        unless block
+        if block.nil? && context.isolated
+          error("the body of `ractor` runs in another Ractor, which does not have the block of the method", node.location)
+        elsif block.nil?
           error("`yield` needs a block parameter in the method", node.location)
+        end
+        unless block
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, nil, locals, context))
         end
         # A block that does not escape is not called after the method, as the block parameter is not
@@ -5527,7 +5879,10 @@ module Roupe
       # leave the method too, by an exception, `break`, or `return` of the caller: the `ensure` clauses run then, from
       # the state after the block, and the method is left with the invariants after them.
       private def after_block(locals, location, context)
-        forgotten = locals.call_block(@verifier.changing_families)
+        held = held_state(locals, context)
+        forgotten = held.reduce(locals.call_block(@verifier.changing_families)) do |current, (family, object, value)|
+          current.assume(SMT.equality(current.read(family, object), value))
+        end
         frame = context.frame
         after = frame ? assume_invariants(frame, forgotten) : forgotten
         if context.cleanup.any? { |cleanup| cleanup.is_a?(Cleanup) }
@@ -5553,7 +5908,7 @@ module Roupe
           given || value.to_h.each_value.any? { |field| calls_block?(field, locals) }
         when Array
           value.any? { |element| calls_block?(element, locals) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           false
         when Data
           value.to_h.each_value.any? { |field| calls_block?(field, locals) }
@@ -6330,7 +6685,7 @@ module Roupe
       # that the class of the receiver chooses.
       private def call_contract(
         method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false,
-        call: nil, exact: false
+        call: nil, exact: false, inferred: {}
       )
         frame = context.frame
         trust(method, context)
@@ -6346,7 +6701,8 @@ module Roupe
           check_taken(current, "before calling `#{method.name}`", location)
         end
         unless reads
-          check_impure_call(method, receiver_type, receiver_value, current, location, context)
+          # A call without a receiver is of `self`
+          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? SMT.name(self_value) : nil), current, location, context)
         end
         object =
           if on_self && self_value
@@ -6365,6 +6721,7 @@ module Roupe
           # A method of a class that its constant names is that of the class itself
           named = (receiver.is_a?(AST::ConstantReadNode) || receiver.is_a?(AST::ConstantPathNode)) && receiver_type.is_a?(Types::ClassSingleton)
           check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
+          check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred)
         end
         pre = entry
         changes = footprint(method, bound, parameters, pre)
@@ -6676,7 +7033,7 @@ module Roupe
         place = context.escaping
         if place
           unless created
-            error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot call `#{method.name}`, which is not pure", location)
+            error("#{escaping_place(context)} cannot call `#{method.name}`, which is not pure", location)
           end
           return
         end
@@ -6877,21 +7234,28 @@ module Roupe
       # can run, and where the two have `decreases`, that the call makes it smaller is proved, which is reported where
       # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
       # is the location of the call, whose text the error says.
-      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context)
-        check_diverging_call(method, call, context)
+      #
+      # `running` is the methods that a method of `extern` calls back, as its `calls` says, of the receiver.
+      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context, running: nil)
+        if method
+          check_diverging_call(method, call, context)
+        end
+        if running
+          running.each { |callback| check_diverging_call(callback, call, context) }
+        end
         frame = context.frame
         # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
         unless frame && context.escaping.nil?
           return
         end
         decreasing = frame.decreasing
-        running_methods(method, receiver_type, dispatch).each do |running|
+        (running || running_methods(method, receiver_type, dispatch)).each do |running|
           diagnostics = []
           clause = decreases_clause(running.node)
           if decreasing && clause && clause.terms.size == decreasing.terms.size && running.type_context
             owner = @definitions.class_definition(running.owner)
             # A method of a class that inherits the class of the receiver reads its object as one of its own class
-            object = owner && !running.singleton && !running.node.equal?(method.node) ? receiver.with(type: owner.self_type) : receiver
+            object = owner && !running.singleton && !(method && running.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
             parameters = parameter_bounds(running, arguments, before, values)
             scope = SpecScope.new(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: running.type_context, narrowed: {})
             # The values shown are of the method that calls
@@ -6901,7 +7265,7 @@ module Roupe
             # The errors of the terms are reported where they are written
             @diagnostics.slice!(count..)
             terms = decreasing.clause.terms.map { |term| term.location.text }.join(", ")
-            runs = running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
+            runs = method && running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
             text = call.text.gsub(/\s+/, " ").gsub("( ", "(").gsub(" )", ")")
             message = "`decreases #{terms}` of `#{frame.node.name}` does not decrease at the call `#{text}`#{runs}"
             goal = called ? @verifier.decreasing(called, decreasing.terms) : nil
@@ -6953,7 +7317,11 @@ module Roupe
       # The methods of the program with bodies of the name of the method that the class or the module of the path, and
       # the classes that inherit it, mix it in, or implement it, run
       private def dispatched(method, path)
-        key = [method.name, method.singleton, path]
+        dispatched_name(method.name, method.singleton, path)
+      end
+
+      private def dispatched_name(name, singleton, path)
+        key = [name, singleton, path]
         known = @dispatched[key]
         if known
           return known
@@ -6961,7 +7329,7 @@ module Roupe
         found = []
         @definitions.class_definitions.each do |definition|
           related =
-            if method.singleton
+            if singleton
               definition.name == path || inherits?(definition, path)
             else
               @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
@@ -6969,7 +7337,7 @@ module Roupe
           unless related
             next
           end
-          running = method.singleton ? singleton_lookup(definition.name, method.name) : lookup(definition.self_type, method.name)
+          running = singleton ? singleton_lookup(definition.name, name) : lookup(definition.self_type, name)
           node = running ? running.method.node : nil
           if node && node.body && found.none? { |other| other.node.equal?(node) }
             found << running.method
@@ -6977,6 +7345,151 @@ module Roupe
         end
         @dispatched[key] = found
         found
+      end
+
+      # The methods of the program with bodies of the name that a method of `extern` calls of a value of the type: those
+      # of the classes of its members and of the classes that inherit them, mix them in, or implement them, and those of
+      # every class of a value that can be any object
+      private def callback_methods(name, subject)
+        paths = []
+        members(subject).each do |member|
+          case member
+          when Types::ClassInstance, Types::Interface
+            paths << [member.name, false]
+          when Types::ClassSingleton
+            paths << [member.name, true]
+          when Types::Unknown, Types::Variable
+            paths << [[:Object], false]
+          end
+        end
+        found = []
+        paths.uniq.each do |path, singleton|
+          dispatched_name(name, singleton, path).each do |method|
+            unless found.any? { |known| known.node.equal?(method.node) }
+              found << method
+            end
+          end
+        end
+        found
+      end
+
+      # The calls of the methods of the program that a method of `extern` makes, as its `calls` says, from the state where
+      # it begins: of each element of a sequence, of each member of a set, of each value of a map, and of the value of
+      # another term. `==`, `eql?`, `hash`, `inspect`, and `to_s` of a `data` that does not define them call those of
+      # its fields, `inspect` for `to_s`.
+      #
+      # `inferred` has the type arguments of the method that the call takes, as the type of what its block gives.
+      private def check_callbacks(method, receiver, arguments, values, before, state, call, context, inferred, depth = 0)
+        data_fields(method.name, receiver).each do |name, field|
+          callback(name, field, before, state, call, context, depth)
+        end
+        node = method.node
+        clauses = node && extern_method?(method) ? node.contract.select { |clause| clause.is_a?(AST::CallsNode) } : []
+        if clauses.empty? || method.type_context.nil?
+          return
+        end
+        scope = SpecScope.new(
+          variables: parameter_bounds(method, arguments, before, values), receiver: receiver, state: state, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}
+        )
+        clauses.each do |clause|
+          given = block_values(method, clause.target)
+          given &&= Types.substitute(given, inferred)
+          rest = given ? nil : rest_arguments(method, clause.target, arguments, values)
+          receivers =
+            if given
+              [[given, @verifier.fresh("given", given), nil]]
+            elsif rest
+              rest
+            else
+              # The errors of the term are reported where it is written
+              count = @diagnostics.size
+              found = @verifier.callback_receiver(clause.target, scope)
+              @diagnostics.slice!(count..)
+              found ? [found] : []
+            end
+          receivers.each do |subject, term, fact|
+            known = fact ? state.assume(fact) : state
+            clause.names.each { |name| callback(name, Bound.new(term: term, type: subject), before, known, call, context, depth) }
+          end
+        end
+      end
+
+      # The methods that a call of `name` of the value can run, which a method of `extern` or the syntax calls: those of
+      # the program, and those that a method of `extern` or of a `data` that it runs calls in turn, to a depth
+      private def callback(name, bound, before, state, call, context, depth)
+        running = callback_methods(name, bound.type)
+        unless running.empty?
+          check_call_decreases(nil, bound, bound.type, [], {}, before, state, false, call, context, running: running)
+        end
+        unless depth < 3
+          return
+        end
+        members(bound.type).each do |member|
+          found = member.is_a?(Types::ClassInstance) ? lookup(member, name) : nil
+          if found && found.method.node && found.method.node.body.nil?
+            check_callbacks(found.method, bound.with(type: member), [], {}, before, state, call, context, {}, depth + 1)
+          end
+        end
+      end
+
+      # The methods of a `data` that call those of its fields, by the names of what they call
+      DATA_CALLBACKS = { "==": :==, "!=": :==, eql?: :eql?, hash: :hash, inspect: :inspect, to_s: :inspect }.freeze
+
+      # The fields of a value of a `data`, with the methods that the method of the name calls of them, where the `data`
+      # does not define it
+      private def data_fields(name, receiver)
+        called = DATA_CALLBACKS[name]
+        unless called
+          return []
+        end
+        found = []
+        members(receiver.type).each do |member|
+          definition = member.is_a?(Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
+          defined = definition ? lookup(member, name) : nil
+          unless definition && definition.kind == :data && (defined.nil? || defined.method.node.nil? || defined.method.node.body.nil?)
+            next
+          end
+          mapping = @subtyping.mapping(definition.type_parameters, member.arguments)
+          definition.fields.each do |field|
+            subject = Types.substitute(field.type, mapping)
+            reader = @verifier.accessor(member, field.name)
+            term = reader ? reader.read(Locals.empty(@values), receiver.term) : @verifier.fresh(field.name.to_s, subject)
+            found << [called, Bound.new(term: term, type: subject)]
+          end
+        end
+        found
+      end
+
+      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects.elements` names
+      # its elements: those after the parameters before it, and those of a splat, which can be of any parameter
+      private def rest_arguments(method, target, arguments, values)
+        node = method.node
+        rest = node && node.parameters ? node.parameters.rest : nil
+        variable = target.is_a?(AST::Spec::Call) && target.name == :elements && target.arguments.empty? ? target.receiver : nil
+        unless rest.is_a?(AST::RestParameterNode) && variable.is_a?(AST::Spec::Variable) && variable.name == rest.name
+          return nil
+        end
+        before = node.parameters.requireds.size + node.parameters.optionals.size
+        positional = arguments.reject { |argument| argument.is_a?(AST::KeywordHashNode) || argument.is_a?(AST::BlockArgumentNode) }
+        spread = positional.index { |argument| argument.is_a?(AST::SplatNode) }
+        positional.each_with_index.filter_map do |argument, index|
+          if index >= before || (spread && index >= spread)
+            subject = @argument_types[argument] || unknown_type
+            [subject, values[argument] || @verifier.fresh("argument", subject), nil]
+          end
+        end
+      end
+
+      # The type of the values that the block of the method gives, where `calls m of blk` names the block
+      private def block_values(method, target)
+        node = method.node
+        parameter = node && node.parameters ? node.parameters.block : nil
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        if parameter && function.is_a?(Types::Function) && target.is_a?(AST::Spec::Variable) && target.name == parameter.name
+          function.return_type
+        end
       end
 
       # `Cart#add`, or `Cart.create` of a method of the class
@@ -7035,6 +7548,173 @@ module Roupe
         error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges}", location)
       end
 
+      # The objects that the block of a call keeps, as the method says: the receiver, and the arguments of the
+      # parameters, of the types of the parameters
+      private def keeping_targets(name, kept, during, positional, keywords, parameters, values, splat, locals, prepare)
+        positional_parameters = parameters.requireds + parameters.optionals
+        kept.filter_map do |object|
+          if object.name == :self
+            next during ? during.receiver.with(method_name: name) : nil
+          end
+          argument = nil
+          if object.index
+            declared = positional_parameters[object.index]
+            argument = splat ? nil : positional[object.index]
+          else
+            declared = parameters.required_keywords[object.name] || parameters.optional_keywords[object.name]
+            if keywords
+              keywords.elements.each do |element|
+                key = element.is_a?(AST::AssocNode) ? element.key : nil
+                if key.is_a?(AST::SymbolNode) && key.value == object.name
+                  argument = element.value
+                end
+              end
+            end
+          end
+          type = declared ? prepare.call(declared) : unknown_type
+          term = argument ? values[argument] || simple_value(argument, locals) : nil
+          Keeping.new(
+            bound: Bound.new(term: term || @verifier.fresh(object.name.to_s, type), type: type),
+            label: argument ? "`#{text_of(argument)}`" : "`#{object.name}`", method_name: name
+          )
+        end
+      end
+
+      # The objects that the block keeps, with their states where a round begins, where it changes a field or calls a
+      # method that can. The block of the method, which the block can call, keeps what the method says only.
+      private def keeping_round(node, fields, families, locals, context, during)
+        unless during && !during.kept.empty? && (!fields.empty? || !families.empty?)
+          return []
+        end
+        hint = ""
+        frame = context.frame
+        parameter = frame && frame.node.parameters ? frame.node.parameters.block : nil
+        if parameter && calls_block?(node.body, locals)
+          hint = ": it calls the block of `#{frame.method.name}`, which keeps what `#{frame.method.name}` says, as `#{parameter.name} keeps self`"
+        end
+        during.kept.map do |keeping|
+          pairs = kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)] }
+          keeping.with(pairs: pairs, hint: hint)
+        end
+      end
+
+      # The fields and the states of an object that a block keeps: its state, of a class of `extern` that has one, its
+      # `var` instance variables, and those of the objects in its instance variables of `own T` and `unique T`, which
+      # are of its representation, to a depth that does not depend on the classes, so that a caller keeps what a method
+      # of a class that inherits the class of its receiver reads. An enumerator, as that of `each_with_index`, reads an
+      # array that is not known, and a frozen object does not change.
+      private def kept_state(bound, locals, depth = 2)
+        pairs = []
+        members(bound.type).each do |member|
+          # A frozen object does not change
+          unless named?(member) && !(member.is_a?(Types::ClassInstance) && member.ownership == :frozen)
+            next
+          end
+          if [[:Enumerator], [:IndexedEnumerator]].include?(member.name)
+            array = Types::ClassInstance.new(name: [:Array], arguments: [unknown_type])
+            pairs << [@verifier.state_family([:Array]), @verifier.fresh("array", array)]
+            next
+          end
+          object_families(member.name).each { |family| pairs << [family, bound.term] }
+          unless depth > 0
+            next
+          end
+          field_classes(member.name).each do |related|
+            definition = @definitions.class_definition(related)
+            unless definition
+              next
+            end
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owned?(variable.type)
+                pairs.concat(kept_state(Bound.new(term: locals.read(family, bound.term), type: variable.type), locals, depth - 1))
+              end
+            end
+          end
+        end
+        pairs.uniq
+      end
+
+      # That a round of the block has not changed the objects that the method of its call says it keeps, where the
+      # round ends and at `next`
+      private def check_keeping(locals, context, place, location)
+        context.keeping.each do |keeping|
+          if keeping.pairs.empty?
+            next
+          end
+          goal = SMT.conjunction(keeping.pairs.map { |family, object, start| SMT.equality(locals.read(family, object), start) })
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}),
+            "the block of `#{keeping.method_name}` can change #{keeping.label} #{place}, and `#{keeping.method_name}` says that its block keeps it#{keeping.hint}",
+            location, {}
+          )
+        end
+      end
+
+      # What the block of the method keeps where it is called, as `blk keeps self` says, with the values in the state:
+      # it is the code of the caller, which shows that it does not change them
+      private def held_state(locals, context)
+        frame = context.frame
+        block = frame ? frame.method.overloads.fetch(0).block : nil
+        unless block
+          return []
+        end
+        state = []
+        block.kept.each do |object|
+          bound = held_object(object, frame, context)
+          if bound
+            kept_state(bound, locals).each { |family, term| state << [family, term, locals.read(family, term)] }
+          end
+        end
+        state
+      end
+
+      # Where a round of a block that calls the block of the method begins, what the method keeps is as it was before
+      # the call, where the rounds before changed it only by the block of the method, which keeps it
+      private def held_rounds(inner, before, node, fields, during, context)
+        held = held_state(before, context)
+        if held.empty? || !calls_block?(node.body, before)
+          return inner
+        end
+        changed = changed_families(node.body, before, context, false) + fields.filter_map { |field| before.own_family(field) }
+        if during
+          changed += during.families
+        end
+        held.reduce(inner) do |current, (family, object, value)|
+          changed.include?(family) ? current : current.assume(SMT.equality(current.read(family, object), value))
+        end
+      end
+
+      # The object of `self` or of a parameter of the method, as it was where the method began
+      private def held_object(object, frame, context)
+        entry = frame.entry
+        if object.name == :self
+          return entry.receiver ? Bound.new(term: SMT.name(entry.receiver), type: context.self_type) : nil
+        end
+        local = entry.variables[object.name]
+        local && local.value ? Bound.new(term: local.value, type: local.declared || local.current) : nil
+      end
+
+      # A block of the method given to a call whose method keeps objects keeps them only where the method says that its
+      # block keeps them too
+      private def check_kept_given(targets, callee, given, locals, context, location)
+        held = held_state(locals, context)
+        frame = context.frame
+        targets.each do |target|
+          pairs = kept_state(target.bound, locals)
+          if pairs.empty?
+            next
+          end
+          goal = SMT.conjunction(pairs.map do |family, object|
+            SMT.disjunction(held.filter_map { |held_family, held_object, value| held_family == family ? SMT.equality(object, held_object) : nil })
+          end)
+          described = frame ? "`#{frame.method.name}` does not say that `#{given}` keeps it" : "nothing says that `#{given}` keeps it"
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}), "`#{given}` is given to `#{callee}`, whose block keeps #{target.label}, and #{described}", location, {}
+          )
+        end
+      end
+
       # A method that `diverges` is called where the code may not end
       private def check_diverging_call(method, call, context)
         unless diverges?(method) && !diverging?(context)
@@ -7045,7 +7725,7 @@ module Roupe
         if frame && context.escaping.nil?
           error("#{text}, so `#{frame.node.name}`, which calls it, says `diverges` too", call)
         else
-          error("#{text}, and a lambda or an escaping block ends", call)
+          error("#{text}, and #{ending_place(context)} ends", call)
         end
       end
 
@@ -7063,7 +7743,7 @@ module Roupe
             if frame && context.escaping.nil?
               error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
             else
-              error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends", location)
+              error("the loop may not end: write `decreases` with what each round makes smaller, as #{ending_place(context)} ends", location)
             end
           end
           return nil
@@ -7092,8 +7772,10 @@ module Roupe
       end
 
       # The methods that call each other have `decreases`, with as many terms, which each call between them makes
-      # smaller, and a method that does not call itself has no `decreases`
-      def check_terminations
+      # smaller, and a method that does not call itself has no `decreases`. The calls are those that the checks of the
+      # tasks have read, in `outcomes`, in the order of the tasks.
+      def check_terminations(outcomes)
+        outcomes.each { |outcome| @method_calls.read(outcome.calls) }
         grouped, alone = @method_calls.groups
         grouped.each do |group|
           # A method that does not diverge and calls one that does is an error at the call, so a group with one is
@@ -7476,7 +8158,14 @@ module Roupe
           end
           keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
         end
-        During.new(families: families.uniq, keeps: keeps)
+        types = found.map { |member, method| member }
+        self_value = receiver.nil? || receiver.is_a?(AST::SelfNode) ? locals.receiver : nil
+        term = receiver_value || (self_value ? SMT.name(self_value) : nil)
+        bound = Bound.new(term: term || @verifier.fresh("receiver", Types.union(types)), type: Types.union(types))
+        label = receiver ? "`#{text_of(receiver)}`" : "`self`"
+        During.new(
+          families: families.uniq, keeps: keeps, receiver: Keeping.new(bound: bound, label: label), callee: method_label(found.fetch(0)[1])
+        )
       end
 
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
@@ -7526,7 +8215,8 @@ module Roupe
           value.to_h.each_value.any? { |field| given?(field, self_type) }
         when Array
           value.any? { |element| given?(element, self_type) }
-        when Location, AST::DefNode
+        when Location, AST::DefNode, AST::RactorNode
+          # The body of `ractor` has the Ractor as `self`
           false
         when Data
           value.to_h.each_value.any? { |field| given?(field, self_type) }
@@ -7588,6 +8278,12 @@ module Roupe
             value = argument ? values[argument] || simple_value(argument, locals) : nil
             bounds[name] = Bound.new(term: value || @verifier.fresh(name.to_s, declared), type: declared)
           end
+        end
+        # An array of the arguments after those, which is not known
+        rest = parameters.rest
+        if rest.is_a?(AST::RestParameterNode) && rest.name
+          array = Types::ClassInstance.new(name: [:Array], arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)])
+          bounds[rest.name] = Bound.new(term: @verifier.fresh(rest.name.to_s, array), type: array)
         end
         parameters.keywords.each do |parameter|
           declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
@@ -7734,7 +8430,7 @@ module Roupe
           value.to_h.each_value { |field| collect_fields(field, names, context) }
         when Array
           value.each { |element| collect_fields(element, names, context) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_fields(field, names, context) }
@@ -7765,10 +8461,10 @@ module Roupe
       end
 
       # The fields of the other objects that the calls in the code can change: those of the methods with the names,
-      # and every field where the code calls the block of the method
-      private def changed_families(node, locals, context)
+      # and every field where the code calls the block of the method, unless `with_block` is false
+      private def changed_families(node, locals, context, with_block = true)
         # The block of the method changes any field
-        if calls_block?(node, locals)
+        if with_block && calls_block?(node, locals)
           return @verifier.changing_families
         end
         names = []
@@ -7844,7 +8540,7 @@ module Roupe
           value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         when Array
           value.each { |element| collect_called(element, names, self_names, method_name) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }

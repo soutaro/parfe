@@ -1004,6 +1004,98 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `blk keeps self` is a clause of the specification: the block of a call does not change the bag, and `each` knows
+  # its array after the block
+  def test_keeps
+    specification = <<~ROUPE
+      class Bag
+        def initialize → void
+
+        def each(&blk :: λ(Integer) → void) → void
+          blk keeps self
+
+        def add(item :: Integer) → void
+          modifies self
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Bag
+        let @items :: own Array⟨Integer⟩
+
+        def initialize
+          @items = []
+        end
+
+        def each(&blk)
+          @items.each { |item| yield item }
+        end
+
+        def add(item)
+          @items << item
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let bag = new Bag()
+      bag.add(1)
+      var total = 0
+      bag.each { |item| total += item }
+      puts total
+    ROUPE
+    assert_equal [], check({ "bag.roupe" => specification, "bag.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/main.roupeb:4:9: the block of `each` can change `bag` at the end of the block, and `each` says that its block keeps it"],
+      check({ "bag.roupe" => specification, "bag.roupeb" => implementation, "main.roupeb" => main.sub("total += item", "bag.add(item)") })
+    )
+    assert_equal(
+      ["src/bag.roupeb:9:4: `blk keeps` of `Bag#each` is written in the specification: an implementation cannot ask for more"],
+      check({
+        "bag.roupe" => specification,
+        "bag.roupeb" => implementation.sub("def each(&blk)\n", "def each(&blk)\n    blk keeps self\n"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
+  # `calls` says what a method of `extern` calls, and a method with a body is read
+  def test_calls
+    specification = <<~ROUPE
+      class Bag
+        def initialize → void
+
+        pure def show → String
+
+        pure def same(other :: unknown) → bool
+          calls == of other
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Bag
+        def initialize
+        end
+
+        def show
+          [self].join(",")
+        end
+
+        def same(other)
+          true
+        end
+      end
+    ROUPE
+    assert_equal(
+      ["src/bag.roupe:7:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
+      check({ "bag.roupe" => specification, "bag.roupeb" => implementation })
+    )
+    assert_equal(
+      ["src/bag.roupeb:6:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
+      check({
+        "bag.roupe" => specification.sub("\n      calls == of other", ""),
+        "bag.roupeb" => implementation.sub("def show\n", "def show\n    calls to_s of self\n")
+      })
+    )
+  end
+
   def test_constraints
     specification = <<~ROUPE
       class Journal
@@ -1300,18 +1392,18 @@ class LinkerTest < Minitest::Test
     lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
     assert_equal(
-      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 26930, sum_to(n) = -1"],
+      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "")))
     )
     assert_equal(
       [
         "src/sums.roupeb:2:2: `sum_to_nonnegative` does not call itself, and has no `decreases`",
-        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 15923, sum_to(n) = -1"
+        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"
       ],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)", "assert n > 0")))
     )
     assert_equal(
-      ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 283, sum_to(n) = -1"],
+      ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub(/\Alemma.*?^end\n/m, "")))
     )
     assert_equal(

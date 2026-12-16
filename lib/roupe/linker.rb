@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Links the methods of the specifications, the `.roupe` files, to their bodies in the implementations, the `.roupeb`
   # files.
@@ -375,6 +377,10 @@ module Roupe
           error("`raises` of `#{name}` is written in the specification", clause.location)
         when AST::DivergesNode
           error("`diverges` of `#{name}` is written in the specification", clause.location)
+        when AST::KeepsNode
+          error("`#{clause.block} keeps` of `#{name}` is written in the specification: an implementation cannot ask for more", clause.location)
+        when AST::CallsNode
+          error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
         end
       end
       parameters = parameters(node, declaration, name)
