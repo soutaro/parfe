@@ -105,13 +105,15 @@ module Roupe
     During = Data.define(:families, :keeps)
 
     # A part of the program that is checked on its own: the body of a method, a lemma with its proof, or a measure,
-    # which `node` is, with the context of the body of the class or of the file where it is written. Its check reads
-    # the declarations and its own code, and nothing that the check of another task finds, so the tasks are checked in
-    # any order, each by a checker of its own, and what is found of one is the same whatever the others are.
+    # which `node` is, with the context of the body of the class or of the file where it is written. `group` is the
+    # names of the lemmas that call each other with a lemma in their proofs, in the order they are declared, or nil.
+    # Its check reads them, the declarations, which are the definitions without the bodies and the proofs, and its own
+    # code, and nothing that the check of another task finds, so the tasks are checked in any order, each by a checker
+    # of its own, and what is found of one is the same whatever the other bodies and proofs are.
     # `declared`, `reported`, and `trusted` are the numbers of the errors of the definitions, of the errors of the
     # checker, and of the methods that the proofs trust, which the code before the task in the files has: those of the
     # task are after them.
-    Task = Data.define(:node, :context, :declared, :reported, :trusted) do
+    Task = Data.define(:node, :context, :group, :declared, :reported, :trusted) do
       # The bytes of the code, which tell the tasks that take long
       def size
         location = node.location
@@ -177,6 +179,8 @@ module Roupe
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = MethodCalls.new
         @dispatched = {}
+        # The lemmas that call each other in their proofs, which are read where the files are
+        @lemma_calls = LemmaCalls.new(definitions)
       end
 
       # What is found so far. The methods of `extern` that the bodies of the methods call are in the order of the
@@ -200,7 +204,8 @@ module Roupe
         body(program.statements, Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, []))
       end
 
-      # Checks the task
+      # Checks the task, with the definitions of the declarations only: the body of the method and the proof of the
+      # lemma are those of the task
       def check_task(task)
         node = task.node
         context = task.context
@@ -215,16 +220,28 @@ module Roupe
         when AST::LemmaNode
           lemma = @definitions.resolve_lemma(node.name, context.scopes)
           if lemma
-            @verifier.check_lemma(lemma, context.scopes)
+            @verifier.check_lemma(lemma.with(node: node), context.scopes, task.group)
           end
         end
       end
 
       # The task of the statement, which is checked after the files are read
-      private def add_task(statement, context)
+      private def add_task(statement, context, group)
         @tasks << Task.new(
-          node: statement, context: context, declared: @definitions.diagnostics.size, reported: @diagnostics.size, trusted: @trusted.size
+          node: statement, context: context, group: group, declared: @definitions.diagnostics.size, reported: @diagnostics.size,
+          trusted: @trusted.size
         )
+      end
+
+      # Whether the `def` is the one that the class has its method from, and not one that another `def` replaces
+      private def defining?(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition
+          return false
+        end
+        found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
+        found ? found.node.equal?(node) : false
       end
 
       # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
@@ -378,8 +395,8 @@ module Roupe
               check_signature(statement, current_context)
               check_override(statement, current_context)
               check_formula_method(statement, current_context)
-              if statement.body
-                add_task(statement, current_context)
+              if statement.body && defining?(statement, current_context)
+                add_task(statement, current_context, nil)
               end
             else
               # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
@@ -408,13 +425,14 @@ module Roupe
           when AST::MeasureNode
             measure = @definitions.resolve_measure(statement.name, current_context.scopes)
             if measure && measure.node.equal?(statement)
-              add_task(statement, current_context)
+              add_task(statement, current_context, nil)
             end
           when AST::LemmaNode
             # A lemma of a specification is checked where the implementation proves it
             lemma = @definitions.resolve_lemma(statement.name, current_context.scopes)
             if lemma && lemma.node.equal?(statement)
-              add_task(statement, current_context)
+              group = @lemma_calls.group(lemma)
+              add_task(statement, current_context, group ? group.map { |member| member.name } : nil)
             end
           when AST::CallNode
             if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -845,7 +863,7 @@ module Roupe
           return
         end
         found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
-        unless found && found.node == node
+        unless found
           return
         end
         method_type = found.overloads.fetch(0)
