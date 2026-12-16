@@ -70,6 +70,7 @@ class LexerTest < Minitest::Test
     )
     assert_equal [[:identifier, "cents"], [:"?", "?"]], lex("cents?", :type)
     assert_equal [[:bool, "bool"], [:"?", "?"]], lex("bool?", :type)
+    assert_equal [[:identifier, "ty"], [:"∖", "\\"], [:constant, "Union"], [:"∖", "∖"], [:nil, "nil"]], lex("ty \\ Union ∖ nil", :type)
   end
 
   def test_ruby_operators_are_not_type_aliases
@@ -322,6 +323,9 @@ class LexerTest < Minitest::Test
 
     error = assert_raises(::Roupe::SyntaxError) { lex("Array〈Integer〉", :type) }
     assert_equal "`〈` (U+3008 LEFT ANGLE BRACKET) is not allowed; use `⟨`", error.message
+
+    error = assert_raises(::Roupe::SyntaxError) { lex("ty ⧵ Union", :type) }
+    assert_equal "`⧵` (U+29F5 REVERSE SOLIDUS OPERATOR) is not allowed; use `∖`", error.message
 
     error = assert_raises(::Roupe::SyntaxError) { lex("@balance’", :spec) }
     assert_equal "`’` (U+2019 RIGHT SINGLE QUOTATION MARK) is not allowed; use `′`", error.message

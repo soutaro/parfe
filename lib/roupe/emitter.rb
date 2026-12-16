@@ -319,7 +319,7 @@ module Roupe
         value = field.value
         if value
           "#{field.name}: #{value.location.text}, "
-        elsif nilable?(field.type)
+        elsif ::Roupe::AST::Types.nilable?(field.type)
           "#{field.name}: nil, "
         end
       end
@@ -341,19 +341,6 @@ module Roupe
       end
       @namespaces << path
       body(node.body, inner_context(path, context))
-    end
-
-    private def nilable?(type)
-      case type
-      when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
-        true
-      when ::Roupe::AST::Types::Union
-        type.types.any? { |member| nilable?(member) }
-      when ::Roupe::AST::Types::Refinement
-        nilable?(type.type)
-      else
-        false
-      end
     end
 
     # An extension with methods reopens the class, and one without them is erased

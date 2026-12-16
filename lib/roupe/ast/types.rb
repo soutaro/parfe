@@ -13,6 +13,9 @@ module Roupe
       # `Circle | Rect`
       Union = ::Data.define(:types, :location)
 
+      # `ty ∖ (Union | Bottom)`: the members of `type` without those of `removed`
+      Difference = ::Data.define(:type, :removed, :location)
+
       # `[A, B]`
       Tuple = ::Data.define(:types, :location)
 
@@ -39,6 +42,23 @@ module Roupe
       Nil = ::Data.define(:location)
       Self = ::Data.define(:location)
       Instance = ::Data.define(:location)
+
+      # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
+      # `data` of such a type takes nil where `new` does not give it
+      def self.nilable?(type)
+        case type
+        when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
+          true
+        when ::Roupe::AST::Types::Union
+          type.types.any? { |member| nilable?(member) }
+        when ::Roupe::AST::Types::Refinement
+          nilable?(type.type)
+        when ::Roupe::AST::Types::Difference
+          nilable?(type.type) && !nilable?(type.removed)
+        else
+          false
+        end
+      end
     end
   end
 end
