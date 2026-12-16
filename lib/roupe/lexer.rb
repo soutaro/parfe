@@ -36,8 +36,8 @@ module Roupe
       "protected", "dynamic", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
       "frozen", "trusted",
       # Contracts and refinements
-      "requires", "ensures", "modifies", "raises", "decreases", "invariant", "constraint", "where", "result", "model", "measure",
-      "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
+      "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant", "constraint", "where", "result", "model",
+      "measure", "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
     ]
 
     KEYWORDS = ::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS
@@ -45,7 +45,7 @@ module Roupe
     # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
     KEYWORDS_BEFORE_PARENTHESES = [
-      "new", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "invariant",
+      "new", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant",
       "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final", "pure",
       "trusted"
     ]

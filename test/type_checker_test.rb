@@ -571,13 +571,13 @@ class TypeCheckerTest < Minitest::Test
         "33:4: `IOError` can be raised: add `raises IOError` to `unchecked`",
         # A block that does not escape raises in the method
         "37:23: `ParseError` can be raised: add `raises ParseError` to `in_block`",
-        "63:4: `break` is outside a loop or a block",
-        "74:17: `blk` is a block that does not escape: call it, or pass it as a block",
-        "85:11: `blk` does not escape, and cannot be passed to an escaping block",
-        "90:12: `count` is outside an escaping block, which cannot assign it",
-        "92:6: an escaping block cannot `return`",
-        "94:17: `count` is outside a lambda, which cannot assign it",
-        "98:9: `ParseError` can be raised in the lambda, but `λ() → Integer` does not raise it"
+        "64:4: `break` is outside a loop or a block",
+        "75:17: `blk` is a block that does not escape: call it, or pass it as a block",
+        "86:11: `blk` does not escape, and cannot be passed to an escaping block",
+        "91:12: `count` is outside an escaping block, which cannot assign it",
+        "93:6: an escaping block cannot `return`",
+        "95:17: `count` is outside a lambda, which cannot assign it",
+        "99:9: `ParseError` can be raised in the lambda, but `λ() → Integer` does not raise it"
       ],
       <<~ROUPE
       class ParseError < StandardError
@@ -636,6 +636,7 @@ class TypeCheckerTest < Minitest::Test
         def loop_value(n :: Integer) → Integer?
           var i = 0
           while i < n
+            decreases n - i
             break i if i > 3
             i += 1
           end
@@ -1079,6 +1080,7 @@ class TypeCheckerTest < Minitest::Test
 
         def run → void
           modifies @level
+          diverges
           loop do
             @level = -5
             raise new StopIteration()
@@ -1094,6 +1096,7 @@ class TypeCheckerTest < Minitest::Test
       class Probe
         def self.go → Integer
           ensures result ≥ 0
+          diverges
           let g = new Gauge()
           g.run
           g.level
@@ -1118,10 +1121,10 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "13:16: `StopIteration` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
-        "32:13: `Done` does not inherit `StopIteration`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
-        "35:14: `Later` does not inherit `Done`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
-        "40:14: `ClosedQueueError` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`"
+        "14:16: `StopIteration` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "34:13: `Done` does not inherit `StopIteration`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "37:14: `Later` does not inherit `Done`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
+        "42:14: `ClosedQueueError` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`"
       ],
       errors
     )
@@ -1697,7 +1700,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "12:4: the postcondition `@pending′ = nil` of `leak` does not hold when it raises `Failure`",
         "30:6: the loop invariant `@owner ≠ nil` does not hold before the loop, when @owner = nil",
-        "38:9: a lambda cannot assign `@owner`"
+        "39:9: a lambda cannot assign `@owner`"
       ],
       <<~ROUPE
         class Failure < StandardError
@@ -1730,6 +1733,7 @@ class TypeCheckerTest < Minitest::Test
             var rest = count
             while rest > 0
               invariant @owner ≠ nil
+              decreases rest
               @owner = "a"
               rest -= 1
             end
@@ -2490,12 +2494,12 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "33:38: expected `unique Counter`, but `Counter`",
-        "41:18: expected `unique Counter`, but `Counter`",
-        "49:10: expected `own Counter`, but `Counter`",
-        "56:10: expected `own Counter`, but `Counter`",
-        "70:16: expected `unique Counter`, but `Counter`",
-        "77:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "95:12: expected `own Counter`, but `view Counter`"
+        "42:18: expected `unique Counter`, but `Counter`",
+        "50:10: expected `own Counter`, but `Counter`",
+        "57:10: expected `own Counter`, but `Counter`",
+        "71:16: expected `unique Counter`, but `Counter`",
+        "78:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "96:12: expected `own Counter`, but `view Counter`"
       ],
       <<~ROUPE
         class Counter
@@ -2538,6 +2542,7 @@ class TypeCheckerTest < Minitest::Test
             let c = new Counter
             var index = 0
             while index < count
+              decreases count - index
               other.adopt(c)
               index += 1
             end
@@ -2608,11 +2613,11 @@ class TypeCheckerTest < Minitest::Test
         "62:4: cannot prove `another.counter.count ≠ 1`, when another.counter.count = 1",
         "69:4: cannot prove `sub.counter.count ≠ 1`, when sub.counter.count = 1",
         "73:11: `declared` changes what a shared object owns, which is not in the `modifies` of `through`",
-        "98:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
-        "104:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
-        "110:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
-        "128:9: a lambda cannot call `bump`, which is not pure",
-        "134:4: cannot prove `@count ≠ 1`, when @count = 1"
+        "99:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "105:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "111:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
+        "129:9: a lambda cannot call `bump`, which is not pure",
+        "135:4: cannot prove `@count ≠ 1`, when @count = 1"
       ],
       <<~ROUPE
         class Counter
@@ -2709,6 +2714,7 @@ class TypeCheckerTest < Minitest::Test
             requires @shop.counter.count = 0
             var index = 0
             while index < count
+              decreases count - index
               @shop.bump
               index += 1
             end
@@ -2780,12 +2786,12 @@ class TypeCheckerTest < Minitest::Test
   def test_frozen
     assert_errors(
       [
-        "74:25: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "75:25: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
         "13:35: `[3].take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
-        "47:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
-        "51:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
-        "62:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`",
-        "67:4: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`"
+        "48:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "52:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
+        "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`",
+        "68:4: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`"
       ],
       <<~ROUPE
         class Counter
@@ -2820,6 +2826,7 @@ class TypeCheckerTest < Minitest::Test
             assert xs.size = 2
             var index = 0
             while index < count
+              decreases count - index
               other << index
               index += 1
             end
@@ -3975,12 +3982,12 @@ class TypeCheckerTest < Minitest::Test
         "72:46: expected `String`, but `String | nil`",
         "72:55: expected `String`, but `String | nil`",
         "77:6: expected `String`, but `String | nil`",
-        "112:13: expected `Integer`, but `Integer | nil`",
-        "123:12: expected `String`, but `String | nil`",
-        "132:6: expected `String`, but `String | nil`",
-        "144:21: expected `String`, but `String | nil`",
-        "157:11: expected `String`, but `String | nil`",
-        "166:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
+        "114:13: expected `Integer`, but `Integer | nil`",
+        "125:12: expected `String`, but `String | nil`",
+        "134:6: expected `String`, but `String | nil`",
+        "146:21: expected `String`, but `String | nil`",
+        "159:11: expected `String`, but `String | nil`",
+        "168:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~ROUPE
         class Counter
@@ -4084,6 +4091,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < xs.size
               invariant i ≥ 0
+              decreases xs.size - i
               sum += xs[i]
               i += 1
             end
@@ -4094,6 +4102,7 @@ class TypeCheckerTest < Minitest::Test
             var sum = 0
             var i = 0
             while i < xs.size
+              decreases xs.size - i
               sum += xs[i]
               i += 1
             end
@@ -5162,6 +5171,7 @@ class TypeCheckerTest < Minitest::Test
           var last = [0]
           var index = 0
           while index < count
+            decreases count - index
             let next_one = [index]
             assert next_one ≠ last
             last = next_one
@@ -5246,6 +5256,7 @@ class TypeCheckerTest < Minitest::Test
           var last = [1, 2].freeze
           var index = 0
           while index < count
+            decreases count - index
             let next_one = [1, 2].freeze
             assert next_one ≠ last
             last = next_one
@@ -5274,9 +5285,9 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A52:4: cannot prove `first ≠ second`/, errors[3])
     assert_equal "55:4: cannot prove `point ≠ other`", errors[4]
     assert_equal "58:4: cannot prove `counter ≠ kept`", errors[5]
-    assert_equal "66:6: cannot prove `next_one ≠ last`", errors[6]
-    assert_equal "76:4: cannot prove `box.kept ≠ xs`", errors[7]
-    assert_equal "82:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
+    assert_equal "67:6: cannot prove `next_one ≠ last`", errors[6]
+    assert_equal "77:4: cannot prove `box.kept ≠ xs`", errors[7]
+    assert_equal "83:4: `initialize` cannot be called: `new` calls it, and `super` in `initialize`", errors[8]
   end
 
   # `initialize` gives the instance variables whose types do not take nil their values, and `super` those of the
@@ -5291,10 +5302,10 @@ class TypeCheckerTest < Minitest::Test
         "24:13: `@total` is read before `initialize` assigns it",
         "47:6: `initialize` returns before it assigns `@b`",
         "59:4: `initialize` returns before it assigns `@c`",
-        "83:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
-        "109:4: `initialize` returns before it calls `super`",
-        "114:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
-        "123:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+        "84:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "110:4: `initialize` returns before it calls `super`",
+        "115:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "124:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
       ],
       <<~ROUPE
         class Registry
@@ -5356,6 +5367,7 @@ class TypeCheckerTest < Minitest::Test
             [1].each { |n| @c = n }
             var index = 0
             while index < count
+              decreases count - index
               @c = index
               index += 1
             end
@@ -5646,6 +5658,7 @@ class TypeCheckerTest < Minitest::Test
           let before = n
           var i = 0
           while i < k
+            decreases k - i
             super(k)
             i = i + 1
           end
@@ -5664,8 +5677,8 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "40:6: cannot prove `n = before`",
-        "53:4: cannot prove `n = before`",
-        "61:4: cannot prove `n = before`"
+        "54:4: cannot prove `n = before`",
+        "62:4: cannot prove `n = before`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -6200,15 +6213,15 @@ class TypeCheckerTest < Minitest::Test
   def test_symbol_blocks
     assert_errors(
       [
-        "28:29: expected `Integer`, but `String`",
-        "29:29: `missing` is not a method of `Symbol`",
-        "30:31: `hidden` is private",
-        "31:19: `increment` modifies `@count` of an object that is not in the `modifies` of `wrong`",
-        "33:31: expected `Integer`, but `Symbol`",
-        "34:30: `zero?` takes 0 arguments, but 1 given",
-        "36:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "37:13: `missing` is not a method of `Integer`",
-        "38:9: `&:increment` calls `increment` of what the block is given, and the block of `loop` is given nothing"
+        "29:29: expected `Integer`, but `String`",
+        "30:29: `missing` is not a method of `Symbol`",
+        "31:31: `hidden` is private",
+        "32:19: `increment` modifies `@count` of an object that is not in the `modifies` of `wrong`",
+        "34:31: expected `Integer`, but `Symbol`",
+        "35:30: `zero?` takes 0 arguments, but 1 given",
+        "37:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "38:13: `missing` is not a method of `Integer`",
+        "39:9: `&:increment` calls `increment` of what the block is given, and the block of `loop` is given nothing"
       ],
       <<~ROUPE
         class Counter
@@ -6238,6 +6251,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def wrong(names :: Array⟨Symbol⟩, counters :: Array⟨Counter⟩, counts :: Hash⟨Symbol, Integer⟩) → Integer
+            diverges
             let lengths = names.map(&:to_s) :: Array⟨Integer⟩
             let missing = names.map(&:missing)
             let hidden = counters.map(&:hidden)
@@ -7001,25 +7015,25 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "52:4: `@tokens` can be assigned while `<<` changes its object",
-        "74:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
-        "80:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
-        "77:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
-        "94:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
-        "104:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "104:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
-        "114:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
-        "120:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
-        "129:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "144:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
-        "148:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "149:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "153:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
-        "158:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "164:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "169:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "180:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "181:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "184:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
+        "76:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
+        "83:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
+        "79:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
+        "97:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
+        "107:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "107:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
+        "117:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
+        "123:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
+        "132:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "147:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
+        "151:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "152:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "156:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
+        "161:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "167:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "172:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "183:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "184:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "187:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
       <<~ROUPE
         data Token(kind :: Symbol, text :: String)
@@ -7089,16 +7103,19 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens, sink
             var i = 0
             while i < 3
+              decreases 3 - i
               let old = @tokens
               @tokens = []
               sink.take(old)
               i += 1
             end
             while i < 6
+              decreases 6 - i
               let old = @tokens
               i += 1
             end
             while i < 9
+              decreases 9 - i
               let old = @tokens
               if i == 7
                 break
@@ -7216,20 +7233,20 @@ class TypeCheckerTest < Minitest::Test
   def test_unique_instance_variables_in_use
     assert_errors(
       [
-        "83:4: `@buffer` can be assigned while `add` changes its object",
-        "84:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
-        "84:4: `@buffer` can be assigned while `update` changes its object",
-        "85:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
-        "86:25: `@buffer` is not read in the block of a method that is changing its object",
-        "87:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
-        "87:4: `@buffer` can be assigned while `update` changes its object",
-        "88:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
-        "88:4: `@buffer` can be assigned while `update` changes its object",
-        "96:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
-        "98:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
-        "99:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
-        "101:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
-        "101:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
+        "85:4: `@buffer` can be assigned while `add` changes its object",
+        "86:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
+        "86:4: `@buffer` can be assigned while `update` changes its object",
+        "87:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
+        "88:25: `@buffer` is not read in the block of a method that is changing its object",
+        "89:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
+        "89:4: `@buffer` can be assigned while `update` changes its object",
+        "90:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "90:4: `@buffer` can be assigned while `update` changes its object",
+        "98:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
+        "100:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
+        "101:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
+        "103:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
+        "103:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
       <<~ROUPE
         class Buffer
@@ -7245,7 +7262,9 @@ class TypeCheckerTest < Minitest::Test
 
           def update(&blk :: λ(Integer) → Integer) → void
             var i = 0
-            while i < @items.size
+            let count = @items.size
+            while i < count
+              decreases count - i
               let value = yield @items.fetch(i)
               @items[i] = value if i < @items.size
               i += 1
@@ -7455,6 +7474,7 @@ class TypeCheckerTest < Minitest::Test
               invariant 0 ≤ i ≤ xs.size
               invariant xs.size = count
               invariant @tokens.size = start + i
+              decreases xs.size - i
               @tokens << xs.fetch(i)
               i += 1
             end
@@ -7503,13 +7523,13 @@ class TypeCheckerTest < Minitest::Test
       [
         "25:4: the postcondition `result = 0` of `given_to_a_method` does not hold, when result = 1",
         "39:4: the postcondition `result = 0` of `other_object` does not hold, when result = 1",
-        "54:4: the postcondition `result = 0` of `in_loop` does not hold, when result = 1",
-        "66:4: the postcondition `result = 0` of `moved` does not hold, when result = 1",
-        "77:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
-        "89:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
-        "98:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
-        "123:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
-        "132:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
+        "55:4: the postcondition `result = 0` of `in_loop` does not hold, when result = 1",
+        "67:4: the postcondition `result = 0` of `moved` does not hold, when result = 1",
+        "78:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
+        "90:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
+        "99:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
+        "124:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
+        "133:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
       ],
       <<~ROUPE
         class Lexer
@@ -7559,6 +7579,7 @@ class TypeCheckerTest < Minitest::Test
             let before = @pending.size
             var i = 0
             while i < n
+              decreases n - i
               let a = @tokens
               @tokens = []
               @pending = a
@@ -7983,9 +8004,9 @@ class TypeCheckerTest < Minitest::Test
   def test_quantifiers_in_loops
     assert_errors(
       [
-        "28:4: the postcondition `result = true ⇔ positive(xs.elements)` of `without_invariant` does not hold, when result = true",
-        "80:4: the postcondition `∀ x ∈ xs.elements. x < result` of `above_all` does not hold",
-        "95:4: cannot prove `∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]`, when xs.size = 4"
+        "30:4: the postcondition `result = true ⇔ positive(xs.elements)` of `without_invariant` does not hold, when result = true",
+        "84:4: the postcondition `∀ x ∈ xs.elements. x < result` of `above_all` does not hold",
+        "99:4: cannot prove `∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]`, when xs.size = 4"
       ],
       <<~ROUPE
         measure positive(numbers :: seq⟨Integer⟩) → bool ≜ ∀ number ∈ numbers. number > 0
@@ -7997,6 +8018,7 @@ class TypeCheckerTest < Minitest::Test
             while i < xs.size
               invariant 0 ≤ i ≤ xs.size
               invariant ∀ j ∈ 0...i. xs.elements[j] > 0
+              decreases xs.size - i
               if xs.fetch(i) <= 0
                 return false
               end
@@ -8010,6 +8032,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < xs.size
               invariant 0 ≤ i ≤ xs.size
+              decreases xs.size - i
               if xs.fetch(i) <= 0
                 return false
               end
@@ -8028,6 +8051,7 @@ class TypeCheckerTest < Minitest::Test
               invariant 1 ≤ i ≤ xs.size
               invariant best ∈ xs.elements
               invariant ∀ j ∈ 0...i. xs.elements[j] ≤ best
+              decreases xs.size - i
               let x = xs.fetch(i)
               if x > best
                 best = x
@@ -8044,6 +8068,7 @@ class TypeCheckerTest < Minitest::Test
             while i < xs.size
               invariant 0 ≤ i ≤ xs.size
               invariant ∀ j ∈ 0...i. xs.elements[j] ≠ target
+              decreases xs.size - i
               if xs.fetch(i) == target
                 return i
               end
@@ -8354,9 +8379,9 @@ class TypeCheckerTest < Minitest::Test
   def test_quantifiers_of_the_largest_deposit
     assert_errors(
       [
-        "43:4: the postcondition `result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)` of `first_entry` does not hold",
-        "43:4: the postcondition `result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit` of `first_entry` does not hold, when result.kind = :withdrawal",
-        "43:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `first_entry` does not hold"
+        "44:4: the postcondition `result = nil ⇔ ¬(∃ entry ∈ entries. entry.kind = :deposit)` of `first_entry` does not hold",
+        "44:4: the postcondition `result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit` of `first_entry` does not hold, when result.kind = :withdrawal",
+        "44:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `first_entry` does not hold"
       ],
       <<~ROUPE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
@@ -8383,6 +8408,7 @@ class TypeCheckerTest < Minitest::Test
               invariant best = nil ⇔ ¬(∃ j ∈ 0...i. entries[j].kind = :deposit)
               invariant best ≠ nil ⇒ best ∈ entries ∧ best.kind = :deposit
               invariant best ≠ nil ⇒ ∀ j ∈ 0...i. entries[j].kind = :deposit ⇒ entries[j].amount ≤ best.amount
+              decreases @entries.size - i
               let entry = @entries.fetch(i)
               if entry.kind == :deposit
                 let current = best
@@ -8551,8 +8577,8 @@ class TypeCheckerTest < Minitest::Test
   def test_sums_of_arrays
     assert_errors(
       [
-        "73:4: the postcondition `(Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1` of `same_counter` does not hold",
-        "79:4: the postcondition `(Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)` of `wrong_push` does not hold"
+        "74:4: the postcondition `(Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1` of `same_counter` does not hold",
+        "80:4: the postcondition `(Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)` of `wrong_push` does not hold"
       ],
       <<~ROUPE
         measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
@@ -8609,6 +8635,7 @@ class TypeCheckerTest < Minitest::Test
             while i < n
               invariant 0 ≤ i ≤ n
               invariant total(ys.elements) = 2 * i
+              decreases n - i
               ys << 2
               i += 1
             end
@@ -8818,9 +8845,9 @@ class TypeCheckerTest < Minitest::Test
       [
         "54:4: `zero` does not return `0`, when result = 1",
         "58:4: `never?` does not return `false`, when result = true",
-        "190:12: the precondition `amount > 0 ∧ covers?(amount)` of `withdraw` does not hold, when amount = 130, covers?(amount) = false",
-        "196:4: the postcondition `result = 71` of `misread` does not hold, when result = 70",
-        "203:4: the postcondition `account.balance′ = 81` of `refill` does not hold, when account.balance′ = 80"
+        "191:12: the precondition `amount > 0 ∧ covers?(amount)` of `withdraw` does not hold, when amount = 130, covers?(amount) = false",
+        "197:4: the postcondition `result = 71` of `misread` does not hold, when result = 70",
+        "204:4: the postcondition `account.balance′ = 81` of `refill` does not hold, when account.balance′ = 80"
       ],
       <<~ROUPE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
@@ -8994,6 +9021,7 @@ class TypeCheckerTest < Minitest::Test
             while i < times
               invariant 0 ≤ i ≤ times
               invariant account.balance = 10 * i
+              decreases times - i
               account.deposit(10)
               i = i + 1
             end
@@ -9175,9 +9203,9 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures
     assert_errors(
       [
-        "43:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 7068, n = 17403, total = 14135, sum_to(i) = 14134",
-        "53:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
-        "62:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
+        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 7068, n = 17403, total = 14135, sum_to(i) = 14134",
+        "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
+        "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
       <<~ROUPE
         type nat = { n :: Integer where n ≥ 0 }
@@ -9210,6 +9238,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < n
               invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+              decreases n - i
               i = i + 1
               total = total + i
             end
@@ -9223,6 +9252,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < n
               invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+              decreases n - i
               i = i + 1
               total = total + i + 1
             end
@@ -9534,6 +9564,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < 3
               invariant 0 ≤ i ≤ 3
+              decreases 3 - i
               assert sum_to(i) ≥ 0 by refined(i)
               i = i + 1
             end
@@ -10072,11 +10103,230 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A loop says what each round makes smaller, unless the method around it `diverges`, which its callers say too.
+  # The code at the top of a file may not end, and a lambda ends.
+  def test_diverges_and_decreases_of_loops
+    assert_errors(
+      [
+        "21:6: `decreases n - i` of the loop does not decrease at the end of the loop, when n = 1, i = -1",
+        "29:4: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `unbounded`",
+        "38:6: `decreases n - i` of the loop does not decrease at `next`, when n = 4, i = 3",
+        "77:6: `decreases xs.size - i` of the loop does not decrease at the end of the loop, when xs.size = 1, i = -4186",
+        "101:4: `Runner.forever` may not end (`diverges`), so `calls_forever`, which calls it, says `diverges` too",
+        "110:4: `Kernel#loop` may not end (`diverges`), so `loops`, which calls it, says `diverges` too",
+        "124:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
+        "127:6: a lambda cannot call `forever`, which is not pure",
+        "127:6: `Runner.forever` may not end (`diverges`), and a lambda or an escaping block ends",
+        "136:6: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `in_block`",
+        "164:15: `step` is not compatible with `Base#step`: it `diverges`, which the parent does not",
+        "171:2: `run` is not compatible with `Task`: it `diverges`, which the parent does not",
+        "146:4: `both` `diverges`, and has no `decreases`",
+        "152:4: a method has one `diverges`",
+        "181:4: `size` has a formula, which it returns, so it ends and is not `diverges`"
+      ],
+      <<~ROUPE
+        interface Task
+          abstract def run → Integer
+        end
+
+        class Runner
+          def self.count(n :: Integer) → Integer
+            ensures result = n ∨ n < 0
+            var i = 0
+            while i < n
+              invariant i ≤ n ∨ n < 0
+              decreases n - i
+              i += 1
+            end
+            i
+          end
+
+          # A round makes `n - i` larger
+          def self.stuck(n :: Integer) → Integer
+            var i = 0
+            while i < n
+              decreases n - i
+              i -= 1
+            end
+            i
+          end
+
+          def self.unbounded(n :: Integer) → Integer
+            var i = 0
+            while i < n
+              i += 1
+            end
+            i
+          end
+
+          def self.skips(n :: Integer) → Integer
+            var i = 0
+            while i < n
+              decreases n - i
+              if i == 3
+                next
+              end
+              i += 1
+            end
+            i
+          end
+
+          def self.counts_up(n :: Integer) → Integer
+            var i = 0
+            until i >= n
+              decreases n - i
+              i += 1
+            end
+            i
+          end
+
+          def self.nested(n :: Integer) → Integer
+            var i = 0
+            var count = 0
+            while i < n
+              decreases n - i
+              var j = 0
+              while j < n
+                decreases n - j
+                j += 1
+                count += 1
+              end
+              i += 1
+            end
+            count
+          end
+
+          # A round adds to the array, whose size the condition reads again
+          def self.grows(xs :: Array⟨Integer⟩) → Integer
+            modifies xs
+            var i = 0
+            while i < xs.size
+              decreases xs.size - i
+              xs << 1
+              i += 1
+            end
+            i
+          end
+
+          def self.drains(s :: Set⟨Integer⟩, x :: Integer) → void
+            modifies s
+            while s.include?(x)
+              decreases s.elements
+              s.delete(x)
+            end
+          end
+
+          def self.forever → Integer
+            diverges
+            while true
+              puts 1
+            end
+            1
+          end
+
+          def self.calls_forever → Integer
+            forever
+          end
+
+          def self.also_forever → Integer
+            diverges
+            forever
+          end
+
+          def self.loops → nil
+            loop do
+              break
+            end
+          end
+
+          def self.recursive(n :: Integer) → Integer
+            diverges
+            recursive(n + 1)
+          end
+
+          def self.in_lambda → Integer
+            diverges
+            let f = -> () {
+              var i = 0
+              while i < 3
+                i += 1
+              end
+              forever
+            }
+            f.call
+          end
+
+          def self.in_block(xs :: Array⟨Integer⟩) → Integer
+            var total = 0
+            xs.each do |x|
+              var i = 0
+              while i < x
+                i += 1
+              end
+              total += i
+            end
+            total
+          end
+
+          def self.both(n :: Integer) → Integer
+            diverges
+            decreases n
+            n
+          end
+
+          def self.twice → nil
+            diverges
+            diverges
+            nil
+          end
+        end
+
+        class Base
+          overridable def step(n :: Integer) → Integer
+            n
+          end
+        end
+
+        class Sub < Base
+          override def step(n :: Integer) → Integer
+            diverges
+            n
+          end
+        end
+
+        class Job
+          implements Task
+
+          def run → Integer
+            diverges
+            1
+          end
+        end
+
+        class Formula
+          pure def size → Integer ≜ 1
+            diverges
+            1
+          end
+        end
+
+        var j = 0
+        while j < 3
+          j += 1
+        end
+        loop do
+          break
+        end
+        Runner.forever
+      ROUPE
+    )
+  end
+
   # The walk of the names of RBS through the aliases of modules, with fuel: a lemma proved by induction over measures
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks
     assert_errors(
-      ["90:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 5, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
+      ["91:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
       <<~ROUPE
         data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
         end
@@ -10149,6 +10399,7 @@ class TypeCheckerTest < Minitest::Test
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
               invariant same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))
+              decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
                 return nil
@@ -10168,6 +10419,7 @@ class TypeCheckerTest < Minitest::Test
             while i < rest.size
               invariant 0 ≤ i ≤ rest.size
               invariant same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))
+              decreases rest.size - i
               let found = table.lookup(current, rest.fetch(i))
               if found.nil?
                 return nil
@@ -10190,7 +10442,7 @@ class TypeCheckerTest < Minitest::Test
         "21:6: the proof of `wrong` does not show `n ∈ d`, when means(d, a, n, t) = true",
         "36:6: the proof of `six` does not show `even(6)`, when even(6) = false",
         "50:4: the postcondition `even(result)` of `odd` does not hold, when result = 1, even(result) = false",
-        "64:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
+        "65:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
       ],
       <<~ROUPE
         # The names that mean a declared name, through aliases
@@ -10250,6 +10502,7 @@ class TypeCheckerTest < Minitest::Test
             var i = 0
             while i < limit
               invariant even(i)
+              decreases limit - i
               i = i + 2
             end
             i
@@ -12016,6 +12269,7 @@ class TypeCheckerTest < Minitest::Test
             while i < 5
               invariant 0 ≤ i ≤ 3
               invariant account.balance = 3 - i
+              decreases 5 - i
               account.withdraw(1)
               i += 1
             end
@@ -12097,9 +12351,9 @@ class TypeCheckerTest < Minitest::Test
         "71:4: the postcondition `¬result ⇒ account.balance′ = account.balance` of `pay_twice` does not hold",
         "97:4: the postcondition `¬result ⇒ account.balance′ = account.balance` of `closed` does not hold",
         "141:6: cannot prove `step = 1 ∨ step = 3`",
-        "191:6: cannot prove `account.tries = 0`",
-        "206:6: cannot prove `account.balance = 3`",
-        "228:2: cannot prove `account.balance = 3`"
+        "192:6: cannot prove `account.tries = 0`",
+        "207:6: cannot prove `account.balance = 3`",
+        "229:2: cannot prove `account.balance = 3`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -14037,6 +14291,7 @@ class TypeCheckerTest < Minitest::Test
           var found = -1
           while true
             invariant 0 ≤ i ∧ found = -1
+            decreases xs.size - i
             if i >= xs.size
               break
             end
@@ -14055,6 +14310,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           while i < n
             invariant i ≥ 0
+            decreases n - i
             i = -1
             break
           end
@@ -14066,6 +14322,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           until i > n
             invariant i ≥ 0
+            decreases n - i
             i = -1
             break if n > 5
             i = 0
@@ -14078,6 +14335,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           while i < n
             invariant i ≥ 0
+            decreases n - i
             begin
               i = -3
               break
@@ -14093,6 +14351,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           while i < n
             invariant i ≥ 0
+            decreases n - i
             begin
               break
             ensure
@@ -14107,9 +14366,11 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           while i < n
             invariant i ≥ 0
+            decreases n - i
             var j = 0
             while j < n
               invariant j ≥ 0
+              decreases n - j
               i = -7
               break
             end
@@ -14125,6 +14386,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           while i < n
             invariant i ≥ 0
+            decreases n - i
             begin
               i = -4
               break
@@ -14138,11 +14400,13 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "29:4: the postcondition `result ≥ 0` of `broken` does not hold",
-        "41:4: the postcondition `result ≥ 0` of `until_broken` does not hold",
-        "70:4: the postcondition `result ≥ 0` of `spoiled` does not hold",
-        "85:6: cannot prove `i ≥ 0`",
-        "88:4: the postcondition `result ≥ 0` of `inner` does not hold"
+        "31:4: the postcondition `result ≥ 0` of `broken` does not hold",
+        # The loop does not end where `n ≤ 5`
+        "39:6: `decreases n - i` of the loop does not decrease at the end of the loop",
+        "44:4: the postcondition `result ≥ 0` of `until_broken` does not hold",
+        "75:4: the postcondition `result ≥ 0` of `spoiled` does not hold",
+        "92:6: cannot prove `i ≥ 0`",
+        "95:4: the postcondition `result ≥ 0` of `inner` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16305,6 +16569,7 @@ class TypeCheckerTest < Minitest::Test
           requires @count = 0
           var i = 0
           while i < 3
+            decreases 3 - i
             assert @count = 0
             yield
             i += 1
@@ -16315,6 +16580,7 @@ class TypeCheckerTest < Minitest::Test
           requires @shared.size = 0
           var i = 0
           while i < 3
+            decreases 3 - i
             assert @shared.size = 0
             blk.call
             i += 1
@@ -16364,11 +16630,11 @@ class TypeCheckerTest < Minitest::Test
         "54:4: cannot prove `@count = 0`",
         "55:4: cannot prove `@own.size = 0`",
         "56:4: cannot prove `@shared.size = 0`",
-        "63:6: cannot prove `@count = 0`",
-        "73:6: cannot prove `@shared.size = 0`",
-        "84:4: the postcondition `@count′ = 5` of `before` does not hold",
-        "98:4: the postcondition `@count′ = @count + 1` of `since` does not hold",
-        "105:13: the invariant `@count ≥ 0` does not hold where `blk` is called"
+        "64:6: cannot prove `@count = 0`",
+        "75:6: cannot prove `@shared.size = 0`",
+        "86:4: the postcondition `@count′ = 5` of `before` does not hold",
+        "100:4: the postcondition `@count′ = @count + 1` of `since` does not hold",
+        "107:13: the invariant `@count ≥ 0` does not hold where `blk` is called"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16426,6 +16692,7 @@ class TypeCheckerTest < Minitest::Test
           modifies @count
           var i = 0
           while i < 3
+            decreases 3 - i
             blk.call
             @count = -1
             break if i == 1
@@ -16440,6 +16707,7 @@ class TypeCheckerTest < Minitest::Test
           @count = -1
           var i = 0
           while i < 3
+            decreases 3 - i
             @count = 0
             yield
             i += 1
@@ -16460,8 +16728,8 @@ class TypeCheckerTest < Minitest::Test
       [
         "30:12: the invariant `@count ≥ 0` does not hold at the end of the block",
         "42:6: the invariant `@count ≥ 0` does not hold at `next`",
-        "53:6: the invariant `@count ≥ 0` does not hold at `break`",
-        "64:10: the invariant `@count ≥ 0` does not hold before the loop, which calls the block of the method"
+        "54:6: the invariant `@count ≥ 0` does not hold at `break`",
+        "65:10: the invariant `@count ≥ 0` does not hold before the loop, which calls the block of the method"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16534,6 +16802,7 @@ class TypeCheckerTest < Minitest::Test
           let box = new Box()
           var i = 0
           while i < 2
+            decreases 2 - i
             assert box.value = 0
             super()
             i += 1
@@ -16574,10 +16843,10 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "59:4: cannot prove `box.value = 0`",
-        "66:6: cannot prove `box.value = 0`",
-        "82:12: `yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
-        "86:19: `super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
-        "98:4: the invariant `@m ≥ 0` does not hold before calling `store`"
+        "67:6: cannot prove `box.value = 0`",
+        "83:12: `yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "87:19: `super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda",
+        "99:4: the invariant `@m ≥ 0` does not hold before calling `store`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16800,6 +17069,7 @@ class TypeCheckerTest < Minitest::Test
         # A method of `extern` on `self` changes what `self` owns, which is no array here
         def looped(xs :: Array⟨Integer⟩) → void
           requires xs.size = 0
+          diverges
           loop {
             assert xs.size = 0
             break
@@ -16849,10 +17119,10 @@ class TypeCheckerTest < Minitest::Test
       [
         "42:11: cannot prove `@count = 0`",
         "85:14: cannot prove `n = before`",
-        "122:19: cannot prove `counter.count = 0`",
-        "128:24: cannot prove `log.size = 0`",
-        "146:22: cannot prove `log.size = 0`",
-        "153:22: cannot prove `log.size = 0`"
+        "123:19: cannot prove `counter.count = 0`",
+        "129:24: cannot prove `log.size = 0`",
+        "147:22: cannot prove `log.size = 0`",
+        "154:22: cannot prove `log.size = 0`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -18431,6 +18701,7 @@ class TypeCheckerTest < Minitest::Test
           while i < n
             invariant 0 ≤ i ≤ n
             invariant done = i
+            decreases n - i
             begin
               i += 1
               next if i > 3
@@ -18448,6 +18719,7 @@ class TypeCheckerTest < Minitest::Test
           while i < n
             invariant 0 ≤ i ≤ n
             invariant done = i
+            decreases n - i
             begin
               i += 1
               done += 1
@@ -18465,6 +18737,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           var seen = 0
           while i < n
+            decreases n - i
             begin
               seen = 1
               break if i > 3
@@ -18482,6 +18755,7 @@ class TypeCheckerTest < Minitest::Test
           var seen = 0
           begin
             while i < n
+              decreases n - i
               i += 1
               seen = 1
               next if i > 3
@@ -18498,6 +18772,7 @@ class TypeCheckerTest < Minitest::Test
           var seen = 0
           begin
             while i < n
+              decreases n - i
               i += 1
               seen = 1
               break if i > 3
@@ -18619,13 +18894,13 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "40:6: the loop invariant `done = i` does not hold at `next`",
-        "40:6: the loop invariant `done = i` does not hold at the end of the loop",
-        "63:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 60",
-        "133:8: the invariant `count ≥ 0` does not hold at `next`",
-        "148:8: cannot prove `seen = 2`, where the `ensure` clause runs after `return` in line 145",
-        "161:8: cannot prove `seen = 2`, where the `ensure` clause runs after `next` in line 158",
-        "174:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 171"
+        "41:6: the loop invariant `done = i` does not hold at `next`",
+        "41:6: the loop invariant `done = i` does not hold at the end of the loop",
+        "66:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 63",
+        "138:8: the invariant `count ≥ 0` does not hold at `next`",
+        "153:8: cannot prove `seen = 2`, where the `ensure` clause runs after `return` in line 150",
+        "166:8: cannot prove `seen = 2`, where the `ensure` clause runs after `next` in line 163",
+        "179:8: cannot prove `seen = 2`, where the `ensure` clause runs after `break` in line 176"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -20725,6 +21000,7 @@ class TypeCheckerTest < Minitest::Test
           var i = 0
           @step = 2
           while i < 2
+            decreases 2 - i
             assert @step = 2
             reset
             i += 1
@@ -20825,16 +21101,16 @@ class TypeCheckerTest < Minitest::Test
         "63:4: cannot prove `@step = 2`",
         "69:7: `reset` modifies `self`: add `modifies self` to `named`",
         "85:9: `add` changes `@log`, which is not in the `modifies` of `shared_without`",
-        "94:6: cannot prove `@step = 2`",
-        "108:9: `wipe` modifies `@step`: add `modifies @step` to `handed_without`",
-        "108:9: `wipe` modifies `@spare`: add `modifies @spare` to `handed_without`",
-        "108:9: `wipe` changes what a shared object owns, which is not in the `modifies` of `handed_without`",
-        "113:13: `self` is the class in a method of the class, which `modifies` does not name",
-        "124:4: `reset` modifies `self`: add `modifies self` to `initialize`",
-        "143:12: `reset` changes `counter`, which is not in the `modifies` of `field`",
-        "147:12: `reset` changes `counter`, which is not in the `modifies` of `none`",
-        "154:4: cannot prove `counter.step = before`",
-        "170:4: cannot prove `other.step = before`"
+        "95:6: cannot prove `@step = 2`",
+        "109:9: `wipe` modifies `@step`: add `modifies @step` to `handed_without`",
+        "109:9: `wipe` modifies `@spare`: add `modifies @spare` to `handed_without`",
+        "109:9: `wipe` changes what a shared object owns, which is not in the `modifies` of `handed_without`",
+        "114:13: `self` is the class in a method of the class, which `modifies` does not name",
+        "125:4: `reset` modifies `self`: add `modifies self` to `initialize`",
+        "144:12: `reset` changes `counter`, which is not in the `modifies` of `field`",
+        "148:12: `reset` changes `counter`, which is not in the `modifies` of `none`",
+        "155:4: cannot prove `counter.step = before`",
+        "171:4: cannot prove `other.step = before`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -21147,6 +21423,7 @@ class TypeCheckerTest < Minitest::Test
           let before = square.marked
           var i = 0
           while i < 1
+            decreases 1 - i
             let now = square.marked
             assert now = before
             grown(shape)
@@ -21250,14 +21527,14 @@ class TypeCheckerTest < Minitest::Test
         "282:4: cannot prove `square.side = side`",
         "290:4: cannot prove `after = before`",
         "298:4: cannot prove `after = before`",
-        "307:6: cannot prove `now = before`",
-        "318:4: cannot prove `base.count = before`",
-        "326:4: cannot prove `after = before`",
-        "333:4: cannot prove `ring.width = before`",
-        "342:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
-        "356:4: cannot prove `sub.count = before`",
-        "369:4: cannot prove `sub.extra = extra`",
-        "385:4: cannot prove `sub.extra = extra`"
+        "308:6: cannot prove `now = before`",
+        "319:4: cannot prove `base.count = before`",
+        "327:4: cannot prove `after = before`",
+        "334:4: cannot prove `ring.width = before`",
+        "343:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
+        "357:4: cannot prove `sub.count = before`",
+        "370:4: cannot prove `sub.extra = extra`",
+        "386:4: cannot prove `sub.extra = extra`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

@@ -846,6 +846,33 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # `diverges` is a clause of one word, which the others are aligned with
+  def test_diverges
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Server
+        def self.serve(port :: Integer) → void
+          requires port > 0
+          diverges
+          while true
+            puts port
+            print port
+          end
+        end
+      end
+    ROUPE
+      class Server
+        def self.serve(port :: Integer) → void
+          requires port > 0
+            diverges
+          while true
+            puts port
+            print port
+          end
+        end
+      end
+    INPUT
+  end
+
   # `decreases` of a measure is in the line after its term
   def test_decreases_of_measures
     assert_formatted "measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n\n  decreases n\n"
