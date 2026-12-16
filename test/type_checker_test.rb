@@ -293,6 +293,64 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # A field of `data` or a reader that each class of a union has is read of a value of the union, in the code and in
+  # the contracts: its value is that of the class of the object
+  def test_fields_common_to_a_union
+    assert_errors(
+      [
+        "31:4: the postcondition `result = s.size + 1` of `wrong` does not hold, when result = 0, s.size = 0",
+        "35:23: `name` of `shape` is not a reader, a field of `data`, or a method with a formula",
+        "36:6: `name` is not a method of `Large`"
+      ],
+      <<~ROUPE
+        data Small(size :: Integer, name :: Symbol)
+        end
+
+        data Large(size :: Integer, extra :: Integer)
+        end
+
+        class Counted
+          let @size :: Integer
+          attr_reader :size
+
+          def initialize(size :: Integer) → void
+            @size = size
+          end
+        end
+
+        type shape = Small | Large
+
+        class Reader
+          pure def size(s :: shape) → Integer
+            ensures result = s.size
+            s.size
+          end
+
+          pure def counted(s :: shape | Counted) → Integer
+            ensures result = s.size
+            s.size
+          end
+
+          pure def wrong(s :: shape) → Integer
+            ensures result = s.size + 1
+            s.size
+          end
+
+          pure def name(s :: shape) → Symbol
+            ensures result = s.name
+            s.name
+          end
+
+          pure def known → Integer
+            ensures result = 3
+            let s = new Small(size: 3, name: :a)
+            size(s)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # Two aliases that name themselves in their type arguments are compared as far as they are read: where the subtyping
   # of the same two types is met again, it holds
   def test_subtyping_of_recursive_aliases
