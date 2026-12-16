@@ -4193,8 +4193,124 @@ class TypeCheckerTest < Minitest::Test
           raises SystemCallError
           Dir.glob("**/*.roupe", base: directory).map { |name| File.read(File.join(directory, name), encoding: "UTF-8") }
         end
+
+        def self.strings(text :: String, code :: Integer) → Integer
+          let found = text.scrub("").rstrip.match(/a(b)/, 1)
+          let group = found ? found[1] : nil
+          let escaped = text.gsub(/\\(.)/) { |escape| escape.upcase } + [code].pack("U")
+          [text.scrub, group || "", escaped].map { |part| part.to_i(16) }.inject(0) { |sum, value| sum + value }
+        end
+
+        def self.tables(table :: Hash⟨Symbol, Integer⟩, other :: Hash⟨Symbol, Integer⟩) → Integer
+          modifies table
+          table.merge!(other)
+          table.store(:a, 1)
+        end
       end
     ROUPE
+  end
+
+  # The libraries of Ruby's standard library that the prelude declares in `extern "strscan"`, `extern "yaml"`, and
+  # `extern "fileutils"`
+  def test_standard_libraries
+    assert_errors(["24:11: `Psych::SyntaxError` is not checked, and stops the program: `rescue` takes the checked exceptions"], <<~ROUPE)
+      module Reader
+        def self.words(text :: String) → Array⟨String⟩
+          diverges
+          let scanner = new StringScanner(text)
+          let words = [] :: Array⟨String⟩
+          until scanner.eos?
+            let start = scanner.pos
+            scanner.skip(/\\s+/)
+            let word = scanner.scan(/\\S+/)
+            if word
+              words << word
+            elsif scanner.check("!")
+              scanner.pos = start + 1
+            end
+          end
+          words
+        end
+
+        def self.settings(path :: String) → unknown
+          raises SystemCallError
+          FileUtils.mkdir_p(File.dirname(path))
+          begin
+            YAML.safe_load(File.read(path))
+          rescue Psych::SyntaxError
+            nil
+          end
+        end
+      end
+    ROUPE
+  end
+
+  # `index` and `rindex` give an index of the array, of an element that the block takes, `take_while` the first
+  # elements that it takes, and `store` and `merge!` what they write
+  def test_indexes_prefixes_and_merges
+    assert_errors(
+      [
+        "6:4: the postcondition `result < 2` of `last_small` does not hold, when result = 2",
+        "30:4: the postcondition `∀ x ∈ result.elements. x > 0` of `nonnegatives` does not hold",
+        "44:4: the postcondition `(table.entries′)[:a] = 2` of `stored` does not hold, when (table.entries′)[:a] = 1"
+      ],
+      <<~ROUPE
+      module Probe
+        def self.last_small(xs :: Array⟨Integer⟩, bound :: Integer) → Integer
+          requires bound ≤ 3
+          ensures result < 2
+          let found = xs.rindex { |x| x < bound }
+          found ? xs.fetch(found) : 0
+        end
+
+        def self.first_small(xs :: Array⟨Integer⟩) → Integer
+          ensures result < 2
+          let found = xs.index { |x| x < 2 }
+          found ? xs.fetch(found) : 0
+        end
+
+        def self.none_small(xs :: Array⟨Integer⟩) → bool
+          ensures result ⇒ ∀ x ∈ xs.elements. x ≥ 2
+          let found = xs.index { |x| x < 2 }
+          found.nil?
+        end
+
+        def self.positives(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          ensures result.elements ⊑ xs.elements
+          ensures ∀ x ∈ result.elements. x > 0
+          ensures result.size < xs.size ⇒ xs.elements[result.size] ≤ 0
+          xs.take_while { |x| x > 0 }
+        end
+
+        def self.nonnegatives(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+          ensures ∀ x ∈ result.elements. x > 0
+          xs.take_while { |x| x >= 0 }
+        end
+
+        def self.store(table :: Hash⟨Symbol, Integer⟩) → void
+          modifies table
+          ensures (table.entries′)[:a] = 1
+          table.store(:a, 1)
+          nil
+        end
+
+        def self.stored(table :: Hash⟨Symbol, Integer⟩) → void
+          modifies table
+          ensures (table.entries′)[:a] = 2
+          table.store(:a, 1)
+          nil
+        end
+
+        def self.merge(table :: Hash⟨Symbol, Integer⟩, other :: Hash⟨Symbol, Integer⟩) → void
+          modifies table
+          ensures ∀ key ∈ other.entries. (table.entries′)[key] = other.entries[key]
+          ensures table.size′ ≥ table.size
+          table.merge!(other)
+          nil
+        end
+      end
+      ROUPE
+    )
   end
 
   # A model is a name of the contracts for the value of an instance variable
