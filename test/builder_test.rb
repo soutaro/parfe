@@ -311,6 +311,69 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The body of `ractor` runs in another Ractor, with its own standard streams, where a write that fails stops the
+  # program too, and an exception that leaves it stops the program, and not that Ractor only
+  def test_ractors_stop_the_program
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/main.roupeb" => <<~ROUPE
+        let n = 3
+        let xs = [1, 2]
+        puts ractor [n, xs] { xs.size + n }.value
+        let written = ractor [] {
+          begin
+            warn "written"
+            1
+          rescue SystemCallError
+            2
+          end
+        }
+        puts written.value
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      loaded = ::Roupe::Builder.new(project).load
+      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_equal "5\n1\n", run_ruby(project, "")
+      output, status = run_with_reader_gone(project, :err)
+      assert_equal 1, status.exitstatus, output
+      assert_equal "5\n", output
+    end
+
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/main.roupeb" => <<~ROUPE
+        ractor [] { [1].fetch(5) }
+        loop do
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      loaded = ::Roupe::Builder.new(project).load
+      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
+      loader = ::File.join(project.output, "loader.rb")
+      reader, writer = ::IO.pipe
+      pid = ::Process.spawn(::RbConfig.ruby, "-e", "Warning[:experimental] = false\nload #{loader.inspect}", out: writer, err: writer)
+      writer.close
+      status = nil
+      begin
+        ::Timeout.timeout(30) { _, status = ::Process.wait2(pid) }
+      rescue ::Timeout::Error
+        ::Process.kill(:KILL, pid)
+        ::Process.wait(pid)
+        flunk "the program goes on after the exception in the Ractor"
+      end
+      output = reader.read
+      reader.close
+      assert_equal 1, status.exitstatus, output
+      assert_includes output, "(IndexError)"
+    end
+  end
+
   # Runs the loader with the standard output or the standard error, as `stream` says, a pipe whose reader is gone, where
   # the writes reach the pipes as they are made, and returns what the other one has and the status
   def run_with_reader_gone(project, stream)
@@ -318,7 +381,8 @@ class BuilderTest < Minitest::Test
     gone.close
     reader, writer = ::IO.pipe
     streams = stream == :out ? { out: broken, err: writer } : { out: writer, err: broken }
-    script = "::STDOUT.sync = true\nload #{::File.join(project.output, "loader.rb").inspect}"
+    # Without the warning that Ractors are experimental, which Ruby writes to the standard error
+    script = "::STDOUT.sync = true\nWarning[:experimental] = false\nload #{::File.join(project.output, "loader.rb").inspect}"
     pid = ::Process.spawn(::RbConfig.ruby, "-e", script, **streams)
     broken.close
     writer.close
