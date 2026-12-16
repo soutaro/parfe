@@ -12,6 +12,8 @@ module Roupe
         # The ancestors of the classes, which do not change after the definitions are read
         @ancestors = {}
         @supertypes = {}
+        # The pairs of types with an alias whose subtyping is being decided, which hold where they are met again
+        @assumed = []
       end
 
       # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
@@ -166,13 +168,13 @@ module Roupe
         when Types::Unknown, Types::Void
           return true
         when Types::Alias
-          return subtype?(sub, @definitions.expand(sup))
+          return assuming(sub, sup) { subtype?(sub, @definitions.expand(sup)) }
         end
         case sub
         when Types::Bottom
           true
         when Types::Alias
-          subtype?(@definitions.expand(sub), sup)
+          assuming(sub, sup) { subtype?(@definitions.expand(sub), sup) }
         when Types::Union
           sub.types.all? { |member| subtype?(member, sup) }
         when Types::Refinement
@@ -184,6 +186,22 @@ module Roupe
           (bound ? subtype?(bound, sup) : false) || subtype_of_members?(sub, sup)
         else
           subtype_of_members?(sub, sup)
+        end
+      end
+
+      # The subtyping of a type with an alias, which an alias that names itself in its type arguments, as
+      # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
+      # read, and fails only where a part of them that is not an alias does
+      private def assuming(sub, sup)
+        pair = [sub, sup]
+        if @assumed.include?(pair)
+          return true
+        end
+        @assumed.push(pair)
+        begin
+          yield
+        ensure
+          @assumed.pop
         end
       end
 
