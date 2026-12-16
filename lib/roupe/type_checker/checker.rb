@@ -2776,6 +2776,10 @@ module Roupe
         end
         merged = SMT.name(@values.fresh("branch", joined_type))
         joined = first.locals.assume(SMT.equality(merged, first_value)).join(second.locals.assume(SMT.equality(merged, second_value)))
+        # The value is of an object that the method created where each branch created it
+        if first.locals.created?(first_value) && second.locals.created?(second_value)
+          joined = joined.created(merged.name)
+        end
         Typed.new(type: joined_type, locals: joined, value: merged)
       end
 
@@ -3274,7 +3278,7 @@ module Roupe
           return Condition.new(type: typed.type, truthy: typed.locals, falsy: typed.locals)
         end
         truthy = @verifier.truthy(value)
-        Condition.new(type: typed.type, truthy: typed.locals.assume(truthy), falsy: typed.locals.assume(SMT.negation(truthy)))
+        Condition.new(type: typed.type, truthy: typed.locals.assume(truthy), falsy: typed.locals.assume(SMT.negation(truthy)), value: value)
       end
 
       # `!x`, `x.nil?`, and `x.is_a?(C)` narrow `x`
@@ -3320,10 +3324,12 @@ module Roupe
         right = expected ? check(node.right, expected, right_locals, context) : synthesize(node.right, right_locals, context)
         left_type = and_node ? falsy_part(left.type) : truthy_part(left.type)
         left_locals = and_node ? left.falsy : left.truthy
-        if new?(left_type)
+        source = node.left
+        # The new object of a call or of `new` is the value, which no variable has: the result of a method that returns
+        # `self` of a variable is only read already
+        if new?(left_type) && !source.is_a?(AST::CallNode) && !source.is_a?(AST::NewNode)
           # The value of `xs || ys` that is `xs` is the new object of the variable, which goes where the value does, as
-          # where the variable is read. The new object of another expression is only read.
-          source = node.left
+          # where the variable is read. The new object of another expression, which a variable can have, is only read.
           local = source.is_a?(AST::LocalVariableReadNode) ? left_locals.get(source.name) : nil
           if local && expected
             left_locals = left_locals.narrow(source.name, transfer(local.current, expected))
@@ -3334,7 +3340,7 @@ module Roupe
             left_type = given(left_type, :view)
           end
         end
-        returned = Typed.new(type: left_type, locals: left_locals, value: simple_value(node.left, locals))
+        returned = Typed.new(type: left_type, locals: left_locals, value: left.value || simple_value(node.left, locals))
         branches(returned, right)
       end
 
