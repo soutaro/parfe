@@ -2893,12 +2893,11 @@ class TypeCheckerTest < Minitest::Test
   def test_frozen
     assert_errors(
       [
-        "75:25: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "75:25: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "13:35: `[3].take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
         "48:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
         "52:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
-        "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`",
-        "68:4: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`"
+        "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`"
       ],
       <<~ROUPE
         class Counter
@@ -3033,7 +3032,6 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "5:12: expected `Integer`, but `String`",
-        "6:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`",
         "17:41: expected `Integer | nil`, but `String`"
       ],
       <<~ROUPE
@@ -3054,6 +3052,156 @@ class TypeCheckerTest < Minitest::Test
 
           def self.counts → Integer
             count([1, nil].freeze) + count([nil, "a"].freeze) + EMPTY.size + CLASSES.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A parameter of a method of the program, an instance variable, the value of a method, a field of `data`, and an
+  # annotation of `frozen T` take a new object, which the Ruby freezes there, and whose variable is frozen from then
+  # on. An element and an argument of a method of `extern` do not freeze it, and a method that takes the place of
+  # another freezes where that one does.
+  def test_places_that_freeze
+    assert_errors(
+      [
+        "82:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "85:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "89:9: expected `frozen Array⟨Integer⟩`, but `Array⟨Integer⟩`",
+        "97:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which does not change",
+        "105:9: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "111:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
+        "116:11: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
+        "127:15: `take` is not compatible with `Base#take`: the parameter 1 is `view Array⟨Integer⟩`, which does not freeze what the callers give as `frozen Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Failed < StandardError
+        end
+
+        data Entry(name :: Symbol, overloads :: frozen Array⟨Integer⟩ where overloads.size > 0)
+        end
+
+        class Keeper
+          let @names :: frozen Set⟨Symbol⟩
+          var @sizes :: frozen Hash⟨Symbol, Integer⟩
+
+          attr_reader :names
+
+          def initialize(given :: frozen Set⟨Symbol⟩) → void
+            ensures names′ = given
+            @names = given
+            @sizes = {}
+          end
+
+          def count(name :: Symbol, size :: Integer) → void
+            modifies @sizes
+            let sizes = @sizes.dup
+            sizes[name] = size
+            @sizes = sizes
+          end
+        end
+
+        class Keep
+          pure def keep(xs :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
+            ensures result.size = xs.size
+            xs
+          end
+
+          pure def keep_any⟨U⟩(xs :: frozen Array⟨U⟩) → frozen Array⟨U⟩
+            ensures result.size = xs.size
+            xs
+          end
+
+          def literal → Integer
+            let xs = [1, 2]
+            let ys = keep(xs)
+            assert ys.size = 2
+            assert xs.size = 2
+            ys.size
+          end
+
+          def results(xs :: Array⟨Integer⟩) → Integer
+            modifies xs
+            let ys = keep(xs.map { |x| x + 1 })
+            let zs = keep_any([4, 5, 6])
+            let before = xs.size
+            xs << 1
+            assert zs.size = 3
+            assert ys.size = before
+            ys.size + zs.size
+          end
+
+          def built(n :: Integer) → frozen Array⟨Integer⟩
+            ensures result.size = 1
+            let parts = [] :: fresh Array⟨Integer⟩
+            parts << n
+            parts
+          end
+
+          def sets → Keeper
+            let names = new Set⟨Symbol⟩
+            names << :a
+            let keeper = new Keeper(names)
+            assert :a ∈ keeper.names.elements
+            keeper
+          end
+
+          def entries(xs :: Array⟨Integer⟩) → Entry
+            let kept = [1, 2] :: frozen Array⟨Integer⟩
+            new Entry(name: :a, overloads: kept)
+            new Entry(name: :b, overloads: [1, 2])
+            new Entry(name: :c, overloads: xs.map { |x| x } + [1])
+          end
+
+          def changed → void
+            let xs = [1, 2]
+            keep(xs)
+            xs << 3
+            let ys = [1, 2]
+            keep_any(ys)
+            ys << 3
+          end
+
+          def shared(xs :: Array⟨Integer⟩) → frozen Array⟨Integer⟩
+            keep(xs)
+          end
+
+          def branch(c :: bool) → void
+            let xs = [1, 2]
+            if c
+              keep(xs)
+            end
+            xs << 1
+          end
+
+          def ensured → frozen Array⟨Integer⟩
+            let xs = [1, 2]
+            begin
+              return xs
+            ensure
+              xs << 1
+            end
+          end
+
+          def elements → frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
+            let xs = [1, 2]
+            { a: xs } :: frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
+          end
+
+          def extern_place → frozen Array⟨frozen Array⟨Integer⟩⟩
+            let xss = [] :: fresh Array⟨frozen Array⟨Integer⟩⟩
+            xss << [1]
+            xss
+          end
+        end
+
+        class Base
+          overridable def take(xs :: frozen Array⟨Integer⟩) → void
+          end
+        end
+
+        class Sub < Base
+          override def take(xs :: view Array⟨Integer⟩) → void
           end
         end
       ROUPE
@@ -3090,10 +3238,10 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_declared_types
     assert_errors(
       [
-        "4:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "10:18: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "12:28: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "7:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`"
+        "4:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "10:18: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "7:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
       ],
       <<~ROUPE
         class Counter
@@ -4083,14 +4231,14 @@ class TypeCheckerTest < Minitest::Test
   def test_elements_within_the_size
     assert_errors(
       [
-        "46:13: expected `String`, but `String | nil`",
-        "58:14: expected `String`, but `String | nil`",
+        "46:13: expected `view String`, but `String | nil`",
+        "58:14: expected `view String`, but `String | nil`",
         "68:4: expected `String`, but `String | nil`",
-        "72:46: expected `String`, but `String | nil`",
-        "72:55: expected `String`, but `String | nil`",
+        "72:46: expected `view String`, but `String | nil`",
+        "72:55: expected `view String`, but `String | nil`",
         "77:6: expected `String`, but `String | nil`",
         "114:13: expected `Integer`, but `Integer | nil`",
-        "125:12: expected `String`, but `String | nil`",
+        "125:12: expected `view String`, but `String | nil`",
         "134:6: expected `String`, but `String | nil`",
         "146:21: expected `String`, but `String | nil`",
         "159:11: expected `String`, but `String | nil`",

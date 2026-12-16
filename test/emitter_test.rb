@@ -469,6 +469,82 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  # A parameter of `frozen T` is frozen where the body begins, an instance variable where it is assigned, a method
+  # freezes what it returns but in its lambdas, a field of `data` its value, and an annotation its expression
+  def test_places_that_freeze
+    assert_emit(<<~RUBY, <<~ROUPE)
+      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(**fields); fields = { notes: [], **fields }; super(**fields, tags: fields.fetch(:tags).freeze, notes: fields.fetch(:notes).freeze); end
+      end
+      class Keeper
+
+
+
+        def initialize(names, count, extra:); names.freeze; extra.freeze
+          @names = (names).freeze
+          @count = count
+        end
+
+        def labels(c)
+
+          return ([]).freeze if c
+          @count = 1
+          if @count > 0
+            (@names.map { |name| name.to_s }).freeze
+          else
+            xs = (["a"]).freeze
+            c ? (xs).freeze : ([]).freeze
+          end
+        end
+
+        def first
+          @names.each { |name| return ([name.to_s]).freeze }
+          f = -> () { return [] }
+          (f.call).freeze
+        end
+
+        def self.make
+          @made = [:a]
+          ::Keeper.new([:a], 1, extra: {})
+        end
+      end
+    RUBY
+      data Entry(name :: Symbol, tags :: frozen Array⟨Symbol⟩, notes = [] :: frozen Array⟨String⟩?)
+      end
+      class Keeper
+        let @names :: frozen Array⟨Symbol⟩
+        var @count :: Integer
+
+        def initialize(names :: frozen Array⟨Symbol⟩, count :: Integer, extra: :: frozen Hash⟨Symbol, Integer⟩) → void
+          @names = names
+          @count = count
+        end
+
+        def labels(c :: bool) → frozen Array⟨String⟩
+          modifies @count
+          return [] if c
+          @count = 1
+          if @count > 0
+            @names.map { |name| name.to_s }
+          else
+            let xs = ["a"] :: frozen Array⟨String⟩
+            c ? xs : []
+          end
+        end
+
+        def first → frozen Array⟨String⟩
+          @names.each { |name| return [name.to_s] }
+          let f = -> () { return [] :: Array⟨String⟩ }
+          f.call
+        end
+
+        def self.make → Keeper
+          @made = [:a]
+          new Keeper([:a], 1, extra: {})
+        end
+      end
+    ROUPE
+  end
+
   def test_default_values_of_data_fields
     assert_emit(<<~RUBY, <<~ROUPE)
       ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [], model: false, note: nil, table: {

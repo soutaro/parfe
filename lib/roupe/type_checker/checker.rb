@@ -872,7 +872,7 @@ module Roupe
         definition.fields.each do |field|
           default = field.default
           if default
-            check(default, field.type, Locals.empty(@values), inner)
+            check(default, Types.freezing(field.type), Locals.empty(@values), inner)
           end
         end
       end
@@ -937,16 +937,17 @@ module Roupe
         )
         @method_calls.enter(found)
         frame = frame.with(decreasing: method_decreasing(frame))
+        # The method freezes what it returns where its type is `frozen T`
+        return_type = Types.freezing(method_type.return_type)
         inner = context.with(
           self_type: self_type,
           variables: variables,
           method_name: node.name,
-          return_type: method_type.return_type,
+          return_type: return_type,
           block: method_type.block,
           raised: raised,
           frame: frame
         )
-        return_type = method_type.return_type
         entered = enter(frame, default_values(node.parameters, method_type, locals, inner))
         typed =
           if return_type.is_a?(Types::Void)
@@ -1090,7 +1091,8 @@ module Roupe
             end
           end
           before = current.with(variables: visible)
-          typed = declared ? check(parameter.value, handed(declared), before, context) : synthesize(parameter.value, before, context)
+          # The method freezes the value of a parameter of `frozen T` where its body begins
+          typed = declared ? check(parameter.value, Types.freezing(handed(declared)), before, context) : synthesize(parameter.value, before, context)
           visible.each do |name, local|
             after = typed.locals.get(name)
             if after && after.current != local.current
@@ -1138,6 +1140,10 @@ module Roupe
         if expected.is_a?(Types::Void) || expected.is_a?(Types::Unknown)
           return synthesize(node, locals, context)
         end
+        frozen_given(check_node(node, expected, locals, context), expected)
+      end
+
+      private def check_node(node, expected, locals, context)
         case node
         when AST::ArrayNode
           size = node.elements.size
@@ -1147,8 +1153,11 @@ module Roupe
           end
           element = collection_argument(expected, :Array, 0)
           if element
-            typed, elements = array(node, element, locals, context, expected)
-            return created(typed, "array", literal_size(node.elements), elements)
+            # A refinement is proved of the array, with its elements
+            refined = !refinements(expected).empty?
+            typed, elements = array(node, element, locals, context, refined ? Types.union(members(expected)) : expected)
+            literal = created(typed, "array", literal_size(node.elements), elements)
+            return refined ? check_typed(literal, expected, node.location) : literal
           end
         when AST::HashNode
           fields = record_fields(expected)
@@ -1158,8 +1167,10 @@ module Roupe
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
           if key && value
-            typed, entries = hash_node(node, key, value, locals, context, expected)
-            return created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
+            refined = !refinements(expected).empty?
+            typed, entries = hash_node(node, key, value, locals, context, refined ? Types.union(members(expected)) : expected)
+            literal = created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
+            return refined ? check_typed(literal, expected, node.location) : literal
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           literal = literal_value(node)
@@ -1260,6 +1271,8 @@ module Roupe
           subject
         when :fresh, :unique
           given(subject, :view)
+        when :freezing
+          given(subject, :frozen)
         else
           given(subject, target.ownership)
         end
@@ -1302,7 +1315,8 @@ module Roupe
       end
 
       # Checks the type of a value, which the facts about it can narrow
-      private def check_typed(typed, expected, location)
+      private def check_typed(given_typed, expected, location)
+        typed = frozen_given(given_typed, expected)
         if subtype?(typed.type, expected)
           return typed
         end
@@ -1317,8 +1331,15 @@ module Roupe
         if proved
           return proved
         end
-        error("expected `#{expected}`, but `#{typed.type}`", location)
+        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}", location)
         Typed.new(type: expected, locals: typed.locals)
+      end
+
+      # Where a new object goes where `frozen T` is expected, and the place does not freeze it, as an element or an
+      # argument of a method of `extern`
+      private def freeze_hint(given_type, expected)
+        frozen = members(expected).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
+        frozen && new?(given_type) ? ": write `.freeze`, as the Ruby does not freeze it here" : ""
       end
 
       # A new collection, which can become the representation or shared as a new object, and which the method that
@@ -1443,7 +1464,7 @@ module Roupe
         if proved
           return proved
         end
-        error("expected `#{expected}`, but `#{actual}`", location)
+        error("expected `#{expected}`, but `#{actual}`#{freeze_hint(actual, expected)}", location)
         Typed.new(type: expected, locals: locals)
       end
 
@@ -1599,7 +1620,8 @@ module Roupe
           new_instance(node, locals, context, nil)
         when AST::AnnotationNode
           annotated = resolve(node.type, context)
-          typed = check(node.expression, annotated, locals, context)
+          # The value of an annotation of `frozen T` is frozen there
+          typed = check(node.expression, Types.freezing(annotated), locals, context)
           Typed.new(type: annotated, locals: typed.locals, value: typed.value)
         when AST::AndNode, AST::OrNode
           logical(node, locals, context, nil)
@@ -2570,7 +2592,8 @@ module Roupe
         end
         check_instance_variable_kind(variable, node.location, context)
         check_field_assignment(variable, node.location, context)
-        typed = check(node.value, @definitions.taking(variable.type), locals, context)
+        # The value of an instance variable of `frozen T` is frozen where it is assigned
+        typed = check(node.value, Types.freezing(@definitions.taking(variable.type)), locals, context)
         current = typed.locals
         # The variable of a new object that is stored is what the instance variable says from then on: of the
         # representation, which the method still changes, and not only read as what another object takes
@@ -3954,11 +3977,12 @@ module Roupe
       private def call_overloads(receiver_type, found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false)
         overloads = found.method.overloads
         changing = !pure_call?(found.method, receiver_type)
+        freezing = freezing_method?(found.method)
         if overloads.size > 1
           overloads.each_with_index do |overload, index|
             count = @diagnostics.size
             raised_count = context.raised.size
-            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing)
+            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
             if @diagnostics.size == count
               return called.with(overload: index)
             end
@@ -3966,7 +3990,19 @@ module Roupe
             context.raised.slice!(raised_count..)
           end
         end
-        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing)
+        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
+      end
+
+      # Whether a parameter of the type freezes what it takes: `frozen T` is written in it, not in a type alias. A method
+      # that takes the place of another freezes where that one does, as its callers give new objects there.
+      private def freezes?(subject)
+        Types.freezing(subject) != subject
+      end
+
+      # Whether the method freezes what its parameters of `frozen T` take: a method of the program, whose body and
+      # whose overrides do, unlike a method of `extern` and an attribute writer
+      private def freezing_method?(method)
+        !extern_method?(method) && method.attribute.nil?
       end
 
       private def bind_receiver(subject, receiver_type)
@@ -4026,7 +4062,7 @@ module Roupe
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
       # and the block. `changing` says that the method can change its receiver: it is not `pure`.
-      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false)
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false)
         # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
         # of the calls in its arguments: it has no object in the block, which runs while the method has it
         in_use = outer.in_use
@@ -4047,6 +4083,8 @@ module Roupe
           declared = foreign ? Types.adapt(subject, :own, :unique) : subject
           bind_receiver(Types.substitute(declared, kept), keeper)
         end
+        # A method of the program freezes what its parameters of `frozen T` take, where its body begins
+        prepare_argument = ->(parameter) { prepare.call(freezing ? Types.freezing(parameter) : parameter) }
         # The objects of the representation of the receiver in its type arguments are only read through a shared
         # receiver or a view, as the elements of `xs :: Array⟨own Counter⟩`
         seen = seen_arguments(renaming, receiver_type, foreign)
@@ -4153,7 +4191,7 @@ module Roupe
             if argument.is_a?(AST::SplatNode) || parameter.nil?
               current = given ? current : synthesize(argument, current, context).locals
             else
-              checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
+              checked = check_argument(argument, given, prepare_argument.call(parameter), free, inferred, current, context)
               @argument_types[argument] = checked.type
               current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
               value = checked.value
@@ -4183,7 +4221,7 @@ module Roupe
               given_names << keyword
               parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
               if parameter
-                checked = check_argument(element.value, nil, prepare.call(parameter), free, inferred, current, context)
+                checked = check_argument(element.value, nil, prepare_argument.call(parameter), free, inferred, current, context)
                 current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
                 value = checked.value
                 if value
@@ -4498,13 +4536,40 @@ module Roupe
         unless open
           return check(argument, substituted, locals, context)
         end
-        typed = synthesize(argument, locals, context)
-        infer(substituted, widen(typed.type), free, inferred)
+        # The variable of a new object that a parameter that freezes it takes is frozen from then on, as where the type
+        # has no type parameter
+        frozen_parameter = members(substituted).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :freezing }
+        read = frozen_parameter && argument.is_a?(AST::LocalVariableReadNode) ? local_read(argument, locals) : nil
+        synthesized = read && new?(read.type) ? read : synthesize(argument, locals, context)
+        infer(substituted, widen(synthesized.type), free, inferred)
         bound = Types.substitute(substituted, inferred)
+        typed = frozen_given(synthesized, bound)
         unless subtype?(typed.type, bound)
           error("expected `#{bound}`, but `#{typed.type}`", argument.location)
         end
+        if argument.is_a?(AST::LocalVariableReadNode) && synthesized.equal?(read)
+          return typed.with(locals: typed.locals.narrow(argument.name, transfer(read.type, bound)), variable: argument.name)
+        end
         typed
+      end
+
+      # A new object, or one that nothing else changes, that goes to a place that freezes what it takes, `:freezing`,
+      # is frozen there, as Ruby freezes it, and from then on: the variable that has it is `frozen T` too. Its state is
+      # the state of its version `frozen`, which is the state where it goes there. It stays as it is where a type that
+      # does not freeze it takes it too, as a `view`.
+      private def frozen_given(typed, expected)
+        targets = members(expected).select { |member| member.is_a?(Types::ClassInstance) }
+        changed = false
+        type = Types.union(members(typed.type).map do |member|
+          accepting = member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : []
+          if member.is_a?(Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.ownership == :freezing }
+            changed = true
+            member.with(ownership: :frozen)
+          else
+            member
+          end
+        end)
+        changed ? typed.with(type: type, locals: frozen_state(typed.locals, type, typed.value)) : typed
       end
 
       # A frozen object has the state of its version `frozen` in every state. The contract of a method whose parameter
@@ -4893,7 +4958,7 @@ module Roupe
         during = node.block ? during_call([[receiver, found.method]], nil, nil, locals, context).with(keeps: creation_reads_self?(found.method, context)) : nil
         called = check_arguments(
           :new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals,
-          during ? context.with(during: during) : context, expected, true, true
+          during ? context.with(during: during) : context, expected, true, true, freezing: freezing_method?(found.method)
         )
         new_object(
           found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
@@ -5523,8 +5588,10 @@ module Roupe
         parent_positional.each_with_index do |parameter, index|
           parent_type = Types.substitute(parameter, renaming)
           child_type = Types.substitute(child_positional.fetch(index), child_mapping)
-          unless subtype?(parent_type, child_type)
+          if !subtype?(parent_type, child_type)
             reasons << "the parameter #{index + 1} takes `#{child_type}`, not `#{parent_type}`"
+          elsif freezes?(parent_type) && !freezes?(child_type)
+            reasons << "the parameter #{index + 1} is `#{child_type}`, which does not freeze what the callers give as `#{parent_type}`"
           end
         end
         parent_keywords = parent_parameters.required_keywords.merge(parent_parameters.optional_keywords)
@@ -5536,8 +5603,10 @@ module Roupe
           else
             parent_type = Types.substitute(parameter, renaming)
             child_type = Types.substitute(child_keyword, child_mapping)
-            unless subtype?(parent_type, child_type)
+            if !subtype?(parent_type, child_type)
               reasons << "the keyword `#{keyword}` takes `#{child_type}`, not `#{parent_type}`"
+            elsif freezes?(parent_type) && !freezes?(child_type)
+              reasons << "the keyword `#{keyword}` is `#{child_type}`, which does not freeze what the callers give as `#{parent_type}`"
             end
           end
         end
