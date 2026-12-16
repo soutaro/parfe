@@ -33,7 +33,7 @@ class EmitterTest < Minitest::Test
       class Box
         def map(f, count = 1, *rest, note: nil, key:, **opts, &blk)
 
-          items = []
+          items = ::Array.new()
           total = 0
           xs.map { |x, y| x }
           xs.each(&blk)
@@ -45,7 +45,7 @@ class EmitterTest < Minitest::Test
       class Box⟨out T⟩
         def map⟨U⟩(f :: λ(T) → U, count = 1 :: Integer, *rest :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, (String | Integer)⟩, escaping &blk :: λ() → void) → Box⟨U⟩
           raises IOError, EOFError
-          let items = [] :: Array⟨U⟩
+          let items = new Array⟨U⟩()
           var total = 0
           xs.map⟨Integer⟩ { |x :: Integer, y :: (A | B)?| x }
           xs.each(&blk)
@@ -119,7 +119,7 @@ class EmitterTest < Minitest::Test
         class Item < ::Shop::Base
 
           def make
-            [::Shop::Base::Part, ::Shop::Base::Part::MAX, ::Shop::Item::LIMIT, ::String, ::Errno::ENOENT, ::Shop::Base::Part]
+            [::Shop::Base::Part, ::Shop::Base::Part::MAX, ::Shop::Item::LIMIT, ::String, ::Errno::ENOENT, ::Shop::Base::Part].freeze
           end
           LIMIT = 10
         end
@@ -206,7 +206,7 @@ class EmitterTest < Minitest::Test
         end
 
         def copy
-          [self.class.new(1), ::Item.new(2) { |x| x }, ::Hash.new, ::Item.new]
+          [self.class.new(1), ::Item.new(2) { |x| x }, ::Hash.new, ::Item.new].freeze
         end
 
         def self.make
@@ -473,7 +473,7 @@ class EmitterTest < Minitest::Test
   # freezes what it returns but in its lambdas, a field of `data` its value, and an annotation its expression
   def test_places_that_freeze
     assert_emit(<<~RUBY, <<~ROUPE)
-      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(**fields); fields = { notes: [], **fields }; super(**fields, tags: fields.fetch(:tags).freeze, notes: fields.fetch(:notes).freeze); end
+      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(**fields); fields = { notes: [].freeze, **fields }; super(**fields, tags: fields.fetch(:tags).freeze, notes: fields.fetch(:notes).freeze); end
       end
       class Keeper
 
@@ -486,25 +486,25 @@ class EmitterTest < Minitest::Test
 
         def labels(c)
 
-          return ([]).freeze if c
+          return [].freeze if c
           @count = 1
           if @count > 0
             (@names.map { |name| name.to_s }).freeze
           else
-            xs = (["a"]).freeze
-            c ? (xs).freeze : ([]).freeze
+            xs = ["a"].freeze
+            c ? (xs).freeze : [].freeze
           end
         end
 
         def first
-          @names.each { |name| return ([name.to_s]).freeze }
-          f = -> () { return [] }
+          @names.each { |name| return [name.to_s].freeze }
+          f = -> () { return ::Array.new() }
           (f.call).freeze
         end
 
         def self.make
-          @made = [:a]
-          ::Keeper.new([:a], 1, extra: {})
+          @made = [:a].freeze
+          ::Keeper.new([:a].freeze, 1, extra: {}.freeze)
         end
       end
     RUBY
@@ -533,7 +533,7 @@ class EmitterTest < Minitest::Test
 
         def first → frozen Array⟨String⟩
           @names.each { |name| return [name.to_s] }
-          let f = -> () { return [] :: Array⟨String⟩ }
+          let f = -> () { return new Array⟨String⟩() }
           f.call
         end
 
@@ -545,11 +545,43 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  # An array or a hash literal is frozen where it is written, inside another literal too, and one that the code
+  # freezes, or that a place of `frozen T` takes, is frozen once
+  def test_literals_are_frozen
+    assert_emit(<<~RUBY, <<~ROUPE)
+      class Box
+        def run(xs)
+          a, b = [1, 2].freeze
+          table = { k: [1].freeze, "l" => { m: 2 }.freeze, **{ n: 3 }.freeze }.freeze
+          rows = [[1].freeze, [{a: 1}.freeze].freeze, %w[x y].freeze, [*xs, 2].freeze].freeze
+          copy = [1, 2].freeze.dup
+          same = [3].freeze
+          given = [4].freeze
+          return [a, b].freeze if a > 0
+          [b, 2].freeze
+        end
+      end
+    RUBY
+      class Box
+        def run(xs :: view Array⟨Integer⟩) → frozen Array⟨Integer⟩
+          let a, b = 1, 2
+          let table = { k: [1], "l" => { m: 2 }, **{ n: 3 } }
+          let rows = [[1], [a: 1], %w[x y], [*xs, 2]]
+          let copy = [1, 2].dup
+          let same = [3].freeze
+          let given = [4] :: frozen Array⟨Integer⟩
+          return [a, b] if a > 0
+          [b, 2]
+        end
+      end
+    ROUPE
+  end
+
   def test_default_values_of_data_fields
     assert_emit(<<~RUBY, <<~ROUPE)
-      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [], model: false, note: nil, table: {
-        a: [1],
-      }, **fields)
+      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [].freeze, model: false, note: nil, table: {
+        a: [1].freeze,
+      }.freeze, **fields)
 
       end
     RUBY
@@ -718,8 +750,8 @@ class EmitterTest < Minitest::Test
       end
 
       reader = ::Reader.new()
-      puts(reader.read([]))
-      puts(reader.read([1]))
+      puts(reader.read([].freeze))
+      puts(reader.read([1].freeze))
     RUBY
     ::Dir.mktmpdir do |dir|
       path = ::File.join(dir, "reader.rb")
@@ -749,7 +781,7 @@ class EmitterTest < Minitest::Test
           if kind == :text
             puts("é" + 255.chr)
           elsif kind == :table
-            let entries = { one: 1 }
+            let entries = { one: 1 }.dup
             entries.each { |key, value| entries[:other] = value }
           elsif kind == :check
             check! @level ≥ 0

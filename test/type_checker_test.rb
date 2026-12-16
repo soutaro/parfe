@@ -911,7 +911,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         pure def items → Array⟨T⟩
-          [@value]
+          [@value].dup
         end
 
         pure def maybe → T?
@@ -919,7 +919,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         pure def listed → list⟨T⟩
-          [@value]
+          [@value].dup
         end
 
         def either(value :: T | Integer) → void
@@ -1375,7 +1375,7 @@ class TypeCheckerTest < Minitest::Test
           let @items :: Array⟨LineItem⟩
 
           def initialize → void
-            @items = [new LineItem(name: "pen", price: 100)]
+            @items = [new LineItem(name: "pen", price: 100)].dup
           end
 
           def total → cents
@@ -1504,10 +1504,10 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_and_collections
-    assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: Array⟨T⟩`"], <<~ROUPE)
+    assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes"], <<~ROUPE)
       class Counter
         def counts(words :: Array⟨String⟩) → Hash⟨String, Integer⟩
-          let counts = {} :: Hash⟨String, Integer⟩
+          let counts = new Hash⟨String, Integer⟩()
           words.each do |word|
             counts[word] = (counts[word] || 0) + 1
           end
@@ -2125,7 +2125,7 @@ class TypeCheckerTest < Minitest::Test
           var @total :: Integer
 
           def initialize → void
-            @counters = []
+            @counters = new Array⟨own Counter⟩()
             @first = new Counter
             @total = 0
           end
@@ -2162,7 +2162,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           pure def created → Array⟨Integer⟩
-            let numbers = [] :: Array⟨Integer⟩
+            let numbers = new Array⟨Integer⟩()
             numbers << new Counter.increment
             numbers
           end
@@ -2202,9 +2202,9 @@ class TypeCheckerTest < Minitest::Test
         let @points :: own Array⟨own Point⟩
 
         def initialize → void
-          @counters = []
+          @counters = new Array⟨own Counter⟩()
           @first = Counter.build
-          @points = [new Point(x: 1)]
+          @points = [new Point(x: 1)].dup
         end
 
         def make → fresh Counter
@@ -2381,7 +2381,7 @@ class TypeCheckerTest < Minitest::Test
           def initialize → void
             @balance = 0
             @limit = nil
-            @history = []
+            @history = new Array⟨cents⟩()
           end
 
           def withdraw(amount :: Integer) → Integer
@@ -2487,7 +2487,7 @@ class TypeCheckerTest < Minitest::Test
           invariant @items.size ≤ 3
 
           def initialize(log :: Array⟨String⟩) → void
-            @items = []
+            @items = new Array⟨Integer⟩()
             @log = log
           end
 
@@ -2537,7 +2537,7 @@ class TypeCheckerTest < Minitest::Test
         class User
           def literal → Integer
             ensures result = 3
-            let xs = [1, 2]
+            let xs = [1, 2].dup
             xs << 3
             xs.size
           end
@@ -2555,7 +2555,7 @@ class TypeCheckerTest < Minitest::Test
           def use(xs :: Array⟨Integer⟩) → void
             modifies xs
             fill(xs)
-            let ys = [] :: Array⟨Integer⟩
+            let ys = new Array⟨Integer⟩()
             fill(ys)
             assert ys.size = 1
           end
@@ -2639,7 +2639,7 @@ class TypeCheckerTest < Minitest::Test
           let @leaky :: own Leaky
 
           def initialize → void
-            @items = []
+            @items = new Array⟨Integer⟩()
             @counter = new Counter
             @leaky = new Leaky
           end
@@ -2659,7 +2659,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(log :: Array⟨String⟩) → void
             @cart = new Cart
-            @history = []
+            @history = new Array⟨Integer⟩()
             @mine = new Counter
             @log = log
           end
@@ -2741,7 +2741,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             @first = new Counter
-            @all = []
+            @all = new Array⟨own Counter⟩()
           end
 
           def adopt(counter :: own Counter) → void
@@ -2782,7 +2782,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def receiver_only(names :: Array⟨String⟩) → fresh Array⟨String⟩
-            let found = ["first"]
+            let found = ["first"].dup
             names.each { |name| found << name }
             let text = "\#{found}"
             found
@@ -2862,7 +2862,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             @counter = new Counter
-            @history = []
+            @history = new Array⟨Integer⟩()
           end
 
           def bump → void
@@ -2923,7 +2923,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             @shop = new Shop
-            @history = []
+            @history = new Array⟨Integer⟩()
           end
 
           def refill → void
@@ -3246,7 +3246,7 @@ class TypeCheckerTest < Minitest::Test
 
           def built(n :: Integer) → frozen Array⟨Integer⟩
             ensures result.size = 1
-            let parts = [] :: fresh Array⟨Integer⟩
+            let parts = new Array⟨Integer⟩()
             parts << n
             parts
           end
@@ -3280,7 +3280,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def branch(c :: bool) → void
-            let xs = [1, 2]
+            let xs = [1, 2].dup
             if c
               keep(xs)
             end
@@ -3288,7 +3288,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def ensured → frozen Array⟨Integer⟩
-            let xs = [1, 2]
+            let xs = [1, 2].dup
             begin
               return xs
             ensure
@@ -3297,13 +3297,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def elements → frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
-            let xs = [1, 2]
+            let xs = [1, 2].dup
             { a: xs } :: frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
           end
 
           def extern_place → frozen Array⟨frozen Array⟨Integer⟩⟩
-            let xss = [] :: fresh Array⟨frozen Array⟨Integer⟩⟩
-            xss << [1]
+            let xss = new Array⟨frozen Array⟨Integer⟩⟩()
+            xss << [1].dup
             xss
           end
         end
@@ -3315,6 +3315,117 @@ class TypeCheckerTest < Minitest::Test
 
         class Sub < Base
           override def take(xs :: view Array⟨Integer⟩) → void
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # An array or a hash literal is frozen, in the Ruby too: a collection that changes is written `new Array⟨T⟩()`,
+  # `new Hash⟨K, V⟩()`, or a copy of a literal, `[2].dup`, whose elements are known
+  def test_literals_are_frozen
+    assert_errors(
+      [
+        "19:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "20:9: `[]=` is not pure, and cannot be called on `frozen Hash⟨Symbol, Integer⟩`, which does not change",
+        "38:4: the postcondition `result.elements = [1, 3]` of `changing_wrong` does not hold",
+        "43:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
+        "44:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
+        "46:15: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
+        "48:17: expected `Hash⟨Symbol, Integer⟩`, but `frozen Hash⟨Symbol, Integer⟩`: a literal is frozen, so write `new Hash⟨Symbol, Integer⟩()` for a hash that changes"
+      ],
+      <<~ROUPE
+        class Log
+          let @lines :: own Array⟨Integer⟩
+          let @counts :: own Hash⟨Symbol, Integer⟩
+          var @shared :: Array⟨Integer⟩
+
+          def initialize(shared :: Array⟨Integer⟩) → void
+            @lines = new Array⟨Integer⟩()
+            @counts = new Hash⟨Symbol, Integer⟩()
+            @shared = shared
+          end
+
+          def literal → Integer
+            ensures result = 2
+            let xs = [1, 2]
+            let table = { a: 1 }
+            @lines << 3
+            @counts[:a] = 2
+            assert table.entries[:a] = 1 ∧ xs.elements = [1, 2]
+            xs << 3
+            table[:b] = 2
+            xs.size
+          end
+
+          def changing → fresh Array⟨Integer⟩
+            ensures result.elements = [1, 2, 3]
+            let made = new Array⟨Integer⟩()
+            assert made.size = 0
+            made << 1
+            let copied = [2].dup
+            copied << 3
+            made + copied
+          end
+
+          def changing_wrong → fresh Array⟨Integer⟩
+            ensures result.elements = [1, 3]
+            let made = [1].dup
+            made << 2
+            made
+          end
+
+          def given(counts :: Hash⟨Symbol, Integer⟩) → void
+            modifies @shared
+            @shared = [1]
+            @shared = [] :: Array⟨Integer⟩
+            @shared = new Array()
+            let none = []
+            use([1], counts)
+            use(@shared, {})
+          end
+
+          def use(xs :: view Array⟨Integer⟩, counts :: Hash⟨Symbol, Integer⟩) → void
+          end
+
+          def either(c :: bool) → Integer
+            ensures result ≥ 1
+            let ys = c ? [1].dup : [2, 3]
+            ys.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A tuple and a record, which the Ruby freezes as literals, take only `pure` methods, and are given as a frozen array
+  # and a frozen hash
+  def test_tuples_and_records_are_frozen
+    assert_errors(
+      [
+        "13:13: expected `Array⟨Integer | String⟩`, but `[Integer, String]`",
+        "14:9: `<<` is not pure, and cannot be called on `[Integer, String]`, which does not change",
+        "14:9: `<<` changes an object of `Array`, which is not in the `modifies` of `store`",
+        "17:10: `[]=` is not pure, and cannot be called on `{ a: Integer, b: String }`, which does not change"
+      ],
+      <<~ROUPE
+        class Pairs
+          var @items :: Array⟨Integer | String⟩
+
+          def initialize → void
+            @items = new Array()
+          end
+
+          def store → void
+            modifies @items
+            let pair = [1, "a"] :: [Integer, String]
+            let seen = pair :: view Array⟨Integer | String⟩
+            let kept = pair :: frozen Array⟨Integer | String⟩
+            @items = pair
+            pair << 2
+            let record = { a: 1, b: "x" } :: { a: Integer, b: String }
+            let read = record :: view Hash⟨Symbol, Integer | String⟩
+            record[:a] = 2
           end
         end
       ROUPE
@@ -3995,7 +4106,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Tree
           # The methods of the upper bound
-          def self.first⟨N < Node⟩(nodes :: Array⟨N⟩) → Integer
+          def self.first⟨N < Node⟩(nodes :: view Array⟨N⟩) → Integer
             nodes.fetch(0).location
           end
 
@@ -4004,7 +4115,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A value of `N` is a `Node`, also in a block and in a lambda
-          def self.sum⟨N < Node⟩(node :: N, others :: Array⟨N⟩, last :: N?) → Integer
+          def self.sum⟨N < Node⟩(node :: N, others :: view Array⟨N⟩, last :: N?) → Integer
             let read = ->(other :: N) { other.location }
             location(node) + others.sum { |other| other.location } + read.call(node) + (last&.location || 0)
           end
@@ -4083,11 +4194,11 @@ class TypeCheckerTest < Minitest::Test
         class Tree
           # Nothing decides `N`, which is its upper bound
           def self.none⟨N < Node⟩ → Array⟨N⟩
-            []
+            new Array⟨N⟩()
           end
 
           def self.wrap⟨N < Node⟩(node :: N) → Array⟨N⟩
-            [node]
+            [node].dup
           end
 
           def self.outer⟨M < Node⟩(node :: M) → Array⟨M⟩
@@ -4244,12 +4355,13 @@ class TypeCheckerTest < Minitest::Test
         "46:16: the type parameter `T` of `Box` is `T`, which is not `Node`",
         "48:16: the type parameter `T` of `Box` is `String`, which is not `Node`",
         "49:16: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
+        "52:17: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "67:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "71:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "71:39: the type parameter `B` of `Pair` is `Leaf`, which is not `Node`",
         "74:28: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "74:44: the type parameter `T` of `Box` is `String`, which is not `Node`",
-        "75:22: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
+        "75:20: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
         "80:31: the type parameter `T` of `Box` is `N`, which is not `Node`"
       ],
       <<~ROUPE
@@ -4277,7 +4389,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def twice → Array⟨Box⟨T⟩⟩
-            [new Box(@item), new Box⟨T⟩(@item)]
+            [new Box(@item), new Box⟨T⟩(@item)].dup
           end
 
           # A parameter of the method hides the one of the class
@@ -4304,7 +4416,7 @@ class TypeCheckerTest < Minitest::Test
           let @boxes :: Array⟨Box⟨Integer⟩⟩
 
           def initialize → void
-            @boxes = []
+            @boxes = new Array⟨Box⟨Integer⟩⟩()
           end
 
           def self.good(node :: Node, leaf :: Leaf) → Integer
@@ -4327,7 +4439,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def self.parameter(box :: Box⟨Integer⟩) → Box⟨String⟩?
-            let boxes = [] :: Array⟨Box⟨Leaf⟩⟩
+            let boxes = new Array⟨Box⟨Leaf⟩⟩()
             puts box.location, boxes.size
             nil
           end
@@ -4377,8 +4489,8 @@ class TypeCheckerTest < Minitest::Test
           let @names :: own Array⟨String⟩
 
           def initialize → void
-            @counters = [new Counter]
-            @names = []
+            @counters = new Array⟨own Counter⟩()
+            @names = new Array⟨String⟩()
           end
 
           pure def counters → own Array⟨own Counter⟩
@@ -4440,7 +4552,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          def self.pair(xs :: Array⟨String⟩) → Array⟨String⟩
+          def self.pair(xs :: Array⟨String⟩) → frozen Array⟨String⟩
             if xs.size > 1
               let a = xs[0]
               let b = xs[1]
@@ -4587,7 +4699,7 @@ class TypeCheckerTest < Minitest::Test
         def self.words(text :: String) → Array⟨String⟩
           diverges
           let scanner = new StringScanner(text)
-          let words = [] :: Array⟨String⟩
+          let words = new Array⟨String⟩()
           until scanner.eos?
             let start = scanner.pos
             scanner.skip(/\\s+/)
@@ -4696,7 +4808,7 @@ class TypeCheckerTest < Minitest::Test
         def initialize → void
           ensures state′ = :open
           @state = :open
-          @items = []
+          @items = new Array⟨String⟩()
         end
 
         pure def open? → bool
@@ -5149,7 +5261,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def literal(a :: Integer, b :: Integer) → void
-          let xs = [a, b]
+          let xs = [a, b].dup
           assert xs.elements = [a, b]
           xs << a
           assert xs.elements = [a, b, a]
@@ -5268,14 +5380,14 @@ class TypeCheckerTest < Minitest::Test
       class Filler
         def run → Integer
           ensures result = 11
-          let xs = [1, 2] :: Array⟨Integer⟩
+          let xs = [1, 2].dup :: Array⟨Integer⟩
           xs[2] = 3
           xs[0] = 5
           xs.fetch(2) + xs.fetch(0) + xs.size
         end
 
         def holes → Integer
-          let xs = [] :: Array⟨Integer⟩
+          let xs = new Array⟨Integer⟩()
           xs[3] = 1
           xs.fetch(0) + 1
         end
@@ -5313,7 +5425,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures items′ = []
-          @items = []
+          @items = new Array⟨Integer⟩()
         end
 
         def add(item :: Integer) → void
@@ -5360,7 +5472,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures items′ = []
-          @items = [1]
+          @items = [1].dup
         end
 
         def add(item :: Integer) → void
@@ -5393,7 +5505,7 @@ class TypeCheckerTest < Minitest::Test
           model items = @items
 
           def initialize → void
-            @items = []
+            @items = new Array⟨String⟩()
           end
         end
       ROUPE
@@ -5585,9 +5697,9 @@ class TypeCheckerTest < Minitest::Test
         invariant @first ≠ @second
 
         def initialize → void
-          @first = []
-          @second = []
-          @kept = []
+          @first = new Array⟨Integer⟩()
+          @second = new Array⟨Integer⟩()
+          @kept = new Array⟨Integer⟩()
         end
 
         attr_reader :kept
@@ -5604,8 +5716,8 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def literals(a :: Integer, b :: Integer) → void
-          let xs = [a, b]
-          let ys = [a, b]
+          let xs = [a, b].dup
+          let ys = [a, b].dup
           xs.clear
           assert ys.elements = [a, b]
         end
@@ -5627,7 +5739,7 @@ class TypeCheckerTest < Minitest::Test
 
         def fields → void
           ensures @first.size′ = @first.size
-          let ys = [2]
+          let ys = [2].dup
           ys << 1
           @second << 1
           assert ys.size = 2
@@ -5642,7 +5754,7 @@ class TypeCheckerTest < Minitest::Test
 
         def made → fresh Array⟨Integer⟩
           ensures result.size′ = 1
-          [1]
+          [1].dup
         end
 
         def results → void
@@ -5653,11 +5765,11 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def loops(count :: Integer) → void
-          var last = [0]
+          var last = [0].dup
           var index = 0
           while index < count
             decreases count - index
-            let next_one = [index]
+            let next_one = [index].dup
             assert next_one ≠ last
             last = next_one
             index = index + 1
@@ -5666,8 +5778,8 @@ class TypeCheckerTest < Minitest::Test
 
         def later(box :: Box) → void
           modifies box
-          box.keep([1])
-          let xs = [2]
+          box.keep([1].dup)
+          let xs = [2].dup
           assert box.kept ≠ xs
         end
       end
@@ -5691,9 +5803,9 @@ class TypeCheckerTest < Minitest::Test
         var @kept :: Array⟨Integer⟩
 
         def initialize(other :: Box?, same :: bool) → void
-          @second = []
-          @kept = []
-          @first = [1]
+          @second = new Array⟨Integer⟩()
+          @kept = new Array⟨Integer⟩()
+          @first = [1].dup
           var seen = other
           if same
             seen = self
@@ -5751,10 +5863,10 @@ class TypeCheckerTest < Minitest::Test
 
         def later(box :: Box) → void
           modifies box
-          let xs = [1]
+          let xs = [1].dup
           box.keep(xs)
           assert box.kept ≠ xs
-          box.keep([2])
+          box.keep([2].dup)
           assert box.kept ≠ xs
         end
 
@@ -5797,7 +5909,7 @@ class TypeCheckerTest < Minitest::Test
           let @holders :: own Array⟨Holder⟩
 
           def initialize → void
-            @holders = []
+            @holders = new Array⟨Holder⟩()
           end
 
           def add(holder :: Holder) → void
@@ -6187,7 +6299,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(log :: Array⟨Integer⟩) → void
             ensures lines′ = []
-            @lines = []
+            @lines = new Array⟨Integer⟩()
             @log = log
           end
 
@@ -6242,7 +6354,7 @@ class TypeCheckerTest < Minitest::Test
           let @items :: own Array⟨Integer⟩
 
           def initialize → void
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def add(item :: Integer) → void
@@ -6327,20 +6439,20 @@ class TypeCheckerTest < Minitest::Test
             @first = given
             @second = taken
             @third = taken
-            @all = []
-            @new = []
-            @rows = []
+            @all = new Array⟨own Array⟨Integer⟩⟩()
+            @new = new Array⟨Integer⟩()
+            @rows = new Array()
           end
 
           attr_writer :second
 
           def created → void
             modifies @second, @third
-            let made = [1]
+            let made = [1].dup
             @second = made
             made << 2
             @third = made
-            @third ||= [3]
+            @third ||= [3].dup
             @second += [4]
           end
 
@@ -6355,7 +6467,7 @@ class TypeCheckerTest < Minitest::Test
 
           def elements → void
             modifies @second
-            let made = [1]
+            let made = [1].dup
             @all << made
             @second = made
             @second = @all.fetch(0)
@@ -6363,22 +6475,22 @@ class TypeCheckerTest < Minitest::Test
 
           def returned(flag :: bool) → void
             modifies @second, @third
-            let made = [1]
+            let made = [1].dup
             let same = made.push(2)
             @second = made
             @third = same
-            let other = [3]
+            let other = [3].dup
             other.tap { |inner| @second = inner }
-            let maybe = flag ? [4] : nil
-            @second = maybe || [5]
-            @third = maybe || [6]
+            let maybe = flag ? [4].dup : nil
+            @second = maybe || [5].dup
+            @third = maybe || [6].dup
           end
 
           def stored(keeper :: Keeper) → void
             modifies keeper
-            let made = [1]
+            let made = [1].dup
             (2..3).each { |n| keeper.kept = made.push(n) }
-            let once = [3]
+            let once = [3].dup
             let first = new Keeper(once.push(4))
             let second = new Keeper(once)
           end
@@ -6419,12 +6531,12 @@ class TypeCheckerTest < Minitest::Test
         let @all :: own Array⟨own Counter⟩
 
         def initialize → void
-          @first = []
-          @second = []
+          @first = new Array⟨Integer⟩()
+          @second = new Array⟨Integer⟩()
           @third = nil
           @left = new Counter()
           @right = new Counter()
-          @all = []
+          @all = new Array⟨own Counter⟩()
         end
 
         attr_reader :first, :left
@@ -6437,7 +6549,7 @@ class TypeCheckerTest < Minitest::Test
         def replace → void
           modifies @third
           ensures  @second.size′ = @second.size
-          let made = [1]
+          let made = [1].dup
           @third = made
           made << 2
         end
@@ -6568,7 +6680,7 @@ class TypeCheckerTest < Minitest::Test
             all(*numbers)
             add(*pair)
             options(**counts)
-            let made = [1]
+            let made = [1].dup
             let both = [made, made]
             take(*both)
           end
@@ -6636,7 +6748,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(names :: Array⟨String⟩) → void
             @names = names
-            @items = []
+            @items = new Array⟨Integer⟩()
             @total = 0
           end
 
@@ -6681,7 +6793,7 @@ class TypeCheckerTest < Minitest::Test
             @names[0] ||= "y"
             @items[0] ||= 1
             self.total += 1
-            let made = ["a"]
+            let made = ["a"].dup
             made[0] += "b"
             made[1] ||= "c"
             let size = (names[2] ||= "z").size
@@ -6788,8 +6900,11 @@ class TypeCheckerTest < Minitest::Test
         "107:22: expected `(λ(own Counter) → unique Counter) | nil`, but `λ(view Counter) → own Counter`",
         "108:11: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
         "109:13: expected `unique Counter`, but `own Counter`",
+        "109:12: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
         "114:12: expected `unique Counter`, but `own Counter`",
+        "114:11: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
         "115:21: expected `unique Counter`, but `own Counter`",
+        "115:13: expected `unique Hash⟨Symbol, own Counter⟩`, but `frozen Hash⟨Symbol, own Counter⟩`: a literal is frozen, so write `new Hash⟨Symbol, own Counter⟩()` for a hash that changes",
         "116:13: expected `unique Counter`, but `own Counter`",
         "116:20: expected `unique Counter`, but `own Counter`",
         "118:12: expected `[unique Counter, unique Counter]`, but `[own Counter, own Counter]`",
@@ -6868,14 +6983,14 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(helper :: Helper) → void
             @left = new Counter()
-            @all = [new Counter()]
-            @more = []
-            @named = { first: new Counter() }
+            @all = new Array⟨own Counter⟩()
+            @more = new Array⟨own Counter⟩()
+            @named = new Hash⟨Symbol, own Counter⟩()
             @pair = [new Counter(), new Counter()]
             @slots = { left: new Counter() }
             @box = new Box⟨own Counter⟩(new Counter())
             @other = new Box⟨own Counter⟩(new Counter())
-            @list = []
+            @list = new Array⟨own Counter⟩()
             @helper = helper
           end
 
@@ -6955,7 +7070,7 @@ class TypeCheckerTest < Minitest::Test
             @all[0] = new Counter()
             @all[1] ||= new Counter()
             @all.push(new Counter(), new Counter())
-            @all.concat([new Counter()])
+            @all << new Counter()
             @named[:left] = new Counter()
             @list << new Counter()
             @more = names.map { |name| new Counter() }
@@ -7062,8 +7177,8 @@ class TypeCheckerTest < Minitest::Test
           let @all :: own Array⟨own Counter⟩
 
           def initialize → void
-            @list = []
-            @all = []
+            @list = new Array⟨own Counter⟩()
+            @all = new Array⟨own Counter⟩()
           end
 
           def poke(board :: Board, xs :: Array⟨own Counter⟩, named :: Hash⟨Symbol, own Counter⟩) → void
@@ -7172,7 +7287,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(items :: unique Array⟨Integer⟩, fixed :: fresh Array⟨Integer⟩) → void
             @items = items
-            @other = []
+            @other = new Array⟨Integer⟩()
             @fixed = fixed.freeze
           end
 
@@ -7227,12 +7342,12 @@ class TypeCheckerTest < Minitest::Test
             buffer.replace(given)
             buffer.replace(given)
             buffer.replace(shared)
-            buffer.replace([1, 2])
+            buffer.replace([1, 2].dup)
             let copy = buffer.copy
             copy << 3
             buffer.replace(copy)
             copy << 4
-            buffer.kept([3])
+            buffer.kept([3].dup)
             buffer.kept(buffer.copy)
             let both = buffer.copy
             let alias_one = both
@@ -7241,7 +7356,7 @@ class TypeCheckerTest < Minitest::Test
 
           def older(buffer :: Buffer) → Integer
             ensures result = 1
-            let before = [1]
+            let before = [1].dup
             let copy = buffer.copy
             copy << 3
             before.size
@@ -7258,14 +7373,14 @@ class TypeCheckerTest < Minitest::Test
           def handed(buffer :: Buffer) → Integer
             modifies buffer
             ensures result = 1
-            let before = [1]
+            let before = [1].dup
             let after = buffer.passed(before)
             after << 3
             before.size
           end
 
           def types(xs :: Array⟨unique Buffer⟩) → void
-            let ys = [1] :: unique Array⟨Integer⟩
+            let ys = [1].dup :: unique Array⟨Integer⟩
           end
 
           def lambdas → void
@@ -7274,7 +7389,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def each_new(&blk :: λ(fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩) → fresh Array⟨Integer⟩
-            yield [1]
+            yield [1].dup
           end
 
           def blocks → void
@@ -7348,7 +7463,7 @@ class TypeCheckerTest < Minitest::Test
 
           def given(sink :: Sink, flag :: bool) → void
             modifies sink
-            let xs = [1]
+            let xs = [1].dup
             if flag
               sink.take(xs)
             end
@@ -7357,7 +7472,7 @@ class TypeCheckerTest < Minitest::Test
 
           def kept(flag :: bool) → Integer
             ensures result = 2
-            let xs = [1]
+            let xs = [1].dup
             if flag
               let ys = xs
             end
@@ -7370,7 +7485,7 @@ class TypeCheckerTest < Minitest::Test
           var @all :: own Array⟨Integer⟩
 
           def initialize → void
-            @all = []
+            @all = new Array⟨Integer⟩()
           end
 
           def take(xs :: unique Array⟨Integer⟩) → void
@@ -7408,10 +7523,10 @@ class TypeCheckerTest < Minitest::Test
           var @counters :: unique Array⟨own Lexer⟩
 
           def initialize → void
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             @count = 0
-            @fixed = []
-            @counters = []
+            @fixed = new Array⟨Token⟩()
+            @counters = new Array⟨own Lexer⟩()
           end
 
           def push(token :: Token) → void
@@ -7429,7 +7544,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result.size = @tokens.size
             ensures @tokens.size′ = 0
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             tokens
           end
 
@@ -7446,7 +7561,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens
             let tokens = @tokens
             let again = @tokens
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             tokens
           end
 
@@ -7454,7 +7569,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens
             let tokens = @tokens
             bump
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             tokens
           end
 
@@ -7529,7 +7644,7 @@ class TypeCheckerTest < Minitest::Test
           var @all :: own Array⟨Token⟩
 
           def initialize → void
-            @all = []
+            @all = new Array⟨Token⟩()
           end
 
           def take(tokens :: unique Array⟨Token⟩) → void
@@ -7546,7 +7661,7 @@ class TypeCheckerTest < Minitest::Test
           attr_writer :pending
 
           def initialize → void
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             @pending = nil
             @count = 0
           end
@@ -7560,7 +7675,7 @@ class TypeCheckerTest < Minitest::Test
           def swap_out(sink :: Sink) → Token
             modifies @tokens, sink
             let old = @tokens
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             sink.take(old)
             new Token(kind: :word, text: "a")
           end
@@ -7592,7 +7707,7 @@ class TypeCheckerTest < Minitest::Test
             while i < 3
               decreases 3 - i
               let old = @tokens
-              @tokens = []
+              @tokens = new Array⟨Token⟩()
               sink.take(old)
               i += 1
             end
@@ -7616,7 +7731,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens, sink
             xs.each do |x|
               let old = @tokens
-              @tokens = []
+              @tokens = new Array⟨Token⟩()
               sink.take(old)
             end
             xs.each do |x|
@@ -7635,7 +7750,7 @@ class TypeCheckerTest < Minitest::Test
           def given_in_branch(flag :: bool, sink :: Sink) → void
             modifies @tokens, sink
             let old = @tokens
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
             if flag
               sink.take(old)
             end
@@ -7660,9 +7775,9 @@ class TypeCheckerTest < Minitest::Test
 
           def pending(token :: Token) → void
             modifies @pending
-            @pending ||= []
+            @pending ||= new Array⟨Token⟩()
             @pending&.push(token)
-            let again = (@pending ||= [])
+            let again = (@pending ||= new Array⟨Token⟩())
             if @pending
               @pending.size
             end
@@ -7683,7 +7798,7 @@ class TypeCheckerTest < Minitest::Test
 
           def assigned → unique Array⟨Token⟩
             modifies @tokens
-            @tokens = []
+            @tokens = new Array⟨Token⟩()
           end
 
           def given(tokens :: unique Array⟨Token⟩) → void
@@ -7707,8 +7822,8 @@ class TypeCheckerTest < Minitest::Test
             let tokens = lexer.tokens
             tokens << new Token(kind: :word, text: "a")
             sink.take(lexer.tokens)
-            lexer.pending = []
-            let written = (lexer.pending = [])
+            lexer.pending = new Array⟨Token⟩()
+            let written = (lexer.pending = new Array⟨Token⟩())
             written << new Token(kind: :word, text: "a")
           end
         end
@@ -7743,7 +7858,7 @@ class TypeCheckerTest < Minitest::Test
           var @items :: own Array⟨Integer⟩
 
           def initialize → void
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def add(item :: Integer) → void
@@ -7875,9 +7990,9 @@ class TypeCheckerTest < Minitest::Test
           let @log :: Array⟨Integer⟩
 
           def initialize(log :: Array⟨Integer⟩) → void
-            @tokens = []
-            @other = []
-            @owned = []
+            @tokens = new Array⟨Integer⟩()
+            @other = new Array⟨Integer⟩()
+            @owned = new Array⟨Integer⟩()
             @log = log
           end
 
@@ -7932,7 +8047,7 @@ class TypeCheckerTest < Minitest::Test
             ensures @owned.size′ = @tokens.size + 1
             let n = @tokens.size
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             @owned = tokens
             @owned << 5
             tokens.size == n ? 0 : 1
@@ -7942,7 +8057,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens, @owned
             ensures result = 0
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             @owned = tokens
             let n = @owned.size
             @tokens << 5
@@ -7952,7 +8067,7 @@ class TypeCheckerTest < Minitest::Test
           def replaced(xs :: Array⟨Integer⟩) → void
             modifies @tokens, xs
             ensures @tokens.size′ = 0
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             xs << 1
           end
 
@@ -7976,7 +8091,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result.size′ = @tokens.size
             ensures @tokens.size′ = 0
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             tokens
           end
         end
@@ -8029,8 +8144,8 @@ class TypeCheckerTest < Minitest::Test
           attr_reader :tokens
 
           def initialize → void
-            @tokens = []
-            @pending = []
+            @tokens = new Array⟨Integer⟩()
+            @pending = new Array⟨Integer⟩()
           end
 
           def give(xs :: unique Array⟨Integer⟩) → void
@@ -8043,7 +8158,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens, @pending
             ensures result = 0
             let a = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             give(a)
             let n = a.size
             @pending << 1
@@ -8072,7 +8187,7 @@ class TypeCheckerTest < Minitest::Test
             while i < n
               decreases n - i
               let a = @tokens
-              @tokens = []
+              @tokens = new Array⟨Integer⟩()
               @pending = a
               @tokens << 1
               i += 1
@@ -8086,7 +8201,7 @@ class TypeCheckerTest < Minitest::Test
             let v = @pending :: view Array⟨Integer⟩
             let n = v.size
             let b = @pending
-            @pending = []
+            @pending = new Array⟨Integer⟩()
             @tokens = b
             @tokens << 1
             v.size == n ? 0 : 1
@@ -8098,7 +8213,7 @@ class TypeCheckerTest < Minitest::Test
             let v = @pending :: view Array⟨Integer⟩
             let n = v.size
             let b = @pending
-            @pending = []
+            @pending = new Array⟨Integer⟩()
             b << 1
             v.size == n ? 0 : 1
           end
@@ -8106,7 +8221,7 @@ class TypeCheckerTest < Minitest::Test
           def given_in_branch(c :: bool) → Integer
             modifies @tokens, @pending
             ensures result = 0
-            let a = [1]
+            let a = [1].dup
             let n = a.size
             if c
               @pending = a
@@ -8129,7 +8244,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result = 0
             let n = @pending.size
             let a = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             a << 1
             @pending.size == n ? 0 : 1
           end
@@ -8144,7 +8259,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result = 0
             let v = lexer.tokens
             let n = v.size
-            let a = [1, 2]
+            let a = [1, 2].dup
             lexer.give(a)
             lexer.tokens.size == n ? 0 : 1
           end
@@ -8154,7 +8269,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result = 0
             let n = xs.size
             lexer.give(xs)
-            lexer.parameter([])
+            lexer.parameter(new Array⟨Integer⟩())
             xs.size == n ? 0 : 1
           end
         end
@@ -8174,7 +8289,7 @@ class TypeCheckerTest < Minitest::Test
           var @tokens :: unique Array⟨Integer⟩
 
           def initialize → void
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
           end
 
           def push(x :: Integer) → void
@@ -8186,7 +8301,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens
             ensures result = @tokens
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             tokens
           end
 
@@ -8194,7 +8309,7 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens
             ensures result = @tokens
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             tokens
           end
         end
@@ -8205,7 +8320,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             @lexer = new Lexer()
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def run → Integer
@@ -8249,7 +8364,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures tokens′ = []
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
           end
 
           def push(x :: Integer) → void
@@ -8263,7 +8378,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result.elements′ = tokens
             ensures tokens′ = []
             let tokens = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             tokens
           end
 
@@ -8315,7 +8430,7 @@ class TypeCheckerTest < Minitest::Test
           let @size :: Integer
 
           def initialize(size :: Integer) → void
-            @items = []
+            @items = new Array⟨Integer⟩()
             @size = size
           end
         end
@@ -8345,7 +8460,7 @@ class TypeCheckerTest < Minitest::Test
           attr_reader :tokens
 
           def initialize → void
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             @buffer = new Buffer(1)
           end
 
@@ -8360,14 +8475,14 @@ class TypeCheckerTest < Minitest::Test
             modifies @tokens
             let tokens = @tokens
             let watcher = new Watcher(self, tokens)
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
           end
 
           def read → unique Array⟨Integer⟩
             modifies @tokens
             let tokens = @tokens
             let reader = new Reader(self)
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             tokens
           end
         end
@@ -8390,9 +8505,9 @@ class TypeCheckerTest < Minitest::Test
           attr_reader :tokens
 
           def initialize → void
-            @owned = []
-            @tokens = []
-            @pending = []
+            @owned = new Array⟨Integer⟩()
+            @tokens = new Array⟨Integer⟩()
+            @pending = new Array⟨Integer⟩()
           end
 
           def later → Integer
@@ -8400,7 +8515,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result = 0
             @tokens << 1
             let t = @tokens
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             @pending = t
             let n = @pending.size
             n == 100 ? 1 : 1
@@ -8416,7 +8531,7 @@ class TypeCheckerTest < Minitest::Test
             ensures result = 0
             @pending << 1
             let t = @pending
-            @pending = []
+            @pending = new Array⟨Integer⟩()
             let a = identity(t)
             let n = a.size
             n == 100 ? 1 : 1
@@ -8430,7 +8545,7 @@ class TypeCheckerTest < Minitest::Test
             let l = new Lexer()
             let v = other.tokens
             let n = v.size
-            @tokens = []
+            @tokens = new Array⟨Integer⟩()
             @owned << 1
             v.size == n ? 0 : 1
           end
@@ -8450,8 +8565,8 @@ class TypeCheckerTest < Minitest::Test
           var @right :: unique Array⟨Integer⟩
 
           def initialize → void
-            @left = []
-            @right = []
+            @left = new Array⟨Integer⟩()
+            @right = new Array⟨Integer⟩()
           end
 
           def swap → void
@@ -8777,7 +8892,7 @@ class TypeCheckerTest < Minitest::Test
           invariant ∀ counter ∈ @counters.elements. counter.count ≥ 0
 
           def initialize → void
-            @counters = []
+            @counters = new Array⟨own Counter⟩()
           end
 
           def add → void
@@ -8810,7 +8925,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures items′ = []
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def add(item :: Integer) → void
@@ -8885,7 +9000,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures entries′ = []
-            @entries = []
+            @entries = new Array⟨Entry⟩()
           end
 
           pure def largest_deposit → Entry?
@@ -9121,7 +9236,7 @@ class TypeCheckerTest < Minitest::Test
           def twos(n :: Integer) → Array⟨Integer⟩
             requires n ≥ 0
             ensures total(result.elements′) = 2 * n
-            let ys = [] :: Array⟨Integer⟩
+            let ys = new Array⟨Integer⟩()
             var i = 0
             while i < n
               invariant 0 ≤ i ≤ n
@@ -9185,7 +9300,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures entries′ = []
-            @entries = []
+            @entries = new Array⟨Entry⟩()
             @balance = 0
           end
 
@@ -9263,7 +9378,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures items′ = []
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def add(item :: Integer) → void
@@ -9359,7 +9474,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures entries′ = []
-            @entries = []
+            @entries = new Array⟨Entry⟩()
             @balance = 0
           end
 
@@ -9816,7 +9931,7 @@ class TypeCheckerTest < Minitest::Test
             decreases n
 
           def initialize → void
-            @items = []
+            @items = new Array⟨Integer⟩()
           end
 
           def add(item :: Integer) → void
@@ -10476,7 +10591,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(depth :: Integer) → void
             decreases depth
-            let children = [] :: Array⟨Tree⟩
+            let children = new Array⟨Tree⟩()
             if depth > 0
               children << new Tree(depth - 1)
             end
@@ -10985,7 +11100,7 @@ class TypeCheckerTest < Minitest::Test
           var @count :: Integer
 
           def initialize → void
-            @items = []
+            @items = new Array⟨Integer⟩()
             @count = 0
           end
 
@@ -11105,7 +11220,7 @@ class TypeCheckerTest < Minitest::Test
 
           # The inner call keeps `xs`, as each of its rounds does, so the outer round keeps it too
           def self.nested(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
-            let log = [] :: Array⟨Integer⟩
+            let log = new Array⟨Integer⟩()
             xs.each do |x|
               xs.each { |y| log << y }
             end
@@ -11114,7 +11229,7 @@ class TypeCheckerTest < Minitest::Test
 
           # The inner block keeps what the outer one keeps too
           def self.apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Array⟨Integer⟩
-            let log = [] :: Array⟨Integer⟩
+            let log = new Array⟨Integer⟩()
             xs.each do |x|
               ys.each { |y| log << y }
             end
@@ -11137,7 +11252,7 @@ class TypeCheckerTest < Minitest::Test
 
           # A loop in the block keeps what the block keeps
           def self.loops(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
-            let log = [] :: Array⟨Integer⟩
+            let log = new Array⟨Integer⟩()
             xs.each do |x|
               var i = 0
               while i < 3
@@ -11244,7 +11359,7 @@ class TypeCheckerTest < Minitest::Test
         class Hashed
           # `key?` calls `hash` and `eql?` of the key
           override pure def eql?(other :: unknown) → bool
-            let found = {} :: Hash⟨Hashed, Integer⟩
+            let found = new Hash⟨Hashed, Integer⟩()
             found.key?(self)
           end
         end
@@ -12302,7 +12417,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures entries′ = []
-            @entries = []
+            @entries = new Array⟨Entry⟩()
           end
 
           pure def covers?(amount :: amount) → bool ≜ amount ≤ entries.size
@@ -12524,17 +12639,17 @@ class TypeCheckerTest < Minitest::Test
             new Pair(left: a.right, right: a.left + 1)
           end
 
-          pure def listed(a :: Pair) → fresh Array⟨Integer⟩
+          pure def listed(a :: Pair) → frozen Array⟨Integer⟩
             ensures result.elements = [a.right, a.left + 1]
             [a.right, a.left + 1]
           end
 
-          pure def made(count :: Integer) → fresh Array⟨Pair⟩
+          pure def made(count :: Integer) → frozen Array⟨Pair⟩
             ensures result.elements = [Pair(count * 2, 0)]
             [new Pair(left: count * 2, right: 0)]
           end
 
-          pure def literal → fresh Array⟨Integer⟩
+          pure def literal → frozen Array⟨Integer⟩
             ensures result.elements = [3, 1]
             let pair = new Pair(left: 1, right: 2)
             [pair.right + 1, pair.left]
@@ -12546,7 +12661,7 @@ class TypeCheckerTest < Minitest::Test
             new Pair(left: pair.left + 2, right: 0)
           end
 
-          pure def wrong_list → fresh Array⟨Integer⟩
+          pure def wrong_list → frozen Array⟨Integer⟩
             ensures result.elements = [1, 3]
             let pair = new Pair(left: 1, right: 2)
             [pair.right + 1, pair.left]
@@ -12569,14 +12684,14 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
         data Wrong⟨T⟩(
-          taken = [] :: Array⟨T⟩,
+          taken = [] :: frozen Array⟨T⟩,
           flag = 1 :: bool,
           depth = -1 :: Integer where depth ≥ 0,
-          items = [1] :: Array⟨T⟩
+          items = [1] :: frozen Array⟨T⟩
         )
         end
 
-        data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool,
+        data Locals(name :: Symbol, taken = [] :: frozen Array⟨Symbol⟩, model = false :: bool,
                     depth = 0 :: Integer where depth ≥ 0, note :: String?)
         end
 
@@ -12684,7 +12799,7 @@ class TypeCheckerTest < Minitest::Test
             ensures @balance′ = 0
             @balance = 0
             @tries = 0
-            @notes = []
+            @notes = new Array⟨Integer⟩()
           end
 
           attr_reader :balance
@@ -13100,7 +13215,7 @@ class TypeCheckerTest < Minitest::Test
           def initialize → void
             ensures @count′ = 0
             @count = 0
-            @names = []
+            @names = new Array⟨String⟩()
           end
 
           attr_reader :count
@@ -13523,7 +13638,7 @@ class TypeCheckerTest < Minitest::Test
         let @log :: Array⟨Integer⟩
 
         def initialize(log :: Array⟨Integer⟩) → void
-          @items = []
+          @items = new Array⟨Integer⟩()
           @log = log
         end
 
@@ -13534,7 +13649,7 @@ class TypeCheckerTest < Minitest::Test
         # The new array is given to `self` before the exception
         def keep(n :: Integer) → void
           modifies @items
-          let items = [n]
+          let items = [n].dup
           begin
             @items = items
             raise new Overdraft("no") if n > 3
@@ -13546,7 +13661,7 @@ class TypeCheckerTest < Minitest::Test
         # The new array is not given yet where the exception is raised
         def later(n :: Integer) → void
           modifies @items
-          let items = [n]
+          let items = [n].dup
           begin
             raise new Overdraft("no") if n > 3
             @items = items
@@ -13569,9 +13684,9 @@ class TypeCheckerTest < Minitest::Test
         # A new object of the body in a variable from before it
         def assigned(n :: Integer) → void
           modifies @items
-          var items = [n]
+          var items = [n].dup
           begin
-            items = [n, n]
+            items = [n, n].dup
             raise new Overdraft("no") if n > 3
           rescue Overdraft
             assert items.size = 2
@@ -13861,7 +13976,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures lines′ = []
-          @lines = []
+          @lines = new Array⟨Integer⟩()
           @count = 0
         end
 
@@ -14176,7 +14291,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           @steps = 0
-          @marks = []
+          @marks = new Array⟨Integer⟩()
           super()
         end
 
@@ -14213,7 +14328,7 @@ class TypeCheckerTest < Minitest::Test
         def initialize → void
           super()
           @reads = 0
-          @marks = []
+          @marks = new Array⟨Integer⟩()
         end
       end
 
@@ -14379,7 +14494,7 @@ class TypeCheckerTest < Minitest::Test
           ensures marks′ = [] ∧ size′ = 0
           raise new Refused("no") if floor > 100
           @floor = floor
-          @marks = []
+          @marks = new Array⟨Integer⟩()
           @size = 0
           @tag = 0
         end
@@ -14799,7 +14914,7 @@ class TypeCheckerTest < Minitest::Test
         model entries = @entries
 
         def initialize → void
-          @entries = []
+          @entries = new Array⟨Integer⟩()
         end
 
         pure def take(count :: Integer where count ≥ 0) → Integer
@@ -14930,7 +15045,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures lines′ = []
-          @lines = []
+          @lines = new Array⟨Integer⟩()
         end
 
         def add(line :: Integer) → void
@@ -14961,7 +15076,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         pure def symbols → fresh Array⟨Symbol⟩ ≜ lines.first(1)
-          []
+          new Array⟨Symbol⟩()
         end
 
         pure def head → fresh Array⟨Integer⟩ ≜ lines.first
@@ -15276,7 +15391,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize(floor :: Integer) → void
           ensures entries′ = []
-          @entries = []
+          @entries = new Array⟨Entry⟩()
           @floor = floor
         end
 
@@ -15678,7 +15793,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures entries′ = []
-          @entries = []
+          @entries = new Array⟨Entry⟩()
         end
 
         # What `select` keeps and what `max_by` finds are known of the elements of the array
@@ -16199,7 +16314,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize() → void
             ensures entries′ = []
-            @entries = []
+            @entries = new Array⟨Entry⟩()
           end
 
           # The formula of a method that returns an array is a sequence, which a comprehension is
@@ -16334,7 +16449,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize() → void
           ensures entries′ = []
-          @entries = []
+          @entries = new Array⟨Entry⟩()
         end
 
         # What a new entry adds to the lines, without the elements of the sequences
@@ -16539,7 +16654,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Build
           def flat(types :: Array⟨ty⟩) → Array⟨ty ∖ (Union | Bottom)⟩
-            let members = [] :: Array⟨ty ∖ (Union | Bottom)⟩
+            let members = new Array⟨ty ∖ (Union | Bottom)⟩()
             types.each do |each_type|
               if each_type.is_a?(Union)
                 each_type.types.each { |member| members << member }
@@ -16551,7 +16666,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def wrong(types :: Array⟨ty⟩) → Array⟨ty ∖ Union⟩
-            let members = [] :: Array⟨ty ∖ Union⟩
+            let members = new Array⟨ty ∖ Union⟩()
             types.each do |each_type|
               if each_type.is_a?(Bottom)
                 members << each_type
@@ -16742,7 +16857,7 @@ class TypeCheckerTest < Minitest::Test
 
         pure def literal → Integer
           ensures result = 3
-          let h = { a: 1, b: 2 } :: Hash⟨Symbol, Integer⟩
+          let h = { a: 1, b: 2 } :: frozen Hash⟨Symbol, Integer⟩
           h.fetch(:a) + h.fetch(:b)
         end
 
@@ -16803,7 +16918,7 @@ class TypeCheckerTest < Minitest::Test
 
         pure def string_literal → Integer?
           ensures result = 1
-          let h = { "a" => 1 } :: Hash⟨String, Integer⟩
+          let h = { "a" => 1 } :: frozen Hash⟨String, Integer⟩
           h["a"]
         end
 
@@ -16837,7 +16952,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize → void
             ensures known′ = {}
-            @known = {}
+            @known = new Hash⟨Symbol, Decl⟩()
           end
 
           def add(decl :: Decl) → void
@@ -16877,7 +16992,7 @@ class TypeCheckerTest < Minitest::Test
           model index = @index
 
           def initialize → void
-            @index = {}
+            @index = new Hash⟨String, Integer⟩()
           end
         end
       ROUPE
@@ -17057,7 +17172,7 @@ class TypeCheckerTest < Minitest::Test
         model entries = @entries
 
         def initialize(title :: String) → void
-          @entries = []
+          @entries = new Array⟨Entry⟩()
           @title = title
         end
 
@@ -17396,7 +17511,7 @@ class TypeCheckerTest < Minitest::Test
         model entries = @entries
 
         def initialize → void
-          @entries = []
+          @entries = new Array⟨Integer⟩()
         end
 
         pure def recent(count :: Integer where count ≥ 0) → fresh Array⟨Integer⟩ ≜ entries.last(count)
@@ -18223,7 +18338,7 @@ class TypeCheckerTest < Minitest::Test
         let @parts :: own Array⟨Integer⟩
 
         def initialize → void
-          @parts = []
+          @parts = new Array⟨Integer⟩()
         end
       end
 
@@ -18721,7 +18836,7 @@ class TypeCheckerTest < Minitest::Test
         # An escaping block changes only the objects that it creates
         def timed(timer :: Timer) → void
           let n = timer.later {
-            let ys = [1]
+            let ys = [1].dup
             ys << 2
           }
           assert n = 1
@@ -18827,28 +18942,28 @@ class TypeCheckerTest < Minitest::Test
           ensures result.size = 2
           ensures result.elements = [5, 1]
           ensures result.size′ = 2
-          let ys = [5]
+          let ys = [5].dup
           ys << 1
           ys
         end
 
         pure def pair_wrong → fresh Array⟨Integer⟩
           ensures result.size = 1
-          let ys = [5]
+          let ys = [5].dup
           ys << 1
           ys
         end
 
         def shared → Array⟨Integer⟩
           ensures result.elements = [5, 1]
-          let ys = [5]
+          let ys = [5].dup
           ys << 1
           ys
         end
 
         def shared_wrong → Array⟨Integer⟩
           ensures result.elements = [5]
-          let ys = [5]
+          let ys = [5].dup
           ys << 1
           ys
         end
@@ -18886,7 +19001,7 @@ class TypeCheckerTest < Minitest::Test
         def early(short :: bool) → fresh Array⟨Integer⟩
           ensures short ⇒ result.size = 1
           ensures ¬short ⇒ result.size = 2
-          let ys = [5]
+          let ys = [5].dup
           if short
             return ys
           end
@@ -18896,7 +19011,7 @@ class TypeCheckerTest < Minitest::Test
 
         def early_wrong(short :: bool) → fresh Array⟨Integer⟩
           ensures result.size = 1
-          let ys = [5]
+          let ys = [5].dup
           if short
             return ys
           end
@@ -18922,21 +19037,21 @@ class TypeCheckerTest < Minitest::Test
 
         # The formula of a method that returns an array is of the array where the method returns
         pure def both → fresh Array⟨Integer⟩ ≜ [1, 2]
-          let ys = [1]
+          let ys = [1].dup
           ys << 2
           ys
         end
 
         pure def both_wrong → fresh Array⟨Integer⟩ ≜ [1]
-          let ys = [1]
+          let ys = [1].dup
           ys << 2
           ys
         end
 
         pure def chosen(first :: bool) → fresh Array⟨Integer⟩ ≜ [1, 2]
-          let ys = [1]
+          let ys = [1].dup
           ys << 2
-          let zs = [1, 2, 3]
+          let zs = [1, 2, 3].dup
           zs.pop
           first ? ys : zs
         end
@@ -19075,7 +19190,7 @@ class TypeCheckerTest < Minitest::Test
           ensures ¬given ⇒ result.size = 2
           ensures result.size′ ≥ 1
           xs << 1
-          let ys = [2]
+          let ys = [2].dup
           ys << 3
           given ? xs : ys
         end
@@ -19084,13 +19199,13 @@ class TypeCheckerTest < Minitest::Test
           modifies xs
           ensures result.size ≥ 1
           xs << 1
-          let ys = [2]
+          let ys = [2].dup
           ys << 3
           given ? xs : ys
         end
 
         # An element that is the object that the method created is known by what it is equal to
-        def counters → fresh Array⟨Counter⟩
+        def counters → frozen Array⟨Counter⟩
           ensures result.size = 1
           ensures ∀ counter ∈ result.elements. counter.count = 1
           let made = new Counter()
@@ -19098,7 +19213,7 @@ class TypeCheckerTest < Minitest::Test
           [made]
         end
 
-        def counters_wrong → fresh Array⟨Counter⟩
+        def counters_wrong → frozen Array⟨Counter⟩
           ensures ∀ counter ∈ result.elements. counter.count = 0
           let made = new Counter()
           made.bump
@@ -19130,7 +19245,7 @@ class TypeCheckerTest < Minitest::Test
         let @counters :: own Array⟨own Counter⟩
 
         def initialize → void
-          @counters = []
+          @counters = new Array⟨own Counter⟩()
         end
 
         # An element of what an array was where the method begins was there
@@ -19176,7 +19291,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures items′ = []
-          @items = []
+          @items = new Array⟨Integer⟩()
         end
 
         def add(item :: Integer) → void
@@ -19199,9 +19314,9 @@ class TypeCheckerTest < Minitest::Test
           ensures items = [1]
           ensures items′ = [1]
           ensures buffered′ = []
-          @items = []
+          @items = new Array⟨Integer⟩()
           @items << 1
-          @buffer = []
+          @buffer = new Array⟨Integer⟩()
         end
 
         # The array that the instance variable had is read without ′, and the one that it has with it
@@ -19210,14 +19325,14 @@ class TypeCheckerTest < Minitest::Test
           modifies buffered
           ensures buffered = [7]
           ensures buffered′ = [1]
-          @buffer = []
+          @buffer = new Array⟨Integer⟩()
           @buffer << 1
         end
 
         def renew_wrong → void
           modifies buffered
           ensures buffered = [1]
-          @buffer = []
+          @buffer = new Array⟨Integer⟩()
           @buffer << 1
         end
 
@@ -19225,7 +19340,7 @@ class TypeCheckerTest < Minitest::Test
         def renewed → view Array⟨Integer⟩
           modifies buffered
           ensures result.size = 1
-          @buffer = []
+          @buffer = new Array⟨Integer⟩()
           @buffer << 1
           @buffer
         end
@@ -19233,7 +19348,7 @@ class TypeCheckerTest < Minitest::Test
         def renewed_wrong → view Array⟨Integer⟩
           modifies buffered
           ensures result.size = 0
-          @buffer = []
+          @buffer = new Array⟨Integer⟩()
           @buffer << 1
           @buffer
         end
@@ -19246,12 +19361,12 @@ class TypeCheckerTest < Minitest::Test
         constraint ∀ row ∈ @rows.elements′. row.size ≤ row.size′
 
         def initialize → void
-          @rows = []
+          @rows = new Array⟨own Array⟨Integer⟩⟩()
         end
 
         def reset → void
           @rows.clear
-          let row = [1, 2]
+          let row = [1, 2].dup
           row.pop
           @rows << row
         end
@@ -19294,7 +19409,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize → void
           ensures items = []
-          @items = []
+          @items = new Array⟨Integer⟩()
           @items << 1
         end
       end
@@ -19379,14 +19494,14 @@ class TypeCheckerTest < Minitest::Test
         let @total :: own Counter
 
         def initialize → void
-          @log = []
+          @log = new Array⟨Integer⟩()
           @total = new Counter()
         end
 
         def make → fresh Array⟨Integer⟩
           ensures result.size = 2
           @log << 1
-          [1, 2]
+          [1, 2].dup
         end
 
         def grow(xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
@@ -19394,7 +19509,7 @@ class TypeCheckerTest < Minitest::Test
           ensures result.elements = [1, 2, 3]
           ensures xs.size′ = xs.size + 1
           xs << 1
-          let made = [1, 2]
+          let made = [1, 2].dup
           made << 3
           made
         end
@@ -20520,7 +20635,7 @@ class TypeCheckerTest < Minitest::Test
         overridable def made → fresh Array⟨Integer⟩
           ensures result.size = 2
           ensures ∀ x ∈ result.elements. x > 0
-          [1, 2]
+          [1, 2].dup
         end
 
         overridable def limited(count :: Integer where count ≥ 0) → Integer
@@ -20570,7 +20685,7 @@ class TypeCheckerTest < Minitest::Test
         override def made → fresh Array⟨Integer⟩
           ensures result.size = 2
           ensures ∀ x ∈ result.elements. x > 0
-          [3, 4]
+          [3, 4].dup
         end
 
         # The refinement of the parameter is a precondition here
@@ -20640,7 +20755,7 @@ class TypeCheckerTest < Minitest::Test
         # It says less of what it returns
         override def made → fresh Array⟨Integer⟩
           ensures result.size = 2
-          [0, 0]
+          [0, 0].dup
         end
 
         # More than the refinement of the parameter
@@ -20760,7 +20875,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
           @other = 0
           @log = log
-          @marks = []
+          @marks = new Array⟨Integer⟩()
         end
 
         overridable pure def marked → Integer
@@ -22306,7 +22421,7 @@ class TypeCheckerTest < Minitest::Test
 
         def initialize(side :: Integer) → void
           @side = side
-          @marks = []
+          @marks = new Array⟨Integer⟩()
         end
 
         pure def marked → Integer

@@ -7,7 +7,7 @@ module Ledger
     invariant @balance = signed_sum(entries) # the cache of the balance
 
     def initialize
-      @entries = []
+      @entries = new Array⟨Entry⟩()
       @balance = 0
     end
 

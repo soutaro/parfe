@@ -232,7 +232,8 @@ module Roupe
           when Types::Tuple
             sub.types.size == sup.types.size && sub.types.each_with_index.all? { |member, index| subtype?(member, sup.types.fetch(index)) }
           else
-            subtype?(Types::ClassInstance.new(name: [:Array], arguments: [Types.union(sub.types)]), sup)
+            # A tuple is an array literal, which the Ruby freezes
+            subtype?(Types::ClassInstance.new(name: [:Array], arguments: [Types.union(sub.types)], ownership: :frozen), sup)
           end
         when Types::Record
           case sup
@@ -240,7 +241,7 @@ module Roupe
             sub.fields.keys.sort == sup.fields.keys.sort && sub.fields.all? { |name, field| subtype?(field, sup.fields.fetch(name)) }
           else
             symbol = Types::ClassInstance.new(name: [:Symbol], arguments: [])
-            subtype?(Types::ClassInstance.new(name: [:Hash], arguments: [symbol, Types.union(sub.fields.values)]), sup)
+            subtype?(Types::ClassInstance.new(name: [:Hash], arguments: [symbol, Types.union(sub.fields.values)], ownership: :frozen), sup)
           end
         when Types::Function
           case sup

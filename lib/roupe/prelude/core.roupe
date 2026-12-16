@@ -335,6 +335,9 @@ extern
     # The elements in their order
     model elements :: seq⟨T⟩
 
+    # An empty array that changes, as a literal is frozen
+    def initialize → void
+      ensures elements′ = []
     # Calls `==` of an object that is not an array and has `to_ary`, with the array
     pure def ==(other :: unknown) → bool
       calls == of elements
@@ -565,10 +568,13 @@ extern
     # The values of the keys, without the keys whose values are nil. The contracts that read it are known of a hash
     # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
     # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
-    # no default value, as nothing creates one with `Hash.new`. `compare_by_identity` is not declared: after it, a hash
-    # finds a key only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
+    # no default value, as `new` takes no default. `compare_by_identity` is not declared: after it, a hash finds a key
+    # only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
     model entries :: map⟨K, V⟩
 
+    # An empty hash that changes, as a literal is frozen
+    def initialize → void
+      ensures entries′ = {}
     # Calls `==` of an object that is not a hash and has `to_hash`, with the hash
     pure def ==(other :: unknown) → bool
       calls hash, eql? of entries.keys

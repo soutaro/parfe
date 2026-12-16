@@ -126,7 +126,7 @@ module Roupe
         new_instance(node, context)
       when ::Roupe::AST::AnnotationNode
         visit(node.expression, context)
-        if ::Roupe::AST::Types.frozen?(node.type)
+        if ::Roupe::AST::Types.frozen?(node.type) && !literal?(node.expression)
           insert(node.expression.location.start_pos, "(")
           replace(node.expression.location.end_pos, node.location.end_pos, ").freeze")
         else
@@ -140,8 +140,17 @@ module Roupe
       when ::Roupe::AST::LocalVariableDeclarationNode
         erase(node.location.start_pos, node.target.location.start_pos)
         visit(node.value, context)
+      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
+        visit(node.elements, context)
+        literal_edges(node).each { |position, text| insert(position, text) }
       when ::Roupe::AST::CallNode
-        visit(node.receiver, context)
+        receiver = node.receiver
+        if literal?(receiver) && node.name == :freeze && node.arguments.empty? && node.block.nil?
+          # `[a, b].freeze` is frozen once
+          visit(receiver.elements, context)
+        else
+          visit(receiver, context)
+        end
         erase_location(node.type_arguments_location)
         visit(node.arguments, context)
         visit(node.block, context)
@@ -329,10 +338,54 @@ module Roupe
       (positional + keywords).map { |parameter| parameter.name }
     end
 
-    # Freezes the value of the expression, which is not a jump: `(e).freeze`
+    # Freezes the value of the expression, which is not a jump: `(e).freeze`, but a literal, which is frozen
     private def freeze_value(node)
+      if literal?(node)
+        return
+      end
       insert(node.location.start_pos, "(")
       insert(node.location.end_pos, ").freeze")
+    end
+
+    # An array or a hash literal, which the Ruby freezes where it is written
+    private def literal?(node)
+      node.is_a?(::Roupe::AST::ArrayNode) || node.is_a?(::Roupe::AST::HashNode)
+    end
+
+    # The insertions that freeze the literal: `.freeze` after it, and the brackets of one that has none, as the values
+    # of `a, b = 1, 2` and the keywords of `[a: 1]`
+    private def literal_edges(node)
+      array = node.is_a?(::Roupe::AST::ArrayNode)
+      first = node.elements[0]
+      if first && first.location.start_pos == node.location.start_pos
+        [[node.location.start_pos, array ? "[" : "{"], [node.location.end_pos, array ? "].freeze" : "}.freeze"]]
+      else
+        [[node.location.end_pos, ".freeze"]]
+      end
+    end
+
+    # The Ruby of a default value of a field, a literal, whose arrays and hashes are frozen
+    private def default_text(node)
+      edges = []
+      collect_literal_edges(node, edges)
+      text = node.location.text.b
+      start = node.location.start_pos
+      edges.each_with_index.sort_by { |(position, _text), index| [-position, -index] }.each do |(position, inserted), _index|
+        offset = position - start
+        text = text.byteslice(0, offset) + inserted.b + text.byteslice(offset, text.bytesize - offset)
+      end
+      text.force_encoding(::Encoding::UTF_8)
+    end
+
+    private def collect_literal_edges(node, edges)
+      case node
+      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
+        edges.concat(literal_edges(node))
+        node.elements.each { |element| collect_literal_edges(element, edges) }
+      when ::Roupe::AST::AssocNode
+        collect_literal_edges(node.key, edges)
+        collect_literal_edges(node.value, edges)
+      end
     end
 
     # Freezes the values that the statements give as their value: of their last statement, of the branches of an `if`
@@ -461,7 +514,7 @@ module Roupe
       defaults = node.fields.filter_map do |field|
         value = field.value
         if value
-          "#{field.name}: #{value.location.text}, "
+          "#{field.name}: #{default_text(value)}, "
         elsif ::Roupe::AST::Types.nilable?(field.type)
           "#{field.name}: nil, "
         end
