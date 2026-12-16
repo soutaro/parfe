@@ -293,6 +293,139 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # A field of `data` or a reader that each class of a union has is read of a value of the union, in the code and in
+  # the contracts: its value is that of the class of the object
+  def test_fields_common_to_a_union
+    assert_errors(
+      [
+        "31:4: the postcondition `result = s.size + 1` of `wrong` does not hold, when result = 0, s.size = 0",
+        "35:23: `name` of `shape` is not a reader, a field of `data`, or a method with a formula",
+        "36:6: `name` is not a method of `Large`"
+      ],
+      <<~ROUPE
+        data Small(size :: Integer, name :: Symbol)
+        end
+
+        data Large(size :: Integer, extra :: Integer)
+        end
+
+        class Counted
+          let @size :: Integer
+          attr_reader :size
+
+          def initialize(size :: Integer) → void
+            @size = size
+          end
+        end
+
+        type shape = Small | Large
+
+        class Reader
+          pure def size(s :: shape) → Integer
+            ensures result = s.size
+            s.size
+          end
+
+          pure def counted(s :: shape | Counted) → Integer
+            ensures result = s.size
+            s.size
+          end
+
+          pure def wrong(s :: shape) → Integer
+            ensures result = s.size + 1
+            s.size
+          end
+
+          pure def name(s :: shape) → Symbol
+            ensures result = s.name
+            s.name
+          end
+
+          pure def known → Integer
+            ensures result = 3
+            let s = new Small(size: 3, name: :a)
+            size(s)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # Two aliases that name themselves in their type arguments are compared as far as they are read: where the subtyping
+  # of the same two types is met again, it holds
+  def test_subtyping_of_recursive_aliases
+    assert_errors(
+      [
+        "31:4: expected `wider`, but `tree`",
+        "35:4: expected `numbers`, but `tree`",
+        "43:4: expected `boxes`, but `wide_boxes`",
+        "47:4: expected `tree`, but `even`"
+      ],
+      <<~ROUPE
+        data Leaf(n :: Integer)
+        end
+
+        data Node⟨T⟩(children :: frozen Array⟨T⟩)
+        end
+
+        data Box⟨out T⟩(item :: T)
+        end
+
+        type tree = Leaf | Node⟨tree⟩
+        type other = Leaf | Node⟨other⟩
+        type wider = Leaf | Node⟨wider⟩ | Integer
+        type numbers = Leaf | Node⟨Integer⟩
+        type even = Leaf | Node⟨odd⟩
+        type odd = Node⟨even⟩
+        type boxes = Leaf | Box⟨boxes⟩
+        type wide_boxes = Leaf | Box⟨wide_boxes⟩ | Symbol
+        type even_boxes = Leaf | Box⟨odd_boxes⟩
+        type odd_boxes = Box⟨even_boxes⟩
+
+        class Walker
+          def same(t :: tree) → other
+            t
+          end
+
+          def back(t :: other) → tree
+            t
+          end
+
+          def widened(t :: tree) → wider
+            t
+          end
+
+          def numbers(t :: tree) → numbers
+            t
+          end
+
+          def boxed(b :: boxes) → wide_boxes
+            b
+          end
+
+          def narrowed(b :: wide_boxes) → boxes
+            b
+          end
+
+          def parity(e :: even) → tree
+            e
+          end
+
+          def box_parity(e :: even_boxes) → boxes
+            e
+          end
+
+          def leaves(t :: tree, o :: other) → Integer
+            case t
+            when Leaf then t.n
+            when Node then t.children.size + (o.is_a?(Leaf) ? o.n : 0)
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_case_without_else
     assert_errors(["7:4: expected `Integer`, but `nil`"], <<~ROUPE)
       data Circle(r :: Integer)

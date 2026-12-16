@@ -1083,13 +1083,39 @@ module Roupe
         end
         found = accessor(object.type, node.name)
         unless found
-          error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
-          return nil
+          common = common_read(object.type, node.name, scope.state, object.term)
+          unless common
+            error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
+            return nil
+          end
+          if plain_members(object.type).any? { |member| accessor(member, node.name).model }
+            @ghost_reads += 1
+          end
+          return common
         end
         if found.model
           @ghost_reads += 1
         end
         Bound.new(term: found.read(scope.state, object.term), type: found.type)
+      end
+
+      # A reader or a field of `data` that each class of a union has, as `size` of `Small | Large`, of the object in the
+      # state: its value is that of the class of the object. It is nil where a member is not a class that has it.
+      def common_read(subject, name, locals, object)
+        classes = plain_members(subject)
+        unless classes.size > 1 && classes.all? { |member| member.is_a?(Types::ClassInstance) }
+          return nil
+        end
+        found = classes.map { |member| accessor(member, name) }
+        unless found.all? { |each| each }
+          return nil
+        end
+        reads = found.map { |each| each.read(locals, object) }
+        term = reads.fetch(-1)
+        (classes.size - 2).downto(0) do |index|
+          term = SMT.condition(instance_of(classes.fetch(index).name, object), reads.fetch(index), term)
+        end
+        Bound.new(term: term, type: Types.union(found.map { |each| each.type }))
       end
 
       # --- Blocks
