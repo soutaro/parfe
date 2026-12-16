@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # What a person reads to review a project, which `roupe review` prints: the specifications; what their proofs trust,
   # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
@@ -16,7 +18,7 @@ module Roupe
     DECLARATIONS = [
       AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
       AST::ImportNode, AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode
-    ].freeze
+    ]
 
     # `checked` is what the type checker gives for the files of `loaded`
     def initialize(project, loaded, checked)

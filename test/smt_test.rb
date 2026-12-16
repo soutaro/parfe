@@ -111,6 +111,39 @@ class SMTTest < Minitest::Test
     end
   end
 
+  # Z3 answers a query with the values that it finds after the queries before it, and after `forget` with those that
+  # it finds when it has just started
+  def test_solver_forgets
+    function = [
+      "(declare-fun f (Int) Int)", "(declare-const n Int)", "(assert (< (f n) 0))", "(assert (> n 100))",
+      "(assert (= (f (- n 1)) (+ (f n) n)))"
+    ]
+    sequences = [
+      "(declare-const a (Seq Int))", "(declare-const b (Seq Int))", "(assert (> (seq.len a) 2))",
+      "(assert (not (= (seq.++ a b) (seq.++ b a))))"
+    ]
+    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    begin
+      # Z3 has not started
+      solver.forget
+      answer = solver.check(sequences, ["(seq.nth a 0)"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "(seq.nth a 0)" => "15" }, answer.values)
+      solver.forget
+      assert_equal :sat, solver.check(function, ["n", "(f n)"]).status
+      answer = solver.check(sequences, ["(seq.nth a 0)"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "(seq.nth a 0)" => "4" }, answer.values)
+
+      solver.forget
+      answer = solver.check(sequences, ["(seq.nth a 0)"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "(seq.nth a 0)" => "15" }, answer.values)
+    ensure
+      solver.close
+    end
+  end
+
   # A query that Z3 does not answer with the limit of its resources is given to it again after `(reset)`
   def test_solver_asks_again
     solver = ::Roupe::TypeChecker::SMT::Solver.new(limit: 1)

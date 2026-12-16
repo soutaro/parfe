@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Links the methods of the specifications, the `.roupe` files, to their bodies in the implementations, the `.roupeb`
   # files.

@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module AST
     # The syntax of types

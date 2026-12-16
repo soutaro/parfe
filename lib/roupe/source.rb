@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   Source = ::Data.define(:name, :content, :line_starts)
 

@@ -9,7 +9,7 @@ Roupe is in early development and is not usable yet.
 
 Requirements:
 
-- Ruby 4.0.9 (see `.ruby-version`)
+- Ruby 4.1.0-preview2 (see `.ruby-version`)
 - Z3, the version in `.z3-version`, available as `z3` on `PATH`
 
 The PyPI package `z3-solver` ships the `z3` binary, so one way to install the pinned version is:

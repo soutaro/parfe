@@ -5,21 +5,128 @@ class TypeCheckerTest < Minitest::Test
     ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name)).program
   end
 
-  # The errors of `text`, as `line:column: message`
-  def check(text)
+  # The errors of `text`, as `line:column: message`, with the method bodies, the lemmas, and the measures checked in
+  # `jobs` Ractors
+  def check(text, jobs: 1)
     core = parse(::File.read(::Roupe::Project::CORE), "core.roupe")
     source = parse(text, "test.roupe")
     environment = ::Roupe::Environment.new
     environment.add(core)
     environment.add(source)
     assert_equal [], environment.diagnostics.map { |diagnostic| diagnostic.to_s }
-    ::Roupe::TypeChecker.check(environment, [core, source], [source]).map do |diagnostic|
+    ::Roupe::TypeChecker.check(environment, [core, source], [source], jobs: jobs).map do |diagnostic|
       "#{diagnostic.location.start_line}:#{diagnostic.location.start_column}: #{diagnostic.message}"
     end
   end
 
   def assert_errors(expected, text)
     assert_equal expected, check(text)
+  end
+
+  # A method body, a lemma, and a measure are checked each on its own, after the declarations around them, and in
+  # Ractors at the same time with `jobs` more than one: the errors are the same, with the values of the
+  # counterexamples, where the file has them
+  def test_tasks
+    text = <<~ROUPE
+      measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
+        decreases n
+
+      measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
+        decreases n
+
+      lemma sum_to_positive(n :: Integer)
+        ensures sum_to(n) > 0
+      end
+
+      class Counter
+        var @count :: Integer
+        invariant @count ≥ 0
+
+        def initialize → void
+          ensures @count′ = 0
+          @count = 1
+        end
+
+        def bump(step :: Integer) → Integer
+          modifies @count
+          ensures result = sum_to(step)
+          @count = @count + step
+          step
+        end
+
+        invariant @missing ≥ 0
+
+        def reset → void
+          modifies @count
+          ensures @count′ = 1
+          @count = 0
+          puts "reset"
+        end
+
+        def take(amount :: Missing) → Integer
+          amount
+        end
+
+        pure def twice → Integer
+          ensures result = @count * 3
+          @count * 2
+        end
+      end
+    ROUPE
+    errors = [
+      "36:21: cannot find the type `Missing`",
+      "4:59: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+      "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
+      "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
+      "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -15922, step = -15922, sum_to(step) = 0",
+      "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -53547",
+      "27:12: `@missing` is not declared in the class",
+      "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
+      "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
+    ]
+    assert_equal errors, check(text)
+    assert_equal errors, check(text, jobs: 2)
+    assert_equal errors, check(text, jobs: 16)
+    # What is found of a task is the same whatever the other tasks are: the errors of the others are as they were,
+    # with their values, when the body of a method changes
+    changed = text.sub("    @count = 1\n") { "    @count = 0\n" }.sub("    @count = @count + step\n") { "    @count = step * step\n" }
+    assert_equal(
+      errors.reject { |error| error.start_with?("17:4:", "24:4:") },
+      check(changed).reject { |error| error.start_with?("24:4:") }
+    )
+  end
+
+  # A difference that only the body of a method writes is checked by the checker of the body, in a Ractor too, with
+  # the ancestors of the classes that the definitions of that checker read
+  def test_differences_in_tasks
+    text = <<~ROUPE
+      class Base
+      end
+
+      class Sub < Base
+      end
+
+      class Other
+      end
+
+      class Build
+        def pick(value :: Sub?) → Integer
+          let kept = value :: (Sub | Other | nil) ∖ Other
+          kept
+        end
+
+        def keep(value :: Other) → Other
+          let kept = value :: (Base | Other) ∖ Sub
+          kept
+        end
+      end
+    ROUPE
+    errors = [
+      "17:24: `∖` cannot take `Sub` away from `Base`, which has other values too: write the members that are left",
+      "13:4: expected `Integer`, but `(Sub | Other | nil) ∖ Other`"
+    ]
+    assert_equal errors, check(text)
+    assert_equal errors, check(text, jobs: 2)
   end
 
   def test_methods_and_variables
@@ -3781,7 +3888,7 @@ class TypeCheckerTest < Minitest::Test
   def test_upper_bounds_in_contracts
     assert_errors(
       [
-        "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = 0, a.location = 0",
+        "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = -36458, a.location = -36458",
         "39:22: the precondition `number > 0` of `positive` does not hold, when number = 0",
         "61:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
         "73:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
@@ -4893,7 +5000,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "12:6: the precondition `index ≤ size` of `[]=` does not hold, when index = 3, size = 0",
-        "19:7: the precondition `index ≤ size` of `insert` does not hold, when index = 3, size = 1"
+        "19:7: the precondition `index ≤ size` of `insert` does not hold, when index = 2, size = 0"
       ],
       <<~ROUPE
       class Filler
@@ -9325,7 +9432,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures
     assert_errors(
       [
-        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 7068, n = 17403, total = 14135, sum_to(i) = 14134",
+        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 25909, n = 31762, total = 25909, sum_to(i) = 25908",
         "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
         "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
@@ -9408,7 +9515,7 @@ class TypeCheckerTest < Minitest::Test
   # What a measure of sequences is of the sequences written with parts, by its term of the parts
   def test_recursive_measures_of_sequences
     assert_errors(
-      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 173986, total(entries) = 160417"],
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 126501, total(entries) = 0"],
       <<~ROUPE
         data Entry(amount :: Integer, memo :: String)
         end
@@ -9436,7 +9543,7 @@ class TypeCheckerTest < Minitest::Test
   # to its end, whatever its other arguments
   def test_recursive_measures_of_states
     assert_errors(
-      ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 2, weight(self, 2) = 0"],
+      ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 4, weight(self, 2) = 2"],
       <<~ROUPE
         class Cart
           model items :: seq⟨Integer⟩
@@ -9477,7 +9584,7 @@ class TypeCheckerTest < Minitest::Test
         "17:2: the measures that call each other have as many terms in `decreases`",
         "20:2: the measures that call each other have as many terms in `decreases`",
         "23:12: `decreases` of `deep` calls `deep`, and its terms do not call the measures that call each other",
-        "29:61: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 30613"
+        "29:61: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 1"
       ],
       <<~ROUPE
         measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
@@ -9526,11 +9633,11 @@ class TypeCheckerTest < Minitest::Test
   def test_lemmas
     assert_errors(
       [
-        "13:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 21657, sum_to(n) = -1",
-        "26:4: cannot prove `sum_to(n) ≥ 0`, when n = 23613, sum_to(n) = -1",
+        "13:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1",
+        "26:4: cannot prove `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1",
         "30:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1",
         "35:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
-        "42:4: cannot prove `sum_to(n) ≥ 0`, when n = 21654, sum_to(n) = -1"
+        "42:4: cannot prove `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"
       ],
       <<~ROUPE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
@@ -9762,7 +9869,7 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_proofs
     assert_errors(
       [
-        "4:6: the proof of `one_branch` does not show `sum_to(n) ≥ n`, when n = 14682, sum_to(n) = 14681, sum_to(0) = 0, sum_to(1) = 1",
+        "4:6: the proof of `one_branch` does not show `sum_to(n) ≥ n`, when n = 2999, sum_to(n) = 2998, sum_to(0) = 0, sum_to(1) = 1",
         "15:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
         "27:18: `refined` takes 1 argument",
         "28:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
@@ -10233,7 +10340,7 @@ class TypeCheckerTest < Minitest::Test
         "21:6: `decreases n - i` of the loop does not decrease at the end of the loop, when n = 1, i = -1",
         "29:4: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `unbounded`",
         "38:6: `decreases n - i` of the loop does not decrease at `next`, when n = 4, i = 3",
-        "77:6: `decreases xs.size - i` of the loop does not decrease at the end of the loop, when xs.size = 1, i = -4186",
+        "77:6: `decreases xs.size - i` of the loop does not decrease at the end of the loop, when xs.size = 1, i = -19264",
         "101:4: `Runner.forever` may not end (`diverges`), so `calls_forever`, which calls it, says `diverges` too",
         "110:4: `Kernel#loop` may not end (`diverges`), so `loops`, which calls it, says `diverges` too",
         "124:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
@@ -10997,7 +11104,7 @@ class TypeCheckerTest < Minitest::Test
         "40:12: the preconditions of `unshown` do not show that `means(d, a, n)` has a value, whose derivation `decreases` is, when means(d, a, n) = nil",
         "42:4: `decreases means(d, a, n)` of `unshown` does not decrease at `by unshown(d, a, a[n])`",
         "38:6: the proof of `unshown` does not show `n ∈ d`",
-        "64:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = 2",
+        "64:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = 1",
         "70:2: this rule and the one on line 69 can give `overlapping` two values of the same arguments",
         "72:37: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
         "76:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
@@ -11208,8 +11315,8 @@ class TypeCheckerTest < Minitest::Test
   def test_induction_on_derivations
     assert_errors(
       [
-        "49:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 21655, even(n) = true",
-        "54:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 28881, even(n) = false",
+        "49:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 8855, even(n) = true",
+        "54:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 2437, even(n) = false",
         "55:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
         "63:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
         "72:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
@@ -15377,14 +15484,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 17",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 16",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 11",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 9",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
@@ -15850,7 +15957,7 @@ class TypeCheckerTest < Minitest::Test
   def test_maps
     assert_errors(
       [
-        "20:6: the proof of `wrong` does not show `m[k] = v`",
+        "20:6: the proof of `wrong` does not show `m[k] = v`, when m[k] = nil",
         "24:6: the proof of `wrong_update` does not show `m + {k => v} = m`"
       ],
       <<~ROUPE
