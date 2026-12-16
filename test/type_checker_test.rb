@@ -6636,6 +6636,69 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A call that leaves out an optional parameter gives it its default value, which the contract reads where it is a
+  # literal of nil, a boolean, a symbol, or an integer
+  def test_default_values_in_contracts
+    assert_errors(
+      [
+        "26:4: the postcondition `result = 3` of `spread` does not hold, when result = 7",
+        "36:4: the postcondition `result = 1` of `splat` does not hold, when result = 0",
+        "40:11: the precondition `offset ≥ 0` of `find` does not hold, when offset = -1",
+        "46:4: the postcondition `result.text = \"a\"` of `text` does not hold, when result.text = \"\""
+      ],
+      <<~ROUPE
+        class Finder
+          pure def find(offset = 0 :: Integer, flag = nil :: Symbol?, strict = true :: bool) → Integer
+            requires offset ≥ 0
+            ensures result = offset
+            ensures flag = nil ∧ strict ⇒ result ≥ 0
+            offset
+          end
+
+          pure def find_at(at: 0 :: Integer, step: -2 :: Integer) → Integer
+            ensures at = 0 ⇒ result = step
+            at == 0 ? step : 0
+          end
+
+          pure def pad(suffix = "a" :: String) → fresh String
+            ensures result.text = suffix.text
+            suffix.dup
+          end
+
+          pure def given → Integer
+            ensures result = -2
+            find + find_at + find_at(step: 3) - 3
+          end
+
+          pure def spread(options :: Hash⟨Symbol, Integer⟩) → Integer
+            ensures result = 3
+            find_at(**options)
+          end
+
+          pure def sum(a = 1 :: Integer, b = 0 :: Integer) → Integer
+            ensures result = a + b
+            a + b
+          end
+
+          pure def splat(xs :: Array⟨Integer⟩) → Integer
+            ensures result = 1
+            sum(*xs)
+          end
+
+          pure def wrong → Integer
+            find + find(-1)
+          end
+
+          # A string literal is a new object of the call
+          pure def text → fresh String
+            ensures result.text = "a"
+            pad
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_splat_arguments
     assert_errors(
       [
