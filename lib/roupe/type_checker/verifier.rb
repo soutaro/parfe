@@ -287,6 +287,12 @@ module Roupe
         end
       end
 
+      # Whether a value of the ownership is frozen: `frozen`, and `freezing` of a place that freezes what it takes, as
+      # the base of the refinement of a field of `frozen T` is there
+      private def frozen_ownership?(ownership)
+        ownership == :frozen || ownership == :freezing
+      end
+
       # The formula of the refinement, whose name is the value
       private def refinement_formula(refinement, value)
         scope = SpecScope.new(
@@ -451,7 +457,7 @@ module Roupe
             function = "#{definition.name.join("::")}##{name}"
             @values.declare_observer(function, declared)
             state = state_family(definition.name)
-            fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
+            fixed = frozen_ownership?(receiver_type.ownership) ? @values.frozen_version(state) : nil
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
             if (definition.name == [:Hash] && name == :entries) || (definition.name == [:Set] && name == :elements)
               @hash_keys << (ancestor.arguments[0] || Types::Unknown.new)
@@ -466,7 +472,7 @@ module Roupe
               value_type = method.overloads.fetch(0).return_type
               @values.declare_observer(function, value_type)
               state = state_family(definition.name)
-              fixed = receiver_type.ownership == :frozen ? @values.frozen_version(state) : nil
+              fixed = frozen_ownership?(receiver_type.ownership) ? @values.frozen_version(state) : nil
               return Accessor.new(family: state, type: value_type, observer: function, fixed: fixed)
             end
             if attribute.nil? || name.to_s.end_with?("=")
@@ -4667,7 +4673,7 @@ module Roupe
               found << :fresh
             when :unique
               found << :unique
-            when :frozen
+            when :frozen, :freezing
               found << :frozen
             else
               if gives_self?(member.name)

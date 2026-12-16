@@ -21,12 +21,18 @@ module Roupe
       def initialize
         @implementations = {}.compare_by_identity
         @linked = {}.compare_by_identity
+        @declarations = {}.compare_by_identity
       end
 
-      def link(declaration, implementation)
+      # `written` is the method as the implementation writes it, without the types
+      def link(declaration, implementation, written)
         @implementations[declaration] = implementation
         @linked[implementation] = true
+        @declarations[written] = declaration
       end
+
+      # The declarations of the methods by the methods that implement them as they are written, which the emitter reads
+      attr_reader :declarations
 
       # The method that implements the declaration of a specification, or nil
       def implementation(declaration)
@@ -394,7 +400,7 @@ module Roupe
         formula: declaration.formula,
         contract: declaration.contract + node.contract
       )
-      @linkage.link(declaration, linked)
+      @linkage.link(declaration, linked, node)
       linked
     end
 
@@ -432,7 +438,7 @@ module Roupe
         return nil
       end
       linked = node.with(parameters: declaration.parameters, contract: declaration.contract + node.contract)
-      @linkage.link(declaration, linked)
+      @linkage.link(declaration, linked, node)
       linked
     end
 

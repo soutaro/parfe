@@ -1278,8 +1278,8 @@ module Roupe
           return resolved
         end
         # The objects of the classes whose states the contracts read can be frozen
-        if ownership == :frozen && ![[:Array], [:Hash], [:String]].include?(resolved.name)
-          error("only `Array`, `Hash`, and `String` can be `frozen`: `frozen #{resolved}`", node.location)
+        if ownership == :frozen && ![[:Array], [:Hash], [:Set], [:String]].include?(resolved.name)
+          error("only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen #{resolved}`", node.location)
           return resolved
         end
         resolved.with(ownership: ownership)

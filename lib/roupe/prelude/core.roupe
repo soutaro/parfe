@@ -14,16 +14,16 @@ extern
       calls inspect of objects.elements
     private def warn(*messages :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of messages.elements
-    private pure def format(format :: String, *arguments :: Array⟨unknown⟩) → String
+    private pure def format(format :: view String, *arguments :: Array⟨unknown⟩) → String
       calls to_s, inspect of arguments.elements
     # Ends only by `break` or an exception, so it may not end
     private def loop(&blk :: λ() → void) → nil
       diverges
     private pure def block_given? → bool
-    private pure def Integer(value :: String | Integer | Float) → Integer
-    private pure def Integer(value :: String, exception: :: false) → Integer?
-    private pure def Float(value :: String | Integer | Float) → Float
-    private pure def Float(value :: String, exception: :: false) → Float?
+    private pure def Integer(value :: view String | Integer | Float) → Integer
+    private pure def Integer(value :: view String, exception: :: false) → Integer?
+    private pure def Float(value :: view String | Integer | Float) → Float
+    private pure def Float(value :: view String, exception: :: false) → Float?
     private pure def String(value :: unknown) → String
       calls to_str, to_s of value
   end
@@ -223,17 +223,17 @@ extern
     # Calls `==` of an object that is not a string and has `to_str`, with the string
     pure def ==(other :: unknown) → bool
       calls == of other with to_str
-    pure def +(other :: String) → fresh String
+    pure def +(other :: view String) → fresh String
       ensures result.text = text + other.text
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
       calls to_ary, to_s, inspect of arguments
-    def <<(other :: String | Integer) → String
+    def <<(other :: view String | Integer) → String
       ensures size′ ≥ size
       ensures other is String ⇒ text′ = text + other.text
-    pure def <=>(other :: String) → Integer
-    pure def <(other :: String) → bool
-    pure def >(other :: String) → bool
+    pure def <=>(other :: view String) → Integer
+    pure def <(other :: view String) → bool
+    pure def >(other :: view String) → bool
     pure def =~(pattern :: Regexp) → Integer?
     pure def [](index :: Integer) → fresh String?
     pure def [](range :: Range⟨Integer?⟩) → fresh String?
@@ -250,7 +250,7 @@ extern
     pure def bytesize → Integer
       ensures result ≥ size
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
-    pure def byteindex(substring :: String, offset = 0 :: Integer) → Integer?
+    pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?
     pure def getbyte(index :: Integer) → Integer?
     pure def bytes → fresh Array⟨Integer⟩
     pure def ord → Integer
@@ -269,32 +269,32 @@ extern
     pure def capitalize → fresh String
     pure def strip → fresh String
     pure def rstrip → fresh String
-    pure def chomp(suffix = "\n" :: String) → fresh String
+    pure def chomp(suffix = "\n" :: view String) → fresh String
     pure def chars → fresh Array⟨String⟩
     pure def lines → fresh Array⟨String⟩
-    pure def split(separator = " " :: String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
+    pure def split(separator = " " :: view String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
     pure def start_with?(*prefixes :: Array⟨String⟩) → bool
     pure def end_with?(*suffixes :: Array⟨String⟩) → bool
-    pure def include?(substring :: String) → bool
-    pure def index(substring :: String | Regexp, offset = 0 :: Integer) → Integer?
-    pure def match?(pattern :: Regexp | String) → bool
-    pure def match(pattern :: Regexp | String, position = 0 :: Integer) → MatchData?
-    pure def sub(pattern :: Regexp | String, replacement :: String) → fresh String
-    pure def gsub(pattern :: Regexp | String, replacement :: String) → fresh String
-    pure def gsub(pattern :: Regexp | String, &blk :: λ(String) → String) → fresh String
+    pure def include?(substring :: view String) → bool
+    pure def index(substring :: view String | Regexp, offset = 0 :: Integer) → Integer?
+    pure def match?(pattern :: Regexp | view String) → bool
+    pure def match(pattern :: Regexp | view String, position = 0 :: Integer) → MatchData?
+    pure def sub(pattern :: Regexp | view String, replacement :: view String) → fresh String
+    pure def gsub(pattern :: Regexp | view String, replacement :: view String) → fresh String
+    pure def gsub(pattern :: Regexp | view String, &blk :: λ(String) → String) → fresh String
     # The invalid bytes replaced, by U+FFFD where the replacement is nil
-    pure def scrub(replacement = nil :: String?) → fresh String
-    pure def delete_prefix(prefix :: String) → fresh String
-    pure def delete_suffix(suffix :: String) → fresh String
-    pure def count(characters :: String) → Integer
+    pure def scrub(replacement = nil :: view String?) → fresh String
+    pure def delete_prefix(prefix :: view String) → fresh String
+    pure def delete_suffix(suffix :: view String) → fresh String
+    pure def count(characters :: view String) → Integer
     pure def to_sym → Symbol
     pure def to_s → String
       ensures result.text = text
     pure def to_i(base = 10 :: Integer) → Integer
     pure def to_f → Float
     pure def inspect → fresh String
-    pure def ljust(width :: Integer, padding = " " :: String) → fresh String
-    pure def rjust(width :: Integer, padding = " " :: String) → fresh String
+    pure def ljust(width :: Integer, padding = " " :: view String) → fresh String
+    pure def rjust(width :: Integer, padding = " " :: view String) → fresh String
     pure def each_char(&blk :: λ(String) → void) → String
   end
   class Symbol
@@ -302,7 +302,7 @@ extern
     pure def to_sym → Symbol
     pure def to_proc → Proc
     pure def <=>(other :: Symbol) → Integer
-    pure def match?(pattern :: Regexp | String) → bool
+    pure def match?(pattern :: Regexp | view String) → bool
     pure def size → Integer
     pure def length → Integer
     pure def inspect → String
@@ -370,10 +370,10 @@ extern
     pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
       ensures result.size = size + other.size
       ensures result.elements = elements + other.elements
-    pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
+    pure def -⟨U⟩(other :: view Array⟨U⟩) → fresh Array⟨T⟩
       calls hash, eql? of elements
       calls hash, eql? of other.elements
-    pure def *(separator :: String) → fresh String
+    pure def *(separator :: view String) → fresh String
       calls to_str, to_ary, to_s, join of elements
     def pop → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
@@ -513,9 +513,9 @@ extern
       blk keeps self
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
       blk keeps self
-    pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
+    pure def zip⟨U⟩(other :: view Array⟨U⟩) → fresh Array⟨[T, U?]⟩
     # An element that is an array is joined, and another is written by `to_s`
-    pure def join(separator = "" :: String) → fresh String
+    pure def join(separator = "" :: view String) → fresh String
       calls to_str, to_ary, to_s, join of elements
     pure def reverse → fresh Array⟨T⟩
     pure def sort → fresh Array⟨T⟩
@@ -534,7 +534,7 @@ extern
       ensures ∀ x ∈ result.elements. blk(x)
       ensures result.size < size ⇒ ¬blk(elements[result.size])
     # The elements written in the binary form of the template, as `[0x3042].pack("U")`, which is "あ"
-    pure def pack(template :: String) → fresh String
+    pure def pack(template :: view String) → fresh String
       calls to_int, to_str, to_f of elements
     pure def dup → fresh Array⟨T⟩
       ensures result.elements = elements
@@ -627,10 +627,10 @@ extern
     pure def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
       calls <=> of blk
     pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
-    pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
+    pure def merge(other :: view Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
       calls hash, eql? of other.entries.keys
     # A key of `other` whose value is nil is kept with nil, which `entries` does not have
-    def merge!(other :: Hash⟨K, V⟩) → self
+    def merge!(other :: view Hash⟨K, V⟩) → self
       calls hash, eql? of other.entries.keys
       ensures size′ ≥ size
       ensures ∀ key ∈ other.entries. (entries′)[key] = other.entries[key]
@@ -697,17 +697,17 @@ extern
       ensures result = size
     pure def empty? → bool
       ensures result ⇔ elements = ∅
-    pure def subset?(other :: Set⟨T⟩) → bool
+    pure def subset?(other :: view Set⟨T⟩) → bool
       calls hash, eql? of elements
       ensures result ⇔ elements ⊆ other.elements
-    pure def |(other :: Set⟨T⟩) → fresh Set⟨T⟩
+    pure def |(other :: view Set⟨T⟩) → fresh Set⟨T⟩
       calls hash, eql? of other.elements
       ensures result.elements = elements ∪ other.elements
-    pure def &(other :: Set⟨T⟩) → fresh Set⟨T⟩
+    pure def &(other :: view Set⟨T⟩) → fresh Set⟨T⟩
       calls hash, eql? of elements
       calls hash, eql? of other.elements
       ensures result.elements = elements ∩ other.elements
-    pure def -(other :: Set⟨T⟩) → fresh Set⟨T⟩
+    pure def -(other :: view Set⟨T⟩) → fresh Set⟨T⟩
       calls hash, eql? of other.elements
       ensures result.elements = elements - other.elements
     pure def dup → fresh Set⟨T⟩
@@ -720,9 +720,9 @@ extern
     MULTILINE :: Integer
 
     pure def ==(other :: unknown) → bool
-    pure def self.escape(string :: String) → fresh String
-    def initialize(source :: String, options = 0 :: Integer) → void
-    pure def match?(string :: String) → bool
+    pure def self.escape(string :: view String) → fresh String
+    def initialize(source :: view String, options = 0 :: Integer) → void
+    pure def match?(string :: view String) → bool
     pure def source → String
   end
   class MatchData
@@ -815,18 +815,18 @@ extern
       raises IOError, SystemCallError
   end
   class File < IO
-    def self.read(path :: String, encoding: nil :: String?) → String
+    def self.read(path :: view String, encoding: nil :: view String?) → String
       raises SystemCallError
-    def self.write(path :: String, content :: String) → Integer
+    def self.write(path :: view String, content :: view String) → Integer
       raises SystemCallError
-    pure def self.exist?(path :: String) → bool
+    pure def self.exist?(path :: view String) → bool
     pure def self.join(*parts :: Array⟨String⟩) → String
-    pure def self.dirname(path :: String) → String
-    pure def self.basename(path :: String) → String
-    pure def self.expand_path(path :: String, base = nil :: String?) → String
+    pure def self.dirname(path :: view String) → String
+    pure def self.basename(path :: view String) → String
+    pure def self.expand_path(path :: view String, base = nil :: view String?) → String
   end
   class Dir
-    def self.glob(pattern :: String, base: nil :: String?) → fresh Array⟨String⟩
+    def self.glob(pattern :: view String, base: nil :: view String?) → fresh Array⟨String⟩
   end
   # A thread shares the objects of the program with the others, which change them between the facts that a proof
   # reads, and a fiber leaves a method midway, where its objects do not have their invariants: they have no methods,
@@ -1285,10 +1285,10 @@ extern "strscan"
     def pos=(position :: Integer) → Integer
     pure def eos? → bool
     # The text of a match at the position, which `check` does not move past and `scan` does
-    def check(pattern :: Regexp | String) → fresh String?
-    def scan(pattern :: Regexp | String) → fresh String?
+    def check(pattern :: Regexp | view String) → fresh String?
+    def scan(pattern :: Regexp | view String) → fresh String?
     # The size in bytes of a match at the position, which it moves past
-    def skip(pattern :: Regexp | String) → Integer?
+    def skip(pattern :: Regexp | view String) → Integer?
   end
 end
 
@@ -1310,7 +1310,7 @@ extern "yaml"
     # The strings, the numbers, `true`, `false`, nil, the arrays, and the hashes of the text, without aliases. A text
     # that is not one raises a `Psych::Exception`, a class of the library, which is checked though it inherits
     # `RuntimeError`
-    def self.safe_load(yaml :: String) → unknown
+    def self.safe_load(yaml :: view String) → unknown
       raises Psych::Exception
   end
 end
@@ -1318,7 +1318,7 @@ end
 extern "fileutils"
   module FileUtils
     # The path, in an array
-    def self.mkdir_p(path :: String) → fresh Array⟨String⟩
+    def self.mkdir_p(path :: view String) → fresh Array⟨String⟩
       raises SystemCallError
   end
 end
