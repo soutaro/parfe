@@ -10657,6 +10657,93 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An element of a frozen array of a field of a `data` is smaller than the value that has it, as the array is frozen
+  # where the value is made. An array that is not frozen can be given the value after.
+  def test_decreases_of_array_fields
+    assert_errors(
+      [
+        "39:6: `decreases t` of `open` does not decrease at the call `open(t.children.fetch(0))`",
+        "49:6: `decreases t` of `outside` does not decrease at the call `outside(t.children.fetch(i), i)`",
+        "58:18: `decreases t` of `other` does not decrease at the call `other(xs.fetch(0), xs)`"
+      ],
+      <<~ROUPE
+        data Leaf(value :: Integer)
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+        end
+
+        data Open(children :: Array⟨tree⟩)
+        end
+
+        data Branch(label :: Symbol, kids :: frozen Array⟨Branch⟩?)
+        end
+
+        type tree = Leaf | Node | Open
+
+        module Walk
+          # An element of a frozen array of a field is smaller than the value that has it
+          def self.count(t :: tree) → Integer
+            decreases t
+            if t.is_a?(Node)
+              var total = 0
+              var i = 0
+              let children = t.children
+              while i < children.size
+                invariant i ≥ 0
+                decreases children.size - i
+                total += count(children.fetch(i))
+                i += 1
+              end
+              total
+            else
+              1
+            end
+          end
+
+          # An array that is not frozen can be given the value after it is made
+          def self.open(t :: tree) → Integer
+            decreases t
+            if t.is_a?(Open) && t.children.size > 0
+              open(t.children.fetch(0))
+            else
+              0
+            end
+          end
+
+          # The element is at an index within the array
+          def self.outside(t :: tree, i :: Integer) → Integer
+            decreases t
+            if t.is_a?(Node)
+              outside(t.children.fetch(i), i)
+            else
+              0
+            end
+          end
+
+          # An element of a frozen array that is not of a field of the value
+          def self.other(t :: tree, xs :: frozen Array⟨tree⟩) → Integer
+            decreases t
+            xs.size > 0 ? other(xs.fetch(0), xs) : 0
+          end
+
+          # A field of an element, of an array that can be nil, is smaller too
+          def self.deep(b :: Branch) → Integer
+            decreases b
+            let kids = b.kids
+            if kids && kids.size > 0
+              let first = kids.fetch(0)
+              let inner = first.kids
+              inner && inner.size > 1 ? deep(inner.fetch(1)) : deep(first)
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The body of `ractor` runs in another Ractor, with copies of the variables that it lists: it uses no other variable,
   # no instance variable, and no method of the class, and it is an escaping block, which changes only the objects that
   # it creates, ends, and raises no checked exception. `value` waits for it, and `diverges`, so no body waits.
