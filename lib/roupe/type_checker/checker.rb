@@ -3965,7 +3965,9 @@ module Roupe
         found.each do |member_receiver, member_found|
           changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, called.entry, name_location, locals, context, false)
         end
-        typed.with(locals: changed.locals)
+        # A reader that each class has, as a field of `data`, gives the value of the class of the object
+        common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value) : nil
+        typed.with(locals: changed.locals, value: common ? common.term : nil)
       end
 
       # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
