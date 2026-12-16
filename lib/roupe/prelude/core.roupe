@@ -330,11 +330,15 @@ extern
   class set⟨out T⟩
   end
   # A method that calls its block for each element reads the size of the array again in each round, so its block
-  # keeps the array, `blk keeps self`, and the method ends
+  # keeps the array, `blk keeps self`, and the method ends. The block is given an element of the array, as it is where
+  # the method begins, `blk takes elements`.
   class Array⟨T⟩
     # The elements in their order
     model elements :: seq⟨T⟩
 
+    # An empty array that changes, as a literal is frozen
+    def initialize → void
+      ensures elements′ = []
     # Calls `==` of an object that is not an array and has `to_ary`, with the array
     pure def ==(other :: unknown) → bool
       calls == of elements
@@ -365,7 +369,7 @@ extern
       ensures size′ ≥ size
     def unshift(*added :: Array⟨T⟩) → self
       ensures size′ ≥ size
-    def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
+    def concat(*arrays :: Array⟨view Array⟨T⟩⟩) → self
       ensures size′ ≥ size
     pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
       ensures result.size = size + other.size
@@ -405,16 +409,20 @@ extern
     pure def any? → bool
     pure def any?(&blk :: λ(T) → unknown) → bool
       blk keeps self
+      blk takes elements
       ensures result ⇔ ∃ x ∈ elements. blk(x)
     pure def all?(&blk :: λ(T) → unknown) → bool
       blk keeps self
+      blk takes elements
       ensures result ⇔ ∀ x ∈ elements. blk(x)
     pure def none?(&blk :: λ(T) → unknown) → bool
       blk keeps self
+      blk takes elements
       ensures result ⇔ ¬(∃ x ∈ elements. blk(x))
     pure def count → Integer
     pure def count(&blk :: λ(T) → unknown) → Integer
       blk keeps self
+      blk takes elements
     pure def count(element :: unknown) → Integer
       calls == of elements
     pure def include?(element :: unknown) → bool
@@ -424,6 +432,7 @@ extern
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def index(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
+      blk takes elements
       ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
       ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def rindex(element :: unknown) → Integer?
@@ -431,80 +440,101 @@ extern
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def rindex(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
+      blk takes elements
       ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
       ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def find(&blk :: λ(T) → unknown) → T?
       blk keeps self
+      blk takes elements
       ensures (∃ x ∈ elements. blk(x)) ⇒ ∃ x ∈ elements. x = result ∧ blk(x)
       ensures ¬(∃ x ∈ elements. blk(x)) ⇒ result = nil
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
+      blk takes elements
     pure def bsearch_index(&blk :: λ(T) → bool) → Integer?
       blk keeps self
+      blk takes elements
     pure def each(&blk :: λ(T) → void) → self
       blk keeps self
+      blk takes elements
     pure def each_with_index(&blk :: λ(T, Integer) → void) → self
       blk keeps self
+      blk takes elements
     pure def each_with_index → IndexedEnumerator⟨T⟩
     pure def reverse_each(&blk :: λ(T) → void) → self
       blk keeps self
+      blk takes elements
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
       blk keeps self
+      blk takes elements
       ensures result.size = size
       ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])
-    pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
+    pure def flat_map⟨U⟩(&blk :: λ(T) → view Array⟨U⟩) → fresh Array⟨U⟩
       blk keeps self
+      blk takes elements
     pure def filter_map⟨U⟩(&blk :: λ(T) → U?) → fresh Array⟨U⟩
       blk keeps self
+      blk takes elements
     pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
       blk keeps self
+      blk takes elements
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def filter(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
       blk keeps self
+      blk takes elements
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def reject(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
       blk keeps self
+      blk takes elements
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. ¬blk(x)
       ensures ∀ x ∈ elements. ¬blk(x) ⇒ x ∈ result.elements
     pure def partition(&blk :: λ(T) → unknown) → [Array⟨T⟩, Array⟨T⟩]
       blk keeps self
+      blk takes elements
     pure def group_by⟨K⟩(&blk :: λ(T) → K) → fresh Hash⟨K, Array⟨T⟩⟩
       blk keeps self
+      blk takes elements
       calls hash, eql? of blk
     pure def sort_by⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨T⟩
       blk keeps self
+      blk takes elements
       calls <=> of blk
     pure def min_by(&blk :: λ(T) → Integer) → T?
       blk keeps self
+      blk takes elements
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(result) ≤ blk(x)
     pure def min_by⟨U⟩(&blk :: λ(T) → U) → T?
       blk keeps self
+      blk takes elements
       calls <=> of blk
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     pure def max_by(&blk :: λ(T) → Integer) → T?
       blk keeps self
+      blk takes elements
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(x) ≤ blk(result)
     pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
       blk keeps self
+      blk takes elements
       calls <=> of blk
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     # Of integers: the sum of no elements is 0, which is not a `Float` or a `String`
     pure def sum(&blk :: λ(T) → Integer) → Integer
       blk keeps self
+      blk takes elements
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
       blk keeps self
     pure def inject⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
@@ -513,6 +543,7 @@ extern
       blk keeps self
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
       blk keeps self
+      blk takes elements, object
     pure def zip⟨U⟩(other :: view Array⟨U⟩) → fresh Array⟨[T, U?]⟩
     # An element that is an array is joined, and another is written by `to_s`
     pure def join(separator = "" :: view String) → fresh String
@@ -530,6 +561,7 @@ extern
       ensures count ≥ 0 ⇒ result.elements = elements.first(count)
     pure def take_while(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
       blk keeps self
+      blk takes elements
       ensures result.elements ⊑ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures result.size < size ⇒ ¬blk(elements[result.size])
@@ -565,10 +597,13 @@ extern
     # The values of the keys, without the keys whose values are nil. The contracts that read it are known of a hash
     # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
     # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
-    # no default value, as nothing creates one with `Hash.new`. `compare_by_identity` is not declared: after it, a hash
-    # finds a key only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
+    # no default value, as `new` takes no default. `compare_by_identity` is not declared: after it, a hash finds a key
+    # only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
     model entries :: map⟨K, V⟩
 
+    # An empty hash that changes, as a literal is frozen
+    def initialize → void
+      ensures entries′ = {}
     # Calls `==` of an object that is not a hash and has `to_hash`, with the hash
     pure def ==(other :: unknown) → bool
       calls hash, eql? of entries.keys
@@ -792,7 +827,7 @@ extern
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
-    def self.popen(command :: Array⟨String⟩, mode :: String) → IO
+    def self.popen(command :: view Array⟨String⟩, mode :: String) → IO
       raises SystemCallError
     # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
     # methods of `Kernel` write through the streams of `loader.rb`, which stop the program

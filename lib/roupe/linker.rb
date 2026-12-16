@@ -381,6 +381,8 @@ module Roupe
           error("`#{clause.block} keeps` of `#{name}` is written in the specification: an implementation cannot ask for more", clause.location)
         when AST::CallsNode
           error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
+        when AST::TakesNode
+          error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
         end
       end
       parameters = parameters(node, declaration, name)

@@ -380,6 +380,11 @@ module Roupe
     # `targets`, `Spec::Self` and `Spec::Variable`s of the parameters, each time it is called
     KeepsNode = ::Data.define(:block, :block_location, :targets, :location)
 
+    # `blk takes elements, object` of a method of `extern`: what its block, `block` the name of the parameter, is given,
+    # by the parameters of the block in their order, of the state where the method begins: of each term of `targets`,
+    # an element of a sequence, a member of a set, a value of a map, or the value of another term
+    TakesNode = ::Data.define(:block, :block_location, :targets, :location)
+
     # `calls to_s of elements` of a method of `extern`: it calls the methods of `names` of the values of `target`, a
     # term, of each element of a sequence and each member of a set, or of the values of `type`, as `calls succ of T`,
     # one of which is nil, which can be methods of the program. `having`, of `calls == of other with to_str`, is the

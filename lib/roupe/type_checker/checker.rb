@@ -108,12 +108,16 @@ module Roupe
     # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
     # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
-    # values that the block is given, by their indexes, where they are known.
+    # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
     During = Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
       def initialize(**fields)
         super(receiver: nil, kept: [], callee: nil, given: {}, **fields)
       end
     end
+
+    # A value that a block is given, as `blk takes elements` says: `term`, of which `fact` holds, or nil, as that the
+    # index of an element is within the sequence
+    Given = Data.define(:term, :fact)
 
     # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
     # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
@@ -305,7 +309,7 @@ module Roupe
         parameters = node.parameters
         block = parameters ? parameters.block : nil
         entry = SpecScope.new(
-          variables: parameter_bounds(method, [], pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
+          variables: parameter_bounds(method, nil, pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
           state: pre, post: nil, result: nil, type_context: types, narrowed: {},
           # The contract calls the block of the method in the postconditions of a method of `extern` only
           blocks: block ? { block.name => BlockFunction.new } : nil
@@ -336,6 +340,8 @@ module Roupe
             elsif !block_values(method, clause.target)
               @verifier.check_callback_target(clause.target, entry)
             end
+          when AST::TakesNode
+            clause.targets.each { |target| @verifier.check_callback_target(target, entry) }
           end
         end
       end
@@ -349,6 +355,9 @@ module Roupe
         node.contract.each do |clause|
           if clause.is_a?(AST::CallsNode)
             error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
+          end
+          if clause.is_a?(AST::TakesNode)
+            error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
           end
         end
       end
@@ -1172,11 +1181,10 @@ module Roupe
           end
           element = collection_argument(expected, :Array, 0)
           if element
-            # A refinement is proved of the array, with its elements
-            refined = !refinements(expected).empty?
-            typed, elements = array(node, element, locals, context, refined ? Types.union(members(expected)) : expected)
-            literal = created(typed, "array", literal_size(node.elements), elements)
-            return refined ? check_typed(literal, expected, node.location) : literal
+            # The literal is frozen, and a refinement is proved of it with its elements
+            typed, elements = array(node, element, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "array", literal_size(node.elements), elements))
+            return check_typed(literal, expected, node.location, literal: :Array)
           end
         when AST::HashNode
           fields = record_fields(expected)
@@ -1186,10 +1194,9 @@ module Roupe
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
           if key && value
-            refined = !refinements(expected).empty?
-            typed, entries = hash_node(node, key, value, locals, context, refined ? Types.union(members(expected)) : expected)
-            literal = created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
-            return refined ? check_typed(literal, expected, node.location) : literal
+            typed, entries = hash_node(node, key, value, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries))
+            return check_typed(literal, expected, node.location, literal: :Hash)
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           literal = literal_value(node)
@@ -1334,7 +1341,7 @@ module Roupe
       end
 
       # Checks the type of a value, which the facts about it can narrow
-      private def check_typed(given_typed, expected, location)
+      private def check_typed(given_typed, expected, location, literal: nil)
         typed = frozen_given(given_typed, expected)
         if subtype?(typed.type, expected)
           return typed
@@ -1350,8 +1357,35 @@ module Roupe
         if proved
           return proved
         end
-        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}", location)
+        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}#{literal_hint(literal, expected)}", location)
         Typed.new(type: expected, locals: typed.locals)
+      end
+
+      # The members of the type, without the refinements and the ownership of the classes: the types of a literal and
+      # of its elements, before it is frozen, which `check_typed` compares with the type
+      private def unowned(subject)
+        Types.union(members(subject).map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: nil) : member })
+      end
+
+      # Where a literal, which is frozen, goes where an array or a hash that changes is expected
+      private def literal_hint(name, expected)
+        unless name
+          return ""
+        end
+        changing = members(expected).find do |member|
+          member.is_a?(Types::ClassInstance) && member.name == [name] && member.ownership != :frozen && member.ownership != :view
+        end
+        unless changing.is_a?(Types::ClassInstance)
+          return ""
+        end
+        noun = name == :Array ? "an array" : "a hash"
+        ": a literal is frozen, so write `new #{changing.with(ownership: nil)}()` for #{noun} that changes"
+      end
+
+      # An array or a hash literal, which the Ruby freezes where it is written: its state is its state there, and it is
+      # not a new object, as Ruby makes a frozen literal of constants once
+      private def frozen_literal_value(node, literal)
+        freeze_call(node, literal.type, literal.value, literal, node.location, nil) || literal
       end
 
       # Where a new object goes where `frozen T` is expected, and the place does not freeze it, as an element or an
@@ -1592,10 +1626,10 @@ module Roupe
           Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context).locals)
         when AST::ArrayNode
           typed, elements = array(node, nil, locals, context, nil)
-          created(typed, "array", literal_size(node.elements), elements)
+          frozen_literal_value(node, created(typed, "array", literal_size(node.elements), elements))
         when AST::HashNode
           typed, entries = hash_node(node, nil, nil, locals, context, nil)
-          created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
+          frozen_literal_value(node, created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries))
         when AST::KeywordHashNode
           hash_node(AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil).fetch(0)
         when AST::RangeNode
@@ -1913,7 +1947,7 @@ module Roupe
           return [check_type(Types::ClassInstance.new(name: [:Array], arguments: [element], ownership: :fresh), expected, current, node.location), elements]
         end
         if types.empty?
-          error("the type of an empty array needs an annotation: `[] :: Array⟨T⟩`", node.location)
+          error("the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes", node.location)
           return [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [unknown_type]), locals: current), elements]
         end
         [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [Types.union(types)]), locals: current), elements]
@@ -1958,7 +1992,7 @@ module Roupe
           return [check_type(Types::ClassInstance.new(name: [:Hash], arguments: [key, value], ownership: :fresh), expected, current, node.location), entries]
         end
         if keys.empty?
-          error("the type of an empty hash needs an annotation: `{} :: Hash⟨K, V⟩`", node.location)
+          error("the type of an empty hash needs an annotation: `{} :: frozen Hash⟨K, V⟩`, or `new Hash⟨K, V⟩()` for one that changes", node.location)
           return [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [unknown_type, unknown_type]), locals: current), entries]
         end
         [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [Types.union(keys), Types.union(values)]), locals: current), entries]
@@ -3529,7 +3563,7 @@ module Roupe
           return nil
         end
         found = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [name] }
-        found.is_a?(Types::ClassInstance) ? found.with(ownership: nil) : nil
+        found.is_a?(Types::ClassInstance) ? found.with(ownership: :frozen) : nil
       end
 
       # `xs.freeze` of a new array, hash, or string, which does not change from then on, as no other reference can
@@ -4009,7 +4043,10 @@ module Roupe
           overloads.each_with_index do |overload, index|
             count = @diagnostics.size
             raised_count = context.raised.size
-            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
+            called = check_arguments(
+              found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+              changing, freezing: freezing, declaration: found.method.overload(index)
+            )
             if @diagnostics.size == count
               return called.with(overload: index)
             end
@@ -4017,7 +4054,10 @@ module Roupe
             context.raised.slice!(raised_count..)
           end
         end
-        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
+        check_arguments(
+          found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+          changing, freezing: freezing, declaration: found.method.overload(0)
+        )
       end
 
       # Whether a parameter of the type freezes what it takes: `frozen T` is written in it, not in a type alias. A method
@@ -4089,7 +4129,9 @@ module Roupe
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
       # and the block. `changing` says that the method can change its receiver: it is not `pure`.
-      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false)
+      #
+      # `declaration` is the method of the call, with the declaration of the overload, where it is one of a class.
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false, declaration: nil)
         # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
         # of the calls in its arguments: it has no object in the block, which runs while the method has it
         in_use = outer.in_use
@@ -4316,11 +4358,11 @@ module Roupe
         if during && !context.keeping.empty? && method_block && !method_block.escaping
           during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
         end
-        # `each_with_object` gives its block the object that it is given, after each element
-        if during && during.callee == "Array#each_with_object" && positional.size == 1 && !splat
-          object = values[positional[0]] || simple_value(positional[0], current)
-          if object
-            during = during.with(given: { 1 => object })
+        # What a method of `extern` gives its block, as `blk takes elements, object` says
+        if block && during && during.receiver && declaration && method_block && !method_block.escaping
+          given = given_values(declaration, during, receiver_type, arguments, values, current)
+          unless given.empty?
+            during = during.with(given: given)
           end
         end
         breaks = []
@@ -4755,7 +4797,7 @@ module Roupe
               known = during ? during.given[index] : nil
               local = inner.get(parameter.name)
               if known && local && local.value
-                inner = inner.assume(SMT.equality(local.value, known))
+                inner = inner.assume(known.fact ? SMT.conjunction([known.fact, SMT.equality(local.value, known.term)]) : SMT.equality(local.value, known.term))
               end
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
@@ -5707,7 +5749,7 @@ module Roupe
         bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
         # `initialize` makes the object, which has the invariants where it returns
         before = assume_class_invariants(method.name == :initialize ? [] : invariants, bound, Locals.empty(@values), types)
-        given = parameter_bounds(other, [], before, {})
+        given = parameter_bounds(other, nil, before, {})
         pre = assume_requires(other, bound, given, before)
         parameters = same_parameters(method, other, given, pre)
         node = method.node
@@ -5783,7 +5825,7 @@ module Roupe
       # The values of the parameters of the method, which are those of the parameters of `other`, which it overrides: by
       # the order of the parameters, and by the names of the keywords
       private def same_parameters(method, other, given, locals)
-        own_parameters = parameter_bounds(method, [], locals, {})
+        own_parameters = parameter_bounds(method, nil, locals, {})
         names = positional_names(method)
         other_names = positional_names(other)
         shared = {}
@@ -6507,7 +6549,7 @@ module Roupe
       # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
       # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
       private def inherited_call(method, ancestor, bound, before)
-        parameters = parameter_bounds(method, [], before, {})
+        parameters = parameter_bounds(method, nil, before, {})
         pre = assume_requires(method, bound, parameters, before)
         called(method, class_constraints(ancestor), bound, parameters, pre, pre)
       end
@@ -7048,13 +7090,21 @@ module Roupe
         conditions
       end
 
-      # A view is only read, and a `pure` method changes only the objects that it creates
+      # A view is only read, a frozen object and a tuple or a record, which the Ruby freezes, do not change, and a `pure`
+      # method changes only the objects that it creates
       private def check_impure_call(method, receiver_type, receiver_value, locals, location, context)
         read_only = members(receiver_type).find do |member|
-          member.is_a?(Types::ClassInstance) && (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+          case member
+          when Types::ClassInstance
+            (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+          when Types::Tuple, Types::Record
+            true
+          else
+            false
+          end
         end
-        if read_only.is_a?(Types::ClassInstance)
-          reason = read_only.ownership == :frozen ? "which does not change" : "which is only read"
+        if read_only
+          reason = read_only.is_a?(Types::ClassInstance) && read_only.ownership == :view ? "which is only read" : "which does not change"
           error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
           return
         end
@@ -7455,6 +7505,35 @@ module Roupe
             clause.names.each { |name| callback(name, Bound.new(term: term, type: subject), before, known, call, context, depth, clause.having) }
           end
         end
+      end
+
+      # What a method of `extern` gives its block, as `blk takes elements, object` says, by the indexes of the
+      # parameters of the block: of the state where it begins, which is the state after the arguments, an element of a
+      # sequence, a member of a set, a value of a map, or the value of another term. The method says what the block
+      # keeps, as `blk keeps self`, so that they are of each round.
+      private def given_values(method, during, receiver_type, arguments, values, locals)
+        node = method.node
+        clause = node && extern_method?(method) ? node.contract.find { |found| found.is_a?(AST::TakesNode) } : nil
+        unless clause && method.type_context
+          return {}
+        end
+        receiver = Bound.new(term: during.receiver.bound.term, type: receiver_type)
+        scope = SpecScope.new(
+          variables: parameter_bounds(method, arguments, locals, values), receiver: receiver, state: locals, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}
+        )
+        given = {}
+        clause.targets.each_with_index do |target, index|
+          # The errors of the term are reported where it is written
+          count = @diagnostics.size
+          found = @verifier.callback_receiver(target, scope)
+          @diagnostics.slice!(count..)
+          if found
+            _type, term, fact = found
+            given[index] = Given.new(term: term, fact: fact)
+          end
+        end
+        given
       end
 
       # The methods that a call of `name` of the value can run, which a method of `extern` or the syntax calls: those of
@@ -8375,7 +8454,9 @@ module Roupe
       end
 
       # The values of the parameters of the method: the values of the arguments that the checker knows, and new values
-      # of the types of the others
+      # of the types of the others. The arguments are those of a call, or nil where the method is read without one, of
+      # any arguments. A call that does not give an optional parameter gives it its default value, which is known where
+      # it is a literal of nil, a boolean, a symbol, or an integer.
       private def parameter_bounds(method, arguments, locals, values)
         bounds = {}
         node = method.node
@@ -8388,19 +8469,27 @@ module Roupe
         # The contract reads a value of a type parameter of the method or its class as one of its upper bound
         owner = @definitions.class_definition(method.owner)
         upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [], method_type.type_parameters)
-        last = arguments[-1]
+        given = arguments || []
+        last = given[-1]
         keywords = last.is_a?(AST::KeywordHashNode) ? last : nil
-        positional = keywords ? arguments.take(arguments.size - 1) : arguments
+        positional = keywords ? given.take(given.size - 1) : given
         splat = positional.any? { |argument| argument.is_a?(AST::SplatNode) }
         types = method_parameters.requireds + method_parameters.optionals
         names = []
         parameters.requireds.each { |parameter| names << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil) }
-        parameters.optionals.each { |parameter| names << parameter.name }
+        defaults = {}
+        parameters.optionals.each do |parameter|
+          names << parameter.name
+          defaults[parameter.name] = parameter.value
+        end
         names.each_with_index do |name, index|
           if name
             declared = @subtyping.bounded_by(types[index] || unknown_type, upper_bounds)
             argument = splat ? nil : positional[index]
             value = argument ? values[argument] || simple_value(argument, locals) : nil
+            if arguments && !splat && index >= positional.size
+              value = literal_term(defaults[name])
+            end
             bounds[name] = Bound.new(term: value || @verifier.fresh(name.to_s, declared), type: declared)
           end
         end
@@ -8410,20 +8499,36 @@ module Roupe
           array = Types::ClassInstance.new(name: [:Array], arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)])
           bounds[rest.name] = Bound.new(term: @verifier.fresh(rest.name.to_s, array), type: array)
         end
+        # A keyword that `**options` can give is not known to be left out
+        spread = keywords ? keywords.elements.any? { |element| !element.is_a?(AST::AssocNode) } : false
         parameters.keywords.each do |parameter|
           declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
           value = nil
+          written = false
           if keywords
             keywords.elements.each do |element|
               key = element.is_a?(AST::AssocNode) ? element.key : nil
               if element.is_a?(AST::AssocNode) && key.is_a?(AST::SymbolNode) && key.value == parameter.name
                 value = values[element.value] || simple_value(element.value, locals)
+                written = true
               end
             end
+          end
+          if arguments && !written && !spread && parameter.is_a?(AST::OptionalKeywordParameterNode)
+            value = literal_term(parameter.value)
           end
           bounds[parameter.name] = Bound.new(term: value || @verifier.fresh(parameter.name.to_s, declared), type: declared)
         end
         bounds
+      end
+
+      # The term of a literal of nil, a boolean, a symbol, or an integer, which does not depend on the state where it is
+      # written, and nil of another expression
+      private def literal_term(node)
+        case node
+        when AST::NilNode, AST::TrueNode, AST::FalseNode, AST::SymbolNode, AST::IntegerNode
+          simple_value(node, Locals.empty(@values))
+        end
       end
 
       # `self` of the state, whose instance variables `@x` are
@@ -8632,7 +8737,7 @@ module Roupe
       private def changed_by(definition, method)
         families = []
         receiver = Bound.new(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
-        parameters = parameter_bounds(method, [], Locals.empty(@values), {})
+        parameters = parameter_bounds(method, nil, Locals.empty(@values), {})
         footprint(method, receiver, parameters, Locals.empty(@values)).each do |family, _changed|
           families << family
         end

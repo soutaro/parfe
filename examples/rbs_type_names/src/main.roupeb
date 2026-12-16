@@ -54,7 +54,7 @@ let aliases = {
     old_name: Names.relative(nil, :Loop, :class),
     context: nil
   )
-}
+}.dup
 let resolver = new TypeNameResolver(names, aliases)
 let qux = Names.relative(nil, :Qux, :class)
 let in_foo = new Context(outer: nil, module_name: foo)

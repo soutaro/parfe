@@ -44,7 +44,7 @@ class LinkerTest < Minitest::Test
       model funds = @balance
       def initialize
         @balance = 0
-        @memos = []
+        @memos = new Array⟨String⟩()
       end
 
       def balance
@@ -179,7 +179,7 @@ class LinkerTest < Minitest::Test
         model lines = @lines
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
         end
 
         def add(line)
@@ -233,7 +233,7 @@ class LinkerTest < Minitest::Test
         invariant @sum = total(lines)
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
           @sum = 0
         end
 
@@ -293,7 +293,7 @@ class LinkerTest < Minitest::Test
         model lines = @lines
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
         end
 
         def add(line)
@@ -353,7 +353,7 @@ class LinkerTest < Minitest::Test
         model lines = @lines
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
         end
 
         def add(line)
@@ -739,7 +739,7 @@ class LinkerTest < Minitest::Test
         invariant @sum = total(lines)
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
           @sum = 0
         end
 
@@ -833,7 +833,7 @@ class LinkerTest < Minitest::Test
         model entries = @entries
 
         def initialize
-          @entries = []
+          @entries = new Array⟨Entry⟩()
         end
 
         def deposit(amount, memo)
@@ -1033,7 +1033,7 @@ class LinkerTest < Minitest::Test
         let @items :: own Array⟨Integer⟩
 
         def initialize
-          @items = []
+          @items = new Array⟨Integer⟩()
         end
 
         def each(&blk)
@@ -1133,7 +1133,7 @@ class LinkerTest < Minitest::Test
         constraint @count′ ≥ @count
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
           @count = 0
         end
 
@@ -1216,7 +1216,7 @@ class LinkerTest < Minitest::Test
         model entries = @entries
 
         def initialize
-          @entries = []
+          @entries = new Array⟨Integer⟩()
         end
 
         def push(value)
@@ -1311,7 +1311,7 @@ class LinkerTest < Minitest::Test
         model lines = @lines
 
         def initialize
-          @lines = []
+          @lines = new Array⟨Integer⟩()
         end
 
         def add(line)

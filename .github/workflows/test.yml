@@ -10,8 +10,17 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # The tests in two parts, each on a runner of its own. A runner that runs two processes of the tests at the same
+  # time runs them three or four times as slowly, which takes Z3 over its time limit.
+  group:
+    name: test (${{ matrix.task }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - test:examples
+          - test:others
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
@@ -25,4 +34,17 @@ jobs:
       - name: Setup
         run: bin/setup
       - name: Run test
-        run: bundle exec rake test
+        run: bundle exec rake "$TASK"
+        env:
+          TASK: ${{ matrix.task }}
+
+  # One check that passes when all the groups pass
+  test:
+    runs-on: ubuntu-latest
+    needs: group
+    if: always()
+    steps:
+      - name: All groups passed
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.group.result }}
