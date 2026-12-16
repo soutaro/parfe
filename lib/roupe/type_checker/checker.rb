@@ -108,12 +108,16 @@ module Roupe
     # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
     # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
-    # values that the block is given, by their indexes, where they are known.
+    # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
     During = Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
       def initialize(receiver: nil, kept: [], callee: nil, given: {}, **fields)
         super
       end
     end
+
+    # A value that a block is given, as `blk takes elements` says: `term`, of which `fact` holds, or nil, as that the
+    # index of an element is within the sequence
+    Given = Data.define(:term, :fact)
 
     # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
     # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
@@ -336,6 +340,8 @@ module Roupe
             elsif !block_values(method, clause.target)
               @verifier.check_callback_target(clause.target, entry)
             end
+          when AST::TakesNode
+            clause.targets.each { |target| @verifier.check_callback_target(target, entry) }
           end
         end
       end
@@ -349,6 +355,9 @@ module Roupe
         node.contract.each do |clause|
           if clause.is_a?(AST::CallsNode)
             error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
+          end
+          if clause.is_a?(AST::TakesNode)
+            error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
           end
         end
       end
@@ -4034,7 +4043,10 @@ module Roupe
           overloads.each_with_index do |overload, index|
             count = @diagnostics.size
             raised_count = context.raised.size
-            called = check_arguments(found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
+            called = check_arguments(
+              found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+              changing, freezing: freezing, declaration: found.method.overload(index)
+            )
             if @diagnostics.size == count
               return called.with(overload: index)
             end
@@ -4042,7 +4054,10 @@ module Roupe
             context.raised.slice!(raised_count..)
           end
         end
-        check_arguments(found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign, changing, freezing: freezing)
+        check_arguments(
+          found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+          changing, freezing: freezing, declaration: found.method.overload(0)
+        )
       end
 
       # Whether a parameter of the type freezes what it takes: `frozen T` is written in it, not in a type alias. A method
@@ -4114,7 +4129,9 @@ module Roupe
 
       # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
       # and the block. `changing` says that the method can change its receiver: it is not `pure`.
-      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false)
+      #
+      # `declaration` is the method of the call, with the declaration of the overload, where it is one of a class.
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false, declaration: nil)
         # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
         # of the calls in its arguments: it has no object in the block, which runs while the method has it
         in_use = outer.in_use
@@ -4341,11 +4358,11 @@ module Roupe
         if during && !context.keeping.empty? && method_block && !method_block.escaping
           during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
         end
-        # `each_with_object` gives its block the object that it is given, after each element
-        if during && during.callee == "Array#each_with_object" && positional.size == 1 && !splat
-          object = values[positional[0]] || simple_value(positional[0], current)
-          if object
-            during = during.with(given: { 1 => object })
+        # What a method of `extern` gives its block, as `blk takes elements, object` says
+        if block && during && during.receiver && declaration && method_block && !method_block.escaping
+          given = given_values(declaration, during, receiver_type, arguments, values, current)
+          unless given.empty?
+            during = during.with(given: given)
           end
         end
         breaks = []
@@ -4780,7 +4797,7 @@ module Roupe
               known = during ? during.given[index] : nil
               local = inner.get(parameter.name)
               if known && local && local.value
-                inner = inner.assume(SMT.equality(local.value, known))
+                inner = inner.assume(known.fact ? SMT.conjunction([known.fact, SMT.equality(local.value, known.term)]) : SMT.equality(local.value, known.term))
               end
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
@@ -7488,6 +7505,35 @@ module Roupe
             clause.names.each { |name| callback(name, Bound.new(term: term, type: subject), before, known, call, context, depth, clause.having) }
           end
         end
+      end
+
+      # What a method of `extern` gives its block, as `blk takes elements, object` says, by the indexes of the
+      # parameters of the block: of the state where it begins, which is the state after the arguments, an element of a
+      # sequence, a member of a set, a value of a map, or the value of another term. The method says what the block
+      # keeps, as `blk keeps self`, so that they are of each round.
+      private def given_values(method, during, receiver_type, arguments, values, locals)
+        node = method.node
+        clause = node && extern_method?(method) ? node.contract.find { |found| found.is_a?(AST::TakesNode) } : nil
+        unless clause && method.type_context
+          return {}
+        end
+        receiver = Bound.new(term: during.receiver.bound.term, type: receiver_type)
+        scope = SpecScope.new(
+          variables: parameter_bounds(method, arguments, locals, values), receiver: receiver, state: locals, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}
+        )
+        given = {}
+        clause.targets.each_with_index do |target, index|
+          # The errors of the term are reported where it is written
+          count = @diagnostics.size
+          found = @verifier.callback_receiver(target, scope)
+          @diagnostics.slice!(count..)
+          if found
+            _type, term, fact = found
+            given[index] = Given.new(term: term, fact: fact)
+          end
+        end
+        given
       end
 
       # The methods that a call of `name` of the value can run, which a method of `extern` or the syntax calls: those of
