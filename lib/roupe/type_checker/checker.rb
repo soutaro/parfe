@@ -305,7 +305,7 @@ module Roupe
         parameters = node.parameters
         block = parameters ? parameters.block : nil
         entry = SpecScope.new(
-          variables: parameter_bounds(method, [], pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
+          variables: parameter_bounds(method, nil, pre, {}), receiver: Bound.new(term: @verifier.fresh("self", self_type), type: self_type),
           state: pre, post: nil, result: nil, type_context: types, narrowed: {},
           # The contract calls the block of the method in the postconditions of a method of `extern` only
           blocks: block ? { block.name => BlockFunction.new } : nil
@@ -5707,7 +5707,7 @@ module Roupe
         bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
         # `initialize` makes the object, which has the invariants where it returns
         before = assume_class_invariants(method.name == :initialize ? [] : invariants, bound, Locals.empty(@values), types)
-        given = parameter_bounds(other, [], before, {})
+        given = parameter_bounds(other, nil, before, {})
         pre = assume_requires(other, bound, given, before)
         parameters = same_parameters(method, other, given, pre)
         node = method.node
@@ -5783,7 +5783,7 @@ module Roupe
       # The values of the parameters of the method, which are those of the parameters of `other`, which it overrides: by
       # the order of the parameters, and by the names of the keywords
       private def same_parameters(method, other, given, locals)
-        own = parameter_bounds(method, [], locals, {})
+        own = parameter_bounds(method, nil, locals, {})
         names = positional_names(method)
         other_names = positional_names(other)
         shared = {}
@@ -6507,7 +6507,7 @@ module Roupe
       # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
       # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
       private def inherited_call(method, ancestor, bound, before)
-        parameters = parameter_bounds(method, [], before, {})
+        parameters = parameter_bounds(method, nil, before, {})
         pre = assume_requires(method, bound, parameters, before)
         called(method, class_constraints(ancestor), bound, parameters, pre, pre)
       end
@@ -8375,7 +8375,9 @@ module Roupe
       end
 
       # The values of the parameters of the method: the values of the arguments that the checker knows, and new values
-      # of the types of the others
+      # of the types of the others. The arguments are those of a call, or nil where the method is read without one, of
+      # any arguments. A call that does not give an optional parameter gives it its default value, which is known where
+      # it is a literal of nil, a boolean, a symbol, or an integer.
       private def parameter_bounds(method, arguments, locals, values)
         bounds = {}
         node = method.node
@@ -8388,19 +8390,27 @@ module Roupe
         # The contract reads a value of a type parameter of the method or its class as one of its upper bound
         owner = @definitions.class_definition(method.owner)
         upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [], method_type.type_parameters)
-        last = arguments[-1]
+        given = arguments || []
+        last = given[-1]
         keywords = last.is_a?(AST::KeywordHashNode) ? last : nil
-        positional = keywords ? arguments.take(arguments.size - 1) : arguments
+        positional = keywords ? given.take(given.size - 1) : given
         splat = positional.any? { |argument| argument.is_a?(AST::SplatNode) }
         types = method_parameters.requireds + method_parameters.optionals
         names = []
         parameters.requireds.each { |parameter| names << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil) }
-        parameters.optionals.each { |parameter| names << parameter.name }
+        defaults = {}
+        parameters.optionals.each do |parameter|
+          names << parameter.name
+          defaults[parameter.name] = parameter.value
+        end
         names.each_with_index do |name, index|
           if name
             declared = @subtyping.bounded_by(types[index] || unknown_type, upper_bounds)
             argument = splat ? nil : positional[index]
             value = argument ? values[argument] || simple_value(argument, locals) : nil
+            if arguments && !splat && index >= positional.size
+              value = literal_term(defaults[name])
+            end
             bounds[name] = Bound.new(term: value || @verifier.fresh(name.to_s, declared), type: declared)
           end
         end
@@ -8410,20 +8420,36 @@ module Roupe
           array = Types::ClassInstance.new(name: [:Array], arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)])
           bounds[rest.name] = Bound.new(term: @verifier.fresh(rest.name.to_s, array), type: array)
         end
+        # A keyword that `**options` can give is not known to be left out
+        spread = keywords ? keywords.elements.any? { |element| !element.is_a?(AST::AssocNode) } : false
         parameters.keywords.each do |parameter|
           declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
           value = nil
+          written = false
           if keywords
             keywords.elements.each do |element|
               key = element.is_a?(AST::AssocNode) ? element.key : nil
               if element.is_a?(AST::AssocNode) && key.is_a?(AST::SymbolNode) && key.value == parameter.name
                 value = values[element.value] || simple_value(element.value, locals)
+                written = true
               end
             end
+          end
+          if arguments && !written && !spread && parameter.is_a?(AST::OptionalKeywordParameterNode)
+            value = literal_term(parameter.value)
           end
           bounds[parameter.name] = Bound.new(term: value || @verifier.fresh(parameter.name.to_s, declared), type: declared)
         end
         bounds
+      end
+
+      # The term of a literal of nil, a boolean, a symbol, or an integer, which does not depend on the state where it is
+      # written, and nil of another expression
+      private def literal_term(node)
+        case node
+        when AST::NilNode, AST::TrueNode, AST::FalseNode, AST::SymbolNode, AST::IntegerNode
+          simple_value(node, Locals.empty(@values))
+        end
       end
 
       # `self` of the state, whose instance variables `@x` are
@@ -8632,7 +8658,7 @@ module Roupe
       private def changed_by(definition, method)
         families = []
         receiver = Bound.new(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
-        parameters = parameter_bounds(method, [], Locals.empty(@values), {})
+        parameters = parameter_bounds(method, nil, Locals.empty(@values), {})
         footprint(method, receiver, parameters, Locals.empty(@values)).each do |family, _changed|
           families << family
         end
