@@ -519,6 +519,43 @@ module Roupe
         @declaring = false
       end
 
+      # The term of `calls m of target` of a method of `extern`, which reports its errors where it is declared
+      def check_callback_target(node, scope)
+        @declaring = true
+        callback_receiver(node, scope)
+        @declaring = false
+      end
+
+      # The value of `calls m of target` that a method of `extern` calls a method of, with the type of the values and what
+      # holds of it: an element of a sequence, a member of a set, a value of a map, or the value of another term. It is
+      # nil after an error is reported.
+      def callback_receiver(node, scope)
+        bound = value(node, scope, {})
+        unless bound
+          return nil
+        end
+        element = element_type(bound.type)
+        if element
+          elements = SMT.sequence_of(bound.term)
+          index = SMT.number_of(fresh("index", Types::ClassInstance.new(name: [:Integer], arguments: [])))
+          within = SMT.conjunction([SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [elements])])])
+          return [element, SMT.apply("seq.nth", [elements, index]), within]
+        end
+        members = set_members(bound.type)
+        if members
+          array, = members_of(bound, node)
+          member = fresh("member", members)
+          return [members, member, SMT.apply("select", [array, member])]
+        end
+        mapped = map_types(bound.type)
+        if mapped
+          keys, values = mapped
+          value = SMT.apply("select", [SMT.map_of(bound.term), fresh("key", keys)])
+          return [values, value, SMT.negation(SMT.equality(value, nil_value))]
+        end
+        [bound.type, bound.term, nil]
+      end
+
       # The term of a formula that is a fact, as a postcondition of a method after a call of it. Where `x = blk(y)` is
       # of a block that gives a new string each time, the term says what is known of `x`, which is less: that it is a
       # string with the text that the block writes. So the term is not for a proof of the formula.
