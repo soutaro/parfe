@@ -10322,6 +10322,46 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `each` and `map` of a range without an end, whose type argument has nil, do not end.
+  def test_ranges_without_an_end
+    assert_errors(
+      [
+        "9:10: `each` of a range without an end does not end: give it an end that is not nil, or say `diverges` of `endless`",
+        "13:11: `each` of a range without an end does not end: give it an end that is not nil, or say `diverges` of `maybe`"
+      ],
+      <<~ROUPE
+        class Ranges
+          def self.slices(xs :: Array⟨Integer⟩) → Array⟨Integer⟩?
+            let rest = xs[1..]
+            let some = xs[1..2]
+            rest
+          end
+
+          def self.endless → void
+            (1..).each { |x| puts x }
+          end
+
+          def self.maybe(n :: Integer?) → void
+            (1..n).each { |x| puts x }
+          end
+
+          def self.bounded(n :: Integer) → Array⟨Integer⟩
+            (1..n).each { |x| puts x }
+            let r = (0...n)
+            r.map { |x| x + 1 }
+          end
+
+          def self.later → void
+            diverges
+            (1..).each { |x| puts x }
+          end
+        end
+
+        (1..).each { |x| puts x }
+      ROUPE
+    )
+  end
+
   # The walk of the names of RBS through the aliases of modules, with fuel: a lemma proved by induction over measures
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks

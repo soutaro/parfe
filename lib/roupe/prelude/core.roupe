@@ -216,7 +216,7 @@ extern
     pure def >(other :: String) → bool
     pure def =~(pattern :: Regexp) → Integer?
     pure def [](index :: Integer) → fresh String?
-    pure def [](range :: Range⟨Integer⟩) → fresh String?
+    pure def [](range :: Range⟨Integer?⟩) → fresh String?
     pure def [](start :: Integer, length :: Integer) → fresh String?
     pure def +@ → String
       ensures result.text = text
@@ -312,7 +312,7 @@ extern
     pure def [](index :: Integer) → T?
       ensures 0 ≤ index < size ⇒ result = elements[index]
       ensures result ≠ nil ⇒ -size ≤ index < size
-    pure def [](range :: Range⟨Integer⟩) → fresh Array⟨T⟩?
+    pure def [](range :: Range⟨Integer?⟩) → fresh Array⟨T⟩?
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
       requires index ≤ size
@@ -447,7 +447,7 @@ extern
     def clear → self
       ensures size′ = 0
       ensures elements′ = []
-    def slice!(range :: Range⟨Integer⟩) → Array⟨T⟩?
+    def slice!(range :: Range⟨Integer?⟩) → Array⟨T⟩?
       ensures size′ ≤ size
     def slice!(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
       ensures size′ ≤ size
@@ -512,7 +512,8 @@ extern
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
   end
-  class Range⟨T⟩
+  # A range without an end, `1..`, is of `Range⟨Integer | nil⟩`, whose `each` and `map` do not end
+  class Range⟨out T⟩
     pure def ==(other :: unknown) → bool
     pure def first → T
     pure def last → T
