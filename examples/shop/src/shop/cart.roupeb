@@ -10,7 +10,7 @@ module Shop
     invariant @state = :open ⇔ @order_number = nil
 
     def initialize
-      @items = []
+      @items = new Array⟨item⟩()
       @state = :open
     end
 
