@@ -895,6 +895,32 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  def test_calls_clauses
+    assert_format(<<~ROUPE, <<~INPUT)
+      extern
+        class Bag⟨T⟩
+          model elements :: seq⟨T⟩
+
+          pure def joined(other :: Bag⟨T⟩) → String
+            calls to_s, == of elements
+            calls hash of other.elements
+            requires other ≠ self
+        end
+      end
+    ROUPE
+      extern
+        class Bag⟨T⟩
+          model elements :: seq⟨T⟩
+
+          pure def joined(other :: Bag⟨T⟩) → String
+            calls   to_s ,  == of  elements
+            calls  hash  of other.elements
+            requires other ≠ self
+        end
+      end
+    INPUT
+  end
+
   # `decreases` of a measure is in the line after its term
   def test_decreases_of_measures
     assert_formatted "measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n\n  decreases n\n"

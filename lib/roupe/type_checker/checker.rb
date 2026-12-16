@@ -95,8 +95,10 @@ module Roupe
     # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
     # `entry` is the state where the method begins: after the arguments, and before the block, which the method calls.
     # `changes` is whether the block can change an object that is there while the method runs.
-    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes) do
-      def initialize(block: nil, broken: false, changes: false, **fields)
+    #
+    # `type_arguments` has the types inferred for the type parameters of the method, by their names.
+    Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes, :type_arguments) do
+      def initialize(block: nil, broken: false, changes: false, type_arguments: {}, **fields)
         super
       end
     end
@@ -195,6 +197,8 @@ module Roupe
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = MethodCalls.new
         @dispatched = {}
+        # The types of the arguments of the calls, by their nodes, which a method of `extern` can call methods of
+        @argument_types = {}.compare_by_identity
         # The lemmas that call each other in their proofs, which are read where the files are
         @lemma_calls = LemmaCalls.new(definitions)
       end
@@ -269,6 +273,7 @@ module Roupe
               method.overloads.each_index do |index|
                 overload = method.overload(index)
                 check_divergence(overload)
+                check_calls_clauses(overload)
                 check_declared_contract(definition, overload)
               end
             end
@@ -333,6 +338,23 @@ module Roupe
           when AST::DecreasesNode
             # What the calls of a body make smaller
             error("`#{node.name}` has no body, and has no `decreases`", clause.location)
+          when AST::CallsNode
+            unless block_values(method, clause.target)
+              @verifier.check_callback_target(clause.target, entry)
+            end
+          end
+        end
+      end
+
+      # `calls` says what a method of `extern` calls, whose body is not read
+      private def check_calls_clauses(method)
+        node = method.node
+        unless node && !(extern_method?(method) && node.body.nil?)
+          return
+        end
+        node.contract.each do |clause|
+          if clause.is_a?(AST::CallsNode)
+            error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
           end
         end
       end
@@ -1679,10 +1701,12 @@ module Roupe
               # An interpolation reads the variable, and does not take its object
               read = local_read(only, current)
               current = read.locals
+              check_implicit_call(:to_s, read, part.location, current, context)
               pieces << read
             elsif embedded
               typed = statements(embedded, current, context, nil)
               current = typed.locals
+              check_implicit_call(:to_s, typed, part.location, current, context)
               pieces << typed
             else
               pieces << ""
@@ -1694,6 +1718,13 @@ module Roupe
           end
         end
         Interpolated.new(locals: current, pieces: pieces)
+      end
+
+      # A call of a method of the value that the syntax makes, which can be a method of the program: `to_s` of `#{x}`
+      # of a value that is not a string, `===` of `when x`, `hash` and `eql?` of a key of a hash literal, and `<=>` of
+      # the ends of a range
+      private def check_implicit_call(name, typed, location, locals, context)
+        callback(name, Bound.new(term: typed.value || @verifier.fresh("value", typed.type), type: typed.type), locals, locals, location, context, 0)
       end
 
       # The string of a literal, with its characters as its text. It is not a new object, as it is frozen in the future.
@@ -1853,6 +1884,8 @@ module Roupe
           case element
           when AST::AssocNode
             key_typed = taken_key ? check(element.key, taken_key, current, context) : synthesize(element.key, current, context)
+            check_implicit_call(:hash, key_typed, element.key.location, key_typed.locals, context)
+            check_implicit_call(:eql?, key_typed, element.key.location, key_typed.locals, context)
             value_typed = taken_value ? check(element.value, taken_value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
             current = value_typed.locals
             keys << read_element(widen(key_typed.type))
@@ -1915,8 +1948,10 @@ module Roupe
         types = []
         left = node.left
         right = node.right
+        first = nil
         if left
           typed = synthesize(left, current, context)
+          first = typed
           current = typed.locals
           types << widen(typed.type)
         end
@@ -1924,6 +1959,10 @@ module Roupe
           typed = synthesize(right, current, context)
           current = typed.locals
           types << widen(typed.type)
+          # A range of two ends compares them by `<=>` of the first
+          if first
+            check_implicit_call(:<=>, first, node.location, current, context)
+          end
         else
           # A range without an end has nil as its end
           types << nil_type
@@ -2643,6 +2682,10 @@ module Roupe
           clause.conditions.each do |when_condition|
             typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| Typed.new(type: nil_type, locals: truthy) }
             branch = typed.locals
+            # `when x` calls `x === subject`
+            if subject_node
+              check_implicit_call(:===, typed, when_condition.location, branch, context)
+            end
             checked = typed.type
             if checked.is_a?(Types::ClassSingleton) && subject
               narrowed << intersect(subject, Types::ClassInstance.new(name: checked.name, arguments: []))
@@ -3789,7 +3832,7 @@ module Roupe
           narrowed = element ? typed.with(type: element) : typed
           contracted = call_contract(
             chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
-            unknown_return?(called, chosen), call: location
+            unknown_return?(called, chosen), call: location, inferred: called.type_arguments
           )
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
@@ -3799,6 +3842,7 @@ module Roupe
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
           check_call_decreases(member_found.method, member_bound, member_receiver, arguments, values, locals, called.entry, true, location, context)
+          check_callbacks(member_found.method, member_bound, arguments, values, locals, called.entry, location, context, called.type_arguments)
         end
         changed = typed
         found.each do |member_receiver, member_found|
@@ -4049,6 +4093,7 @@ module Roupe
             splatted = synthesize(argument, current, context)
             current = splatted.locals
             elements = splat_elements(splatted.type)
+            @argument_types[argument] = Types.union(elements || [splat_element(splatted.type)])
             count += elements ? elements.size : 0
             if elements && position
               # The elements of a tuple are the arguments in their order
@@ -4070,6 +4115,7 @@ module Roupe
           elsif position.nil?
             count += 1
             typed = given ? Typed.new(type: given, locals: current) : synthesize(argument, current, context)
+            @argument_types[argument] = typed.type
             current = typed.locals
             candidates = (positional_parameters.drop(spread || 0) + [parameters.rest]).compact.map { |parameter| prepare.call(parameter) }
             check_spread(argument, typed.type, candidates, free, inferred, current, context)
@@ -4081,6 +4127,7 @@ module Roupe
               current = given ? current : synthesize(argument, current, context).locals
             else
               checked = check_argument(argument, given, prepare.call(parameter), free, inferred, current, context)
+              @argument_types[argument] = checked.type
               current = frozen_state(settle.call(checked, current, parameter), checked.type, checked.value)
               value = checked.value
               if value
@@ -4287,9 +4334,10 @@ module Roupe
         method_type.raises.each { |exception| raise_exception(Types.substitute(prepare.call(exception), inferred), name_location, context) }
         # A call with a block is also the value of a `break` in the block
         return_type = Types.union([read_arguments(prepare_result.call(method_type.return_type), inferred, taken)] + breaks.map { |broken| broken.type })
+        type_arguments = method_type.type_parameters.to_h { |parameter| [parameter.name, Types.substitute(renaming.fetch(parameter.name), inferred)] }
         Called.new(
           type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?, entry: entry,
-          changes: changes
+          changes: changes, type_arguments: type_arguments
         )
       end
 
@@ -5044,7 +5092,7 @@ module Roupe
         chosen = found.method.overload(called.overload)
         contracted = call_contract(
           chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, node.location,
-          locals, context, true, called.block, unknown_return?(called, chosen), exact: true
+          locals, context, true, called.block, unknown_return?(called, chosen), exact: true, inferred: called.type_arguments
         )
         unless method_name == :initialize
           return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
@@ -6412,7 +6460,7 @@ module Roupe
       # that the class of the receiver chooses.
       private def call_contract(
         method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false,
-        call: nil, exact: false
+        call: nil, exact: false, inferred: {}
       )
         frame = context.frame
         trust(method, context)
@@ -6447,6 +6495,7 @@ module Roupe
           # A method of a class that its constant names is that of the class itself
           named = (receiver.is_a?(AST::ConstantReadNode) || receiver.is_a?(AST::ConstantPathNode)) && receiver_type.is_a?(Types::ClassSingleton)
           check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
+          check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred)
         end
         pre = entry
         changes = footprint(method, bound, parameters, pre)
@@ -6959,21 +7008,28 @@ module Roupe
       # can run, and where the two have `decreases`, that the call makes it smaller is proved, which is reported where
       # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
       # is the location of the call, whose text the error says.
-      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context)
-        check_diverging_call(method, call, context)
+      #
+      # `running` is the methods that a method of `extern` calls back, as its `calls` says, of the receiver.
+      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context, running: nil)
+        if method
+          check_diverging_call(method, call, context)
+        end
+        if running
+          running.each { |callback| check_diverging_call(callback, call, context) }
+        end
         frame = context.frame
         # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
         unless frame && context.escaping.nil?
           return
         end
         decreasing = frame.decreasing
-        running_methods(method, receiver_type, dispatch).each do |running|
+        (running || running_methods(method, receiver_type, dispatch)).each do |running|
           diagnostics = []
           clause = decreases_clause(running.node)
           if decreasing && clause && clause.terms.size == decreasing.terms.size && running.type_context
             owner = @definitions.class_definition(running.owner)
             # A method of a class that inherits the class of the receiver reads its object as one of its own class
-            object = owner && !running.singleton && !running.node.equal?(method.node) ? receiver.with(type: owner.self_type) : receiver
+            object = owner && !running.singleton && !(method && running.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
             parameters = parameter_bounds(running, arguments, before, values)
             scope = SpecScope.new(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: running.type_context, narrowed: {})
             # The values shown are of the method that calls
@@ -6983,7 +7039,7 @@ module Roupe
             # The errors of the terms are reported where they are written
             @diagnostics.slice!(count..)
             terms = decreasing.clause.terms.map { |term| term.location.text }.join(", ")
-            runs = running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
+            runs = method && running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
             text = call.text.gsub(/\s+/, " ").gsub("( ", "(").gsub(" )", ")")
             message = "`decreases #{terms}` of `#{frame.node.name}` does not decrease at the call `#{text}`#{runs}"
             goal = called ? @verifier.decreasing(called, decreasing.terms) : nil
@@ -7035,7 +7091,11 @@ module Roupe
       # The methods of the program with bodies of the name of the method that the class or the module of the path, and
       # the classes that inherit it, mix it in, or implement it, run
       private def dispatched(method, path)
-        key = [method.name, method.singleton, path]
+        dispatched_name(method.name, method.singleton, path)
+      end
+
+      private def dispatched_name(name, singleton, path)
+        key = [name, singleton, path]
         known = @dispatched[key]
         if known
           return known
@@ -7043,7 +7103,7 @@ module Roupe
         found = []
         @definitions.class_definitions.each do |definition|
           related =
-            if method.singleton
+            if singleton
               definition.name == path || inherits?(definition, path)
             else
               @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
@@ -7051,7 +7111,7 @@ module Roupe
           unless related
             next
           end
-          running = method.singleton ? singleton_lookup(definition.name, method.name) : lookup(definition.self_type, method.name)
+          running = singleton ? singleton_lookup(definition.name, name) : lookup(definition.self_type, name)
           node = running ? running.method.node : nil
           if node && node.body && found.none? { |other| other.node.equal?(node) }
             found << running.method
@@ -7059,6 +7119,151 @@ module Roupe
         end
         @dispatched[key] = found
         found
+      end
+
+      # The methods of the program with bodies of the name that a method of `extern` calls of a value of the type: those
+      # of the classes of its members and of the classes that inherit them, mix them in, or implement them, and those of
+      # every class of a value that can be any object
+      private def callback_methods(name, subject)
+        paths = []
+        members(subject).each do |member|
+          case member
+          when Types::ClassInstance, Types::Interface
+            paths << [member.name, false]
+          when Types::ClassSingleton
+            paths << [member.name, true]
+          when Types::Unknown, Types::Variable
+            paths << [[:Object], false]
+          end
+        end
+        found = []
+        paths.uniq.each do |path, singleton|
+          dispatched_name(name, singleton, path).each do |method|
+            unless found.any? { |known| known.node.equal?(method.node) }
+              found << method
+            end
+          end
+        end
+        found
+      end
+
+      # The calls of the methods of the program that a method of `extern` makes, as its `calls` says, from the state where
+      # it begins: of each element of a sequence, of each member of a set, of each value of a map, and of the value of
+      # another term. `==`, `eql?`, `hash`, `inspect`, and `to_s` of a `data` that does not define them call those of
+      # its fields, `inspect` for `to_s`.
+      #
+      # `inferred` has the type arguments of the method that the call takes, as the type of what its block gives.
+      private def check_callbacks(method, receiver, arguments, values, before, state, call, context, inferred, depth = 0)
+        data_fields(method.name, receiver).each do |name, field|
+          callback(name, field, before, state, call, context, depth)
+        end
+        node = method.node
+        clauses = node && extern_method?(method) ? node.contract.select { |clause| clause.is_a?(AST::CallsNode) } : []
+        if clauses.empty? || method.type_context.nil?
+          return
+        end
+        scope = SpecScope.new(
+          variables: parameter_bounds(method, arguments, before, values), receiver: receiver, state: state, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}
+        )
+        clauses.each do |clause|
+          given = block_values(method, clause.target)
+          given &&= Types.substitute(given, inferred)
+          rest = given ? nil : rest_arguments(method, clause.target, arguments, values)
+          receivers =
+            if given
+              [[given, @verifier.fresh("given", given), nil]]
+            elsif rest
+              rest
+            else
+              # The errors of the term are reported where it is written
+              count = @diagnostics.size
+              found = @verifier.callback_receiver(clause.target, scope)
+              @diagnostics.slice!(count..)
+              found ? [found] : []
+            end
+          receivers.each do |subject, term, fact|
+            known = fact ? state.assume(fact) : state
+            clause.names.each { |name| callback(name, Bound.new(term: term, type: subject), before, known, call, context, depth) }
+          end
+        end
+      end
+
+      # The methods that a call of `name` of the value can run, which a method of `extern` or the syntax calls: those of
+      # the program, and those that a method of `extern` or of a `data` that it runs calls in turn, to a depth
+      private def callback(name, bound, before, state, call, context, depth)
+        running = callback_methods(name, bound.type)
+        unless running.empty?
+          check_call_decreases(nil, bound, bound.type, [], {}, before, state, false, call, context, running: running)
+        end
+        unless depth < 3
+          return
+        end
+        members(bound.type).each do |member|
+          found = member.is_a?(Types::ClassInstance) ? lookup(member, name) : nil
+          if found && found.method.node && found.method.node.body.nil?
+            check_callbacks(found.method, bound.with(type: member), [], {}, before, state, call, context, {}, depth + 1)
+          end
+        end
+      end
+
+      # The methods of a `data` that call those of its fields, by the names of what they call
+      DATA_CALLBACKS = { "==": :==, "!=": :==, eql?: :eql?, hash: :hash, inspect: :inspect, to_s: :inspect }.freeze
+
+      # The fields of a value of a `data`, with the methods that the method of the name calls of them, where the `data`
+      # does not define it
+      private def data_fields(name, receiver)
+        called = DATA_CALLBACKS[name]
+        unless called
+          return []
+        end
+        found = []
+        members(receiver.type).each do |member|
+          definition = member.is_a?(Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
+          defined = definition ? lookup(member, name) : nil
+          unless definition && definition.kind == :data && (defined.nil? || defined.method.node.nil? || defined.method.node.body.nil?)
+            next
+          end
+          mapping = @subtyping.mapping(definition.type_parameters, member.arguments)
+          definition.fields.each do |field|
+            subject = Types.substitute(field.type, mapping)
+            reader = @verifier.accessor(member, field.name)
+            term = reader ? reader.read(Locals.empty(@values), receiver.term) : @verifier.fresh(field.name.to_s, subject)
+            found << [called, Bound.new(term: term, type: subject)]
+          end
+        end
+        found
+      end
+
+      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects.elements` names
+      # its elements: those after the parameters before it, and those of a splat, which can be of any parameter
+      private def rest_arguments(method, target, arguments, values)
+        node = method.node
+        rest = node && node.parameters ? node.parameters.rest : nil
+        variable = target.is_a?(AST::Spec::Call) && target.name == :elements && target.arguments.empty? ? target.receiver : nil
+        unless rest.is_a?(AST::RestParameterNode) && variable.is_a?(AST::Spec::Variable) && variable.name == rest.name
+          return nil
+        end
+        before = node.parameters.requireds.size + node.parameters.optionals.size
+        positional = arguments.reject { |argument| argument.is_a?(AST::KeywordHashNode) || argument.is_a?(AST::BlockArgumentNode) }
+        spread = positional.index { |argument| argument.is_a?(AST::SplatNode) }
+        positional.each_with_index.filter_map do |argument, index|
+          if index >= before || (spread && index >= spread)
+            subject = @argument_types[argument] || unknown_type
+            [subject, values[argument] || @verifier.fresh("argument", subject), nil]
+          end
+        end
+      end
+
+      # The type of the values that the block of the method gives, where `calls m of blk` names the block
+      private def block_values(method, target)
+        node = method.node
+        parameter = node && node.parameters ? node.parameters.block : nil
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        if parameter && function.is_a?(Types::Function) && target.is_a?(AST::Spec::Variable) && target.name == parameter.name
+          function.return_type
+        end
       end
 
       # `Cart#add`, or `Cart.create` of a method of the class
@@ -7846,6 +8051,12 @@ module Roupe
             value = argument ? values[argument] || simple_value(argument, locals) : nil
             bounds[name] = Bound.new(term: value || @verifier.fresh(name.to_s, declared), type: declared)
           end
+        end
+        # An array of the arguments after those, which is not known
+        rest = parameters.rest
+        if rest.is_a?(AST::RestParameterNode) && rest.name
+          array = Types::ClassInstance.new(name: [:Array], arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)])
+          bounds[rest.name] = Bound.new(term: @verifier.fresh(rest.name.to_s, array), type: array)
         end
         parameters.keywords.each do |parameter|
           declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
