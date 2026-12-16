@@ -434,7 +434,7 @@ module Roupe
     # Whether a block is in the nodes, which would need `{ }` if the call has no parentheses
     private def contains_block?(value)
       case value
-      when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode
+      when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
         true
       when ::Array
         value.any? { |element| contains_block?(element) }
@@ -633,6 +633,9 @@ module Roupe
         parenthesize(doc, ::Roupe::Formatter::RESCUE, min)
       when ::Roupe::AST::DynamicNode
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
+      when ::Roupe::AST::RactorNode
+        variables = node.variables.empty? ? concat : concat("(", node.variables.map { |variable| variable.name.to_s }.join(", "), ")")
+        concat("ractor", variables, block_body_doc(node.body, node.location, true, concat))
       when ::Roupe::AST::InvariantNode
         clause_doc(node, 0)
       when ::Roupe::AST::ConstraintNode

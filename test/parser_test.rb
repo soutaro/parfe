@@ -574,6 +574,21 @@ class ParserTest < Minitest::Test
     )
   end
 
+  # The body of `ractor` sees the variables that it lists
+  def test_ractor
+    assert_equal(
+      [:RactorNode, {
+        variables: [[:LocalVariableReadNode, { name: :n }], [:LocalVariableReadNode, { name: :xs }]],
+        body: [:StatementsNode, { body: [call(:+, receiver: [:LocalVariableReadNode, { name: :n }], arguments: [call(:size, receiver: [:LocalVariableReadNode, { name: :xs }])])] }]
+      }],
+      statement("ractor(n, xs) { n + xs.size }")
+    )
+    assert_equal [:RactorNode, { body: [:StatementsNode, { body: [int(1)] }] }], statement("ractor do\n  1\nend")
+    # `do` after an argument without parentheses is of the call
+    assert_syntax_error "expected `{`, but found `do`", "puts ractor do\n  1\nend"
+    assert_syntax_error "expected a name, but found `1`", "ractor(1) { 2 }"
+  end
+
   def test_types
     type = statement("type t = ::Shop::Order | String? | :paid | \"a\" | -1 | true | { name: String } | λ(A) [self: B] → void raises E | nil")[1][:type]
     assert_equal(

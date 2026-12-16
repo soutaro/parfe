@@ -22,12 +22,20 @@ module Roupe
     # What `loader.rb` runs first. `puts`, `print`, `p`, and `warn` write to `$stdout` and `$stderr`, which raise
     # nothing in the proofs: where a write fails, as to a pipe whose reader is gone, the program stops, as it does on an
     # exception that is not checked, and no `rescue` or `ensure` clause sees the objects that a method left midway.
+    # The block of a Ractor, which has streams of its own, installs them too.
     STREAMS = <<~RUBY
       # A write to the standard output or the standard error that fails stops the program, as the proofs read it
       module Roupe
         class StandardStream
-          def initialize(io)
+          def self.install(output, error)
+            $stdout = new(output, output, error)
+            $stderr = new(error, output, error)
+          end
+
+          def initialize(io, output, error)
             @io = io
+            @output = output
+            @error = error
           end
 
           def write(*strings)
@@ -78,12 +86,12 @@ module Roupe
 
           private def stop(error)
             begin
-              ::STDOUT.flush
+              @output.flush
             rescue ::IOError, ::SystemCallError
               nil
             end
             begin
-              ::STDERR.write(error.full_message)
+              @error.write(error.full_message)
             rescue ::IOError, ::SystemCallError
               nil
             end
@@ -92,8 +100,7 @@ module Roupe
         end
       end
 
-      $stdout = ::Roupe::StandardStream.new(::STDOUT)
-      $stderr = ::Roupe::StandardStream.new(::STDERR)
+      ::Roupe::StandardStream.install(::STDOUT, ::STDERR)
     RUBY
 
     def initialize(project)

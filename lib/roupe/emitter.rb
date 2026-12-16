@@ -29,6 +29,9 @@ module Roupe
     # The exceptions of the core that are not `StandardError`s, which stop the program
     STOPPING = ["::NoMemoryError", "::ScriptError", "::SecurityError", "::SignalException", "::SystemExit", "::SystemStackError"]
 
+    # What stops the program where `$!` is raised, with its status where it is `exit`
+    STOP = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+
     # The Ruby operators of the logical and arithmetic operators of specifications
     SPEC_OPERATORS = {
       :"=" => "==", :"≠" => "!=", :< => "<", :"≤" => "<=", :> => ">", :"≥" => ">=", :"∧" => "&&", :"∨" => "||",
@@ -120,6 +123,8 @@ module Roupe
         end
       when ::Roupe::AST::DynamicNode
         dynamic(node, context)
+      when ::Roupe::AST::RactorNode
+        ractor(node, context)
       when ::Roupe::AST::StatementsNode
         statements(node, context)
       when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
@@ -153,7 +158,7 @@ module Roupe
     # where the body ends, jumps out, or raises a checked exception.
     private def stop_unchecked(node)
       unchecked = ::Roupe::TypeChecker::Checker::UNCHECKED.map { |name| "::#{name}" }
-      stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+      stop = ::Roupe::Emitter::STOP
       first = node.rescue_clauses.first
       if first
         start = first.location.start_pos
@@ -509,6 +514,22 @@ module Roupe
         replace(closing.start_pos, closing.end_pos, " end")
       end
       visit(node.statements, context)
+    end
+
+    # `ractor(n, xs) { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
+    # The other Ractor has its own standard streams, which the body makes stop the program where a write fails, as
+    # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
+    # this Ractor, and not the other Ractor only.
+    private def ractor(node, context)
+      start = node.location.start_pos
+      replace(start, start + "ractor".bytesize, "::Ractor.new")
+      parameters = node.variables.empty? ? "" : " |#{node.variables.map { |variable| variable.name }.join(", ")}|"
+      streams = "::Roupe::StandardStream.install($stdout, $stderr) if defined?(::Roupe::StandardStream)"
+      opening = node.opening_location.end_pos
+      replace(opening, opening, "#{parameters} begin; #{streams}; begin;")
+      closing = node.closing_location.start_pos
+      replace(closing, closing, "; end; rescue ::Exception; #{::Roupe::Emitter::STOP}; end ")
+      visit(node.body, context)
     end
 
     # `import A::B` adds `B` to the innermost scope
