@@ -955,6 +955,55 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `diverges` is of the specification, which its callers read, and code at the top of a file may not end
+  def test_diverges
+    specification = <<~ROUPE
+      class Server
+        def self.serve(port :: Integer) → void
+          diverges
+
+        def self.start → void
+
+        def self.ping → Integer
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Server
+        def self.serve(port)
+          while true
+            puts port
+            puts port + 1
+          end
+        end
+
+        def self.start
+          puts ping
+        end
+
+        def self.ping
+          1
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      Server.start
+      Server.serve(80)
+    ROUPE
+    assert_equal [], check({ "server.roupe" => specification, "server.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/server.roupeb:10:4: `Server.serve` may not end (`diverges`), so `start`, which calls it, says `diverges` too"],
+      check({ "server.roupe" => specification, "server.roupeb" => implementation.sub("puts ping", "serve(ping)"), "main.roupeb" => main })
+    )
+    assert_equal(
+      ["src/server.roupeb:14:4: `diverges` of `Server.ping` is written in the specification"],
+      check({
+        "server.roupe" => specification,
+        "server.roupeb" => implementation.sub("def self.ping\n", "def self.ping\n    diverges\n"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
   def test_constraints
     specification = <<~ROUPE
       class Journal
@@ -1235,6 +1284,7 @@ class LinkerTest < Minitest::Test
         var i = 0
         while i < n
           invariant 0 ≤ i ≤ n ∧ total = sum_to(i)
+          decreases n - i
           i = i + 1
           total = total + i
         end
@@ -1250,7 +1300,7 @@ class LinkerTest < Minitest::Test
     lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
     assert_equal(
-      ["src/sums.roupeb:20:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
+      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "")))
     )
     assert_equal(

@@ -1118,7 +1118,8 @@ module Roupe
 
     private def clause?(node)
       node.is_a?(::Roupe::AST::RequiresNode) || node.is_a?(::Roupe::AST::EnsuresNode) || node.is_a?(::Roupe::AST::ModifiesNode) ||
-        node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::InvariantNode)
+        node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::DivergesNode) ||
+        node.is_a?(::Roupe::AST::InvariantNode)
     end
 
     private def clause_keyword(node)
@@ -1128,6 +1129,7 @@ module Roupe
       when ::Roupe::AST::ModifiesNode then "modifies"
       when ::Roupe::AST::RaisesNode then "raises"
       when ::Roupe::AST::DecreasesNode then "decreases"
+      when ::Roupe::AST::DivergesNode then "diverges"
       else "invariant"
       end
     end
@@ -1138,6 +1140,10 @@ module Roupe
     end
 
     private def clause_doc(node, width)
+      # `diverges` is a clause of one word
+      if node.is_a?(::Roupe::AST::DivergesNode)
+        return text("diverges")
+      end
       keyword = text(clause_keyword(node).ljust(width) + " ")
       case node
       when ::Roupe::AST::RequiresNode, ::Roupe::AST::EnsuresNode, ::Roupe::AST::InvariantNode

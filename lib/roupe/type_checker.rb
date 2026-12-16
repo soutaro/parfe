@@ -39,6 +39,8 @@ module Roupe
           tasks.map { |task| worker.check(task) }
         end
       solver.close
+      # The methods that call each other are known when the calls of all the bodies are read
+      checker.check_terminations(outcomes)
       merged(checker.outcome, tasks, outcomes)
     end
 

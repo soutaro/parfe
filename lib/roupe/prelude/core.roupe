@@ -10,7 +10,9 @@ extern
     private def p(*objects :: Array⟨unknown⟩) → unknown
     private def warn(*messages :: Array⟨unknown⟩) → nil
     private pure def format(format :: String, *arguments :: Array⟨unknown⟩) → String
+    # Ends only by `break` or an exception, so it may not end
     private def loop(&blk :: λ() → void) → nil
+      diverges
     private pure def block_given? → bool
     private pure def Integer(value :: String | Integer | Float) → Integer
     private pure def Integer(value :: String, exception: :: false) → Integer?

@@ -41,7 +41,7 @@ How it differs from RBS:
 - `aliases.key?(name)` is `@aliases[name] != nil`: the contract of `Hash#key?` says that it is true of the keys of `entries`, and a key of a `Hash` can have nil.
 - RBS returns `false` of a cycle, and nil here. The cache and the error of a context that is not normalized are left out. The module of a context is in the names, as RBS looks it up to raise that error, though what a name resolves to here does not depend on it.
 
-What is not proved: that the methods end. Roupe proves what a method returns where it returns, so a body that does not keep `visited` and recurses forever on a cycle would be proved against contracts written with `means` in place of `means_from`. The contracts with `means_from` are what make the bodies keep `visited`.
+The methods end, as their `decreases` say. `resolve_type_name` and `resolve_head_namespace` call themselves with the context around, `decreases context`, a value of a `data` whose field is smaller, and `Names.show` of `main.roupeb` with the namespace. `resolve_namespace0` and `normalize_namespace` call each other: `normalize_namespace` adds an alias that is not visited, so fewer aliases are left, and `resolve_namespace0` calls itself with its namespace or calls `normalize_namespace`, which has 0 where it has 1: `decreases aliases.keys - visited.elements, 1, type_name` and `decreases aliases.keys - visited.elements, 0, type_name`. A body that does not stop at a visited alias recurses forever on a cycle, and is rejected by the `decreases` of `normalize_namespace` too, as by its postcondition.
 
 ```bash
 bundle exec exe/roupe check examples/rbs_type_names/roupe.yml
