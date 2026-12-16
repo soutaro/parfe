@@ -1090,8 +1090,10 @@ module Roupe
         node = definition.parameters
         parameter = node ? node.block : nil
         keeps = definition.contract.select { |clause| clause.is_a?(AST::KeepsNode) }
+        takes = definition.contract.select { |clause| clause.is_a?(AST::TakesNode) }
         unless parameter
           keeps.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} keeps` is of", clause.block_location) }
+          takes.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} takes` is of", clause.block_location) }
           return nil
         end
         block = parameter_type(parameter.type, parameter.name_location, context)
@@ -1102,10 +1104,26 @@ module Roupe
           error("the type of a block is a function: `&#{parameter.name} :: λ() → void`", parameter.name_location)
           return nil
         end
+        check_takes(definition, parameter, function, takes)
         Block.new(
           function: function, required: !members.any? { |member| member.is_a?(Types::Nil) }, escaping: parameter.escaping,
           kept: kept_objects(definition, parameter, keeps)
         )
+      end
+
+      # `blk takes elements, object` names the block of the method once, and gives as many of its parameters as it has
+      # or fewer, the first ones
+      private def check_takes(definition, parameter, function, takes)
+        takes.each_with_index do |clause, index|
+          if clause.block != parameter.name
+            error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} takes`", clause.block_location)
+          elsif index > 0
+            error("`#{clause.block} takes` is written once, with what each parameter of the block is given", clause.location)
+          elsif clause.targets.size > function.parameters.size
+            count = function.parameters.size
+            error("`#{clause.block}` takes #{count} #{count == 1 ? "argument" : "arguments"}, and `#{clause.block} takes` gives #{clause.targets.size}", clause.location)
+          end
+        end
       end
 
       # The objects of `blk keeps self, xs`, which the block of the method does not change each time it is called

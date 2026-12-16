@@ -2204,7 +2204,7 @@ module Roupe
           end
           skip_separators
           contract_start = peek.location.start_pos
-          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || calls_clause?
+          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -3186,7 +3186,13 @@ module Roupe
         advance(:spec)
         ::Roupe::AST::DivergesNode.new(location: location_from(start))
       when :identifier
-        keeps_clause? ? parse_keeps_clause : parse_calls_clause
+        if keeps_clause?
+          parse_keeps_clause
+        elsif takes_clause?
+          parse_takes_clause
+        else
+          parse_calls_clause
+        end
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
       end
@@ -3200,6 +3206,15 @@ module Roupe
       end
       # The source after the name, which code reads in other modes
       @lexer.looking_at?(/[ \t]+keeps(?![\w?!])/)
+    end
+
+    # Whether the next clause is `blk takes elements`, whose first word is the name of the block parameter: `takes` is a
+    # name elsewhere
+    private def takes_clause?
+      if peek.type != :identifier
+        return false
+      end
+      @lexer.looking_at?(/[ \t]+takes(?![\w?!])/)
     end
 
     # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
@@ -3252,6 +3267,19 @@ module Roupe
         targets << parse_keeps_target
       end
       ::Roupe::AST::KeepsNode.new(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
+    end
+
+    # `blk takes elements, object`: what the block of a method of `extern` is given, by its parameters
+    private def parse_takes_clause
+      start = peek.location.start_pos
+      block = advance(:spec)
+      advance(:spec)
+      targets = [parse_term]
+      while accept(:",", :spec)
+        skip_spec_newlines
+        targets << parse_term
+      end
+      ::Roupe::AST::TakesNode.new(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
     end
 
     private def parse_keeps_target
