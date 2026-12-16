@@ -867,6 +867,28 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # `blk keeps self` begins with the name of the block, and is not padded with the keywords of the other clauses
+  def test_keeps
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps self, xs
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    ROUPE
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk   keeps self,
+            xs
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    INPUT
+  end
+
   # `decreases` of a measure is in the line after its term
   def test_decreases_of_measures
     assert_formatted "measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n\n  decreases n\n"

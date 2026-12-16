@@ -369,6 +369,8 @@ module Roupe
           error("`raises` of `#{name}` is written in the specification", clause.location)
         when AST::DivergesNode
           error("`diverges` of `#{name}` is written in the specification", clause.location)
+        when AST::KeepsNode
+          error("`#{clause.block} keeps` of `#{name}` is written in the specification: an implementation cannot ask for more", clause.location)
         end
       end
       parameters = parameters(node, declaration, name)

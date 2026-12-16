@@ -2158,7 +2158,7 @@ module Roupe
           end
           skip_separators
           contract_start = peek.location.start_pos
-          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type)
+          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause?
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -3122,8 +3122,47 @@ module Roupe
       when :diverges
         advance(:spec)
         ::Roupe::AST::DivergesNode.new(location: location_from(start))
+      when :identifier
+        parse_keeps_clause
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+      end
+    end
+
+    # Whether the next clause is `blk keeps self`, whose first word is the name of the block parameter: `keeps` is a
+    # name elsewhere
+    private def keeps_clause?
+      if peek.type != :identifier
+        return false
+      end
+      # The source after the name, which code reads in other modes
+      @lexer.looking_at?(/[ \t]+keeps(?![\w?!])/)
+    end
+
+    # `blk keeps self, xs`: the objects that the block of the method does not change
+    private def parse_keeps_clause
+      start = peek.location.start_pos
+      block = advance(:spec)
+      advance(:spec)
+      targets = [parse_keeps_target]
+      while accept(:",", :spec)
+        skip_spec_newlines
+        targets << parse_keeps_target
+      end
+      ::Roupe::AST::KeepsNode.new(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
+    end
+
+    private def parse_keeps_target
+      token = peek
+      case token.type
+      when :self
+        advance(:spec)
+        ::Roupe::AST::Spec::Self.new(location: token.location)
+      when :identifier
+        advance(:spec)
+        ::Roupe::AST::Spec::Variable.new(name: token.value.to_sym, location: token.location)
+      else
+        raise_expected("`self` or a parameter that the block keeps")
       end
     end
 
