@@ -6115,7 +6115,7 @@ class TypeCheckerTest < Minitest::Test
           def stored(keeper :: Keeper) → void
             modifies keeper
             let made = [1]
-            [2, 3].each { |n| keeper.kept = made.push(n) }
+            (2..3).each { |n| keeper.kept = made.push(n) }
             let once = [3]
             let first = new Keeper(once.push(4))
             let second = new Keeper(once)
@@ -7238,25 +7238,26 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "52:4: `@tokens` can be assigned while `<<` changes its object",
-        "76:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
-        "83:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
-        "79:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
-        "97:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
-        "107:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "107:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
-        "117:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
-        "123:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
-        "132:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "147:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
-        "151:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "152:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "156:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
-        "161:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "167:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "172:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "183:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "184:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "187:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
+        "57:17: the block of `each` can change `@tokens` at the end of the block, and `each` says that its block keeps it",
+        "77:6: `@tokens` has no object at the end of the loop: a variable took it, so assign `@tokens` before",
+        "84:8: `@tokens` has no object at `break`: a variable took it, so assign `@tokens` before",
+        "80:4: `@tokens` has no object when `loops` returns: a variable took it, so assign `@tokens` before",
+        "98:12: `@tokens` has no object at the end of the block: a variable took it, so assign `@tokens` before",
+        "108:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "108:4: `@tokens` has no object when `branch` returns: a variable took it, so assign `@tokens` before",
+        "118:8: `<<` is not pure, and cannot be called on `view Array⟨Token⟩ | unique Array⟨Token⟩`, which is only read",
+        "124:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
+        "133:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "148:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
+        "152:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "153:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "157:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
+        "162:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "168:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "173:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "184:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "185:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "188:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
       <<~ROUPE
         data Token(kind :: Symbol, text :: String)
@@ -7319,6 +7320,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def block_given(&blk :: λ(Token) → Token) → void
+            blk keeps self
             @tokens.each { |token| yield token }
           end
 
@@ -7456,20 +7458,23 @@ class TypeCheckerTest < Minitest::Test
   def test_unique_instance_variables_in_use
     assert_errors(
       [
-        "85:4: `@buffer` can be assigned while `add` changes its object",
-        "86:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
-        "86:4: `@buffer` can be assigned while `update` changes its object",
-        "87:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
-        "88:25: `@buffer` is not read in the block of a method that is changing its object",
-        "89:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
-        "89:4: `@buffer` can be assigned while `update` changes its object",
-        "90:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "78:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
+        "86:4: `@buffer` can be assigned while `add` changes its object",
+        "87:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
+        "87:4: `@buffer` can be assigned while `update` changes its object",
+        "88:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
+        "89:25: `@buffer` is not read in the block of a method that is changing its object",
+        "90:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
         "90:4: `@buffer` can be assigned while `update` changes its object",
-        "98:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
-        "100:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
-        "101:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
-        "103:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
-        "103:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
+        "91:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "91:4: `@buffer` can be assigned while `update` changes its object",
+        "92:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
+        "93:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it: it calls the block of `bad`, which keeps what `bad` says, as `blk keeps self`",
+        "99:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
+        "101:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
+        "102:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
+        "104:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
+        "104:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
       <<~ROUPE
         class Buffer
@@ -7495,6 +7500,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           pure def each(&blk :: λ(Integer) → void) → void
+            blk keeps self
             @items.each { |item| yield item }
           end
 
@@ -10684,6 +10690,219 @@ class TypeCheckerTest < Minitest::Test
           break
         end
         Runner.forever
+      ROUPE
+    )
+  end
+
+  # A method says what its block does not change each time it is called, `blk keeps self, xs`, which the block of a
+  # call shows where each round ends and at `next`, and which the method knows after `yield`. `each` of `Array` keeps
+  # the array, as it reads its size again in each round.
+  def test_blocks_that_keep_objects
+    assert_errors(
+      [
+        "76:4: the block of `first` is `blk`: write `blk keeps`",
+        "80:14: `ys` is not a parameter of `second`, and `blk` keeps `self` and the parameters",
+        "80:22: `blk` keeps `xs` once",
+        "84:4: `blk` escapes, and changes only the objects that it creates, so it keeps every other",
+        "88:4: `fourth` takes no block, which `blk keeps` is of",
+        "26:16: the block of `each` can change `@items` at the end of the block, and `each` says that its block keeps it: it calls the block of `loose`, which keeps what `loose` says, as `blk keeps self`",
+        "30:17: `blk` is given to `Array#each`, whose block keeps `@items`, and `loose_given` does not say that `blk` keeps it",
+        "50:9: the block of `each` can change `self` at the end of the block, and `each` says that its block keeps it",
+        "63:4: `blk` is given to `Bag#each`, whose block keeps `self`, and `each` does not say that `blk` keeps it",
+        "68:15: `loose` is not compatible with `Bag#loose`: its block keeps `self`, which the block of the parent does not",
+        "95:12: the block of `each` can change `xs` at the end of the block, and `each` says that its block keeps it",
+        "109:8: the block of `each` can change `xs` at `next`, and `each` says that its block keeps it",
+        "116:27: the block of `map` can change `xs.each_with_index` at the end of the block, and `map` says that its block keeps it",
+        "146:14: the block of `each` can change `xs` at the end of the block, and `each` says that its block keeps it",
+        "179:10: the block of `each` can change `xs` at `next`, and `each` says that its block keeps it",
+        "174:6: the block of `each` can change `xs` at the end of the loop, and `each` says that its block keeps it"
+      ],
+      <<~ROUPE
+        class Bag
+          let @items :: own Array⟨Integer⟩
+          var @count :: Integer
+
+          def initialize → void
+            @items = []
+            @count = 0
+          end
+
+          overridable def each(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            @items.each { |item| yield item }
+          end
+
+          def each_given(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            @items.each(&blk)
+          end
+
+          def each_called(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            @items.each { |item| blk.call(item) }
+          end
+
+          overridable def loose(&blk :: λ(Integer) → void) → void
+            @items.each { |item| yield item }
+          end
+
+          def loose_given(&blk :: λ(Integer) → void) → void
+            @items.each(&blk)
+          end
+
+          def count_items → Integer
+            modifies @count
+            var sum = 0
+            @items.each do |item|
+              @count += 1
+              sum += item
+            end
+            sum
+          end
+
+          def add(item :: Integer) → void
+            modifies self
+            @items << item
+          end
+
+          def twice → void
+            modifies self
+            each { |item| add(item) }
+          end
+        end
+
+        class Sub < Bag
+          override def each(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            super()
+          end
+        end
+
+        class Careless < Bag
+          override def each(&blk :: λ(Integer) → void) → void
+            super()
+          end
+        end
+
+        class Strict < Bag
+          override def loose(&blk :: λ(Integer) → void) → void
+            blk keeps self
+            nil
+          end
+        end
+
+        class Wrong
+          def first(&blk :: λ(Integer) → void) → void
+            block keeps self
+          end
+
+          def second(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+            blk keeps ys, xs, xs
+          end
+
+          def third(escaping &blk :: λ(Integer) → void) → void
+            blk keeps self
+          end
+
+          def fourth → void
+            blk keeps self
+          end
+        end
+
+        class Use
+          def self.copy(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+            modifies log
+            xs.each { |x| log << x }
+          end
+
+          def self.copy_apart(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+            requires xs ≠ log
+            modifies log
+            xs.each { |x| log << x }
+          end
+
+          def self.grow(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            xs.each do |x|
+              if x > 0
+                xs << x
+                next
+              end
+            end
+          end
+
+          def self.indexed(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+            modifies log
+            xs.each_with_index.map { |x, i| log << x }
+          end
+
+          def self.bags(bag :: Bag, log :: Array⟨Integer⟩) → void
+            modifies bag, log
+            bag.each { |x| log << x }
+          end
+
+          # The inner call keeps `xs`, as each of its rounds does, so the outer round keeps it too
+          def self.nested(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              xs.each { |y| log << y }
+            end
+            log
+          end
+
+          # The inner block keeps what the outer one keeps too
+          def self.apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              ys.each { |y| log << y }
+            end
+            log
+          end
+
+          def self.inner_grows(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+            requires xs ≠ ys
+            modifies xs
+            xs.each do |x|
+              ys.each { |y| xs << y }
+            end
+          end
+
+          # A frozen array does not change
+          def self.frozen(xs :: frozen Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+            modifies log
+            xs.each { |x| log << x }
+          end
+
+          # A loop in the block keeps what the block keeps
+          def self.loops(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              var i = 0
+              while i < 3
+                decreases 3 - i
+                log << i
+                i += 1
+              end
+            end
+            log
+          end
+
+          def self.loop_grows(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            xs.each do |x|
+              var i = 0
+              while i < 3
+                decreases 3 - i
+                i += 1
+                if i == 2
+                  xs << i
+                  next
+                end
+                xs << i
+              end
+            end
+          end
+        end
       ROUPE
     )
   end
@@ -14583,8 +14802,9 @@ class TypeCheckerTest < Minitest::Test
           check! recent(2) ≠ nil
         end
 
-        # A block that is a value of the method is not known, and it can change the array
+        # A block that is a value of the method is not known
         pure def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → bool) → fresh Array⟨Integer⟩
+          blk keeps xs
           ensures result.size ≤ xs.size
           ensures ∀ x ∈ result.elements. x > 0
           xs.select(&blk)
@@ -14603,9 +14823,9 @@ class TypeCheckerTest < Minitest::Test
         "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
         "58:6: cannot prove `first.size ≤ 2`",
         "64:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
-        "71:4: the postcondition `result.size ≤ xs.size` of `given` does not hold",
-        "71:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
-        "78:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
+        "72:4: the postcondition `result.size ≤ xs.size` of `given` does not hold",
+        "72:4: the postcondition `∀ x ∈ result.elements. x > 0` of `given` does not hold",
+        "79:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ xs.elements. entry.amount ≤ result.amount` of `longest` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -14640,13 +14860,14 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Shelf
-        let @books :: Array⟨Integer⟩
+        let @books :: own Array⟨Integer⟩
 
-        def initialize(books :: Array⟨Integer⟩) → void
+        def initialize(books :: unique Array⟨Integer⟩) → void
           @books = books
         end
 
         pure def every(&blk :: λ(Integer) → unknown) → bool
+          blk keeps self
           ensures result ⇒ ∀ x ∈ @books.elements. blk(x)
           @books.all? { |book| yield book }
         end
@@ -14672,9 +14893,9 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "35:44: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
-        "46:6: cannot prove `best > first`",
-        "54:4: cannot prove `∀ x ∈ sifted.items.elements. x ≥ least`",
+        "36:44: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "47:6: cannot prove `best > first`",
+        "55:4: cannot prove `∀ x ∈ sifted.items.elements. x ≥ least`",
         "7:35: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
         "9:13: the block `blk` takes 1 argument",
         "10:17: `1` is `1`, and the block `blk` takes `T`",
@@ -16954,6 +17175,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           requires @count = 0 ∧ @own.size = 0 ∧ @shared.size = 0 ∧ xs.size = 2
           xs.each(&blk)
           assert @count = 0
@@ -16964,6 +17186,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def passed(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          blk keeps xs
           requires @count = 0 ∧ @own.size = 0 ∧ @shared.size = 0
           xs.each { |x| yield }
           assert @count = 0
@@ -17017,6 +17240,7 @@ class TypeCheckerTest < Minitest::Test
 
         # The invariants hold where the block is called
         def broken(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           modifies @count
           @count = -1
           xs.each(&blk)
@@ -17029,18 +17253,17 @@ class TypeCheckerTest < Minitest::Test
         "34:4: cannot prove `@count = 0`",
         "35:4: cannot prove `@own.size = 0`",
         "36:4: cannot prove `@shared.size = 0`",
-        "44:4: cannot prove `@count = 0`",
-        "45:4: cannot prove `@own.size = 0`",
-        "46:4: cannot prove `@shared.size = 0`",
-        "47:4: cannot prove `xs.size = 2`",
-        "54:4: cannot prove `@count = 0`",
-        "55:4: cannot prove `@own.size = 0`",
-        "56:4: cannot prove `@shared.size = 0`",
-        "64:6: cannot prove `@count = 0`",
-        "75:6: cannot prove `@shared.size = 0`",
-        "86:4: the postcondition `@count′ = 5` of `before` does not hold",
-        "100:4: the postcondition `@count′ = @count + 1` of `since` does not hold",
-        "107:13: the invariant `@count ≥ 0` does not hold where `blk` is called"
+        "45:4: cannot prove `@count = 0`",
+        "46:4: cannot prove `@own.size = 0`",
+        "47:4: cannot prove `@shared.size = 0`",
+        "56:4: cannot prove `@count = 0`",
+        "57:4: cannot prove `@own.size = 0`",
+        "58:4: cannot prove `@shared.size = 0`",
+        "66:6: cannot prove `@count = 0`",
+        "77:6: cannot prove `@shared.size = 0`",
+        "88:4: the postcondition `@count′ = 5` of `before` does not hold",
+        "102:4: the postcondition `@count′ = @count + 1` of `since` does not hold",
+        "110:13: the invariant `@count ≥ 0` does not hold where `blk` is called"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -17059,6 +17282,7 @@ class TypeCheckerTest < Minitest::Test
 
         # The invariant holds in each round, as the block of the method changes the count only by the methods
         def each(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           xs.each do |x|
             assert @count ≥ 0
             yield x
@@ -17067,6 +17291,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def restored(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          blk keeps xs
           modifies @count
           xs.each do |x|
             @count = -1
@@ -17076,6 +17301,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def rounds(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          blk keeps xs
           modifies @count
           xs.each do |x|
             yield
@@ -17085,6 +17311,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def skipped(xs :: Array⟨Integer⟩, &blk :: λ() → void) → void
+          blk keeps xs
           modifies @count
           xs.each do |x|
             yield
@@ -17132,10 +17359,10 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "30:12: the invariant `@count ≥ 0` does not hold at the end of the block",
-        "42:6: the invariant `@count ≥ 0` does not hold at `next`",
-        "54:6: the invariant `@count ≥ 0` does not hold at `break`",
-        "65:10: the invariant `@count ≥ 0` does not hold before the loop, which calls the block of the method"
+        "33:12: the invariant `@count ≥ 0` does not hold at the end of the block",
+        "46:6: the invariant `@count ≥ 0` does not hold at `next`",
+        "58:6: the invariant `@count ≥ 0` does not hold at `break`",
+        "69:10: the invariant `@count ≥ 0` does not hold before the loop, which calls the block of the method"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -17932,6 +18159,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def logged(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+          requires xs ≠ log
           modifies log
           let ys = xs.map { |x|
             log << x
@@ -17941,6 +18169,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           let size = xs.size
           let ys = xs.map { |x|
             yield x
@@ -17950,6 +18179,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def least(xs :: Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+          requires xs ≠ log
           modifies log
           requires xs.size = 0
           let m = xs.min_by { |x|
@@ -17997,12 +18227,14 @@ class TypeCheckerTest < Minitest::Test
       [
         "21:4: the postcondition `result = 1` of `scan` does not hold",
         "53:4: cannot prove `ys.size = xs.size`",
+        "63:23: the block of `select` can change `xs` at the end of the block, and `select` says that its block keeps it",
         "67:4: cannot prove `ys.size ≤ size`",
+        "73:20: the block of `map` can change `xs` at the end of the block, and `map` says that its block keeps it",
         "77:4: cannot prove `ys.size = size`",
-        "86:4: cannot prove `ys.size = xs.size`",
-        "95:4: cannot prove `ys.size = size`",
-        "105:4: cannot prove `m = nil`",
-        "138:0: cannot prove `ns.size = counters.size`"
+        "87:4: cannot prove `ys.size = xs.size`",
+        "97:4: cannot prove `ys.size = size`",
+        "108:4: cannot prove `m = nil`",
+        "141:0: cannot prove `ns.size = counters.size`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -19378,6 +19610,7 @@ class TypeCheckerTest < Minitest::Test
 
         # The block that the method gives to a call leaves the method too
         def forwarded(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           modifies @count
           begin
             xs.each { |x| yield x }
@@ -19388,6 +19621,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def given(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           modifies @count
           begin
             xs.each(&blk)
@@ -19423,9 +19657,9 @@ class TypeCheckerTest < Minitest::Test
       [
         "38:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 35",
         "56:6: the invariant `count ≥ 0` does not hold when the block of `kept_wrong` leaves it",
-        "70:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 67",
-        "80:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 77",
-        "99:6: the postcondition `count′ = 1` of `raising_wrong` does not hold when it raises `Failed`"
+        "71:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 68",
+        "82:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 79",
+        "101:6: the postcondition `count′ = 1` of `raising_wrong` does not hold when it raises `Failed`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -20904,6 +21138,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         overridable def self.each_of(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           xs.each { |x| yield x }
         end
 
@@ -20937,6 +21172,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         override def self.each_of(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk keeps xs
           super(xs) { |x| yield x }
         end
 
@@ -20995,13 +21231,13 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "24:20: `self.missing` is a method of the class, which is not `abstract`",
-        "57:4: `super` has no method to call",
-        "64:4: the precondition `count ≥ 0` of `make` does not hold",
-        "69:4: `fill` changes `xs`, which is not in the `modifies` of `fill`",
-        "74:20: `self.made` is a method of the class, which is not `abstract`",
-        "78:20: `self.fill` is a method of the class, which is not `abstract`",
-        "99:25: `self.level` is not compatible with `Kept.level`: it does not ensure `result ≥ 5`, which the parent does"
+        "25:20: `self.missing` is a method of the class, which is not `abstract`",
+        "59:4: `super` has no method to call",
+        "66:4: the precondition `count ≥ 0` of `make` does not hold",
+        "71:4: `fill` changes `xs`, which is not in the `modifies` of `fill`",
+        "76:20: `self.made` is a method of the class, which is not `abstract`",
+        "80:20: `self.fill` is a method of the class, which is not `abstract`",
+        "101:25: `self.level` is not compatible with `Kept.level`: it does not ensure `result ≥ 5`, which the parent does"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

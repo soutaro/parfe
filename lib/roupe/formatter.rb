@@ -1122,7 +1122,7 @@ module Roupe
     private def clause?(node)
       node.is_a?(::Roupe::AST::RequiresNode) || node.is_a?(::Roupe::AST::EnsuresNode) || node.is_a?(::Roupe::AST::ModifiesNode) ||
         node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::DivergesNode) ||
-        node.is_a?(::Roupe::AST::InvariantNode)
+        node.is_a?(::Roupe::AST::KeepsNode) || node.is_a?(::Roupe::AST::InvariantNode)
     end
 
     private def clause_keyword(node)
@@ -1137,15 +1137,19 @@ module Roupe
       end
     end
 
-    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column
+    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
+    # `blk keeps self` begins with the name of the block, and is not padded.
     private def clause_width(contract)
-      contract.map { |clause| clause_keyword(clause).size }.max || 0
+      contract.reject { |clause| clause.is_a?(::Roupe::AST::KeepsNode) }.map { |clause| clause_keyword(clause).size }.max || 0
     end
 
     private def clause_doc(node, width)
       # `diverges` is a clause of one word
       if node.is_a?(::Roupe::AST::DivergesNode)
         return text("diverges")
+      end
+      if node.is_a?(::Roupe::AST::KeepsNode)
+        return concat("#{node.block} keeps ", join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_POSTFIX) }, ", "))
       end
       keyword = text(clause_keyword(node).ljust(width) + " ")
       case node
