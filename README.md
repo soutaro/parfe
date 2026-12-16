@@ -9,7 +9,7 @@ Roupe is in early development and is not usable yet.
 
 Requirements:
 
-- Ruby 4.0.9 (see `.ruby-version`)
+- Ruby 4.1.0-preview2 (see `.ruby-version`)
 - Z3, the version in `.z3-version`, available as `z3` on `PATH`
 
 The PyPI package `z3-solver` ships the `z3` binary, so one way to install the pinned version is:
@@ -27,6 +27,8 @@ bin/setup                 # bundle install, and check Z3
 bundle exec rake test     # run the tests
 bundle exec exe/roupe     # run the CLI
 ```
+
+`roupe check` keeps what it has proved in `~/.cache/roupe` (or in `roupe` of `XDG_CACHE_HOME`), and does not prove again a method body, a lemma, or a measure that an earlier check proved with the same declarations, the same checker, and the same Z3. `roupe check --no-cache` proves everything, as `roupe review` always does.
 
 ## License
 

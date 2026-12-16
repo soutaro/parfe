@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   ParseResult = ::Data.define(:program, :comments)
 
@@ -81,7 +83,7 @@ module Roupe
     ]
 
     # The types of the specifications, which are named in lower case, as `bool`
-    SPEC_TYPES = ["seq", "text", "map", "set"].freeze
+    SPEC_TYPES = ["seq", "text", "map", "set"]
 
     # What a default value of a field of a `data` can be
     FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"

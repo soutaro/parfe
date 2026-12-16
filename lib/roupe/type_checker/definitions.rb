@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
@@ -41,6 +43,15 @@ module Roupe
         end
         with(overloads: [found].freeze, node: nodes[index], overload_nodes: nil)
       end
+
+      # The method as it is declared, without its body
+      def outline
+        declared = node
+        unless declared && declared.body
+          return self
+        end
+        with(node: declared.with(body: AST::ElidedNode.new(location: declared.location)))
+      end
     end
 
     InstanceVariable = Data.define(:name, :kind, :type)
@@ -67,7 +78,12 @@ module Roupe
 
     # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
-    LemmaDefinition = Data.define(:name, :node, :scopes)
+    LemmaDefinition = Data.define(:name, :node, :scopes) do
+      # The lemma as it is stated, without its proof
+      def outline
+        node.body ? with(node: node.with(body: AST::ElidedNode.new(location: node.location))) : self
+      end
+    end
 
     # Where a type is written: the namespaces for the names, and the type parameters
     TypeContext = Data.define(:scopes, :variables)
@@ -162,6 +178,27 @@ module Roupe
       def self_type
         Types::ClassInstance.new(name: @name, arguments: @type_parameters.map { |parameter| Types::Variable.new(name: parameter.name) })
       end
+
+      # The class as it is declared, with its methods without their bodies
+      def outline
+        definition = dup
+        definition.elide
+        Ractor.make_shareable(definition)
+      end
+
+      # The methods lose their bodies
+      def elide
+        @methods = @methods.transform_values { |method| method.outline }
+        @singleton_methods = @singleton_methods.transform_values { |method| method.outline }
+      end
+
+      # All that the class has, for a digest of the declarations
+      def contents
+        [
+          @name, @kind, @type_parameters, @superclass, @mixins, @implements, @methods, @singleton_methods, @instance_variables,
+          @redefines, @private_new, @invariants, @constraints, @models, @fields
+        ]
+      end
     end
 
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
@@ -173,6 +210,7 @@ module Roupe
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
+        definitions.finish
         definitions
       end
 
@@ -187,6 +225,9 @@ module Roupe
         @constants = {}
         # The types declared with `private`, which only their namespace sees
         @private_types = {}
+        # The classes and the modules whose methods give `self` to another object, which is read from the bodies of the
+        # methods when the declarations are all read
+        @self_givers = []
         # The types of the aliases, which are resolved once
         @expanded = {}
         @diagnostics = []
@@ -210,7 +251,7 @@ module Roupe
         scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
-      attr_reader :environment, :diagnostics
+      attr_reader :environment, :diagnostics, :self_givers
 
       # The type of the constant at the absolute path
       def constant(path)
@@ -253,6 +294,11 @@ module Roupe
         @lemmas.values
       end
 
+      # The lemma at the absolute path
+      def lemma_definition(name)
+        @lemmas[name]
+      end
+
       # The lemma of the name, which is looked up as a measure is
       def resolve_lemma(name, scopes)
         scopes.each do |scope|
@@ -274,6 +320,64 @@ module Roupe
 
       def error(message, location)
         @diagnostics << Diagnostic.new(message: message, location: location)
+      end
+
+      # The definitions of the same declarations with no error reported: they report the errors of the types that are
+      # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
+      # whatever was checked before it.
+      def fresh
+        definitions = dup
+        definitions.restart
+        definitions
+      end
+
+      # No error is reported, and no alias is read. The differences read the ancestors of the classes with these
+      # definitions, and not with those that these are a copy of.
+      def restart
+        @expanded = {}
+        @diagnostics = []
+        if @difference_subtyping
+          @difference_subtyping = Subtyping.new(self)
+        end
+      end
+
+      # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
+      # Ractor. The syntax trees and the environment are frozen with them.
+      def finish
+        Ractor.make_shareable(@environment)
+        Ractor.make_shareable(@linkage)
+        Ractor.make_shareable(@classes)
+        Ractor.make_shareable(@aliases)
+        Ractor.make_shareable(@measures)
+        Ractor.make_shareable(@lemmas)
+        Ractor.make_shareable(@constants)
+        Ractor.make_shareable(@private_types)
+        @self_givers = Ractor.make_shareable(SelfGivers.new(self).classes)
+      end
+
+      # The definitions of the declarations only, with no error reported: the methods are without their bodies and the
+      # lemmas without their proofs, and what is read from the bodies where the declarations are read, the classes
+      # whose methods give `self`, is as it was read. The check of a body or of a proof reads them and the code that
+      # it checks, so what it finds is the same whatever the other bodies and proofs are.
+      def outline
+        definitions = dup
+        definitions.elide
+        definitions
+      end
+
+      # The bodies and the proofs are left out, with the links to them
+      def elide
+        @linkage = Ractor.make_shareable(Linker::Linkage.new)
+        @classes = Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
+        @lemmas = Ractor.make_shareable(@lemmas.transform_values { |lemma| lemma.outline })
+        restart
+      end
+
+      # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
+      # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
+      # aliases, and the ancestors of the classes that the differences read
+      def contents
+        [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
 
       # --- The first pass: the names and the type parameters

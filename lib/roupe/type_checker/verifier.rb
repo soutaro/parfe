@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # What a name stands for in a formula: the SMT term of its value, and its type
@@ -96,24 +98,22 @@ module Roupe
       VALUES_MARK = ", when "
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      OBSERVED = [[:Array], [:Hash], [:String], [:Set]].freeze
+      OBSERVED = [[:Array], [:Hash], [:String], [:Set]]
 
       # The functions of the sets and of the maps, which a query defines with the arrays
-      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"].freeze
+      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"]
 
-      def initialize(definitions, subtyping, values, diagnostics)
+      def initialize(definitions, subtyping, values, diagnostics, solver)
         @definitions = definitions
         @subtyping = subtyping
         @values = values
-        @solver = SMT::Solver.new
+        @solver = solver
         @diagnostics = diagnostics
-        # The error of the first proof that Z3 did not run for, which `close` reports
+        # The error of the first proof that Z3 did not run for
         @unavailable = nil
         @checked = {}
-        # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
-        # `self` to other objects, under `:classes`
+        # Whether the objects of each class can be shared while they have owners
         @gives = {}
-        @givers = {}
         # The names of the ancestors of the classes
         @ancestors = {}
         # The groups of the measures that call each other, and the functions of their terms in the queries
@@ -121,7 +121,6 @@ module Roupe
         @recursions = Recursions.new
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = []
-        @lemma_calls = LemmaCalls.new(definitions)
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
         # their calls
         @ending = []
@@ -163,15 +162,9 @@ module Roupe
         @changing = false
       end
 
-      # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
-      def close
-        @solver.close
-        unavailable = @unavailable
-        if unavailable
-          @diagnostics << unavailable
-        end
-        @unavailable = nil
-      end
+      # The error of the first proof that Z3 did not run for, or nil: when it did not run, the proofs were not checked,
+      # which one error says, where the first of them is
+      attr_reader :unavailable
 
       private def error(message, location)
         @diagnostics << Diagnostic.new(message: message, location: location)
@@ -2763,8 +2756,8 @@ module Roupe
       # in a proof, where a call of a lemma that calls it, directly or through others, is the hypothesis of an
       # induction, whose `decreases` decreases.
 
-      # A lemma whose proof is being checked, with the lemmas of its group and the numbers of its `decreases`, of which
-      # the calls of the group are smaller, or the `Derivation` of its `decreases`
+      # A lemma whose proof is being checked, with the names of the lemmas of its group and the numbers of its
+      # `decreases`, of which the calls of the group are smaller, or the `Derivation` of its `decreases`
       Proving = Data.define(:definition, :group, :numbers, :derivation) do
         def initialize(derivation: nil, **fields)
           super
@@ -2785,8 +2778,10 @@ module Roupe
         end
       end
 
-      # Reports the errors of a lemma and of its proof, whose statements are written in `scopes`
-      def check_lemma(definition, scopes)
+      # Reports the errors of a lemma and of its proof, whose statements are written in `scopes`. `group` is the names
+      # of the lemmas that call each other with it in their proofs, in the order they are declared, or nil of a lemma
+      # that does not call itself.
+      def check_lemma(definition, scopes, group)
         node = definition.node
         name = node.name
         context = TypeContext.new(scopes: definition.scopes, variables: [])
@@ -2822,7 +2817,7 @@ module Roupe
             end
           end
         end
-        proving = lemma_proving(definition, scope, facts, labels)
+        proving = lemma_proving(definition, scope, facts, labels, group)
         derivation = proving && proving.derivation
         if derivation
           functions = prefix_functions(@measure_calls.group(derivation.predicate), scope.state)
@@ -2840,9 +2835,8 @@ module Roupe
 
       # The lemma as its proof is checked, with the numbers of its `decreases` where it calls itself, or the derivation
       # that the facts, its preconditions, show
-      private def lemma_proving(definition, scope, facts, labels)
+      private def lemma_proving(definition, scope, facts, labels, group)
         node = definition.node
-        group = @lemma_calls.group(definition)
         clauses = node.contract.select { |clause| clause.is_a?(AST::DecreasesNode) }
         if clauses.size > 1
           error("a lemma has one `decreases`", clauses.fetch(1).location)
@@ -2855,7 +2849,7 @@ module Roupe
           return nil
         end
         unless decreases
-          others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
+          others = group.reject { |member| member == definition.name }.map { |member| "`#{member.fetch(-1)}`" }
           through = others.empty? ? "" : " through #{others.join(", ")}"
           error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
           return Proving.new(definition: definition, group: group, numbers: nil)
@@ -3054,9 +3048,9 @@ module Roupe
           message = "the precondition `#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{name}` does not hold"
           report(prove(facts, term, labels), message, location, labels)
         end
-        if proving && proving.group.any? { |member| member.name == stated.definition.name } && (proving.derivation || stated.derivation)
+        if proving && proving.group.include?(stated.definition.name) && (proving.derivation || stated.derivation)
           smaller_derivation(proving, stated, call, location, facts, scope, labels)
-        elsif proving && proving.group.any? { |member| member.name == stated.definition.name }
+        elsif proving && proving.group.include?(stated.definition.name)
           caller = proving.numbers
           called = stated.numbers
           if caller && called && caller.size == called.size
@@ -3488,8 +3482,8 @@ module Roupe
           # The query is wrong, and the others can be right: each of them is reported
           error("#{message}: Z3 does not accept the query: #{answer.message || ""}", location)
         else
-          # Z3 does not run for any proof. The error is kept until `close`, as the errors of a check that is tried are
-          # taken back.
+          # Z3 does not run for any proof. The error is kept apart, as the errors of a check that is tried are taken
+          # back.
           unless @unavailable
             @unavailable = Diagnostic.new(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
           end
@@ -4658,86 +4652,9 @@ module Roupe
         unless known.nil?
           return known
         end
-        related = self_givers.any? { |giver| giver == path || ancestor?(path, giver) || ancestor?(giver, path) }
+        related = @definitions.self_givers.any? { |giver| giver == path || ancestor?(path, giver) || ancestor?(giver, path) }
         @gives[path] = related
         related
-      end
-
-      # The classes and the modules whose methods give `self`. The objects of `data` do not change.
-      private def self_givers
-        known = @givers[:classes]
-        if known
-          return known
-        end
-        # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
-        handing = {}
-        @definitions.class_definitions.each do |definition|
-          definition.methods.each do |name, method|
-            nodes = method.overload_nodes || [method.node]
-            if nodes.any? { |node| node ? self_type_in?(node.return_type) || self_type_in?(node.parameters) : false }
-              handing[name] = true
-            end
-          end
-        end
-        found = []
-        @definitions.class_definitions.each do |definition|
-          if definition.kind != :data && definition.methods.values.any? { |method| method_gives_self?(method, handing) }
-            found << definition.name
-          end
-        end
-        @givers[:classes] = found
-        found
-      end
-
-      # Whether the type `self` is in the types of the syntax
-      private def self_type_in?(value)
-        case value
-        when AST::Types::Self
-          true
-        when Array
-          value.any? { |element| self_type_in?(element) }
-        when Location
-          false
-        when Data
-          value.to_h.values.any? { |field| self_type_in?(field) }
-        else
-          false
-        end
-      end
-
-      private def method_gives_self?(method, handing)
-        node = method.node
-        body = node ? node.body : nil
-        unless node && body
-          return false
-        end
-        # `self` at the end of a method that returns `self` is the receiver, as its caller has it
-        if node.return_type.is_a?(AST::Types::Self) && body.is_a?(AST::StatementsNode) && body.body[-1].is_a?(AST::SelfNode)
-          return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing) }
-        end
-        self_given?(body, handing)
-      end
-
-      # Whether `self` is a value in the code, and not only the receiver of calls
-      private def self_given?(value, handing)
-        case value
-        when AST::SelfNode
-          true
-        when AST::CallNode
-          receiver = value.receiver
-          if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && handing.key?(value.name)
-            return true
-          end
-          value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(AST::SelfNode)) && self_given?(field, handing) }
-        when Array
-          value.any? { |element| self_given?(element, handing) }
-        when Location
-          false
-        when Data
-          value.to_h.values.any? { |field| self_given?(field, handing) }
-        else
-          false
-        end
       end
 
       # The objects that a call on the receiver keeps when it changes the representation of the receiver, as the
