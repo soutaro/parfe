@@ -81,6 +81,12 @@ module Roupe
       @erased.key?(path)
     end
 
+    # All that the environment has of the declarations, for a digest of them: not their errors, and not the names of
+    # the files of the implementations, as the digest of a location is whether it is of one of them
+    def contents
+      [@declarations, @implementations, @internal, @erased]
+    end
+
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first
     # name is looked up in `scopes`, innermost first, unless the path is `absolute`.
     def resolve(names, absolute, scopes)
