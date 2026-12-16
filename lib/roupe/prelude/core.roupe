@@ -369,7 +369,7 @@ extern
       ensures size′ ≥ size
     def unshift(*added :: Array⟨T⟩) → self
       ensures size′ ≥ size
-    def concat(*arrays :: Array⟨Array⟨T⟩⟩) → self
+    def concat(*arrays :: Array⟨view Array⟨T⟩⟩) → self
       ensures size′ ≥ size
     pure def +(other :: view Array⟨T⟩) → fresh Array⟨T⟩
       ensures result.size = size + other.size
@@ -469,7 +469,7 @@ extern
       blk takes elements
       ensures result.size = size
       ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])
-    pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
+    pure def flat_map⟨U⟩(&blk :: λ(T) → view Array⟨U⟩) → fresh Array⟨U⟩
       blk keeps self
       blk takes elements
     pure def filter_map⟨U⟩(&blk :: λ(T) → U?) → fresh Array⟨U⟩
@@ -827,7 +827,7 @@ extern
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
-    def self.popen(command :: Array⟨String⟩, mode :: String) → IO
+    def self.popen(command :: view Array⟨String⟩, mode :: String) → IO
       raises SystemCallError
     # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
     # methods of `Kernel` write through the streams of `loader.rb`, which stop the program

@@ -6889,7 +6889,7 @@ class TypeCheckerTest < Minitest::Test
         "87:20: expected `unique Counter`, but `own Counter`",
         "88:12: expected `unique Counter`, but `own Counter`",
         "93:12: expected `unique Counter`, but `own Counter`",
-        "94:16: expected `Array⟨unique Counter⟩`, but `own Array⟨own Counter⟩`",
+        "94:16: expected `view Array⟨unique Counter⟩`, but `own Array⟨own Counter⟩`",
         "95:14: expected `unique Counter`, but `own Counter`",
         "96:35: expected `unique Counter`, but `own Counter`",
         "97:59: expected `unique Counter`, but `own Counter`",
@@ -10838,7 +10838,7 @@ class TypeCheckerTest < Minitest::Test
             t.is_a?(Node) ? t.children.any? { |c| leafy?(c) } : true
           end
 
-          def self.leaves(t :: tree) → Array⟨Leaf⟩
+          def self.leaves(t :: tree) → frozen Array⟨Leaf⟩
             decreases t
             t.is_a?(Node) ? t.children.flat_map { |c| leaves(c) } : [t]
           end
@@ -10852,7 +10852,7 @@ class TypeCheckerTest < Minitest::Test
             total
           end
 
-          def self.sizes(t :: tree) → Array⟨Integer⟩
+          def self.sizes(t :: tree) → frozen Array⟨Integer⟩
             decreases t
             t.is_a?(Node) ? t.children.map { |c| sizes(c).size } : []
           end
