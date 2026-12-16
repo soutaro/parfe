@@ -915,6 +915,10 @@ class FormatterTest < Minitest::Test
             calls to_s, == of elements
             calls hash of other.elements
             requires other ≠ self
+          pure def walk → void
+            calls succ, <=> of T
+            calls == of other with to_str
+            calls inspect of Array⟨T⟩?
         end
       end
     ROUPE
@@ -926,6 +930,10 @@ class FormatterTest < Minitest::Test
             calls   to_s ,  == of  elements
             calls  hash  of other.elements
             requires other ≠ self
+          pure def walk → void
+            calls succ,<=> of   T
+            calls == of  other   with  to_str
+            calls inspect of Array⟨T⟩ ?
         end
       end
     INPUT
