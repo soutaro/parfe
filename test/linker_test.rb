@@ -1014,6 +1014,59 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `blk keeps self` is a clause of the specification: the block of a call does not change the bag, and `each` knows
+  # its array after the block
+  def test_keeps
+    specification = <<~ROUPE
+      class Bag
+        def initialize → void
+
+        def each(&blk :: λ(Integer) → void) → void
+          blk keeps self
+
+        def add(item :: Integer) → void
+          modifies self
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Bag
+        let @items :: own Array⟨Integer⟩
+
+        def initialize
+          @items = []
+        end
+
+        def each(&blk)
+          @items.each { |item| yield item }
+        end
+
+        def add(item)
+          @items << item
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      let bag = new Bag()
+      bag.add(1)
+      var total = 0
+      bag.each { |item| total += item }
+      puts total
+    ROUPE
+    assert_equal [], check({ "bag.roupe" => specification, "bag.roupeb" => implementation, "main.roupeb" => main })
+    assert_equal(
+      ["src/main.roupeb:4:9: the block of `each` can change `bag` at the end of the block, and `each` says that its block keeps it"],
+      check({ "bag.roupe" => specification, "bag.roupeb" => implementation, "main.roupeb" => main.sub("total += item", "bag.add(item)") })
+    )
+    assert_equal(
+      ["src/bag.roupeb:9:4: `blk keeps` of `Bag#each` is written in the specification: an implementation cannot ask for more"],
+      check({
+        "bag.roupe" => specification,
+        "bag.roupeb" => implementation.sub("def each(&blk)\n", "def each(&blk)\n    blk keeps self\n"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
   def test_constraints
     specification = <<~ROUPE
       class Journal

@@ -11,7 +11,8 @@ module Roupe
     # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
     #   clauses take, and `loop_invariants` the invariants of the enclosing loop, and `loop_decreasing` the terms of
-    #   its `decreases` where the round begins.
+    #   its `decreases` where the round begins. `keeping` are the objects that the enclosing block keeps, as the method
+    #   of its call says, with their states where the round begins.
     # - `cleanup` is what the code leaves the method through, the innermost last: the enclosing `ensure` clauses, which
     #   run then, and the calls whose blocks it is in. `round_cleanup` are the `ensure` clauses inside the enclosing loop
     #   or block, which run where `break` and `next` leave it.
@@ -25,12 +26,13 @@ module Roupe
     #   call that is checked does while its block runs, for its block.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :held, :takes, :in_use, :keeps, :during
+      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
+      :during
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil,
-        **fields
+        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [], in_use: nil, keeps: false,
+        during: nil, **fields
       )
         super
       end
@@ -101,8 +103,22 @@ module Roupe
 
     # What the method of a call does while its block runs: `families` are the fields that it can change before it
     # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
-    # where the block begins and where a round of it ends, where the method goes on
-    During = Data.define(:families, :keeps)
+    # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
+    # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
+    # values that the block is given, by their indexes, where they are known.
+    During = Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
+      def initialize(receiver: nil, kept: [], callee: nil, given: {}, **fields)
+        super
+      end
+    end
+
+    # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
+    # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
+    Keeping = Data.define(:bound, :label, :method_name, :pairs, :hint) do
+      def initialize(method_name: nil, pairs: [], hint: "", **fields)
+        super
+      end
+    end
 
     # A part of the program that is checked on its own: the body of a method, a lemma with its proof, or a measure,
     # which `node` is, with the context of the body of the class or of the file where it is written. `group` is the
@@ -1968,7 +1984,7 @@ module Roupe
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
           escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-          loop_decreasing: nil, takes: [], keeps: false
+          loop_decreasing: nil, keeping: [], takes: [], keeps: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2710,6 +2726,13 @@ module Roupe
         entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], locals, context))
         keeps = keeps_invariants([condition_node, body], locals, "before the loop", condition_node.location, context)
         entry = kept_invariants(entry, keeps, context)
+        # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
+        kept = context.keeping.map do |keeping|
+          keeping.with(pairs: kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)] })
+        end
+        kept.each do |keeping|
+          keeping.pairs.each { |family, object, value| entry = entry.assume(SMT.equality(entry.read(family, object), value)) }
+        end
         invariants.each do |clause|
           term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -2722,14 +2745,15 @@ module Roupe
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
           breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants,
-          loop_decreasing: loop_decreasing(contract, round, location, context), held: context.held + locals.variables.keys, takes: takes,
-          keeps: keeps
+          loop_decreasing: loop_decreasing(contract, round, location, context), keeping: kept, held: context.held + locals.variables.keys,
+          takes: takes, keeps: keeps
         )
         body_typed = statements(body, round, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
           check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop")
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
+          check_keeping(body_typed.locals, loop_context, "at the end of the loop", location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
         # invariants of the loop need not hold
@@ -2791,6 +2815,7 @@ module Roupe
         end
         if left
           check_round(left, context, "at `next`", node.location)
+          check_keeping(left, context, "at `next`", node.location)
         end
         to_bottom(typed)
       end
@@ -4170,6 +4195,22 @@ module Roupe
         end
 
         method_block = method_type.block
+        # The objects that the block keeps, as the method says
+        if method_block && !method_block.kept.empty? && !method_block.escaping
+          targets = keeping_targets(name, method_block.kept, during, positional, keywords, parameters, values, splat, current, prepare)
+          during = during ? during.with(kept: targets) : During.new(families: [], keeps: false, kept: targets)
+        end
+        # A block in a round of another block keeps what that one keeps
+        if during && !context.keeping.empty? && method_block && !method_block.escaping
+          during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
+        end
+        # `each_with_object` gives its block the object that it is given, after each element
+        if during && during.callee == "Array#each_with_object" && positional.size == 1 && !splat
+          object = values[positional[0]] || simple_value(positional[0], current)
+          if object
+            during = during.with(given: { 1 => object })
+          end
+        end
         breaks = []
         # The method begins after its arguments, and calls the block
         entry = current
@@ -4221,6 +4262,9 @@ module Roupe
             end
             check_taken(current, "where `#{expression.name}` is called", expression.location)
             check_captured(expression, current, context)
+            if during
+              check_kept_given(during.kept, during.callee || name.to_s, expression.name, current, context, expression.location)
+            end
             current = after_block(current, expression.location, context)
             changes = true
           else
@@ -4550,6 +4594,9 @@ module Roupe
         keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block", node.location, context))
         changed = during ? (families + during.families).uniq : families
         inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
+        unless escapes
+          inner = held_rounds(inner, released, node, fields, during, context)
+        end
         takes = escapes ? [] : taken_names(node.body, context)
         parameters = node.parameters
         if parameters
@@ -4565,6 +4612,11 @@ module Roupe
               annotation = parameter.type
               declared = annotation ? resolve(annotation, context) : parameter_type
               inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
+              known = during ? during.given[index] : nil
+              local = inner.get(parameter.name)
+              if known && local && local.value
+                inner = inner.assume(SMT.equality(local.value, known))
+              end
             when AST::MultiTargetNode
               inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
             end
@@ -4580,14 +4632,15 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-              loop_decreasing: nil, held: context.held + locals.variables.keys, takes: [], keeps: false
+              loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false
             )
           else
             # The code that leaves the block leaves the method that runs it
             running = during && (needed || !during.families.empty?) ? [Running.new(context: context, families: during.families, keeps: needed)] : []
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [],
-              loop_invariants: nil, loop_decreasing: nil, held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+              loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during),
+              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         raised_count = context.raised.size
@@ -4598,6 +4651,7 @@ module Roupe
         end
         unless body.type.is_a?(Types::Bottom)
           check_round(body.locals, block_context, "at the end of the block", node.location)
+          check_keeping(body.locals, block_context, "at the end of the block", node.location)
         end
         if open
           infer(return_type, widen(Types.union([body.type] + nexts)), free, inferred)
@@ -4607,7 +4661,20 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        escapes ? after : kept_after(after, released, during)
+      end
+
+      # What the block of a call keeps is as it was before the call after its rounds, as each round keeps it
+      private def kept_after(after, before, during)
+        unless during
+          return after
+        end
+        during.kept.reduce(after) do |current, keeping|
+          kept_state(keeping.bound, before).reduce(current) do |state, (family, object)|
+            state.assume(SMT.equality(state.read(family, object), before.read(family, object)))
+          end
+        end
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -5336,6 +5403,12 @@ module Roupe
         if child.escaping && !parent.escaping
           reasons << "its block is `escaping`, which the block of the parent is not"
         end
+        # The callers of the parent give it a block that keeps what the parent says only
+        child.kept.each do |object|
+          unless parent.kept.any? { |found| object.index ? object.index == found.index : found.index.nil? && found.name == object.name }
+            reasons << "its block keeps `#{object.name}`, which the block of the parent does not"
+          end
+        end
         reasons
       end
 
@@ -5560,7 +5633,10 @@ module Roupe
       # leave the method too, by an exception, `break`, or `return` of the caller: the `ensure` clauses run then, from
       # the state after the block, and the method is left with the invariants after them.
       private def after_block(locals, location, context)
-        forgotten = locals.call_block(@verifier.changing_families)
+        held = held_state(locals, context)
+        forgotten = held.reduce(locals.call_block(@verifier.changing_families)) do |current, (family, object, value)|
+          current.assume(SMT.equality(current.read(family, object), value))
+        end
         frame = context.frame
         after = frame ? assume_invariants(frame, forgotten) : forgotten
         if context.cleanup.any? { |cleanup| cleanup.is_a?(Cleanup) }
@@ -7068,6 +7144,173 @@ module Roupe
         error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges}", location)
       end
 
+      # The objects that the block of a call keeps, as the method says: the receiver, and the arguments of the
+      # parameters, of the types of the parameters
+      private def keeping_targets(name, kept, during, positional, keywords, parameters, values, splat, locals, prepare)
+        positional_parameters = parameters.requireds + parameters.optionals
+        kept.filter_map do |object|
+          if object.name == :self
+            next during ? during.receiver.with(method_name: name) : nil
+          end
+          argument = nil
+          if object.index
+            declared = positional_parameters[object.index]
+            argument = splat ? nil : positional[object.index]
+          else
+            declared = parameters.required_keywords[object.name] || parameters.optional_keywords[object.name]
+            if keywords
+              keywords.elements.each do |element|
+                key = element.is_a?(AST::AssocNode) ? element.key : nil
+                if key.is_a?(AST::SymbolNode) && key.value == object.name
+                  argument = element.value
+                end
+              end
+            end
+          end
+          type = declared ? prepare.call(declared) : unknown_type
+          term = argument ? values[argument] || simple_value(argument, locals) : nil
+          Keeping.new(
+            bound: Bound.new(term: term || @verifier.fresh(object.name.to_s, type), type: type),
+            label: argument ? "`#{text_of(argument)}`" : "`#{object.name}`", method_name: name
+          )
+        end
+      end
+
+      # The objects that the block keeps, with their states where a round begins, where it changes a field or calls a
+      # method that can. The block of the method, which the block can call, keeps what the method says only.
+      private def keeping_round(node, fields, families, locals, context, during)
+        unless during && !during.kept.empty? && (!fields.empty? || !families.empty?)
+          return []
+        end
+        hint = ""
+        frame = context.frame
+        parameter = frame && frame.node.parameters ? frame.node.parameters.block : nil
+        if parameter && calls_block?(node.body, locals)
+          hint = ": it calls the block of `#{frame.method.name}`, which keeps what `#{frame.method.name}` says, as `#{parameter.name} keeps self`"
+        end
+        during.kept.map do |keeping|
+          pairs = kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)] }
+          keeping.with(pairs: pairs, hint: hint)
+        end
+      end
+
+      # The fields and the states of an object that a block keeps: its state, of a class of `extern` that has one, its
+      # `var` instance variables, and those of the objects in its instance variables of `own T` and `unique T`, which
+      # are of its representation, to a depth that does not depend on the classes, so that a caller keeps what a method
+      # of a class that inherits the class of its receiver reads. An enumerator, as that of `each_with_index`, reads an
+      # array that is not known, and a frozen object does not change.
+      private def kept_state(bound, locals, depth = 2)
+        pairs = []
+        members(bound.type).each do |member|
+          # A frozen object does not change
+          unless named?(member) && !(member.is_a?(Types::ClassInstance) && member.ownership == :frozen)
+            next
+          end
+          if [[:Enumerator], [:IndexedEnumerator]].include?(member.name)
+            array = Types::ClassInstance.new(name: [:Array], arguments: [unknown_type])
+            pairs << [@verifier.state_family([:Array]), @verifier.fresh("array", array)]
+            next
+          end
+          object_families(member.name).each { |family| pairs << [family, bound.term] }
+          unless depth > 0
+            next
+          end
+          field_classes(member.name).each do |related|
+            definition = @definitions.class_definition(related)
+            unless definition
+              next
+            end
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owned?(variable.type)
+                pairs.concat(kept_state(Bound.new(term: locals.read(family, bound.term), type: variable.type), locals, depth - 1))
+              end
+            end
+          end
+        end
+        pairs.uniq
+      end
+
+      # That a round of the block has not changed the objects that the method of its call says it keeps, where the
+      # round ends and at `next`
+      private def check_keeping(locals, context, place, location)
+        context.keeping.each do |keeping|
+          if keeping.pairs.empty?
+            next
+          end
+          goal = SMT.conjunction(keeping.pairs.map { |family, object, start| SMT.equality(locals.read(family, object), start) })
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}),
+            "the block of `#{keeping.method_name}` can change #{keeping.label} #{place}, and `#{keeping.method_name}` says that its block keeps it#{keeping.hint}",
+            location, {}
+          )
+        end
+      end
+
+      # What the block of the method keeps where it is called, as `blk keeps self` says, with the values in the state:
+      # it is the code of the caller, which shows that it does not change them
+      private def held_state(locals, context)
+        frame = context.frame
+        block = frame ? frame.method.overloads.fetch(0).block : nil
+        unless block
+          return []
+        end
+        state = []
+        block.kept.each do |object|
+          bound = held_object(object, frame, context)
+          if bound
+            kept_state(bound, locals).each { |family, term| state << [family, term, locals.read(family, term)] }
+          end
+        end
+        state
+      end
+
+      # Where a round of a block that calls the block of the method begins, what the method keeps is as it was before
+      # the call, where the rounds before changed it only by the block of the method, which keeps it
+      private def held_rounds(inner, before, node, fields, during, context)
+        held = held_state(before, context)
+        if held.empty? || !calls_block?(node.body, before)
+          return inner
+        end
+        changed = changed_families(node.body, before, context, false) + fields.filter_map { |field| before.own_family(field) }
+        if during
+          changed += during.families
+        end
+        held.reduce(inner) do |current, (family, object, value)|
+          changed.include?(family) ? current : current.assume(SMT.equality(current.read(family, object), value))
+        end
+      end
+
+      # The object of `self` or of a parameter of the method, as it was where the method began
+      private def held_object(object, frame, context)
+        entry = frame.entry
+        if object.name == :self
+          return entry.receiver ? Bound.new(term: SMT.name(entry.receiver), type: context.self_type) : nil
+        end
+        local = entry.variables[object.name]
+        local && local.value ? Bound.new(term: local.value, type: local.declared || local.current) : nil
+      end
+
+      # A block of the method given to a call whose method keeps objects keeps them only where the method says that its
+      # block keeps them too
+      private def check_kept_given(targets, callee, given, locals, context, location)
+        held = held_state(locals, context)
+        frame = context.frame
+        targets.each do |target|
+          pairs = kept_state(target.bound, locals)
+          if pairs.empty?
+            next
+          end
+          goal = SMT.conjunction(pairs.map do |family, object|
+            SMT.disjunction(held.filter_map { |held_family, held_object, value| held_family == family ? SMT.equality(object, held_object) : nil })
+          end)
+          described = frame ? "`#{frame.method.name}` does not say that `#{given}` keeps it" : "nothing says that `#{given}` keeps it"
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}), "`#{given}` is given to `#{callee}`, whose block keeps #{target.label}, and #{described}", location, {}
+          )
+        end
+      end
+
       # A method that `diverges` is called where the code may not end
       private def check_diverging_call(method, call, context)
         unless diverges?(method) && !diverging?(context)
@@ -7511,7 +7754,14 @@ module Roupe
           end
           keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
         end
-        During.new(families: families.uniq, keeps: keeps)
+        types = found.map { |member, method| member }
+        self_value = receiver.nil? || receiver.is_a?(AST::SelfNode) ? locals.receiver : nil
+        term = receiver_value || (self_value ? SMT.name(self_value) : nil)
+        bound = Bound.new(term: term || @verifier.fresh("receiver", Types.union(types)), type: Types.union(types))
+        label = receiver ? "`#{text_of(receiver)}`" : "`self`"
+        During.new(
+          families: families.uniq, keeps: keeps, receiver: Keeping.new(bound: bound, label: label), callee: method_label(found.fetch(0)[1])
+        )
       end
 
       # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
@@ -7800,10 +8050,10 @@ module Roupe
       end
 
       # The fields of the other objects that the calls in the code can change: those of the methods with the names,
-      # and every field where the code calls the block of the method
-      private def changed_families(node, locals, context)
+      # and every field where the code calls the block of the method, unless `with_block` is false
+      private def changed_families(node, locals, context, with_block = true)
         # The block of the method changes any field
-        if calls_block?(node, locals)
+        if with_block && calls_block?(node, locals)
           return @verifier.changing_families
         end
         names = []
