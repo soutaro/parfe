@@ -1057,7 +1057,7 @@ module Roupe
         def_doc(node)
       when ::Roupe::AST::ClassNode
         superclass = node.superclass ? concat(" < ", type_doc(node.superclass, false)) : text("")
-        header = concat(visibility_doc(node.visibility), "class ", node.name.to_s, type_parameters_doc(node.type_parameters), superclass)
+        header = concat(visibility_doc(node.visibility), node.unchecked ? "unchecked class " : "class ", node.name.to_s, type_parameters_doc(node.type_parameters), superclass)
         declaration_body(header, node.body, node)
       when ::Roupe::AST::ModuleNode
         header = concat(visibility_doc(node.visibility), "module ", node.name.to_s, type_parameters_doc(node.type_parameters))

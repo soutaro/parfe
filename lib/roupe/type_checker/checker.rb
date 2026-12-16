@@ -150,16 +150,6 @@ module Roupe
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant]
 
-      # The exceptions that a caller causes, which are not checked: every `StandardError` of the core but `IOError` and
-      # `SystemCallError`, which the methods of `extern` that raise them declare. The core raises them where no contract
-      # says, as `EncodingError` of `+` of two strings and `RuntimeError` of a hash that changes while `each` runs, and
-      # so does a `check!` that fails. One of them, and an exception that is not a `StandardError`, stops the program:
-      # no `rescue` takes it, and the `ensure` clauses do not run.
-      UNCHECKED = [
-        :ArgumentError, :TypeError, :ZeroDivisionError, :IndexError, :RangeError, :RuntimeError, :EncodingError,
-        :RegexpError, :NameError, :LocalJumpError, :NoMatchingPatternError, :FiberError, :ThreadError
-      ]
-
       # What an error of an `ensure` clause says after its message, before how the code has left
       CLEANUP_MARK = ", where the `ensure` clause runs after "
 
@@ -274,6 +264,7 @@ module Roupe
               method.overloads.each_index do |index|
                 overload = method.overload(index)
                 check_divergence(overload)
+                check_raised_classes(overload)
                 check_calls_clauses(overload)
                 check_declared_contract(definition, overload)
               end
@@ -414,6 +405,7 @@ module Roupe
             current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
           when AST::ClassNode
             check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            check_unchecked_mark(statement, current_context)
             check_variance(statement, current_context)
             check_initializer(statement, current_context)
             class_body(statement.name, statement.body, current_context)
@@ -975,9 +967,36 @@ module Roupe
         end
       end
 
-      # The exceptions of `StandardError` but those a caller causes
+      # The exceptions of `StandardError` but those of the classes marked `unchecked`, as the classes of the core that a
+      # caller causes, which the core raises where no contract says. The mark is of the class, and not of those that
+      # inherit it: `Psych::SyntaxError` of `YAML.safe_load`, a `RuntimeError`, is checked. One that is not checked, and
+      # an exception that is not a `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses
+      # do not run.
       private def checked?(exception)
-        subtype?(exception, class_type(:StandardError)) && UNCHECKED.none? { |name| subtype?(exception, class_type(name)) }
+        subtype?(exception, class_type(:StandardError)) && !(exception.is_a?(Types::ClassInstance) && @definitions.environment.unchecked?(exception.name))
+      end
+
+      # `unchecked` marks a class of `StandardError`: an exception that is not one is not checked whatever it is
+      private def check_unchecked_mark(node, context)
+        path = context.scopes.fetch(0).namespace + [node.name]
+        if node.unchecked && !@definitions.environment.standard_error?(path)
+          error("`unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program", node.name_location)
+        end
+      end
+
+      # A method declares the exceptions that its callers can rescue, which are the checked ones: one of a class marked
+      # `unchecked` stops the program
+      private def check_raised_classes(method)
+        node = method.node
+        unless node
+          return
+        end
+        declared = node.contract.flat_map { |clause| clause.is_a?(AST::RaisesNode) ? clause.types : [] }
+        declared.zip(method.overloads.fetch(0).raises).each do |type_node, exception|
+          if exception.is_a?(Types::ClassInstance) && subtype?(exception, class_type(:StandardError)) && !checked?(exception)
+            error("`#{exception}` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue", type_node.location)
+          end
+        end
       end
 
       # The parameters are `let` variables with the types of the method
@@ -3759,24 +3778,28 @@ module Roupe
           types << typed.type
         end
         first = types[0]
-        exception =
+        argument = node.arguments[0]
+        # `raise E`, `raise E, "message"`, `raise new E(...)`, and `raise "message"` raise an object of the class, and
+        # another value can be one of a class that inherits its class
+        raised =
           if first.nil?
-            context.rescued || class_type(:RuntimeError)
+            [[context.rescued || class_type(:RuntimeError), true]]
           else
-            Types.union(members(first).map do |member|
+            members(first).map do |member|
               case member
               when Types::ClassSingleton
-                Types::ClassInstance.new(name: member.name, arguments: [])
+                [Types::ClassInstance.new(name: member.name, arguments: []), argument.is_a?(AST::ConstantReadNode) || argument.is_a?(AST::ConstantPathNode)]
               when Types::ClassInstance
-                member.name == [:String] ? class_type(:RuntimeError) : member.with(ownership: nil)
+                member.name == [:String] ? [class_type(:RuntimeError), true] : [member.with(ownership: nil), argument.is_a?(AST::NewNode)]
               when Types::Literal
-                class_type(:RuntimeError)
+                [class_type(:RuntimeError), true]
               else
-                member
+                [member, false]
               end
-            end)
+            end
           end
-        checked_exceptions(exception).each do |member|
+        exceptions = raised.flat_map { |exception, exact| checked_exceptions(exception, exact) }.uniq
+        exceptions.each do |member|
           context.raised << Raised.new(type: member, location: node.location, locals: current)
           exceptional_exit(member, current, node.location, context)
         end
@@ -3785,18 +3808,22 @@ module Roupe
 
       # The checked exceptions that a raised value of the type can be: those of its classes, and any of them, as
       # `StandardError`, for a type that has the values of the others too, as `Exception`, `Object`, a module, and a
-      # type parameter
-      private def checked_exceptions(raised)
+      # type parameter. A value of a class that is not checked, unless it is `exact`, can be one of a class that
+      # inherits it and is, as `Psych::Exception` of `RuntimeError`.
+      private def checked_exceptions(raised, exact = true)
         standard = class_type(:StandardError)
+        environment = @definitions.environment
         found = []
         members(@subtyping.bounded(raised)).each do |member|
           case member
           when Types::ClassInstance
-            declaration = @definitions.environment.declaration(member.name)
+            declaration = environment.declaration(member.name)
             if checked?(member)
               found << member
             elsif subtype?(standard, member) || member.name == [:Class] || member.name == [:Module] || (declaration && declaration.kind == :module)
               found << standard
+            elsif !exact && subtype?(member, standard)
+              environment.checked_under(member.name).each { |path| found << Types::ClassInstance.new(name: path, arguments: []) }
             end
           when Types::Interface, Types::Variable
             found << standard

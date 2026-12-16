@@ -429,6 +429,15 @@ class ParserTest < Minitest::Test
       [:ClassNode, { name: :Box, type_parameters: [[:TypeParameterNode, { name: :T }]], visibility: :private, body: [:StatementsNode] }],
       statement("private class Box<T>\nend")
     )
+    # `unchecked class`, a class of exceptions that are not checked: `unchecked` is a name elsewhere
+    assert_equal(
+      [:ClassNode, { name: :Bug, superclass: named(:StandardError), unchecked: true, body: [:StatementsNode] }],
+      statement("unchecked class Bug < StandardError\nend")
+    )
+    assert_equal(
+      [:LocalVariableWriteNode, { name: :unchecked, value: [:IntegerNode, { value: 1 }] }],
+      statement("unchecked = 1")
+    )
     assert_equal(
       [:ModuleNode, { name: :Shop, body: [:StatementsNode, { body: [
         [:SelfTypeNode, { type: named(:Base) }],

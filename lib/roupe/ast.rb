@@ -238,8 +238,10 @@ module Roupe
     # --- Declarations
 
     # `class Box⟨T⟩ < Base ... end`. `type_parameters_location` is of `⟨ ⟩`, and `superclass` is a `Types::Name`.
+    # `unchecked` is of `unchecked class Bug < StandardError`, a class of exceptions that are not checked.
     ClassNode = ::Data.define(
-      :name, :name_location, :type_parameters, :type_parameters_location, :superclass, :visibility, :body, :location
+      :name, :name_location, :type_parameters, :type_parameters_location, :superclass, :visibility, :unchecked, :body,
+      :location
     )
 
     # `module Shop ... end`

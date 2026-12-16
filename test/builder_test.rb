@@ -128,7 +128,7 @@ class BuilderTest < Minitest::Test
           def initialize → void
 
           def run(x :: Integer) → Integer
-            raises ArgumentError
+            raises IOError
         end
       ROUPE
       "src/broken.roupeb" => <<~ROUPE

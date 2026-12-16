@@ -886,74 +886,385 @@ extern
   end
   class SystemStackError < Exception
   end
+  # The classes of the exceptions of the core are all declared here, and one that is not, as a class of a later Ruby, is
+  # as the nearest of its ancestors that is. The exceptions that a caller causes, which the core raises where no
+  # contract says, as `IndexError` of `fetch` and `RuntimeError` of a hash that changes while `each` runs, are not
+  # checked, and stop the program: each class of them is marked `unchecked`, as the mark is not of the classes that
+  # inherit it. `IOError` and `SystemCallError` are checked, and the methods that raise them declare them.
   class StandardError < Exception
   end
-  class ArgumentError < StandardError
+  unchecked class ArgumentError < StandardError
   end
-  class UncaughtThrowError < ArgumentError
+  unchecked class UncaughtThrowError < ArgumentError
   end
-  class EncodingError < StandardError
+  unchecked class EncodingError < StandardError
   end
-  class FiberError < StandardError
+  unchecked class FiberError < StandardError
   end
   class IOError < StandardError
   end
   class EOFError < IOError
   end
-  class IndexError < StandardError
+  unchecked class IndexError < StandardError
   end
-  class KeyError < IndexError
+  unchecked class KeyError < IndexError
   end
-  class StopIteration < IndexError
+  unchecked class StopIteration < IndexError
   end
-  class ClosedQueueError < StopIteration
+  unchecked class ClosedQueueError < StopIteration
   end
-  class LocalJumpError < StandardError
+  unchecked class LocalJumpError < StandardError
   end
-  class NameError < StandardError
+  unchecked class NameError < StandardError
   end
-  class NoMethodError < NameError
+  unchecked class NoMethodError < NameError
   end
-  class NoMatchingPatternError < StandardError
+  unchecked class NoMatchingPatternError < StandardError
   end
-  class NoMatchingPatternKeyError < NoMatchingPatternError
+  unchecked class NoMatchingPatternKeyError < NoMatchingPatternError
   end
-  class RangeError < StandardError
+  unchecked class RangeError < StandardError
   end
-  class FloatDomainError < RangeError
+  unchecked class FloatDomainError < RangeError
   end
-  class RegexpError < StandardError
+  unchecked class RegexpError < StandardError
   end
-  class RuntimeError < StandardError
+  unchecked class RuntimeError < StandardError
   end
-  class FrozenError < RuntimeError
+  unchecked class FrozenError < RuntimeError
   end
   class SystemCallError < StandardError
   end
-  class ThreadError < StandardError
+  unchecked class ThreadError < StandardError
   end
-  class TypeError < StandardError
+  unchecked class TypeError < StandardError
   end
-  class ZeroDivisionError < StandardError
+  unchecked class ZeroDivisionError < StandardError
   end
+  # The classes of the errors of the system calls, as Ruby 4.0 has them on Linux. A class is of the number of an
+  # error, which is not the same on every system, and the other names of the classes are not declared: those of the
+  # numbers that Linux does not have, which are `NOERROR` there, and the names of a number that has another, as
+  # `EWOULDBLOCK` of `EAGAIN`. A class that another system has and Linux does not is as `SystemCallError`.
   module Errno
+    class E2BIG < SystemCallError
+    end
     class EACCES < SystemCallError
+    end
+    class EADDRINUSE < SystemCallError
+    end
+    class EADDRNOTAVAIL < SystemCallError
+    end
+    class EADV < SystemCallError
+    end
+    class EAFNOSUPPORT < SystemCallError
+    end
+    class EAGAIN < SystemCallError
+    end
+    class EALREADY < SystemCallError
+    end
+    class EBADE < SystemCallError
+    end
+    class EBADF < SystemCallError
+    end
+    class EBADFD < SystemCallError
+    end
+    class EBADMSG < SystemCallError
+    end
+    class EBADR < SystemCallError
+    end
+    class EBADRQC < SystemCallError
+    end
+    class EBADSLT < SystemCallError
+    end
+    class EBFONT < SystemCallError
+    end
+    class EBUSY < SystemCallError
+    end
+    class ECANCELED < SystemCallError
+    end
+    class ECHILD < SystemCallError
+    end
+    class ECHRNG < SystemCallError
+    end
+    class ECOMM < SystemCallError
+    end
+    class ECONNABORTED < SystemCallError
+    end
+    class ECONNREFUSED < SystemCallError
+    end
+    class ECONNRESET < SystemCallError
+    end
+    class EDEADLK < SystemCallError
+    end
+    class EDESTADDRREQ < SystemCallError
+    end
+    class EDOM < SystemCallError
+    end
+    class EDOTDOT < SystemCallError
+    end
+    class EDQUOT < SystemCallError
     end
     class EEXIST < SystemCallError
     end
+    class EFAULT < SystemCallError
+    end
+    class EFBIG < SystemCallError
+    end
+    class EHOSTDOWN < SystemCallError
+    end
+    class EHOSTUNREACH < SystemCallError
+    end
+    class EHWPOISON < SystemCallError
+    end
+    class EIDRM < SystemCallError
+    end
+    class EILSEQ < SystemCallError
+    end
+    class EINPROGRESS < SystemCallError
+    end
+    class EINTR < SystemCallError
+    end
     class EINVAL < SystemCallError
+    end
+    class EIO < SystemCallError
+    end
+    class EISCONN < SystemCallError
     end
     class EISDIR < SystemCallError
     end
+    class EISNAM < SystemCallError
+    end
+    class EKEYEXPIRED < SystemCallError
+    end
+    class EKEYREJECTED < SystemCallError
+    end
+    class EKEYREVOKED < SystemCallError
+    end
+    class EL2HLT < SystemCallError
+    end
+    class EL2NSYNC < SystemCallError
+    end
+    class EL3HLT < SystemCallError
+    end
+    class EL3RST < SystemCallError
+    end
+    class ELIBACC < SystemCallError
+    end
+    class ELIBBAD < SystemCallError
+    end
+    class ELIBEXEC < SystemCallError
+    end
+    class ELIBMAX < SystemCallError
+    end
+    class ELIBSCN < SystemCallError
+    end
+    class ELNRNG < SystemCallError
+    end
+    class ELOOP < SystemCallError
+    end
+    class EMEDIUMTYPE < SystemCallError
+    end
+    class EMFILE < SystemCallError
+    end
+    class EMLINK < SystemCallError
+    end
+    class EMSGSIZE < SystemCallError
+    end
+    class EMULTIHOP < SystemCallError
+    end
+    class ENAMETOOLONG < SystemCallError
+    end
+    class ENAVAIL < SystemCallError
+    end
+    class ENETDOWN < SystemCallError
+    end
+    class ENETRESET < SystemCallError
+    end
+    class ENETUNREACH < SystemCallError
+    end
+    class ENFILE < SystemCallError
+    end
+    class ENOANO < SystemCallError
+    end
+    class ENOBUFS < SystemCallError
+    end
+    class ENOCSI < SystemCallError
+    end
+    class ENODATA < SystemCallError
+    end
+    class ENODEV < SystemCallError
+    end
     class ENOENT < SystemCallError
     end
+    class ENOEXEC < SystemCallError
+    end
+    class ENOKEY < SystemCallError
+    end
+    class ENOLCK < SystemCallError
+    end
+    class ENOLINK < SystemCallError
+    end
+    class ENOMEDIUM < SystemCallError
+    end
+    class ENOMEM < SystemCallError
+    end
+    class ENOMSG < SystemCallError
+    end
+    class ENONET < SystemCallError
+    end
+    class ENOPKG < SystemCallError
+    end
+    class ENOPROTOOPT < SystemCallError
+    end
     class ENOSPC < SystemCallError
+    end
+    class ENOSR < SystemCallError
+    end
+    class ENOSTR < SystemCallError
+    end
+    class ENOSYS < SystemCallError
+    end
+    class ENOTBLK < SystemCallError
+    end
+    class ENOTCONN < SystemCallError
     end
     class ENOTDIR < SystemCallError
     end
     class ENOTEMPTY < SystemCallError
     end
+    class ENOTNAM < SystemCallError
+    end
+    class ENOTRECOVERABLE < SystemCallError
+    end
+    class ENOTSOCK < SystemCallError
+    end
+    class ENOTSUP < SystemCallError
+    end
+    class ENOTTY < SystemCallError
+    end
+    class ENOTUNIQ < SystemCallError
+    end
+    class ENXIO < SystemCallError
+    end
+    class EOVERFLOW < SystemCallError
+    end
+    class EOWNERDEAD < SystemCallError
+    end
+    class EPERM < SystemCallError
+    end
+    class EPFNOSUPPORT < SystemCallError
+    end
     class EPIPE < SystemCallError
+    end
+    class EPROTO < SystemCallError
+    end
+    class EPROTONOSUPPORT < SystemCallError
+    end
+    class EPROTOTYPE < SystemCallError
+    end
+    class ERANGE < SystemCallError
+    end
+    class EREMCHG < SystemCallError
+    end
+    class EREMOTE < SystemCallError
+    end
+    class EREMOTEIO < SystemCallError
+    end
+    class ERESTART < SystemCallError
+    end
+    class ERFKILL < SystemCallError
+    end
+    class EROFS < SystemCallError
+    end
+    class ESHUTDOWN < SystemCallError
+    end
+    class ESOCKTNOSUPPORT < SystemCallError
+    end
+    class ESPIPE < SystemCallError
+    end
+    class ESRCH < SystemCallError
+    end
+    class ESRMNT < SystemCallError
+    end
+    class ESTALE < SystemCallError
+    end
+    class ESTRPIPE < SystemCallError
+    end
+    class ETIME < SystemCallError
+    end
+    class ETIMEDOUT < SystemCallError
+    end
+    class ETOOMANYREFS < SystemCallError
+    end
+    class ETXTBSY < SystemCallError
+    end
+    class EUCLEAN < SystemCallError
+    end
+    class EUNATCH < SystemCallError
+    end
+    class EUSERS < SystemCallError
+    end
+    class EXDEV < SystemCallError
+    end
+    class EXFULL < SystemCallError
+    end
+    class NOERROR < SystemCallError
+    end
+  end
+  class Encoding
+    unchecked class CompatibilityError < EncodingError
+    end
+    unchecked class ConverterNotFoundError < EncodingError
+    end
+    unchecked class InvalidByteSequenceError < EncodingError
+    end
+    unchecked class UndefinedConversionError < EncodingError
+    end
+  end
+  class IO
+    class Buffer
+      unchecked class AccessError < RuntimeError
+      end
+      unchecked class AllocationError < RuntimeError
+      end
+      unchecked class InvalidatedError < RuntimeError
+      end
+      unchecked class LockedError < RuntimeError
+      end
+      unchecked class MaskError < ArgumentError
+      end
+    end
+    class EAGAINWaitReadable < Errno::EAGAIN
+    end
+    class EAGAINWaitWritable < Errno::EAGAIN
+    end
+    class EINPROGRESSWaitReadable < Errno::EINPROGRESS
+    end
+    class EINPROGRESSWaitWritable < Errno::EINPROGRESS
+    end
+    class TimeoutError < IOError
+    end
+  end
+  module Math
+    unchecked class DomainError < StandardError
+    end
+  end
+  class Ractor
+    unchecked class ClosedError < StopIteration
+    end
+    unchecked class Error < RuntimeError
+    end
+    unchecked class IsolationError < Error
+    end
+    unchecked class MovedError < Error
+    end
+    unchecked class RemoteError < Error
+    end
+    unchecked class UnsafeError < Error
+    end
+  end
+  class Regexp
+    unchecked class TimeoutError < RegexpError
     end
   end
 
@@ -997,8 +1308,10 @@ extern "yaml"
   end
   module YAML
     # The strings, the numbers, `true`, `false`, nil, the arrays, and the hashes of the text, without aliases. A text
-    # that is not one raises a `Psych::Exception`, which stops the program
+    # that is not one raises a `Psych::Exception`, a class of the library, which is checked though it inherits
+    # `RuntimeError`
     def self.safe_load(yaml :: view String) → unknown
+      raises Psych::Exception
   end
 end
 
