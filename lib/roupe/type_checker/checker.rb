@@ -706,7 +706,9 @@ module Roupe
 
       # The type parameters of the variances that the type has in a place that their variance does not allow, with the
       # place: `position` is `:out` where the values of the type are given, `:in` where they are taken, and `:both`
-      # where they are given and taken, as in a type argument of neither `out` nor `in`
+      # where they are given and taken, as in a type argument of neither `out` nor `in`. An `Array`, a `Hash`, or a `Set`
+      # that is frozen or only read, as `frozen Array⟨T⟩`, takes no value that it keeps, as its `pure` methods only
+      # compare what they take: it gives the values of its type arguments only.
       private def misplaced_variables(subject, position, variances, expanded)
         case subject
         when Types::Variable
@@ -715,6 +717,8 @@ module Roupe
         when Types::ClassInstance, Types::Interface
           definition = @definitions.class_definition(subject.name)
           parameters = definition ? definition.type_parameters : []
+          read_only = subject.is_a?(Types::ClassInstance) && [:frozen, :freezing, :view].include?(subject.ownership) &&
+            [[:Array], [:Hash], [:Set]].include?(subject.name)
           found = []
           subject.arguments.each_with_index do |argument, index|
             parameter = parameters[index]
@@ -725,7 +729,7 @@ module Roupe
               when :in
                 opposite_position(position)
               else
-                :both
+                read_only ? position : :both
               end
             found.concat(misplaced_variables(argument, inner, variances, expanded))
           end
