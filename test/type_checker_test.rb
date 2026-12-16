@@ -293,6 +293,81 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # Two aliases that name themselves in their type arguments are compared as far as they are read: where the subtyping
+  # of the same two types is met again, it holds
+  def test_subtyping_of_recursive_aliases
+    assert_errors(
+      [
+        "31:4: expected `wider`, but `tree`",
+        "35:4: expected `numbers`, but `tree`",
+        "43:4: expected `boxes`, but `wide_boxes`",
+        "47:4: expected `tree`, but `even`"
+      ],
+      <<~ROUPE
+        data Leaf(n :: Integer)
+        end
+
+        data Node⟨T⟩(children :: frozen Array⟨T⟩)
+        end
+
+        data Box⟨out T⟩(item :: T)
+        end
+
+        type tree = Leaf | Node⟨tree⟩
+        type other = Leaf | Node⟨other⟩
+        type wider = Leaf | Node⟨wider⟩ | Integer
+        type numbers = Leaf | Node⟨Integer⟩
+        type even = Leaf | Node⟨odd⟩
+        type odd = Node⟨even⟩
+        type boxes = Leaf | Box⟨boxes⟩
+        type wide_boxes = Leaf | Box⟨wide_boxes⟩ | Symbol
+        type even_boxes = Leaf | Box⟨odd_boxes⟩
+        type odd_boxes = Box⟨even_boxes⟩
+
+        class Walker
+          def same(t :: tree) → other
+            t
+          end
+
+          def back(t :: other) → tree
+            t
+          end
+
+          def widened(t :: tree) → wider
+            t
+          end
+
+          def numbers(t :: tree) → numbers
+            t
+          end
+
+          def boxed(b :: boxes) → wide_boxes
+            b
+          end
+
+          def narrowed(b :: wide_boxes) → boxes
+            b
+          end
+
+          def parity(e :: even) → tree
+            e
+          end
+
+          def box_parity(e :: even_boxes) → boxes
+            e
+          end
+
+          def leaves(t :: tree, o :: other) → Integer
+            case t
+            when Leaf then t.n
+            when Node then t.children.size + (o.is_a?(Leaf) ? o.n : 0)
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_case_without_else
     assert_errors(["7:4: expected `Integer`, but `nil`"], <<~ROUPE)
       data Circle(r :: Integer)
