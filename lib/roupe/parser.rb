@@ -90,7 +90,7 @@ module Roupe
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
 
     # The clauses in the lines after the signature of a method
-    METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases]
+    METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases, :diverges]
 
     # The keywords of specifications that are not supported yet
     SPECIFICATION_KEYWORDS = [:predicate, :opaque, :axiom, :ghost, :proof, :where]
@@ -3119,6 +3119,9 @@ module Roupe
           end
         end
         ::Roupe::AST::RaisesNode.new(types: types, formula: formula, condition: condition, location: location_from(start))
+      when :diverges
+        advance(:spec)
+        ::Roupe::AST::DivergesNode.new(location: location_from(start))
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
       end

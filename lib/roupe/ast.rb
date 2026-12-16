@@ -283,7 +283,7 @@ module Roupe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, and `DecreasesNode`s, and `contract_location` is of their lines.
+    #   `RaisesNode`s, `DecreasesNode`s, and `DivergesNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
@@ -364,6 +364,9 @@ module Roupe
 
     # `decreases n`, `decreases xs.size, i`
     DecreasesNode = ::Data.define(:terms, :location)
+
+    # `diverges` of a method that may not end, which its callers say too
+    DivergesNode = ::Data.define(:location)
 
     # `model state :: :open | :ordered` in a class body: a part of the state of the objects as the contracts read it,
     # which the code does not see
