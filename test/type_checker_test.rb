@@ -10907,6 +10907,163 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The methods of `extern` that call the methods of the values that they are given, as `calls` says, and the syntax
+  # that calls them, as `"#{x}"`, `when x`, and a key of a hash literal: a group of methods that call each other through
+  # them needs `decreases`
+  def test_core_methods_that_call_back
+    assert_errors(
+      [
+        "124:20: `nothing` is not a parameter or a variable",
+        "130:4: `calls` is written of the methods of `extern`, whose bodies are not read",
+        "21:4: `decreases self` of `hash` does not decrease at the call `[self].hash`, which can run `Tree#hash`",
+        "27:20: `Box#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "32:20: `Box#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "37:20: `Box#hash` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "47:20: `Num#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "67:20: `Sorted#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "54:20: `Hashed#eql?` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "61:11: `Sorted#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "77:20: `Sorted#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "83:11: `Keyed#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "112:20: `Shown#to_s` calls itself through `Writer#show`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+      ],
+      <<~'ROUPE'
+        data Tree(label :: Symbol, left :: Tree?)
+          # `"#{l}"` calls `to_s` of the field, which is smaller
+          override pure def to_s → String
+            decreases self
+            let l = left
+            if l
+              "#{l}"
+            else
+              ""
+            end
+          end
+
+          # `inspect` of an array calls `inspect` of its elements
+          override pure def inspect → String
+            decreases self
+            [left].inspect
+          end
+
+          override pure def hash → Integer
+            decreases self
+            [self].hash
+          end
+        end
+
+        class Box
+          # `join` calls `to_s` of the elements
+          override pure def to_s → String
+            [self].join(",")
+          end
+
+          # A `data` compares its fields
+          override pure def ==(other :: unknown) → bool
+            new Pair(left: self, right: 1) == other
+          end
+
+          # A key of a hash literal
+          override pure def hash → Integer
+            { self => 1 }.size
+          end
+        end
+
+        data Pair(left :: Box, right :: Integer)
+        end
+
+        class Num
+          # A number is `==` to another object where that object is `==` to it, which can be any
+          override pure def ==(other :: unknown) → bool
+            1 == other
+          end
+        end
+
+        class Hashed
+          # `key?` calls `hash` and `eql?` of the key
+          override pure def eql?(other :: unknown) → bool
+            let found = {} :: Hash⟨Hashed, Integer⟩
+            found.key?(self)
+          end
+        end
+
+        class Sorted
+          pure def <=>(other :: Sorted) → Integer
+            [self, other].sort
+            0
+          end
+
+          # `when x` calls `x === subject`, which is `==`
+          override pure def ==(other :: unknown) → bool
+            case other
+            when self
+              true
+            else
+              false
+            end
+          end
+
+          # An array of arrays joins them
+          override pure def to_s → String
+            [[self]].join(",")
+          end
+        end
+
+        class Keyed
+          pure def <=>(other :: Keyed) → Integer
+            [1, 2].sort_by { |x| x }
+            [self].sort_by { |x| 0 }
+            [other].max_by { |x| x }
+            0
+          end
+        end
+
+        class Fine
+          # Integers, symbols, and strings do not call the methods of the program
+          override pure def to_s → String
+            [:a, 1].join(",") + "#{:a}#{1}" + format("%s", 1)
+          end
+        end
+
+        class Writer
+          pure def show(n :: Integer) → String
+            decreases n
+            format("%s", new Shown(n))
+          end
+        end
+
+        class Shown
+          def initialize(n :: Integer) → void
+            @n = n
+          end
+
+          let @n :: Integer
+
+          override pure def to_s → String
+            if @n > 0
+              new Writer().show(@n - 1)
+            else
+              ""
+            end
+          end
+        end
+
+        extern
+          class Bag
+            pure def joined → String
+              calls to_s of nothing
+          end
+        end
+
+        class Program
+          def run → void
+            calls to_s of self
+          end
+        end
+      ROUPE
+    )
+  end
+
   # `each` and `map` of a range without an end, whose type argument has nil, do not end.
   def test_ranges_without_an_end
     assert_errors(

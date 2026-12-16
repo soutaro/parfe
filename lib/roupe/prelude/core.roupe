@@ -7,10 +7,15 @@ extern
     # `loader.rb` makes a write of these methods to the standard output or the standard error that fails stop the
     # program, so they raise nothing
     private def puts(*objects :: Array⟨unknown⟩) → nil
+      calls to_ary, to_s of objects.elements
     private def print(*objects :: Array⟨unknown⟩) → nil
+      calls to_s of objects.elements
     private def p(*objects :: Array⟨unknown⟩) → unknown
+      calls inspect of objects.elements
     private def warn(*messages :: Array⟨unknown⟩) → nil
+      calls to_ary, to_s of messages.elements
     private pure def format(format :: String, *arguments :: Array⟨unknown⟩) → String
+      calls to_s, inspect of arguments.elements
     # Ends only by `break` or an exception, so it may not end
     private def loop(&blk :: λ() → void) → nil
       diverges
@@ -20,10 +25,12 @@ extern
     private pure def Float(value :: String | Integer | Float) → Float
     private pure def Float(value :: String, exception: :: false) → Float?
     private pure def String(value :: unknown) → String
+      calls to_str, to_s of value
   end
   module Comparable
     # By `<=>` of the class
     pure def ==(other :: unknown) → bool
+      calls <=> of self
   end
   module Enumerable
   end
@@ -49,6 +56,7 @@ extern
     pure def ==(other :: unknown) → bool
     # The type checker narrows the types by the `final` methods, as Ruby's do, so no class overrides them
     final pure def !=(other :: unknown) → bool
+      calls == of self
     final pure def ! → bool
     pure def equal?(other :: unknown) → bool
   end
@@ -61,10 +69,12 @@ extern
     final pure def instance_of?(klass :: Module) → bool
     pure def class → Class
     pure def to_s → String
+    # Calls `inspect` of the instance variables of an object of a class without its own, which `calls` does not say
     pure def inspect → String
     pure def hash → Integer
     pure def eql?(other :: unknown) → bool
     pure def ===(other :: unknown) → bool
+      calls == of self
     pure def =~(other :: unknown) → nil
     pure def frozen? → bool
     pure def freeze → self
@@ -100,17 +110,22 @@ extern
     pure def ^(other :: unknown) → bool
   end
   class Numeric
-    # An integer and a float of the same number are `==`, and are not the same object
+    # An integer and a float of the same number are `==`, and are not the same object. A number is `==` to another
+    # object where that object is `==` to it.
     pure def ==(other :: unknown) → bool
+      calls == of other
     pure def !=(other :: unknown) → bool
+      calls == of other
   end
   class Integer < Numeric
     pure def ==(other :: Integer) → bool
       ensures result ⇔ self = other
     pure def ==(other :: unknown) → bool
+      calls == of other
     pure def !=(other :: Integer) → bool
       ensures result ⇔ self ≠ other
     pure def !=(other :: unknown) → bool
+      calls == of other
     pure def +(other :: Integer) → Integer
       ensures result = self + other
     pure def +(other :: Float) → Float
@@ -204,11 +219,13 @@ extern
     # The characters of the string, which the contracts read
     model text :: text
 
+    # Calls `==` of an object that is not a string and has `to_str`, which `calls` does not say
     pure def ==(other :: unknown) → bool
     pure def +(other :: String) → fresh String
       ensures result.text = text + other.text
     pure def *(count :: Integer) → fresh String
     pure def %(arguments :: unknown) → fresh String
+      calls to_ary, to_s, inspect of arguments
     def <<(other :: String | Integer) → String
       ensures size′ ≥ size
       ensures other is String ⇒ text′ = text + other.text
@@ -317,6 +334,15 @@ extern
     model elements :: seq⟨T⟩
 
     pure def ==(other :: unknown) → bool
+      calls == of elements
+    pure def eql?(other :: unknown) → bool
+      calls eql? of elements
+    pure def hash → Integer
+      calls hash of elements
+    pure def inspect → fresh String
+      calls inspect of elements
+    pure def to_s → fresh String
+      calls inspect of elements
     pure def [](index :: Integer) → T?
       ensures 0 ≤ index < size ⇒ result = elements[index]
       ensures result ≠ nil ⇒ -size ≤ index < size
@@ -341,7 +367,10 @@ extern
       ensures result.size = size + other.size
       ensures result.elements = elements + other.elements
     pure def -⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨T⟩
+      calls hash, eql? of elements
+      calls hash, eql? of other.elements
     pure def *(separator :: String) → fresh String
+      calls to_str, to_ary, to_s, join of elements
     def pop → T?
       ensures (size = 0 ⇒ size′ = 0) ∧ (size > 0 ⇒ size′ = size - 1)
       ensures size > 0 ⇒ elements = elements′ + [result] ∧ result = elements[size - 1]
@@ -383,14 +412,18 @@ extern
     pure def count(&blk :: λ(T) → unknown) → Integer
       blk keeps self
     pure def count(element :: unknown) → Integer
+      calls == of elements
     pure def include?(element :: unknown) → bool
+      calls == of elements
     pure def index(element :: unknown) → Integer?
+      calls == of elements
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def index(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
       ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
       ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def rindex(element :: unknown) → Integer?
+      calls == of elements
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def rindex(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
@@ -441,8 +474,10 @@ extern
       blk keeps self
     pure def group_by⟨K⟩(&blk :: λ(T) → K) → fresh Hash⟨K, Array⟨T⟩⟩
       blk keeps self
+      calls hash, eql? of blk
     pure def sort_by⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨T⟩
       blk keeps self
+      calls <=> of blk
     pure def min_by(&blk :: λ(T) → Integer) → T?
       blk keeps self
       ensures size = 0 ⇒ result = nil
@@ -450,6 +485,7 @@ extern
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(result) ≤ blk(x)
     pure def min_by⟨U⟩(&blk :: λ(T) → U) → T?
       blk keeps self
+      calls <=> of blk
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     pure def max_by(&blk :: λ(T) → Integer) → T?
@@ -459,6 +495,7 @@ extern
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(x) ≤ blk(result)
     pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
       blk keeps self
+      calls <=> of blk
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     # Of integers: the sum of no elements is 0, which is not a `Float` or a `String`
@@ -473,12 +510,17 @@ extern
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
       blk keeps self
     pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
+    # An element that is an array is joined, and another is written by `to_s`
     pure def join(separator = "" :: String) → fresh String
+      calls to_str, to_ary, to_s, join of elements
     pure def reverse → fresh Array⟨T⟩
     pure def sort → fresh Array⟨T⟩
+      calls <=> of elements
     pure def uniq → fresh Array⟨T⟩
+      calls hash, eql? of elements
     pure def compact → fresh Array⟨T⟩
     pure def flatten → fresh Array⟨unknown⟩
+      calls to_ary of elements
     pure def drop(count :: Integer) → fresh Array⟨T⟩
     pure def take(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.first(count)
@@ -489,9 +531,11 @@ extern
       ensures result.size < size ⇒ ¬blk(elements[result.size])
     # The elements written in the binary form of the template, as `[0x3042].pack("U")`, which is "あ"
     pure def pack(template :: String) → fresh String
+      calls to_int, to_str, to_f of elements
     pure def dup → fresh Array⟨T⟩
       ensures result.elements = elements
     def delete(element :: unknown) → T?
+      calls == of elements
       ensures size′ ≤ size
     def delete_at(index :: Integer) → T?
       ensures size - 1 ≤ size′ ≤ size
@@ -506,7 +550,9 @@ extern
     def slice!(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
       ensures size′ ≤ size
     pure def min → T?
+      calls <=> of elements
     pure def max → T?
+      calls <=> of elements
     pure def to_a → Array⟨T⟩
     pure def each_index(&blk :: λ(Integer) → void) → self
       blk keeps self
@@ -520,23 +566,33 @@ extern
     model entries :: map⟨K, V⟩
 
     pure def ==(other :: unknown) → bool
+      calls hash, eql? of entries.keys
+      calls == of entries
     pure def [](key :: K) → V?
+      calls hash, eql? of key
       ensures result = entries[key]
     def []=(key :: K, value :: V) → V
+      calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
     def store(key :: K, value :: V) → V
+      calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
     pure def fetch(key :: K) → V
+      calls hash, eql? of key
       ensures result = entries[key]
     pure def fetch(key :: K, default :: V) → V
+      calls hash, eql? of key
       ensures key ∈ entries ⇒ result = entries[key]
     pure def key?(key :: unknown) → bool
+      calls hash, eql? of key
       ensures key ∈ entries ⇒ result
     pure def include?(key :: unknown) → bool
+      calls hash, eql? of key
       ensures key ∈ entries ⇒ result
     def delete(key :: K) → V?
+      calls hash, eql? of key
       ensures size - 1 ≤ size′ ≤ size
       ensures result = entries[key] ∧ entries′ = entries + {key => nil}
     def clear → self
@@ -563,10 +619,13 @@ extern
     pure def reject(&blk :: λ(K, V) → unknown) → fresh Hash⟨K, V⟩
     pure def find(&blk :: λ([K, V]) → unknown) → [K, V]?
     pure def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
+      calls <=> of blk
     pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
     pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
+      calls hash, eql? of other.entries.keys
     # A key of `other` whose value is nil is kept with nil, which `entries` does not have
     def merge!(other :: Hash⟨K, V⟩) → self
+      calls hash, eql? of other.entries.keys
       ensures size′ ≥ size
       ensures ∀ key ∈ other.entries. (entries′)[key] = other.entries[key]
     pure def dup → fresh Hash⟨K, V⟩
@@ -574,7 +633,8 @@ extern
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
   end
-  # A range without an end, `1..`, is of `Range⟨Integer | nil⟩`, whose `each` and `map` do not end
+  # A range without an end, `1..`, is of `Range⟨Integer | nil⟩`, whose `each` and `map` do not end. `each` of a range
+  # of objects of the program calls their `succ` and `<=>`, which `calls` does not say.
   class Range⟨out T⟩
     pure def ==(other :: unknown) → bool
     pure def first → T
@@ -594,15 +654,21 @@ extern
     def initialize → void
       ensures elements′ = ∅
     pure def ==(other :: unknown) → bool
+      calls hash, eql? of elements
     pure def include?(element :: unknown) → bool
+      calls hash, eql? of element
       ensures result ⇔ element ∈ elements
     pure def member?(element :: unknown) → bool
+      calls hash, eql? of element
       ensures result ⇔ element ∈ elements
     def add(element :: T) → self
+      calls hash, eql? of element
       ensures elements′ = elements ∪ {element}
     def <<(element :: T) → self
+      calls hash, eql? of element
       ensures elements′ = elements ∪ {element}
     def delete(element :: unknown) → self
+      calls hash, eql? of element
       ensures elements′ = elements - {element}
     def clear → self
       ensures elements′ = ∅
@@ -613,12 +679,17 @@ extern
     pure def empty? → bool
       ensures result ⇔ elements = ∅
     pure def subset?(other :: Set⟨T⟩) → bool
+      calls hash, eql? of elements
       ensures result ⇔ elements ⊆ other.elements
     pure def |(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      calls hash, eql? of other.elements
       ensures result.elements = elements ∪ other.elements
     pure def &(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      calls hash, eql? of elements
+      calls hash, eql? of other.elements
       ensures result.elements = elements ∩ other.elements
     pure def -(other :: Set⟨T⟩) → fresh Set⟨T⟩
+      calls hash, eql? of other.elements
       ensures result.elements = elements - other.elements
     pure def dup → fresh Set⟨T⟩
       ensures result.elements = elements
@@ -707,10 +778,13 @@ extern
     # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
     # methods of `Kernel` write through the streams of `loader.rb`, which stop the program
     def puts(*objects :: Array⟨unknown⟩) → nil
+      calls to_ary, to_s of objects.elements
       raises IOError, SystemCallError
     def print(*objects :: Array⟨unknown⟩) → nil
+      calls to_s of objects.elements
       raises IOError, SystemCallError
     def write(*objects :: Array⟨unknown⟩) → Integer
+      calls to_s of objects.elements
       raises IOError, SystemCallError
     def read → String
       raises IOError, SystemCallError

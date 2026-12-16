@@ -289,7 +289,7 @@ module Roupe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, and `KeepsNode`s, and `contract_location` is of their lines.
+    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, and `CallsNode`s, and `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
@@ -377,6 +377,10 @@ module Roupe
     # `blk keeps self, xs` of a method: its block, `block` the name of the parameter, does not change the objects of
     # `targets`, `Spec::Self` and `Spec::Variable`s of the parameters, each time it is called
     KeepsNode = ::Data.define(:block, :block_location, :targets, :location)
+
+    # `calls to_s of elements` of a method of `extern`: it calls the methods of `names` of the values of `target`, a
+    # term, of each element of a sequence and each member of a set, which can be methods of the program
+    CallsNode = ::Data.define(:names, :target, :location)
 
     # `model state :: :open | :ordered` in a class body: a part of the state of the objects as the contracts read it,
     # which the code does not see
