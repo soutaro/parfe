@@ -1,3 +1,6 @@
+# shareable_constant_value: literal
+
+require "etc"
 require "fileutils"
 require "strscan"
 require "yaml"
@@ -35,6 +38,7 @@ require_relative "roupe/type_checker/method_calls"
 require_relative "roupe/type_checker/block_formula"
 require_relative "roupe/type_checker/verifier"
 require_relative "roupe/type_checker/checker"
+require_relative "roupe/type_checker/workers"
 require_relative "roupe/type_checker"
 require_relative "roupe/review"
 require_relative "roupe/cli"

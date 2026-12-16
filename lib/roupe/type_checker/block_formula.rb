@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # Reads the body of a block as a formula. A block of one expression that a formula says too, as
@@ -17,9 +19,9 @@ module Roupe
     # which the checker asks of each formula of a block that it reads.
     class BlockFormula
       # The operators of the formulas for the methods that compare
-      COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" }.freeze
+      COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" }
 
-      ARITHMETIC = [:+, :-, :*, :/, :%].freeze
+      ARITHMETIC = [:+, :-, :*, :/, :%]
 
       # The characters of a string literal
       Characters = Data.define(:value)

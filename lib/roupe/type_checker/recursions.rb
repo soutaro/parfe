@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # What the queries say of the measures that call themselves, directly or through others. Z3 is not given what one
@@ -234,7 +236,7 @@ module Roupe
       end
 
       # The constants that are distinct values, with those of the symbols, whose names begin with `v.:`
-      CONSTANTS = ["v.nil", "v.true", "v.false"].freeze
+      CONSTANTS = ["v.nil", "v.true", "v.false"]
 
       # What the literal is, as a value that is the same of two literals of the same value and different of two of
       # different values: a number, the characters of a text, a constant, an integer, a text, or a sequence of them,

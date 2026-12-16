@@ -6,6 +6,9 @@ require "rbconfig"
 class ExamplesTest < Minitest::Test
   ROOT = ::File.expand_path("..", __dir__)
 
+  # The examples are checked in Ractors, as many as the processors, and in two with one processor
+  JOBS = [::Etc.nprocessors, 2].max
+
   # A change of a body of an example, of `from`, which the file has once, to `to`, and what the type checker says
   # first of the changed example, without the values that it shows
   Change = ::Data.define(:name, :from, :to, :error)
@@ -178,7 +181,7 @@ class ExamplesTest < Minitest::Test
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
     loaded = ::Roupe::Builder.new(project).load
     assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
     assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
     ::Dir.mktmpdir do |dir|
       result = ::Roupe::Builder.new(project.with(output: dir)).build
@@ -211,7 +214,7 @@ class ExamplesTest < Minitest::Test
       changed = project.with(root: dir, source: ::File.join(dir, ::File.basename(project.source)))
       loaded = ::Roupe::Builder.new(changed).load
       assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
       first = diagnostics.first
       first && first.to_s.delete_prefix("#{file}:").sub(/\A\d+:\d+: /, "").sub(/, when .*\z/m, "")
     end
