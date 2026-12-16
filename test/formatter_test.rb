@@ -463,6 +463,10 @@ class FormatterTest < Minitest::Test
     assert_formatted "type names = frozen Array⟨Symbol⟩\n"
     assert_formatted "class A\n  var @balance :: Integer where @balance ≥ 0\nend\n"
     assert_formatted "data Item(price :: Integer where price ≥ 0, name :: String)\nend\n"
+    assert_format(
+      "data Locals(\n  taken = [] :: Array⟨Symbol⟩,\n  depth = 0 :: Integer where depth ≥ 0,\n  table = { a: [1] } :: Hash⟨Symbol, Array⟨Integer⟩⟩\n)\nend\n",
+      "data Locals(taken=[] :: Array⟨Symbol⟩, depth =\n  0 :: Integer where depth ≥ 0, table = {a: [1]} :: Hash⟨Symbol, Array⟨Integer⟩⟩)\nend\n"
+    )
   end
 
   def test_contracts

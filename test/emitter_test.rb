@@ -469,6 +469,22 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  def test_default_values_of_data_fields
+    assert_emit(<<~RUBY, <<~ROUPE)
+      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [], model: false, note: nil, table: {
+        a: [1],
+      }, **fields)
+
+      end
+    RUBY
+      data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool, note :: String?, table = {
+        a: [1],
+      } :: Hash⟨Symbol, Array⟨Integer⟩⟩
+      )
+      end
+    ROUPE
+  end
+
   def test_mix_and_extension
     assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
       class Item

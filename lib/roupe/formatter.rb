@@ -1522,7 +1522,8 @@ module Roupe
 
     private def data_doc(node)
       fields = node_list("(", node.fields, ")", node.fields_location.end_pos) do |field|
-        concat(visibility_doc(field.visibility), field.name.to_s, " :: ", declared_type_doc(field.name, field.type))
+        value = field.value ? concat(" = ", default_value_doc(field.value, false)) : text("")
+        concat(visibility_doc(field.visibility), field.name.to_s, value, " :: ", declared_type_doc(field.name, field.type))
       end
       header = concat(visibility_doc(node.visibility), "data ", node.name.to_s, type_parameters_doc(node.type_parameters), fields)
       header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))

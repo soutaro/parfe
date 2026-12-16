@@ -83,6 +83,9 @@ module Roupe
     # The types of the specifications, which are named in lower case, as `bool`
     SPEC_TYPES = ["seq", "text", "map", "set"].freeze
 
+    # What a default value of a field of a `data` can be
+    FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
+
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
 
@@ -2487,6 +2490,29 @@ module Roupe
       ::Roupe::AST::ExtensionNode.new(type: type, constraints: constraints, body: body, location: location_from(start))
     end
 
+    # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
+    # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
+    private def check_field_default(node)
+      literal =
+        case node
+        when ::Roupe::AST::NilNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode, ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode,
+             ::Roupe::AST::StringNode, ::Roupe::AST::SymbolNode
+          true
+        when ::Roupe::AST::ArrayNode
+          node.elements.all? { |element| check_field_default(element) }
+        when ::Roupe::AST::HashNode
+          node.elements.all? do |element|
+            element.is_a?(::Roupe::AST::AssocNode) && check_field_default(element.key) && check_field_default(element.value)
+          end
+        else
+          false
+        end
+      unless literal
+        raise_error(::Roupe::Parser::FIELD_DEFAULT, node)
+      end
+      true
+    end
+
     # `data Point(x :: Integer, y :: Integer) ... end`
     private def parse_data(start, visibility)
       expect(:data, :expr_end)
@@ -2513,6 +2539,12 @@ module Roupe
           raise_expected("a field name")
         end
         advance(:expr_end)
+        value = nil
+        if accept(:"=")
+          skip_newlines
+          value = refusing_heredocs(::Roupe::Parser::FIELD_DEFAULT) { parse_arg }
+          check_field_default(value)
+        end
         unless peek.type == :annotation
           raise_expected("`::` and the type of the field")
         end
@@ -2522,7 +2554,9 @@ module Roupe
         if peek.type == :where
           type = parse_where(field_name.value.to_sym, type)
         end
-        fields << ::Roupe::AST::DataFieldNode.new(name: field_name.value.to_sym, type: type, visibility: field_visibility, location: location_from(field_start))
+        fields << ::Roupe::AST::DataFieldNode.new(
+          name: field_name.value.to_sym, type: type, visibility: field_visibility, value: value, location: location_from(field_start)
+        )
         skip_newlines
         unless accept(:",")
           break

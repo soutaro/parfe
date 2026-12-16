@@ -10852,6 +10852,58 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_default_values_of_data_fields
+    assert_errors(
+      [
+        "3:9: expected `bool`, but `Integer`",
+        "4:10: `-1` may not be `{ depth :: Integer where depth ≥ 0 }`",
+        "5:11: expected `T`, but `Integer`",
+        "26:4: the postcondition `result.depth = 1` of `wrong_depth` does not hold, when result.depth = 0",
+        "31:4: the postcondition `result.note ≠ nil` of `wrong_note` does not hold, when result.note = nil",
+        "35:8: `new` needs the keywords `name`"
+      ],
+      <<~ROUPE
+        data Wrong⟨T⟩(
+          taken = [] :: Array⟨T⟩,
+          flag = 1 :: bool,
+          depth = -1 :: Integer where depth ≥ 0,
+          items = [1] :: Array⟨T⟩
+        )
+        end
+
+        data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool,
+                    depth = 0 :: Integer where depth ≥ 0, note :: String?)
+        end
+
+        class Maker
+          pure def made → Locals
+            ensures result.model = false ∧ result.depth = 0 ∧ result.note = nil ∧ result.name = :x
+            new Locals(name: :x)
+          end
+
+          pure def given(note :: String) → Locals
+            ensures result.model ∧ result.depth = 2 ∧ result.note = note
+            new Locals(name: :x, model: true, depth: 2, note: note)
+          end
+
+          pure def wrong_depth → Locals
+            ensures result.depth = 1
+            new Locals(name: :x)
+          end
+
+          pure def wrong_note → Locals
+            ensures result.note ≠ nil
+            new Locals(name: :x)
+          end
+
+          pure def missing → Locals
+            new Locals()
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_classes_that_inherit_from_data
     assert_errors(
       [

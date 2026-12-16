@@ -496,6 +496,32 @@ class ParserTest < Minitest::Test
     )
   end
 
+  def test_default_values_of_data_fields
+    assert_equal(
+      [
+        [:DataFieldNode, { name: :name, type: named(:Symbol) }],
+        [:DataFieldNode, { name: :taken, type: named(:Array, arguments: [named(:Symbol)]), value: [:ArrayNode] }],
+        [:DataFieldNode, { name: :model, type: [:Bool], value: [:FalseNode] }],
+        [:DataFieldNode, { name: :depth, type: named(:Integer), value: int(-1), visibility: :private }],
+        [:DataFieldNode, {
+          name: :table,
+          type: named(:Hash, arguments: [named(:Symbol), named(:Integer)]),
+          value: [:HashNode, { elements: [[:AssocNode, { key: [:SymbolNode, { value: :a }], value: int(1) }]] }]
+        }]
+      ],
+      statement(<<~ROUPE)[1][:fields]
+        data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool,
+                    private depth = -1 :: Integer, table = { a: 1 } :: Hash⟨Symbol, Integer⟩)
+        end
+      ROUPE
+    )
+    message = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
+    assert_syntax_error(message, "data Point(x = y :: Integer)\nend")
+    assert_syntax_error(message, "data Point(x = [Y] :: Array⟨Integer⟩)\nend")
+    assert_syntax_error(message, "data Point(x = \"\#{1}\" :: String)\nend")
+    assert_syntax_error(message, "data Point(x = <<~EOS :: String)\n  a\nEOS\nend")
+  end
+
   def test_extern
     assert_equal(
       [:ExternNode, {
