@@ -1190,15 +1190,21 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # The prelude declares every class of the exceptions of the core with its superclass, but those of `Errno`, which
-  # differ by the system, and marks `unchecked` each one that a caller causes, which the core raises where no contract
-  # says: every `StandardError` but `IOError`, `SystemCallError`, and those that inherit them
+  # The prelude declares every class of the exceptions of the core with its superclass, and marks `unchecked` each one
+  # that a caller causes, which the core raises where no contract says: every `StandardError` but `IOError`,
+  # `SystemCallError`, and those that inherit them. The classes of `Errno` are declared as Linux has them, without the
+  # other names of the classes, which other systems do not have: there, they are not compared.
   def test_exception_classes_of_the_core
     listing = <<~RUBY
       ObjectSpace.each_object(Class).each do |klass|
         name = klass.name
-        if klass < Exception && name && !name.start_with?("Errno::") && name != "fatal"
-          puts "\#{name} \#{klass.superclass.name}"
+        if klass < Exception && name && name != "fatal"
+          puts "class \#{name} \#{klass.superclass.name}"
+        end
+      end
+      Errno.constants.each do |name|
+        unless Errno.const_get(name).name == "Errno::\#{name}"
+          puts "alias Errno::\#{name}"
         end
       end
     RUBY
@@ -1206,13 +1212,22 @@ class TypeCheckerTest < Minitest::Test
     assert status.success?
     environment = ::Roupe::Environment.new
     environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
-    paths = stdout.lines.map { |line| line.split.map { |name| name.split("::").map { |part| part.to_sym } } }
-    refute_empty paths
-    paths.each do |path, superclass|
-      assert environment.core?(path), "#{path.join("::")} is declared"
-      assert_equal superclass, environment.superclass_path(path), "the superclass of #{path.join("::")}"
-      checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError])
-      assert_equal !checked, environment.unchecked?(path), "#{path.join("::")} is marked `unchecked` where a caller causes it"
+    linux = ::RUBY_PLATFORM.include?("linux")
+    lines = stdout.lines.map { |line| line.split }
+    refute_empty lines
+    lines.each do |kind, name, superclass|
+      path = name.split("::").map { |part| part.to_sym }
+      if path[0] == :Errno && !linux
+        next
+      end
+      if kind == "class"
+        assert environment.core?(path), "#{name} is declared"
+        assert_equal superclass.split("::").map { |part| part.to_sym }, environment.superclass_path(path), "the superclass of #{name}"
+        checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError])
+        assert_equal !checked, environment.unchecked?(path), "#{name} is marked `unchecked` where a caller causes it"
+      else
+        assert_nil environment.declaration(path), "#{name}, another name of a class, is not declared"
+      end
     end
   end
 

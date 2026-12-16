@@ -687,9 +687,9 @@ class EmitterTest < Minitest::Test
     end
   end
 
-  # A class of the program that inherits `RuntimeError` and one of a library, as `Psych::SyntaxError`, are checked, and
-  # `rescue` and `ensure` take them. A class marked `unchecked`, and one of the core that no file declares, which is as
-  # the nearest of its ancestors that a file declares, stop the program.
+  # A class of the program that inherits `RuntimeError`, one of a library, as `Psych::SyntaxError`, and one of `Errno`
+  # are checked, and `rescue` and `ensure` take them. A class marked `unchecked`, of the program or of the core, stops
+  # the program.
   def test_exceptions_marked_unchecked
     result = emit(<<~ROUPE)
       unchecked class Bug < StandardError
@@ -706,6 +706,8 @@ class EmitterTest < Minitest::Test
             YAML.safe_load("a: [")
           elsif kind == :bug
             raise new Bug("bug")
+          elsif kind == :again
+            raise Errno::EAGAIN
           else
             puts("é" + 255.chr)
           end
@@ -721,6 +723,7 @@ class EmitterTest < Minitest::Test
       config: ["ensured\nConfigError\n", 0, ""],
       yaml: ["ensured\nPsych::SyntaxError\n", 0, ""],
       bug: ["", 1, "bug (Bug)"],
+      again: ["ensured\nErrno::EAGAIN\n", 0, ""],
       text: ["", 1, "(Encoding::CompatibilityError)"]
     }.each do |kind, (output, code, message)|
       ::Dir.mktmpdir do |dir|
