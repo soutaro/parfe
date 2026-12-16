@@ -8,7 +8,8 @@ module Roupe
     #   the values of `next` in the block, which `next_type` checks when the type of the block is known.
     # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
     # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
-    #   clauses take, and `loop_invariants` the invariants of the enclosing loop.
+    #   clauses take, and `loop_invariants` the invariants of the enclosing loop, and `loop_decreasing` the terms of
+    #   its `decreases` where the round begins.
     # - `cleanup` is what the code leaves the method through, the innermost last: the enclosing `ensure` clauses, which
     #   run then, and the calls whose blocks it is in. `round_cleanup` are the `ensure` clauses inside the enclosing loop
     #   or block, which run where `break` and `next` leave it.
@@ -22,11 +23,12 @@ module Roupe
     #   call that is checked does while its block runs, for its block.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
-      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :held, :takes, :in_use, :keeps, :during
+      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :held, :takes, :in_use, :keeps, :during
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, round_cleanup: [], loop_invariants: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil, **fields
+        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil, keeps: false, during: nil,
+        **fields
       )
         super
       end
@@ -176,7 +178,11 @@ module Roupe
         @definitions.class_definitions.each do |definition|
           (definition.methods.values + definition.singleton_methods.values).each do |method|
             if method.owner == definition.name
-              method.overloads.each_index { |index| check_declared_contract(definition, method.overload(index)) }
+              method.overloads.each_index do |index|
+                overload = method.overload(index)
+                check_divergence(overload)
+                check_declared_contract(definition, overload)
+              end
             end
           end
         end
@@ -1489,7 +1495,7 @@ module Roupe
         when AST::CaseNode
           case_node(node, locals, context, nil)
         when AST::WhileNode, AST::UntilNode
-          loop_node(node.predicate, node.statements, node.contract, node.is_a?(AST::UntilNode), locals, context)
+          loop_node(node.predicate, node.statements, node.contract, node.is_a?(AST::UntilNode), node.location, locals, context)
         when AST::AssertNode
           assert_node(node, locals, context)
         when AST::MeasureNode
@@ -1864,8 +1870,8 @@ module Roupe
         raised = []
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
-          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil, takes: [],
-          keeps: false
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
+          loop_decreasing: nil, takes: [], keeps: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2593,7 +2599,7 @@ module Roupe
         subject
       end
 
-      private def loop_node(condition_node, body, contract, until_loop, locals, context)
+      private def loop_node(condition_node, body, contract, until_loop, location, locals, context)
         # The variables and the instance variables assigned in the loop have their declared types and unknown values in
         # it and after it, with the facts of the loop invariants
         assigned = assigned_names(body) + assigned_names(condition_node)
@@ -2614,15 +2620,18 @@ module Roupe
           end
         end
         condition = condition(condition_node, entry, context)
+        round = until_loop ? condition.falsy : condition.truthy
         breaks = []
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
-          breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants, held: context.held + locals.variables.keys,
-          takes: takes, keeps: keeps
+          breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants,
+          loop_decreasing: loop_decreasing(contract, round, location, context), held: context.held + locals.variables.keys, takes: takes,
+          keeps: keeps
         )
-        body_typed = statements(body, until_loop ? condition.falsy : condition.truthy, loop_context, nil)
+        body_typed = statements(body, round, loop_context, nil)
         unless body_typed.type.is_a?(Types::Bottom)
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
+          check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop")
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
@@ -2681,6 +2690,7 @@ module Roupe
         invariants = context.loop_invariants
         if left && invariants && nexts.nil?
           check_loop_invariants(invariants, left, "at `next`", context)
+          check_loop_decreases(left, context, "at `next`")
         end
         if left
           check_round(left, context, "at `next`", node.location)
@@ -4462,14 +4472,14 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-              held: context.held + locals.variables.keys, takes: [], keeps: false
+              loop_decreasing: nil, held: context.held + locals.variables.keys, takes: [], keeps: false
             )
           else
             # The code that leaves the block leaves the method that runs it
             running = during && (needed || !during.families.empty?) ? [Running.new(context: context, families: during.families, keeps: needed)] : []
             context.with(
               breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [],
-              loop_invariants: nil, held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+              loop_invariants: nil, loop_decreasing: nil, held: context.held + locals.variables.keys, takes: takes, keeps: keeps
             )
           end
         raised_count = context.raised.size
@@ -5234,6 +5244,10 @@ module Roupe
         invariants = method.singleton ? [] : definition.invariants
         if pure_call?(other, self_type) && !pure_call?(method, self_type)
           error("#{prefix}: it is not `pure`, which the parent is", location)
+          return
+        end
+        if diverges?(method) && !diverges?(other)
+          error("#{prefix}: it `diverges`, which the parent does not", location)
           return
         end
         bound = Bound.new(term: @verifier.fresh("object", self_type), type: self_type)
@@ -6771,7 +6785,7 @@ module Roupe
           error("a method has one `decreases`", clauses.fetch(1).location)
         end
         clause = clauses[0]
-        unless clause
+        unless clause && !diverges?(frame.method)
           return nil
         end
         labels = {}
@@ -6789,6 +6803,7 @@ module Roupe
       # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
       # is the location of the call, whose text the error says.
       private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context)
+        check_diverging_call(method, call, context)
         frame = context.frame
         # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
         unless frame && context.escaping.nil?
@@ -6894,11 +6909,108 @@ module Roupe
         "#{method.owner.join("::")}#{method.singleton ? "." : "#"}#{method.name}"
       end
 
+      # Whether the method may not end: `diverges`
+      private def diverges?(method)
+        node = method.node
+        node ? node.contract.any? { |clause| clause.is_a?(AST::DivergesNode) } : false
+      end
+
+      # Whether the code may not end: a method that `diverges`, and the code at the top of a file or in the body of a
+      # class, which runs where the program is loaded, and the blocks of the calls there, but not a lambda or an
+      # escaping block, which another method calls
+      private def diverging?(context)
+        frame = context.frame
+        context.escaping.nil? && (frame.nil? || diverges?(frame.method))
+      end
+
+      # A method that `diverges` has one `diverges`, and no `decreases`, and a method with a formula ends
+      private def check_divergence(method)
+        node = method.node
+        unless node
+          return
+        end
+        clauses = node.contract.select { |clause| clause.is_a?(AST::DivergesNode) }
+        if clauses.empty?
+          return
+        end
+        if clauses.size > 1
+          error("a method has one `diverges`", clauses.fetch(1).location)
+        end
+        decreases = decreases_clause(node)
+        if decreases
+          error("`#{node.name}` `diverges`, and has no `decreases`", decreases.location)
+        end
+        if node.formula
+          error("`#{node.name}` has a formula, which it returns, so it ends and is not `diverges`", clauses.fetch(0).location)
+        end
+      end
+
+      # A method that `diverges` is called where the code may not end
+      private def check_diverging_call(method, call, context)
+        unless diverges?(method) && !diverging?(context)
+          return
+        end
+        frame = context.frame
+        text = "`#{method_label(method)}` may not end (`diverges`)"
+        if frame && context.escaping.nil?
+          error("#{text}, so `#{frame.node.name}`, which calls it, says `diverges` too", call)
+        else
+          error("#{text}, and a lambda or an escaping block ends", call)
+        end
+      end
+
+      # The terms of `decreases` of a loop where a round begins, which the round makes smaller. A loop without one may
+      # not end, where the code may not.
+      private def loop_decreasing(contract, round, location, context)
+        clauses = contract.select { |clause| clause.is_a?(AST::DecreasesNode) }
+        if clauses.size > 1
+          error("a loop has one `decreases`", clauses.fetch(1).location)
+        end
+        clause = clauses[0]
+        unless clause
+          unless diverging?(context)
+            frame = context.frame
+            if frame && context.escaping.nil?
+              error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
+            else
+              error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends", location)
+            end
+          end
+          return nil
+        end
+        terms = @verifier.decreases_terms(clause.terms, state_scope(round, type_context(context)), "a loop")
+        terms ? Decreasing.new(clause: clause, terms: terms, labels: {}) : nil
+      end
+
+      # That the round of a loop has made its terms of `decreases` smaller, where it ends and at `next`
+      private def check_loop_decreases(locals, context, place)
+        decreasing = context.loop_decreasing
+        unless decreasing
+          return
+        end
+        clause = decreasing.clause
+        labels = {}
+        count = @diagnostics.size
+        terms = @verifier.decreases_terms(clause.terms, state_scope(locals, type_context(context)), "a loop", labels)
+        # The errors of the terms are reported where the round begins
+        @diagnostics.slice!(count..)
+        goal = terms ? @verifier.decreasing(terms, decreasing.terms) : nil
+        if goal
+          text = clause.terms.map { |term| term.location.text }.join(", ")
+          @verifier.report(@verifier.prove(locals.facts, goal, labels), "`decreases #{text}` of the loop does not decrease #{place}", clause.location, labels)
+        end
+      end
+
       # The methods that call each other have `decreases`, with as many terms, which each call between them makes
       # smaller, and a method that does not call itself has no `decreases`
       def check_terminations
         grouped, alone = @method_calls.groups
         grouped.each do |group|
+          # A method that does not diverge and calls one that does is an error at the call, so a group with one is
+          # left to them
+          if group.any? { |method| diverges?(method) }
+            next
+          end
           clauses = group.map { |method| decreases_clause(method.node) }
           group.each_with_index do |method, index|
             clause = clauses.fetch(index)
@@ -6922,7 +7034,7 @@ module Roupe
         end
         alone.each do |method|
           clause = decreases_clause(method.node)
-          if clause
+          if clause && !diverges?(method)
             error("`#{method_label(method)}` does not call itself, and has no `decreases`", clause.location)
           end
         end
