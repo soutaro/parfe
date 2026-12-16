@@ -52,13 +52,13 @@ module Roupe
       end
 
       # The name of the function of the term `body` of the element `variable`, which is a name
-      def function(variable, body, elements, type)
+      def function(variable, body, elements, ty)
         origins = []
         term = SMT.substitute(body, variable.name, SMT.name(VARIABLE), origins)
         key = term.to_s
         found = @functions[key]
         unless found
-          found = Function.new(name: "map.#{@functions.size}", body: term, elements: elements, type: type, origins: origins)
+          found = Function.new(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: origins)
           @functions[key] = found
           @named[found.name] = found
         end

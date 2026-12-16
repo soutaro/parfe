@@ -12,8 +12,8 @@ module Roupe
     # A model is `model`, which the code does not read. `inner` is of a model of a sequence whose instance variable is
     # an `Array`: it reads the elements of the object of the field.
     Accessor = Data.define(:family, :type, :observer, :fixed, :model, :inner) do
-      def initialize(observer: nil, fixed: nil, model: false, inner: nil, **fields)
-        super
+      def initialize(**fields)
+        super(observer: nil, fixed: nil, model: false, inner: nil, **fields)
       end
 
       def read(locals, object)
@@ -31,8 +31,8 @@ module Roupe
     # `unowned` and `owned` are the objects of the local variables that are shared or new, and of the representation of
     # `self`, by the types of the variables at the call.
     Kept = Data.define(:receiver, :self_term, :inside, :unowned, :owned) do
-      def initialize(self_term: nil, **fields)
-        super
+      def initialize(**fields)
+        super(self_term: nil, **fields)
       end
     end
 
@@ -46,8 +46,8 @@ module Roupe
     # no other variable. `blocks` has the block of the method, by the name of its parameter, in the postconditions of a
     # method of `extern`, which call it, and it is nil elsewhere.
     SpecScope = Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks) do
-      def initialize(receiver: nil, post: nil, result: nil, refined: nil, blocks: nil, **fields)
-        super
+      def initialize(**fields)
+        super(receiver: nil, post: nil, result: nil, refined: nil, blocks: nil, **fields)
       end
     end
 
@@ -59,8 +59,8 @@ module Roupe
     # text of the string that the expression gives, as `BlockFormula` reads it, of a block that gives a string with a
     # text that a formula says: it gives a new string each time, so `blk(x)` is not a value that a formula says.
     BlockFunction = Data.define(:type, :parameters, :body, :text, :scope) do
-      def initialize(type: nil, parameters: nil, body: nil, text: nil, scope: nil)
-        super
+      def initialize(**fields)
+        super(type: nil, parameters: nil, body: nil, text: nil, scope: nil, **fields)
       end
     end
 
@@ -423,10 +423,10 @@ module Roupe
         end
         @subtyping.ancestors(receiver_type).each do |ancestor|
           definition = @definitions.class_definition(ancestor.name)
-          model = definition ? definition.models[name] : nil
-          modeled = model ? model.variable : nil
-          declared = model ? model.type : nil
-          if definition && model && modeled
+          declared_model = definition ? definition.models[name] : nil
+          modeled = declared_model ? declared_model.variable : nil
+          declared = declared_model ? declared_model.type : nil
+          if definition && declared_model && modeled
             # A model is read as its instance variable
             family = instance_family(definition.name, modeled)
             found = family ? @values.family(family) : nil
@@ -452,7 +452,7 @@ module Roupe
             end
             return Accessor.new(family: family, type: field_type, model: true)
           end
-          if definition && model && declared && observed?(definition.name)
+          if definition && declared_model && declared && observed?(definition.name)
             # A model of a class of `extern` is an observer of the states of its objects, as the elements of an `Array`
             function = "#{definition.name.join("::")}##{name}"
             @values.declare_observer(function, declared)
@@ -542,7 +542,7 @@ module Roupe
         end
         members = set_members(bound.type)
         if members
-          array, = members_of(bound, node)
+          array, _ = members_of(bound, node)
           member = fresh("member", members)
           return [members, member, SMT.apply("select", [array, member])]
         end
@@ -866,9 +866,9 @@ module Roupe
             elsif receiver && defined
               method_value(defined, receiver, [], node, scope, labels)
             else
-              measure = variable.nil? ? @definitions.resolve_measure(node.name, scope.type_context.scopes) : nil
-              if measure
-                measure_value(measure, [], node, scope, labels)
+              measure_definition = variable.nil? ? @definitions.resolve_measure(node.name, scope.type_context.scopes) : nil
+              if measure_definition
+                measure_value(measure_definition, [], node, scope, labels)
               else
                 refined = scope.refined
                 if variable.nil? && refined
@@ -1031,8 +1031,8 @@ module Roupe
           if current && defined
             return method_value(defined, current, node.arguments, node, scope, labels)
           end
-          measure = @definitions.resolve_measure(node.name, scope.type_context.scopes)
-          unless measure
+          measure_definition = @definitions.resolve_measure(node.name, scope.type_context.scopes)
+          unless measure_definition
             variable = scope.variables[node.name]
             if variable && variable.type.is_a?(Types::Function)
               # The block of a method of the program is not a formula for its callers, whose proofs it would bind
@@ -1041,7 +1041,7 @@ module Roupe
             error("`#{node.name}` is not a measure", node.name_location)
             return nil
           end
-          return measure_value(measure, node.arguments, node, scope, labels)
+          return measure_value(measure_definition, node.arguments, node, scope, labels)
         end
         object = value(receiver, scope, labels)
         unless object
@@ -1582,8 +1582,8 @@ module Roupe
         end
         @ghost_reads += 1
         function = node.operator == :"∪" ? "set.union" : "set.inter"
-        type = node.operator == :"∪" ? Types.union([left_members[1], right_members[1]]) : left_members[1]
-        Bound.new(term: SMT.set(SMT.apply(function, [left_members[0], right_members[0]])), type: set_type(type))
+        ty = node.operator == :"∪" ? Types.union([left_members[1], right_members[1]]) : left_members[1]
+        Bound.new(term: SMT.set(SMT.apply(function, [left_members[0], right_members[0]])), type: set_type(ty))
       end
 
       # `s - t` of sets, and `m - s`, the map without the keys of the set. It is `:number` of another value, which is
@@ -1809,7 +1809,7 @@ module Roupe
         end
         if set_members(sequence.type)
           @ghost_reads += 1
-          array, = members_of(sequence, node.right)
+          array, _ = members_of(sequence, node.right)
           term = SMT.apply("select", [array, element.term])
           return node.operator == :"∈" ? term : SMT.negation(term)
         end
@@ -1961,15 +1961,15 @@ module Roupe
         end
         measure_term(definition, variables, Locals.empty(@values))
         group = @measure_calls.group(definition)
-        decreases = definition.node.decreases
+        decreasing = definition.node.decreases
         if group && group.any? { |member| member.node.rules }
           # `check_least` reports it
           return
         end
         if group
           check_decreases(definition, group, variables)
-        elsif decreases
-          error("`#{definition.node.name}` does not call itself, and has no `decreases`", decreases.location)
+        elsif decreasing
+          error("`#{definition.node.name}` does not call itself, and has no `decreases`", decreasing.location)
         end
       end
 
@@ -2089,11 +2089,11 @@ module Roupe
         unless found
           return nil
         end
-        decreases = recursive_decreases(definition, variables, state)
+        decreasing = recursive_decreases(definition, variables, state)
         declared = @definitions.resolve(definition.node.return_type, context)
         unless @subtyping.subtype?(declared, Types::Bool.new)
           return Recursions::Template.new(
-            measure: definition.name, parameters: parameters, body: found.term, sort: "Value", type: declared, decreases: decreases
+            measure: definition.name, parameters: parameters, body: found.term, sort: "Value", type: declared, decreases: decreasing
           )
         end
         term = found.term
@@ -2103,19 +2103,19 @@ module Roupe
           else
             SMT.equality(term, true_value)
           end
-        Recursions::Template.new(measure: definition.name, parameters: parameters, body: body, sort: "Bool", type: declared, decreases: decreases)
+        Recursions::Template.new(measure: definition.name, parameters: parameters, body: body, sort: "Bool", type: declared, decreases: decreasing)
       end
 
       # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
       # in the queries, and nil where `check_decreases` reports an error of them: of a group whose measures do not have
       # as many of them, and of terms that call a measure of the group
       private def recursive_decreases(definition, variables, state)
-        decreases = definition.node.decreases
+        decreasing = definition.node.decreases
         group = @measure_calls.group(definition)
-        unless decreases && group && group.all? { |member| member.node.decreases && member.node.decreases.terms.size == decreases.terms.size }
+        unless decreasing && group && group.all? { |member| member.node.decreases && member.node.decreases.terms.size == decreasing.terms.size }
           return nil
         end
-        if @measure_calls.calls(decreases.terms, definition).any? { |site| group.any? { |member| member.name == site.callee.name } }
+        if @measure_calls.calls(decreasing.terms, definition).any? { |site| group.any? { |member| member.name == site.callee.name } }
           return nil
         end
         context = TypeContext.new(scopes: definition.scopes, variables: [])
@@ -2127,18 +2127,18 @@ module Roupe
       # the same. The measures of a group have as many terms.
       private def check_decreases(definition, group, variables)
         node = definition.node
-        decreases = node.decreases
-        unless decreases
+        decreasing = node.decreases
+        unless decreasing
           others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
           through = others.empty? ? "" : " through #{others.join(", ")}"
           error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
           return
         end
-        if group.any? { |member| member.node.decreases && member.node.decreases.terms.size != decreases.terms.size }
-          error("the measures that call each other have as many terms in `decreases`", decreases.location)
+        if group.any? { |member| member.node.decreases && member.node.decreases.terms.size != decreasing.terms.size }
+          error("the measures that call each other have as many terms in `decreases`", decreasing.location)
           return
         end
-        called = @measure_calls.calls(decreases.terms, definition).find { |site| group.any? { |member| member.name == site.callee.name } }
+        called = @measure_calls.calls(decreasing.terms, definition).find { |site| group.any? { |member| member.name == site.callee.name } }
         if called
           error(
             "`decreases` of `#{node.name}` calls `#{called.callee.node.name}`, and its terms do not call the measures that call each other",
@@ -2173,12 +2173,12 @@ module Roupe
           return
         end
         scopes = [scope]
-        site.lets.each do |let|
-          bound = value(let.value, scopes.last, {})
+        site.lets.each do |let_binding|
+          bound = value(let_binding.value, scopes.last, {})
           unless bound
             return
           end
-          scopes << scopes.last.with(variables: scopes.last.variables.merge({ let.name => bound }))
+          scopes << scopes.last.with(variables: scopes.last.variables.merge({ let_binding.name => bound }))
         end
         facts = []
         site.conditions.each do |condition|
@@ -2557,8 +2557,8 @@ module Roupe
           end
         when AST::Spec::Data
           created = @definitions.resolve(node.type, reading.scope.type_context)
-          data = created.is_a?(Types::ClassInstance) ? @definitions.class_definition(created.name) : nil
-          if data && data.kind == :data && !rule_closed?(node, reading.bound)
+          data_definition = created.is_a?(Types::ClassInstance) ? @definitions.class_definition(created.name) : nil
+          if data_definition && data_definition.kind == :data && !rule_closed?(node, reading.bound)
             fields = data_fields(created.name)
             unless fields.size == node.arguments.size
               listed = fields.map { |field| "`#{field.name}`" }.join(", ")
@@ -2761,13 +2761,13 @@ module Roupe
           arguments.each { |argument| check_polarity(argument, definition, names, bound, :term) }
           callee = receiver.nil? && !bound.key?(node.name) ? @definitions.resolve_measure(node.name, definition.scopes) : nil
           if callee && names.key?(callee.name) && place != :positive
-            where =
+            placement =
               case place
               when :negative then "where it does not hold, as under `¬` or on the left of `⇒`"
               when :both then "in `⇔` or in the condition of `if`, where it holds and does not"
               else "in a term"
               end
-            error("a rule of `#{definition.node.name}` reads `#{callee.node.name}` #{where}: a rule derives what holds from what holds", node.location)
+            error("a rule of `#{definition.node.name}` reads `#{callee.node.name}` #{placement}: a rule derives what holds from what holds", node.location)
           end
         when AST::Spec::Post
           check_polarity(node.subject, definition, names, bound, :term)
@@ -2802,8 +2802,8 @@ module Roupe
       # A lemma whose proof is being checked, with the names of the lemmas of its group and the numbers of its
       # `decreases`, of which the calls of the group are smaller, or the `Derivation` of its `decreases`
       Proving = Data.define(:definition, :group, :numbers, :derivation) do
-        def initialize(derivation: nil, **fields)
-          super
+        def initialize(**fields)
+          super(derivation: nil, **fields)
         end
       end
 
@@ -2816,8 +2816,8 @@ module Roupe
       # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
       Stated = Data.define(:definition, :refined, :requires, :ensures, :numbers, :derivation) do
-        def initialize(derivation: nil, **fields)
-          super
+        def initialize(**fields)
+          super(derivation: nil, **fields)
         end
       end
 
@@ -2833,19 +2833,19 @@ module Roupe
           if variables.key?(parameter.name)
             error("the parameter `#{parameter.name}` is already declared", parameter.location)
           end
-          type = parameter.type
-          unless type
+          ty = parameter.type
+          unless ty
             error("the parameter `#{parameter.name}` of `#{name}` has no type", parameter.location)
             return
           end
-          declared = @definitions.resolve(type, context)
+          declared = @definitions.resolve(ty, context)
           variables[parameter.name] = Bound.new(term: fresh(parameter.name.to_s, declared), type: declared)
         end
         scope = SpecScope.new(variables: variables, receiver: nil, state: Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {})
         labels = {}
         variables.each { |variable, bound| labels[variable.to_s] = bound.term }
         facts = []
-        ensures = []
+        postconditions = []
         node.contract.each do |clause|
           case clause
           when AST::RequiresNode
@@ -2856,7 +2856,7 @@ module Roupe
           when AST::EnsuresNode
             term = formula(clause.formula, scope, labels)
             if term
-              ensures << [clause, term]
+              postconditions << [clause, term]
             end
           end
         end
@@ -2870,7 +2870,7 @@ module Roupe
         end
         proved = proof(node.body || [], scope.with(type_context: TypeContext.new(scopes: scopes, variables: [])), facts, labels, proving)
         # The errors are of the proof, which is where the lemma is written with its body
-        ensures.each do |clause, term|
+        postconditions.each do |clause, term|
           message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ")}`"
           report(prove(proved, term, labels), message, node.name_location, labels)
         end
@@ -2884,31 +2884,31 @@ module Roupe
         if clauses.size > 1
           error("a lemma has one `decreases`", clauses.fetch(1).location)
         end
-        decreases = clauses[0]
+        decreasing = clauses[0]
         unless group
-          if decreases
-            error("`#{node.name}` does not call itself, and has no `decreases`", decreases.location)
+          if decreasing
+            error("`#{node.name}` does not call itself, and has no `decreases`", decreasing.location)
           end
           return nil
         end
-        unless decreases
+        unless decreasing
           others = group.reject { |member| member == definition.name }.map { |member| "`#{member.fetch(-1)}`" }
           through = others.empty? ? "" : " through #{others.join(", ")}"
           error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
           return Proving.new(definition: definition, group: group, numbers: nil)
         end
-        predicate = derivation_predicate(decreases, definition)
-        unless predicate
-          numbers = integer_terms(decreases.terms, scope, "a lemma")
+        least_predicate = derivation_predicate(decreasing, definition)
+        unless least_predicate
+          numbers = integer_terms(decreasing.terms, scope, "a lemma")
           return Proving.new(definition: definition, group: group, numbers: numbers)
         end
-        call = decreases.terms.fetch(0)
-        unless @measure_calls.group(predicate)
-          error("`#{predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers", call.location)
+        call = decreasing.terms.fetch(0)
+        unless @measure_calls.group(least_predicate)
+          error("`#{least_predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers", call.location)
           return Proving.new(definition: definition, group: group, numbers: nil)
         end
-        arguments = derivation_arguments(predicate, call, scope, labels)
-        function = least_function?(predicate)
+        arguments = derivation_arguments(least_predicate, call, scope, labels)
+        function = least_function?(least_predicate)
         holds = nil
         if arguments
           bound = function ? value(call, scope, labels) : nil
@@ -2921,24 +2921,24 @@ module Roupe
         shown = function ? "that `#{text}` has a value" : "`#{text}`"
         report(prove(facts, holds, labels), "the preconditions of `#{node.name}` do not show #{shown}, whose derivation `decreases` is", call.location, labels)
         height = SMT.number_of(fresh("height", Types::ClassInstance.new(name: [:Integer], arguments: [])))
-        Proving.new(definition: definition, group: group, numbers: nil, derivation: Derivation.new(predicate: predicate, arguments: arguments, height: height))
+        Proving.new(definition: definition, group: group, numbers: nil, derivation: Derivation.new(predicate: least_predicate, arguments: arguments, height: height))
       end
 
       # The least predicate of `decreases means(n, t)` of a lemma, whose derivations the lemma is proved by induction
       # on, or nil of the integers of `decreases`
-      private def derivation_predicate(decreases, definition)
-        terms = decreases.terms
+      private def derivation_predicate(decreasing, definition)
+        terms = decreasing.terms
         call = terms[0]
         unless terms.size == 1 && call.is_a?(AST::Spec::Call) && call.receiver.nil?
           return nil
         end
-        predicate = @definitions.resolve_measure(call.name, definition.scopes)
-        predicate && predicate.node.rules ? predicate : nil
+        least_predicate = @definitions.resolve_measure(call.name, definition.scopes)
+        least_predicate && least_predicate.node.rules ? least_predicate : nil
       end
 
       # The terms of the arguments of the call of a least predicate
-      private def derivation_arguments(predicate, call, scope, labels)
-        parameters = predicate.node.parameters
+      private def derivation_arguments(least_predicate, call, scope, labels)
+        parameters = least_predicate.node.parameters
         unless parameters.size == call.arguments.size
           return nil
         end
@@ -2987,9 +2987,9 @@ module Roupe
 
       # That the least predicate has a derivation of the height of the arguments, or that the least function has a value
       # of one
-      private def derivation_fact(functions, predicate, height, arguments)
-        call = SMT.apply(functions.fetch(predicate.name), [height] + arguments)
-        least_function?(predicate) ? SMT.negation(SMT.equality(call, nil_value)) : call
+      private def derivation_fact(functions, least_predicate, height, arguments)
+        call = SMT.apply(functions.fetch(least_predicate.name), [height] + arguments)
+        least_function?(least_predicate) ? SMT.negation(SMT.equality(call, nil_value)) : call
       end
 
       private def prefix_name(path)
@@ -3062,13 +3062,13 @@ module Roupe
       # which `by_lemma` gives: the statement is how the lemma is used, and the facts after it have `φ` and not the rest.
       def assertion(node, facts, scope, labels, proving)
         term = formula(node.formula, scope, labels)
-        lemma = node.lemma
-        given = lemma ? by_lemma(lemma, node.location, facts, scope, labels, proving) : []
+        lemma_definition = node.lemma
+        given = lemma_definition ? by_lemma(lemma_definition, node.location, facts, scope, labels, proving) : []
         unless term && given
           return nil
         end
         text = "cannot prove `#{node.formula.location.text.gsub(/\s+/, " ")}`"
-        message = lemma ? "#{text} by `#{lemma.location.text.gsub(/\s+/, " ")}`" : text
+        message = lemma_definition ? "#{text} by `#{lemma_definition.location.text.gsub(/\s+/, " ")}`" : text
         answer = prove(facts + given, term, labels)
         report(answer, message, node.location, labels)
         answer.status == :unsat ? term : nil
@@ -3148,13 +3148,13 @@ module Roupe
         # A refinement of a parameter is proved of the argument from the facts, as a precondition is
         refined = []
         parameters.each_with_index do |parameter, index|
-          type = parameter.type
+          ty = parameter.type
           argument = arguments.fetch(index)
           bound = value(argument, scope, labels)
-          unless type && bound
+          unless ty && bound
             return nil
           end
-          declared = @definitions.resolve(type, context)
+          declared = @definitions.resolve(ty, context)
           unless given?(bound, declared)
             unless @subtyping.subtype?(bound.type, Types.union(plain_members(declared)))
               error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
@@ -3165,8 +3165,8 @@ module Roupe
           variables[parameter.name] = Bound.new(term: bound.term, type: declared)
         end
         called = SpecScope.new(variables: variables, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {})
-        requires = []
-        ensures = []
+        preconditions = []
+        postconditions = []
         numbers = nil
         derivation = nil
         node.contract.each do |clause|
@@ -3177,22 +3177,22 @@ module Roupe
               return nil
             end
             if clause.is_a?(AST::RequiresNode)
-              requires << [clause, term]
+              preconditions << [clause, term]
             else
-              ensures << term
+              postconditions << term
             end
           when AST::DecreasesNode
-            predicate = derivation_predicate(clause, definition)
-            if predicate
+            least_predicate = derivation_predicate(clause, definition)
+            if least_predicate
               # A predicate that does not call itself has no derivations of heights, which the proof of the lemma reports
-              arguments = @measure_calls.group(predicate) && derivation_arguments(predicate, clause.terms.fetch(0), called, {})
-              derivation ||= arguments && Derivation.new(predicate: predicate, arguments: arguments, height: nil)
+              arguments = @measure_calls.group(least_predicate) && derivation_arguments(least_predicate, clause.terms.fetch(0), called, {})
+              derivation ||= arguments && Derivation.new(predicate: least_predicate, arguments: arguments, height: nil)
             else
               numbers ||= integer_terms(clause.terms, called, "a lemma")
             end
           end
         end
-        Stated.new(definition: definition, refined: refined, requires: requires, ensures: ensures, numbers: numbers, derivation: derivation)
+        Stated.new(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, numbers: numbers, derivation: derivation)
       end
 
       # --- Methods with formulas
@@ -3233,15 +3233,15 @@ module Roupe
         unless term && !return_type.is_a?(Types::Void)
           return nil
         end
-        result = AST::Spec::Result.new(location: term.location)
+        result_node = AST::Spec::Result.new(location: term.location)
         if @subtyping.subtype?(return_type, Types::Bool.new)
-          AST::Spec::Binary.new(operator: :"⇔", left: result, right: term, location: term.location)
+          AST::Spec::Binary.new(operator: :"⇔", left: result_node, right: term, location: term.location)
         elsif array_elements(return_type)
           # The formula of a method that returns an `Array` is the sequence of the elements of the array
-          elements = AST::Spec::Call.new(receiver: result, name: :elements, name_location: term.location, arguments: [], location: term.location)
+          elements = AST::Spec::Call.new(receiver: result_node, name: :elements, name_location: term.location, arguments: [], location: term.location)
           AST::Spec::Comparison.new(operands: [elements, term], operators: [:"="], location: term.location)
         else
-          AST::Spec::Comparison.new(operands: [result, term], operators: [:"="], location: term.location)
+          AST::Spec::Comparison.new(operands: [result_node, term], operators: [:"="], location: term.location)
         end
       end
 
@@ -3539,12 +3539,12 @@ module Roupe
         constants = answer.values.keys.select { |name| constant?(name) }
         shown = []
         labels.each do |label, term|
-          model = answer.values[term.to_s]
-          constant = constants.find { |candidate| answer.values[candidate] == model }
+          declared_model = answer.values[term.to_s]
+          constant = constants.find { |candidate| answer.values[candidate] == declared_model }
           number = answer.values[SMT.apply("int.of", [term]).to_s]
           characters = answer.values[SMT.text_of(term).to_s]
           written = characters && answer.values[instance_of([:text], term).to_s] == "true" ? written_text(characters) : nil
-          if model && constant
+          if declared_model && constant
             shown << "#{label} = #{constant_text(constant)}"
           elsif number && answer.values[instance_of([:Integer], term).to_s] == "true"
             shown << "#{label} = #{number.start_with?("(- ") ? "-#{number.delete_prefix("(- ").delete_suffix(")")}" : number}"

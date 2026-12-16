@@ -12,8 +12,8 @@ module Roupe
       # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
       # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
       ClassInstance = Data.define(:name, :arguments, :ownership) do
-        def initialize(ownership: nil, **fields)
-          super
+        def initialize(**fields)
+          super(ownership: nil, **fields)
         end
 
         def to_s
@@ -41,10 +41,10 @@ module Roupe
       Alias = Data.define(:name, :arguments) do
         def to_s
           if name == DIFFERENCE
-            type = arguments.fetch(0)
+            ty = arguments.fetch(0)
             removed = arguments.fetch(1)
             removed_text = removed.is_a?(Union) || removed.is_a?(Function) || Types.difference?(removed) ? "(#{removed})" : removed.to_s
-            type_text = type.is_a?(Union) || type.is_a?(Function) ? "(#{type})" : type.to_s
+            type_text = ty.is_a?(Union) || ty.is_a?(Function) ? "(#{ty})" : ty.to_s
             return "#{type_text} ∖ #{removed_text}"
           end
           Types.name_with_arguments(name, arguments)
@@ -54,8 +54,8 @@ module Roupe
       # The name of the aliases of differences, which no alias of a program has
       DIFFERENCE = [:"∖"].freeze
 
-      def self.difference(type, removed)
-        Alias.new(name: DIFFERENCE, arguments: [type, removed])
+      def self.difference(ty, removed)
+        Alias.new(name: DIFFERENCE, arguments: [ty, removed])
       end
 
       def self.difference?(subject)
@@ -91,13 +91,13 @@ module Roupe
 
       # `λ(T) [self: B] → U raises E`
       Function = Data.define(:parameters, :self_type, :return_type, :raises) do
-        def initialize(self_type: nil, **fields)
-          super
+        def initialize(**fields)
+          super(self_type: nil, **fields)
         end
 
         def to_s
           binding = self_type ? " [self: #{self_type}]" : ""
-          exceptions = raises.empty? ? "" : " raises #{raises.map { |exception| exception.to_s }.join(" | ")}"
+          exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
           "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ")})#{binding} → #{return_type}#{exceptions}"
         end
       end
