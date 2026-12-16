@@ -309,12 +309,20 @@ module Roupe
     end
 
     # `data Point(x :: Integer, note :: String?)` is `::Point = ::Data.define(:x, :note); class ::Point` in one line,
-    # with the default of the fields that can be nil and the visibility of the fields
+    # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
+    # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node, context)
       path = context.scopes[0].namespace + [node.name]
       name = absolute(path)
       header = "#{name} = ::Data.define(#{node.fields.map { |field| ":#{field.name}" }.join(", ")}); class #{name}"
-      defaults = node.fields.select { |field| nilable?(field.type) }.map { |field| "#{field.name}: nil, " }
+      defaults = node.fields.filter_map do |field|
+        value = field.value
+        if value
+          "#{field.name}: #{value.location.text}, "
+        elsif nilable?(field.type)
+          "#{field.name}: nil, "
+        end
+      end
       unless defaults.empty?
         header += "; def initialize(**fields) = super(#{defaults.join}**fields)"
       end
@@ -323,7 +331,10 @@ module Roupe
           header += "; #{field.visibility} :#{field.name}"
         end
       end
-      replace(node.location.start_pos, node.fields_location.end_pos, header)
+      newlines = @content.byteslice(node.location.start_pos, node.fields_location.end_pos - node.location.start_pos).count("\n")
+      @edits << ::Roupe::Emitter::Edit.new(
+        start_pos: node.location.start_pos, end_pos: node.fields_location.end_pos, text: header + "\n" * (newlines - header.count("\n"))
+      )
       # `private new` is for the type checker: `new` stays public, because `::Point.new` in the class needs it
       if node.new_visibility_location
         erase_lines(node.new_visibility_location.start_pos, node.new_visibility_location.end_pos)

@@ -29,11 +29,21 @@ module Roupe
     # `1.5`, `1e3`
     FloatNode = ::Data.define(:value, :location)
 
-    # `"foo"`, `'foo'`, `?a`, `%q(foo)`, and the literal parts of interpolated strings. `value` is unescaped.
-    StringNode = ::Data.define(:value, :location)
+    # `"foo"`, `'foo'`, `?a`, `%q(foo)`, `<<~EOS`, and the literal parts of interpolated strings. `value` is unescaped.
+    # The `location` of a heredoc is of `<<~EOS`, and `heredoc_location` of its body and of the line of `EOS`, which come
+    # after the line of `<<~EOS`. It is nil for the other literals.
+    StringNode = ::Data.define(:value, :location, :heredoc_location) do
+      def initialize(heredoc_location: nil, **fields)
+        super
+      end
+    end
 
-    # `"a#{b}c"` and `"a" "b"`. `parts` are `StringNode`s and `EmbeddedStatementsNode`s.
-    InterpolatedStringNode = ::Data.define(:parts, :location)
+    # `"a#{b}c"`, `"a" "b"`, and a heredoc with interpolation. `parts` are `StringNode`s and `EmbeddedStatementsNode`s.
+    InterpolatedStringNode = ::Data.define(:parts, :location, :heredoc_location) do
+      def initialize(heredoc_location: nil, **fields)
+        super
+      end
+    end
 
     # `#{...}` in an interpolated literal
     EmbeddedStatementsNode = ::Data.define(:statements, :location)
@@ -248,8 +258,13 @@ module Roupe
       :new_visibility, :new_visibility_location, :body, :location
     )
 
-    # `x :: Integer` and `private note :: String?` in the header of `data`
-    DataFieldNode = ::Data.define(:name, :type, :visibility, :location)
+    # `x :: Integer`, `private note :: String?`, and `taken = [] :: Array⟨Symbol⟩` in the header of `data`, whose
+    # `value` is the default value of the field, a literal
+    DataFieldNode = ::Data.define(:name, :type, :visibility, :value, :location) do
+      def initialize(value: nil, **fields)
+        super
+      end
+    end
 
     # `type cents = Integer`, `type pair⟨A, B⟩ = [A, B]`
     TypeAliasNode = ::Data.define(

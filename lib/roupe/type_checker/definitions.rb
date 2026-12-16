@@ -78,8 +78,12 @@ module Roupe
     # An invariant of a class, with the context of the types and the measures of its formula
     Invariant = Data.define(:node, :type_context)
 
-    # A field of a `data`, as it is declared
-    FieldDefinition = Data.define(:name, :type, :visibility)
+    # A field of a `data`, as it is declared, with its default value, a literal
+    FieldDefinition = Data.define(:name, :type, :visibility, :default) do
+      def initialize(default: nil, **fields)
+        super
+      end
+    end
 
     # A class, a module, a data, or an interface, collected from its declarations
     class ClassDefinition
@@ -495,8 +499,8 @@ module Roupe
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
           definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name))
-          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility))
-          if nilable?(field_type)
+          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value))
+          if field.value || nilable?(field_type)
             optional_keywords[field.name] = field_type
           else
             required_keywords[field.name] = field_type

@@ -45,8 +45,8 @@ module Roupe
 
     # Tokens that start an argument of a call without parentheses, after a space
     ARGUMENT_START = [
-      :identifier, :constant, :ivar, :integer, :float, :string_begin, :symbol, :symbol_begin, :regexp_begin,
-      :words_begin, :symbols_begin, :character, :label, :"(", :"->", :nil, :true, :false, :self, :new, :yield
+      :identifier, :constant, :ivar, :integer, :float, :string_begin, :heredoc_begin, :symbol, :symbol_begin,
+      :regexp_begin, :words_begin, :symbols_begin, :character, :label, :"(", :"->", :nil, :true, :false, :self, :new, :yield
     ]
 
     # Tokens that cannot start an expression: what follows `return` when it has no value
@@ -82,6 +82,9 @@ module Roupe
 
     # The types of the specifications, which are named in lower case, as `bool`
     SPEC_TYPES = ["seq", "text", "map", "set"].freeze
+
+    # What a default value of a field of a `data` can be
+    FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
 
     # How `expect` describes the tokens that are not symbols
     TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
@@ -144,6 +147,8 @@ module Roupe
       # Whether the statements are in the body of a class, where `invariant` can be
       @declaration_body = false
       @in_ruby_expression = false
+      # Why a heredoc is not where the parser is, or nil
+      @heredoc_refusal = nil
       @scope = ::Roupe::Parser::Scope.new(nil)
     end
 
@@ -1278,6 +1283,8 @@ module Roupe
         parse_number_value(advance, false)
       when :string_begin
         parse_string
+      when :heredoc_begin
+        parse_heredoc
       when :symbol
         advance
         ::Roupe::AST::SymbolNode.new(value: token.value.delete_prefix(":").to_sym, location: token.location)
@@ -1529,6 +1536,102 @@ module Roupe
       else
         ::Roupe::AST::InterpolatedStringNode.new(parts: parts, location: location_from(start))
       end
+    end
+
+    # `<<~EOS`, whose body comes after the line. The common indentation of the lines of the body is removed, as Ruby
+    # does: a line of spaces and tabs only does not count, and a tab is up to the next column of a multiple of 8. The
+    # location of the node is of `<<~EOS`, which the location of the expression around it ends with.
+    private def parse_heredoc
+      refusal = @heredoc_refusal
+      if refusal
+        raise_error(refusal, peek)
+      end
+      opening = advance
+      interpolating = !opening.value.include?("'")
+      body = peek.type == :string_end ? peek.location.start_pos : nil
+      items = []
+      while peek.type != :string_end
+        token = peek
+        case token.type
+        when :string_content
+          advance
+          items << token
+        when :interpolation_begin
+          items << parse_literal_part(opening, false)
+        else
+          raise_unexpected
+        end
+      end
+      closing = advance
+      body_start = closing.location.start_pos
+      content = @source.content
+      line_start = ->(pos) { pos == body_start || content.getbyte(pos - 1) == 10 }
+      widths = items.filter_map do |item|
+        start = item.location.start_pos
+        if !line_start.call(start)
+          nil
+        elsif item.is_a?(::Roupe::Token)
+          item.value.match?(/\A[ \t]*\r?\n\z/) ? nil : indentation_width(item.value)
+        else
+          0
+        end
+      end
+      width = widths.min || 0
+      parts = items.map do |item|
+        if item.is_a?(::Roupe::Token)
+          text = line_start.call(item.location.start_pos) ? dedent(item.value, width) : item.value
+          value = interpolating ? unescape(text, true, "", false) : text
+          ::Roupe::AST::StringNode.new(value: value, location: item.location)
+        else
+          item
+        end
+      end
+      parts = merge_string_parts(parts.reject { |part| part.is_a?(::Roupe::AST::StringNode) && part.value.empty? })
+      @previous = opening
+      if parts.empty?
+        ::Roupe::AST::StringNode.new(value: "", location: opening.location, heredoc_location: closing.location)
+      elsif parts.size == 1 && parts[0].is_a?(::Roupe::AST::StringNode)
+        ::Roupe::AST::StringNode.new(value: parts[0].value, location: opening.location, heredoc_location: closing.location)
+      else
+        ::Roupe::AST::InterpolatedStringNode.new(parts: parts, location: opening.location, heredoc_location: closing.location)
+      end
+    end
+
+    # The columns of the spaces and the tabs at the start of the line
+    private def indentation_width(line)
+      column = 0
+      line.each_char do |char|
+        if char == " "
+          column += 1
+        elsif char == "\t"
+          column = (column / 8 + 1) * 8
+        else
+          break
+        end
+      end
+      column
+    end
+
+    # The line without the spaces and the tabs of its first `width` columns. A tab that goes past them is kept.
+    private def dedent(line, width)
+      column = 0
+      index = 0
+      while index < line.size && column < width
+        char = line[index]
+        if char == " "
+          column += 1
+        elsif char == "\t"
+          following = (column / 8 + 1) * 8
+          if following > width
+            break
+          end
+          column = following
+        else
+          break
+        end
+        index += 1
+      end
+      line[index..] || ""
     end
 
     private def parse_symbol_literal
@@ -2275,7 +2378,20 @@ module Roupe
 
     private def parse_default_value(closing)
       skip_newlines
-      closing == :"|" ? parse_binary(::Roupe::Parser::BITAND_PRECEDENCE) : parse_arg
+      refusing_heredocs("a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant") do
+        closing == :"|" ? parse_binary(::Roupe::Parser::BITAND_PRECEDENCE) : parse_arg
+      end
+    end
+
+    # Where the code is erased, which would leave the body of a heredoc
+    private def refusing_heredocs(message)
+      outer = @heredoc_refusal
+      @heredoc_refusal = message
+      begin
+        yield
+      ensure
+        @heredoc_refusal = outer
+      end
     end
 
     private def parse_class(start, visibility)
@@ -2374,6 +2490,29 @@ module Roupe
       ::Roupe::AST::ExtensionNode.new(type: type, constraints: constraints, body: body, location: location_from(start))
     end
 
+    # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
+    # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
+    private def check_field_default(node)
+      literal =
+        case node
+        when ::Roupe::AST::NilNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode, ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode,
+             ::Roupe::AST::StringNode, ::Roupe::AST::SymbolNode
+          true
+        when ::Roupe::AST::ArrayNode
+          node.elements.all? { |element| check_field_default(element) }
+        when ::Roupe::AST::HashNode
+          node.elements.all? do |element|
+            element.is_a?(::Roupe::AST::AssocNode) && check_field_default(element.key) && check_field_default(element.value)
+          end
+        else
+          false
+        end
+      unless literal
+        raise_error(::Roupe::Parser::FIELD_DEFAULT, node)
+      end
+      true
+    end
+
     # `data Point(x :: Integer, y :: Integer) ... end`
     private def parse_data(start, visibility)
       expect(:data, :expr_end)
@@ -2400,6 +2539,12 @@ module Roupe
           raise_expected("a field name")
         end
         advance(:expr_end)
+        value = nil
+        if accept(:"=")
+          skip_newlines
+          value = refusing_heredocs(::Roupe::Parser::FIELD_DEFAULT) { parse_arg }
+          check_field_default(value)
+        end
         unless peek.type == :annotation
           raise_expected("`::` and the type of the field")
         end
@@ -2409,7 +2554,9 @@ module Roupe
         if peek.type == :where
           type = parse_where(field_name.value.to_sym, type)
         end
-        fields << ::Roupe::AST::DataFieldNode.new(name: field_name.value.to_sym, type: type, visibility: field_visibility, location: location_from(field_start))
+        fields << ::Roupe::AST::DataFieldNode.new(
+          name: field_name.value.to_sym, type: type, visibility: field_visibility, value: value, location: location_from(field_start)
+        )
         skip_newlines
         unless accept(:",")
           break
@@ -3885,7 +4032,7 @@ module Roupe
       outer = @in_ruby_expression
       @in_ruby_expression = true
       begin
-        expression = parse_expression
+        expression = refusing_heredocs("a heredoc is not in a specification") { parse_expression }
       ensure
         @in_ruby_expression = outer
       end

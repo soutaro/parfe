@@ -308,6 +308,7 @@ module Roupe
             check_variance(statement, current_context)
             parameters = statement.type_parameters.map { |parameter| parameter.name }
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
+            check_field_defaults(statement.name, current_context)
             class_body(statement.name, statement.body, current_context)
           when AST::ExtensionNode
             extension_body(statement, current_context)
@@ -733,6 +734,23 @@ module Roupe
           variable = statement.is_a?(AST::InstanceVariableDeclarationNode) ? definition.instance_variables[statement.name] : nil
           if variable && valued?(variable)
             error("`#{variable.name}` has no value: `#{path.join("::")}` has no `initialize` that assigns it", statement.location)
+          end
+        end
+      end
+
+      # The default value of a field of a `data` is of the type of the field, refinements too
+      private def check_field_defaults(name, context)
+        path = context.scopes.fetch(0).namespace + [name]
+        definition = @definitions.class_definition(path)
+        unless definition
+          return
+        end
+        variables = definition.type_parameters.map { |parameter| parameter.name }
+        inner = body_context(path, Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
+        definition.fields.each do |field|
+          default = field.default
+          if default
+            check(default, field.type, Locals.empty(@values), inner)
           end
         end
       end
@@ -4742,13 +4760,36 @@ module Roupe
           end
         end
         last = arguments[-1]
-        if definition.kind == :data && last.is_a?(AST::KeywordHashNode)
-          last.elements.each do |element|
+        if definition.kind == :data && (arguments.empty? || last.is_a?(AST::KeywordHashNode))
+          elements = last.is_a?(AST::KeywordHashNode) ? last.elements : []
+          given = []
+          elements.each do |element|
             key = element.is_a?(AST::AssocNode) ? element.key : nil
+            if key.is_a?(AST::SymbolNode)
+              given << key.value
+            end
             value = element.is_a?(AST::AssocNode) ? values[element.value] || simple_value(element.value, before) : nil
             field = key.is_a?(AST::SymbolNode) ? @verifier.accessor(bound.type, key.value) : nil
             if field && value
               current = current.assume(SMT.equality(current.read(field.family, object), value))
+            end
+          end
+          # A field that `new` does not give has its default value, or nil
+          if elements.all? { |element| element.is_a?(AST::AssocNode) && element.key.is_a?(AST::SymbolNode) }
+            definition.fields.each do |data_field|
+              unless given.include?(data_field.name)
+                default = data_field.default
+                value =
+                  if default
+                    simple_value(default, before)
+                  elsif @definitions.nilable?(data_field.type)
+                    @verifier.nil_value
+                  end
+                field = @verifier.accessor(bound.type, data_field.name)
+                if field && value
+                  current = current.assume(SMT.equality(current.read(field.family, object), value))
+                end
+              end
             end
           end
         end

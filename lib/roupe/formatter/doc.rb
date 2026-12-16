@@ -19,6 +19,9 @@ module Roupe
       # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
       Choice = ::Data.define(:flat, :broken, :hard)
 
+      # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
+      Heredoc = ::Data.define(:opening, :identifier, :lines, :hard)
+
       def self.text(text)
         ::Roupe::Formatter::Doc::Text.new(text: text, hard: false)
       end
@@ -52,6 +55,10 @@ module Roupe
         ::Roupe::Formatter::Doc::Choice.new(flat: flat, broken: broken, hard: flat.hard && broken.hard)
       end
 
+      def self.heredoc(opening, identifier, lines)
+        ::Roupe::Formatter::Doc::Heredoc.new(opening: opening, identifier: identifier, lines: lines, hard: false)
+      end
+
       def self.join(docs, separator)
         parts = []
         docs.each_with_index do |doc, index|
@@ -74,19 +81,29 @@ module Roupe
           column = 0
           # The indentation is written with the next text, so that empty lines have no spaces
           pending_indent = nil
+          # The indentation of the line, and the heredocs in it, whose bodies follow it
+          line_indent = 0
+          heredocs = []
           stack = [[0, :break, doc]]
 
           until stack.empty?
             indent, mode, current = stack.pop
             case current
-            when ::Roupe::Formatter::Doc::Text
+            when ::Roupe::Formatter::Doc::Text, ::Roupe::Formatter::Doc::Heredoc
               if pending_indent
                 output << " " * pending_indent
                 column = pending_indent
+                line_indent = pending_indent
                 pending_indent = nil
               end
-              output << current.text
-              column += current.text.length
+              if current.is_a?(::Roupe::Formatter::Doc::Heredoc)
+                output << current.opening
+                column += current.opening.length
+                heredocs << [line_indent, current]
+              else
+                output << current.text
+                column += current.text.length
+              end
             when ::Roupe::Formatter::Doc::Line
               if mode == :flat && current.kind != :hard
                 if current.kind == :space
@@ -94,6 +111,7 @@ module Roupe
                   column += 1
                 end
               else
+                write_heredocs(output, heredocs)
                 output << "\n"
                 pending_indent = indent
                 column = indent
@@ -116,8 +134,26 @@ module Roupe
               end
             end
           end
+          write_heredocs(output, heredocs)
 
           output
+        end
+
+        # The bodies of the heredocs of the line, after it. Ruby removes the indentation of the lines that are not only
+        # spaces and tabs, and does not indent a body without them.
+        private def write_heredocs(output, heredocs)
+          heredocs.each do |indent, heredoc|
+            output << "\n"
+            indented = heredoc.lines.any? { |line| !line.match?(/\A[ \t]*\z/) }
+            heredoc.lines.each do |line|
+              if indented && !line.empty?
+                output << " " * (indent + 2)
+              end
+              output << line << "\n"
+            end
+            output << " " * indent << heredoc.identifier
+          end
+          heredocs.clear
         end
 
         # Whether `item` and what follows it fit in `remaining` columns, up to the next line break
@@ -136,6 +172,8 @@ module Roupe
             case current
             when ::Roupe::Formatter::Doc::Text
               remaining -= current.text.length
+            when ::Roupe::Formatter::Doc::Heredoc
+              remaining -= current.opening.length
             when ::Roupe::Formatter::Doc::Line
               if mode == :flat && current.kind != :hard
                 if current.kind == :space

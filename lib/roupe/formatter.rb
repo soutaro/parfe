@@ -263,6 +263,7 @@ module Roupe
         last_line = take_comments_before(items, node.location.start_pos, last_line)
         blank = !last_line.nil? && node.location.start_line > last_line + 1
         doc, last_line = with_trailing_comments(yield(node), node.location, limit)
+        last_line = [last_line, heredoc_end_line(node)].compact.max
         items << [doc, blank]
       end
       take_comments_before(items, limit, last_line)
@@ -278,6 +279,21 @@ module Roupe
         parts << doc
       end
       concat(*parts)
+    end
+
+    # The last line of the bodies of the heredocs in the node, which come after the line where the node ends
+    private def heredoc_end_line(node)
+      case node
+      when ::Roupe::AST::StringNode, ::Roupe::AST::InterpolatedStringNode
+        body = node.heredoc_location
+        body ? body.end_line : nil
+      when ::Array
+        node.filter_map { |element| heredoc_end_line(element) }.max
+      when ::Roupe::Location
+        nil
+      when ::Data
+        node.to_h.each_value.filter_map { |value| heredoc_end_line(value) }.max
+      end
     end
 
     # A comment at the end of the line where a construct starts, before its body: `class Foo # comment`
@@ -480,9 +496,13 @@ module Roupe
       when ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode
         text(node.location.text)
       when ::Roupe::AST::StringNode
-        text(node.value.inspect)
+        node.heredoc_location ? heredoc_doc(node.location.text, [node]) : text(node.value.inspect)
       when ::Roupe::AST::InterpolatedStringNode
-        concat("\"", *node.parts.map { |part| interpolated_part(part) }, "\"")
+        if node.heredoc_location
+          heredoc_doc(node.location.text, node.parts)
+        else
+          concat("\"", *node.parts.map { |part| interpolated_part(part) }, "\"")
+        end
       when ::Roupe::AST::SymbolNode
         plain = node.value.inspect
         plain.match?(::Roupe::Formatter::PLAIN_SYMBOL) ? text(plain) : text(":#{node.value.to_s.inspect}")
@@ -642,6 +662,44 @@ module Roupe
       else
         raise ::ArgumentError.new("unexpected part: #{part.class}")
       end
+    end
+
+    # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the lines of the body. A line that would be read
+    # as indentation or as the end of the body starts with an escape.
+    private def heredoc_doc(opening, parts)
+      identifier = opening[/[A-Za-z_][A-Za-z0-9_]*/] || ""
+      raw = opening.include?("'")
+      body = +""
+      parts.each do |part|
+        case part
+        when ::Roupe::AST::StringNode
+          body << (raw ? part.value : heredoc_escape(part.value))
+        when ::Roupe::AST::EmbeddedStatementsNode
+          body << ::Roupe::Formatter::Doc::Renderer.new(::Float::INFINITY).render(interpolated_part(part))
+        else
+          raise ::ArgumentError.new("unexpected part: #{part.class}")
+        end
+      end
+      lines = body.split("\n", -1)
+      if lines.last == ""
+        lines.pop
+      end
+      unless raw
+        lines = lines.map { |line| line.strip == identifier ? "\\u{#{line[0]&.ord&.to_s(16)}}#{line[1..]}" : line }
+        written = lines.reject { |line| line.match?(/\A[ \t]*\z/) }
+        if !written.empty? && written.all? { |line| line.start_with?(" ") }
+          index = lines.index(written[0]) || 0
+          lines[index] = "\\s#{lines[index][1..]}"
+        end
+      end
+      ::Roupe::Formatter::Doc.heredoc(raw ? "<<~'#{identifier}'" : "<<~#{identifier}", identifier, lines)
+    end
+
+    # The characters of a line of a heredoc, with the escapes of a string, but `"`
+    private def heredoc_escape(value)
+      value.split("\n", -1).map do |segment|
+        (segment.inspect[1..-2] || "").gsub(/\\(.)/m) { |escape| escape == "\\\"" ? "\"" : escape }
+      end.join("\n")
     end
 
     # `/source/options`, or `%r{source}options` when the source has `/`
@@ -1464,7 +1522,8 @@ module Roupe
 
     private def data_doc(node)
       fields = node_list("(", node.fields, ")", node.fields_location.end_pos) do |field|
-        concat(visibility_doc(field.visibility), field.name.to_s, " :: ", declared_type_doc(field.name, field.type))
+        value = field.value ? concat(" = ", default_value_doc(field.value, false)) : text("")
+        concat(visibility_doc(field.visibility), field.name.to_s, value, " :: ", declared_type_doc(field.name, field.type))
       end
       header = concat(visibility_doc(node.visibility), "data ", node.name.to_s, type_parameters_doc(node.type_parameters), fields)
       header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))
