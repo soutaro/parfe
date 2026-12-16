@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  # The tests in three parts, each on a runner of its own. A runner that runs two processes of the tests at the same
+  # The tests in two parts, each on a runner of its own. A runner that runs two processes of the tests at the same
   # time runs them three or four times as slowly, which takes Z3 over its time limit.
   group:
     name: test (${{ matrix.task }})
@@ -19,8 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         task:
-          - test:rbs_changes
-          - test:type_checker
+          - test:examples
           - test:others
     steps:
       - uses: actions/checkout@v7

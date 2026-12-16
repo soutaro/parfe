@@ -26,9 +26,8 @@ Write everything that goes into the repository in English: code, comments, docum
 bin/setup                                # bundle install, and check Z3
 bundle exec rake test                    # run all tests (Minitest, test/**/*_test.rb)
 bundle exec ruby -Itest test/cli_test.rb # run one test file
-bundle exec rake test:rbs_changes        # run the slowest test, of the changes of examples/rbs_type_names
-bundle exec rake test:type_checker       # run the tests of the type checker
-bundle exec rake test:others             # run the other tests (CI runs these three tasks at the same time)
+bundle exec rake test:examples           # run the tests of the examples
+bundle exec rake test:others             # run the other tests (CI runs these two tasks at the same time)
 bundle exec exe/roupe                    # run the CLI
 bundle exec exe/roupe format FILE        # print the formatted source
 bundle exec exe/roupe build [CONFIG]     # compile the project of roupe.yml into Ruby, without type checking
