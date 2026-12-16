@@ -164,7 +164,8 @@ module Roupe
         return ::Roupe::Builder::Result.new(files: [], diagnostics: diagnostics)
       end
 
-      results = units.map { |unit| ::Roupe::Emitter.emit(environment, unit.program) }
+      freezing = ::Roupe::Emitter.freezing(units.map { |unit| unit.program }, loaded.linkage)
+      results = units.map { |unit| ::Roupe::Emitter.emit(environment, unit.program, freezing) }
       results.each { |result| diagnostics.concat(result.diagnostics) }
       order = load_order(units, results, environment, diagnostics)
       unless diagnostics.empty?

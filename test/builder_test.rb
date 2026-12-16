@@ -209,6 +209,91 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The places of `frozen T` freeze in the Ruby what they take: the parameters of the methods that the specification
+  # declares, the instance variables, also where another file of the implementation assigns them, the values of the
+  # methods, and the fields of `data`
+  def test_places_that_freeze
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/index.roupe" => <<~ROUPE,
+        data Entry(name :: Symbol, tags :: frozen Array⟨Symbol⟩)
+        end
+
+        class Index
+          def initialize(names :: frozen Array⟨Symbol⟩, counts: :: frozen Hash⟨Symbol, Integer⟩) → void
+
+          pure def names → frozen Array⟨Symbol⟩
+
+          pure def kept → frozen Set⟨Symbol⟩
+
+          def keep(name :: Symbol) → void
+            modifies self
+
+          pure def labels → frozen Array⟨String⟩
+
+          pure def entry → Entry
+
+          def reset → void
+            modifies self
+        end
+      ROUPE
+      "src/index.roupeb" => <<~ROUPE,
+        class Index
+          let @names :: frozen Array⟨Symbol⟩
+          let @counts :: frozen Hash⟨Symbol, Integer⟩
+          var @kept :: frozen Set⟨Symbol⟩
+
+          def initialize(names, counts:)
+            @names = names
+            @counts = counts
+            @kept = new Set⟨Symbol⟩
+          end
+
+          def names
+            @names
+          end
+
+          def kept
+            @kept
+          end
+
+          def keep(name)
+            let added = @kept.dup
+            added << name
+            @kept = added
+          end
+
+          def labels
+            @names.map { |name| name.to_s }
+          end
+
+          def entry
+            new Entry(name: :a, tags: @names.select { |name| name != :b })
+          end
+        end
+      ROUPE
+      "src/index_more.roupeb" => <<~ROUPE
+        class Index
+          def reset
+            @kept = new Set⟨Symbol⟩
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      output = run_ruby(project, <<~RUBY)
+        names = [:a, :b, :c].map { |name| name }
+        index = Index.new(names, counts: { a: 1 })
+        index.keep(:x)
+        p [names.frozen?, index.names.frozen?, index.kept.frozen?, index.labels.frozen?, index.entry.tags.frozen?]
+        index.reset
+        p [index.kept.frozen?, index.kept.size]
+      RUBY
+      assert_equal "[true, true, true, true, true]\n[true, 0]\n", output
+    end
+  end
+
   # `puts` and `warn` raise nothing in the proofs, so a write to the standard output or the standard error that fails
   # stops the program: no `rescue` or `ensure` clause reads `owner`, whose invariant does not hold where `puts` fails
   # in `work`, and `ensured` is not printed where `warn` fails

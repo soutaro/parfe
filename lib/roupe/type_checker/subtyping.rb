@@ -267,9 +267,18 @@ module Roupe
 
       # A new object can be any, and any can be read. An object that nothing else changes can be of the
       # representation or shared, and is not known to be new. An object of the representation of `self` and a shared
-      # one are not each other.
-      private def ownership_subtype?(sub, sup)
+      # one are not each other. A place that freezes what it takes takes a new object and one that nothing else
+      # changes, which are frozen there.
+      private def ownership_subtype?(given, sup)
+        sub = given == :freezing ? :frozen : given
+        if sup == :freezing
+          return sub == :frozen || sole?(sub)
+        end
         sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen) || (sub == :unique && (sup.nil? || sup == :own))
+      end
+
+      private def sole?(ownership)
+        ownership == :fresh || ownership == :unique
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
