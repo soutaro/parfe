@@ -1,4 +1,5 @@
-# The constants of Ruby's core, which Roupe programs use without `require`.
+# The constants of Ruby's core, which Roupe programs use without `require`, and of the libraries of Ruby's standard
+# library that `extern "strscan"` and the others declare, which `loader.rb` requires where a program uses them.
 #
 # The methods are added as programs need them.
 extern
@@ -265,6 +266,7 @@ extern
     pure def downcase → fresh String
     pure def capitalize → fresh String
     pure def strip → fresh String
+    pure def rstrip → fresh String
     pure def chomp(suffix = "\n" :: String) → fresh String
     pure def chars → fresh Array⟨String⟩
     pure def lines → fresh Array⟨String⟩
@@ -274,15 +276,19 @@ extern
     pure def include?(substring :: String) → bool
     pure def index(substring :: String | Regexp, offset = 0 :: Integer) → Integer?
     pure def match?(pattern :: Regexp | String) → bool
+    pure def match(pattern :: Regexp | String, position = 0 :: Integer) → MatchData?
     pure def sub(pattern :: Regexp | String, replacement :: String) → fresh String
     pure def gsub(pattern :: Regexp | String, replacement :: String) → fresh String
+    pure def gsub(pattern :: Regexp | String, &blk :: λ(String) → String) → fresh String
+    # The invalid bytes replaced, by U+FFFD where the replacement is nil
+    pure def scrub(replacement = nil :: String?) → fresh String
     pure def delete_prefix(prefix :: String) → fresh String
     pure def delete_suffix(suffix :: String) → fresh String
     pure def count(characters :: String) → Integer
     pure def to_sym → Symbol
     pure def to_s → String
       ensures result.text = text
-    pure def to_i → Integer
+    pure def to_i(base = 10 :: Integer) → Integer
     pure def to_f → Float
     pure def inspect → fresh String
     pure def ljust(width :: Integer, padding = " " :: String) → fresh String
@@ -411,8 +417,18 @@ extern
       calls == of elements
     pure def index(element :: unknown) → Integer?
       calls == of elements
+      ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def index(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
+      ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
+      ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
+    pure def rindex(element :: unknown) → Integer?
+      calls == of elements
+      ensures result ≠ nil ⇒ 0 ≤ result < size
+    pure def rindex(&blk :: λ(T) → unknown) → Integer?
+      blk keeps self
+      ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
+      ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def find(&blk :: λ(T) → unknown) → T?
       blk keeps self
       ensures (∃ x ∈ elements. blk(x)) ⇒ ∃ x ∈ elements. x = result ∧ blk(x)
@@ -487,6 +503,8 @@ extern
       blk keeps self
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
       blk keeps self
+    pure def inject⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
+      blk keeps self
     pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → self
       blk keeps self
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
@@ -506,6 +524,14 @@ extern
     pure def drop(count :: Integer) → fresh Array⟨T⟩
     pure def take(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.first(count)
+    pure def take_while(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
+      ensures result.elements ⊑ elements
+      ensures ∀ x ∈ result.elements. blk(x)
+      ensures result.size < size ⇒ ¬blk(elements[result.size])
+    # The elements written in the binary form of the template, as `[0x3042].pack("U")`, which is "あ"
+    pure def pack(template :: String) → fresh String
+      calls to_int, to_str, to_f of elements
     pure def dup → fresh Array⟨T⟩
       ensures result.elements = elements
     def delete(element :: unknown) → T?
@@ -546,6 +572,10 @@ extern
       calls hash, eql? of key
       ensures result = entries[key]
     def []=(key :: K, value :: V) → V
+      calls hash, eql? of key
+      ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
+      ensures entries′ = entries + {key => value}
+    def store(key :: K, value :: V) → V
       calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
@@ -593,6 +623,11 @@ extern
     pure def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
     pure def merge(other :: Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
       calls hash, eql? of other.entries.keys
+    # A key of `other` whose value is nil is kept with nil, which `entries` does not have
+    def merge!(other :: Hash⟨K, V⟩) → self
+      calls hash, eql? of other.entries.keys
+      ensures size′ ≥ size
+      ensures ∀ key ∈ other.entries. (entries′)[key] = other.entries[key]
     pure def dup → fresh Hash⟨K, V⟩
       ensures result.entries = entries
     pure def to_a → fresh Array⟨[K, V]⟩
@@ -673,6 +708,8 @@ extern
   end
   class MatchData
     pure def ==(other :: unknown) → bool
+    # The text of the group, or nil where it took part in no match
+    pure def [](group :: Integer) → String?
   end
   class Encoding
     UTF_8 :: Encoding
@@ -889,4 +926,50 @@ extern
   STDERR :: IO
   ARGV :: Array⟨String⟩
   RUBY_VERSION :: String
+end
+
+extern "strscan"
+  class StringScanner
+    # The scanner reads the string where it is, and does not change it
+    def initialize(string :: view String) → void
+    # The byte offset where the next match starts
+    pure def pos → Integer
+      ensures result ≥ 0
+    def pos=(position :: Integer) → Integer
+    pure def eos? → bool
+    # The text of a match at the position, which `check` does not move past and `scan` does
+    def check(pattern :: Regexp | String) → fresh String?
+    def scan(pattern :: Regexp | String) → fresh String?
+    # The size in bytes of a match at the position, which it moves past
+    def skip(pattern :: Regexp | String) → Integer?
+  end
+end
+
+extern "yaml"
+  # `YAML` is `Psych`, whose exceptions inherit `RuntimeError`
+  module Psych
+    class Exception < RuntimeError
+    end
+    class SyntaxError < Exception
+    end
+    class DisallowedClass < Exception
+    end
+    class BadAlias < Exception
+    end
+    class AliasesNotEnabled < BadAlias
+    end
+  end
+  module YAML
+    # The strings, the numbers, `true`, `false`, nil, the arrays, and the hashes of the text, without aliases. A text
+    # that is not one raises a `Psych::Exception`, which stops the program
+    def self.safe_load(yaml :: String) → unknown
+  end
+end
+
+extern "fileutils"
+  module FileUtils
+    # The path, in an array
+    def self.mkdir_p(path :: String) → fresh Array⟨String⟩
+      raises SystemCallError
+  end
 end
