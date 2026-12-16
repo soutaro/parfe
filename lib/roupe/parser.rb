@@ -2025,25 +2025,24 @@ module Roupe
       )
     end
 
-    # `ractor(n, xs) { ... }`, whose body sees the variables that it lists
+    # `ractor [n, xs] { ... }`, whose body sees the variables that it lists, as `ractor [] { ... }` sees none
     private def parse_ractor
       start = peek.location.start_pos
       advance
       variables = []
-      if peek.type == :"(" && !peek.space_before
-        advance
+      list_start = expect(:"[").location.start_pos
+      skip_newlines
+      until peek.type == :"]"
+        token = expect(:identifier, :expr_end)
+        variables << ::Roupe::AST::LocalVariableReadNode.new(name: token.value.to_sym, location: token.location)
         skip_newlines
-        until peek.type == :")"
-          token = expect(:identifier, :expr_end)
-          variables << ::Roupe::AST::LocalVariableReadNode.new(name: token.value.to_sym, location: token.location)
-          skip_newlines
-          unless accept(:",")
-            break
-          end
-          skip_newlines
+        unless accept(:",")
+          break
         end
-        expect(:")", :expr_end)
+        skip_newlines
       end
+      expect(:"]", :expr_end)
+      list_location = location_from(list_start)
       opening = peek
       closing_type =
         if opening.type == :"{"
@@ -2059,7 +2058,7 @@ module Roupe
         body = allowing_do_block { closing_type == :end ? parse_body : parse_statements([:"}"]) }
         closing = expect(closing_type)
         ::Roupe::AST::RactorNode.new(
-          variables: variables, body: body, opening_location: opening.location, closing_location: closing.location,
+          variables: variables, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
           location: location_from(start)
         )
       end

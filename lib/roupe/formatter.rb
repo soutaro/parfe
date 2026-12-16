@@ -636,8 +636,8 @@ module Roupe
       when ::Roupe::AST::DynamicNode
         concat("dynamic", block_body_doc(node.statements, node.location, false, concat))
       when ::Roupe::AST::RactorNode
-        variables = node.variables.empty? ? concat : concat("(", node.variables.map { |variable| variable.name.to_s }.join(", "), ")")
-        concat("ractor", variables, block_body_doc(node.body, node.location, true, concat))
+        variables = node.variables.map { |variable| variable.name.to_s }.join(", ")
+        concat("ractor [", variables, "]", block_body_doc(node.body, node.location, true, concat))
       when ::Roupe::AST::InvariantNode
         clause_doc(node, 0)
       when ::Roupe::AST::ConstraintNode

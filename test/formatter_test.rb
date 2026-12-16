@@ -154,10 +154,11 @@ class FormatterTest < Minitest::Test
     assert_formatted "xs.each {}\n"
     assert_formatted "f = ->(x :: Integer) { x + 1 }\n"
     assert_formatted "dynamic { obj.send(:foo) }\n"
-    assert_formatted "r = ractor(n, xs) { n + xs.size }\n"
-    assert_format "r = ractor { 1 }\n", "r = ractor do 1 end"
+    assert_formatted "r = ractor [n, xs] { n + xs.size }\n"
+    assert_format "r = ractor [] { 1 }\n", "r = ractor [ ] do 1 end"
+    assert_format "r = ractor [n, xs] { 1 }\n", "r = ractor [\n  n,\n  xs\n] { 1 }"
     assert_formatted(<<~ROUPE)
-      r = ractor(n) do
+      r = ractor [n] do
         puts n
         n + 1
       end

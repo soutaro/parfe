@@ -10333,23 +10333,23 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "36:6: cannot prove `xs.size = 2`, when xs.size = 0",
-        "45:21: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor(…)`",
-        "46:25: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor(…)`",
-        "47:21: the body of `ractor` runs with the Ractor as `self`, which has no `@size`",
-        "48:21: `helper` is not a method of `Object`",
-        "57:23: the body of `ractor` runs in another Ractor, and cannot use `e`, which is outside it: list it in `ractor(…)`",
-        "65:23: `xs` is listed twice",
-        "66:11: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
-        "67:20: the body of `ractor` cannot call `<<`, which is not pure",
+        "45:24: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
+        "46:28: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
+        "47:24: the body of `ractor` runs with the Ractor as `self`, which has no `@size`",
+        "48:24: `helper` is not a method of `Object`",
+        "57:23: the body of `ractor` runs in another Ractor, and cannot use `e`, which is outside it: list it in `ractor […]`",
+        "65:24: `xs` is listed twice",
+        "66:12: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
+        "67:21: the body of `ractor` cannot call `<<`, which is not pure",
         "71:4: `Ractor#value` may not end (`diverges`), so `waits`, which calls it, says `diverges` too",
         "78:6: `Ractor#value` may not end (`diverges`), and the body of `ractor` ends",
         "86:6: the loop may not end: write `decreases` with what each round makes smaller, as the body of `ractor` ends",
-        "95:21: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
-        "96:21: the body of `ractor` runs in another Ractor, which does not have the block of the method",
-        "97:21: the body of `ractor` cannot `return`",
-        "103:21: expected `String`, but `Integer`",
+        "95:24: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
+        "96:24: the body of `ractor` runs in another Ractor, which does not have the block of the method",
+        "97:24: the body of `ractor` cannot `return`",
+        "103:24: expected `String`, but `Integer`",
         "104:12: expected `String`, but `Integer`",
-        "109:8: a Ractor is created by `ractor(…) { … }`, whose body sees only the variables that it lists",
+        "109:8: a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists",
         "110:8: `Thread` does not declare `initialize`, which `new` calls: declare it in `extern`"
       ],
       <<~ROUPE
@@ -10373,7 +10373,7 @@ class TypeCheckerTest < Minitest::Test
 
           def run(n :: Integer, xs :: Array⟨Integer⟩) → Array⟨Integer⟩
             diverges
-            let r = ractor(n, xs) {
+            let r = ractor [n, xs] {
               puts "in the Ractor"
               let ys = xs.dup
               ys << Job.square(n)
@@ -10387,7 +10387,7 @@ class TypeCheckerTest < Minitest::Test
             requires xs.size = 2
             ensures result = 2
             diverges
-            let r = ractor(xs) {
+            let r = ractor [xs] {
               assert xs.size = 2
               xs.size
             }
@@ -10397,16 +10397,16 @@ class TypeCheckerTest < Minitest::Test
 
           def outer(k :: Integer) → Integer
             diverges
-            let a = ractor { k + 1 }.value
-            let b = ractor { let k = 2; k }.value
-            let c = ractor { @size }.value
-            let d = ractor { helper }.value
+            let a = ractor [] { k + 1 }.value
+            let b = ractor [] { let k = 2; k }.value
+            let c = ractor [] { @size }.value
+            let d = ractor [] { helper }.value
             a + b + c + d
           end
 
           def rescues(e :: Integer) → Integer
             diverges
-            ractor {
+            ractor [] {
               begin
                 1
               rescue Failed => e
@@ -10417,9 +10417,9 @@ class TypeCheckerTest < Minitest::Test
 
           def copies(xs :: Array⟨Integer⟩, f :: λ() → Integer) → Array⟨Integer⟩
             diverges
-            let a = ractor(xs, xs) { xs.dup }
-            ractor(f) { 1 }
-            ractor(xs) { xs << 1; xs }.value
+            let a = ractor [xs, xs] { xs.dup }
+            ractor [f] { 1 }
+            ractor [xs] { xs << 1; xs }.value
           end
 
           def waits(r :: Ractor⟨Integer⟩) → Integer
@@ -10428,15 +10428,15 @@ class TypeCheckerTest < Minitest::Test
 
           def nested → Integer
             diverges
-            ractor {
-              let inner = ractor { 1 }
+            ractor [] {
+              let inner = ractor [] { 1 }
               inner.value
             }.value
           end
 
           def ends → Integer
             diverges
-            ractor {
+            ractor [] {
               var i = 0
               while i < 10
                 i += 1
@@ -10447,16 +10447,16 @@ class TypeCheckerTest < Minitest::Test
 
           def leaves(&blk :: λ() → Integer) → Integer
             diverges
-            let a = ractor { raise new Failed() }.value
-            let b = ractor { yield }.value
-            let c = ractor { return 1 }.value
+            let a = ractor [] { raise new Failed() }.value
+            let b = ractor [] { yield }.value
+            let c = ractor [] { return 1 }.value
             a + b + c
           end
 
           def typed → Integer
             diverges
-            let r = ractor { 1 } :: Ractor⟨String⟩
-            let s = ractor { 1 }.value :: String
+            let r = ractor [] { 1 } :: Ractor⟨String⟩
+            let s = ractor [] { 1 }.value :: String
             0
           end
 

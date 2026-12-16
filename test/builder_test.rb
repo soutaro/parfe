@@ -319,8 +319,8 @@ class BuilderTest < Minitest::Test
       "src/main.roupeb" => <<~ROUPE
         let n = 3
         let xs = [1, 2]
-        puts ractor(n, xs) { xs.size + n }.value
-        let written = ractor {
+        puts ractor [n, xs] { xs.size + n }.value
+        let written = ractor [] {
           begin
             warn "written"
             1
@@ -345,7 +345,7 @@ class BuilderTest < Minitest::Test
     files = {
       "roupe.yml" => CONFIG,
       "src/main.roupeb" => <<~ROUPE
-        ractor { [1].fetch(5) }
+        ractor [] { [1].fetch(5) }
         loop do
         end
       ROUPE

@@ -547,17 +547,25 @@ class EmitterTest < Minitest::Test
     assert_emit(<<~RUBY, <<~ROUPE)
       n = 1
       r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
-      s = ::Ractor.new do begin; #{streams}; begin;
+      s = ::Ractor.new() do begin; #{streams}; begin;
         Integer("2")
       ; end; rescue ::Exception; #{stop}; end end
-      p r.value + s.value
+      t = ::Ractor.new(
+        n,
+        s,
+      ) { |n, s| begin; #{streams}; begin; n ; end; rescue ::Exception; #{stop}; end }
+      p r.value + s.value + t.value
     RUBY
       let n = 1
-      let r = ractor(n) { n + 1 }
-      let s = ractor do
+      let r = ractor [n] { n + 1 }
+      let s = ractor [] do
         Integer("2")
       end
-      p r.value + s.value
+      let t = ractor [
+        n,
+        s,
+      ] { n }
+      p r.value + s.value + t.value
     ROUPE
   end
 

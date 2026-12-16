@@ -231,9 +231,9 @@ module Roupe
     # and `closing_location`.
     DynamicNode = ::Data.define(:statements, :opening_location, :closing_location, :location)
 
-    # `ractor(n, xs) { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
+    # `ractor [n, xs] { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
     # `LocalVariableReadNode`s, and `body` is a `BeginNode` when a `do` block has `rescue`.
-    RactorNode = ::Data.define(:variables, :body, :opening_location, :closing_location, :location)
+    RactorNode = ::Data.define(:variables, :list_location, :body, :opening_location, :closing_location, :location)
 
     # --- Declarations
 

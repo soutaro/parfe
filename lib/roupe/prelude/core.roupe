@@ -704,7 +704,7 @@ extern
   end
   class Fiber
   end
-  # A Ractor runs code that shares no object with the other Ractors, `ractor(n, xs) { ... }`, which has copies of the
+  # A Ractor runs code that shares no object with the other Ractors, `ractor [n, xs] { ... }`, which has copies of the
   # variables that it lists, and `value` gives what the code returns. Nothing else is declared: Ruby raises
   # `Ractor::ClosedError`, a `StopIteration`, which `loop` takes, where a message is sent to a Ractor that has ended,
   # and a message is of no type; the values of a Ractor, as `Ractor.current[key]`, change as a global variable; and

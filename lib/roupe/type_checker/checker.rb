@@ -4722,7 +4722,7 @@ module Roupe
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         if resolved_instance.name == [:Ractor]
-          error("a Ractor is created by `ractor(…) { … }`, whose body sees only the variables that it lists", type_node.location)
+          error("a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists", type_node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
         if definition.private_new && context.class_name != definition.name
@@ -4782,7 +4782,7 @@ module Roupe
         )
       end
 
-      # `ractor(n, xs) { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
+      # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
       # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
       # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
       # variables: it changes only the objects that it creates, calls only `pure` methods of the others, and `puts`
@@ -4810,7 +4810,7 @@ module Roupe
         outer_variables(node.body, locals.variables.keys, names, found)
         outside = found.uniq { |variable| variable.name }
         outside.each do |variable|
-          error("the body of `ractor` runs in another Ractor, and cannot use `#{variable.name}`, which is outside it: list it in `ractor(…)`", variable.location)
+          error("the body of `ractor` runs in another Ractor, and cannot use `#{variable.name}`, which is outside it: list it in `ractor […]`", variable.location)
         end
         # The Ractor is `self`, an object of its own, on which the body calls the methods of `Kernel`
         receiver = @values.fresh("ractor", class_type(:Object))

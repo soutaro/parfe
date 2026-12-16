@@ -581,12 +581,16 @@ class ParserTest < Minitest::Test
         variables: [[:LocalVariableReadNode, { name: :n }], [:LocalVariableReadNode, { name: :xs }]],
         body: [:StatementsNode, { body: [call(:+, receiver: [:LocalVariableReadNode, { name: :n }], arguments: [call(:size, receiver: [:LocalVariableReadNode, { name: :xs }])])] }]
       }],
-      statement("ractor(n, xs) { n + xs.size }")
+      statement("ractor [n, xs] { n + xs.size }")
     )
-    assert_equal [:RactorNode, { body: [:StatementsNode, { body: [int(1)] }] }], statement("ractor do\n  1\nend")
+    assert_equal [:RactorNode, { body: [:StatementsNode, { body: [int(1)] }] }], statement("ractor [] do\n  1\nend")
+    assert_equal [:RactorNode, { variables: [[:LocalVariableReadNode, { name: :n }]], body: [:StatementsNode, { body: [int(1)] }] }], statement("ractor [\n  n,\n] { 1 }")
     # `do` after an argument without parentheses is of the call
-    assert_syntax_error "expected `{`, but found `do`", "puts ractor do\n  1\nend"
-    assert_syntax_error "expected a name, but found `1`", "ractor(1) { 2 }"
+    assert_syntax_error "expected `{`, but found `do`", "puts ractor [] do\n  1\nend"
+    assert_syntax_error "expected a name, but found `1`", "ractor [1] { 2 }"
+    # The list is written where there is none, so that `ractor` does not look like a call
+    assert_syntax_error "expected `[`, but found `{`", "ractor { 2 }"
+    assert_syntax_error "expected `[`, but found `(`", "ractor(n) { 2 }"
   end
 
   def test_types

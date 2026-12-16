@@ -518,13 +518,14 @@ module Roupe
       visit(node.statements, context)
     end
 
-    # `ractor(n, xs) { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
+    # `ractor [n, xs] { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
     # The other Ractor has its own standard streams, which the body makes stop the program where a write fails, as
     # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
     # this Ractor, and not the other Ractor only.
     private def ractor(node, context)
-      start = node.location.start_pos
-      replace(start, start + "ractor".bytesize, "::Ractor.new")
+      list = node.list_location
+      replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(")
+      replace(list.end_pos - 1, list.end_pos, ")")
       parameters = node.variables.empty? ? "" : " |#{node.variables.map { |variable| variable.name }.join(", ")}|"
       streams = "::Roupe::StandardStream.install($stdout, $stderr) if defined?(::Roupe::StandardStream)"
       opening = node.opening_location.end_pos
