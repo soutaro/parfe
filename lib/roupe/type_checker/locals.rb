@@ -214,6 +214,11 @@ module Roupe
         with(fresh: self.fresh + [object])
       end
 
+      # Whether the value is of an object that the method created, which it changes without `modifies`
+      def created?(value)
+        value.is_a?(SMT::Name) && self.fresh.include?(value.name)
+      end
+
       # A local variable takes the object of the instance variable
       def take(name)
         taken.include?(name) ? self : with(taken: taken + [name])
@@ -241,13 +246,15 @@ module Roupe
 
       # The variables of both, after two branches meet. A variable declared in one branch is gone. A variable or a field
       # with a different value in each branch has a new value, which is the value of the branch: the facts after the
-      # branches are the facts before them, and the facts of one branch or the other. An instance variable whose object
-      # one branch took has no object, and one that one branch did not assign is not assigned.
+      # branches are the facts before them, and the facts of one branch or the other. The value of an object that each
+      # branch created is one that the method created. An instance variable whose object one branch took has no object,
+      # and one that one branch did not assign is not assigned.
       def join(other)
         common = common_facts(other)
         mine = facts.drop(common)
         theirs = other.facts.drop(common)
         joined = {}
+        created = []
         variables.each do |name, local|
           other_local = other.variables[name]
           if other_local
@@ -259,6 +266,9 @@ module Roupe
               mine << SMT.equality(merged, local.value)
               theirs << SMT.equality(merged, other_local.value)
               value = merged
+              if created?(local.value) && other.created?(other_local.value)
+                created << merged.name
+              end
             end
             joined[name] = local.with(current: joined_type, value: value)
           end
@@ -284,7 +294,7 @@ module Roupe
         end
         fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
         with(
-          variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (self.fresh + other.fresh).uniq,
+          variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (self.fresh + other.fresh + created).uniq,
           taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq, written: (written + other.written).uniq,
           unassigned: (unassigned + other.unassigned).uniq
         )
@@ -310,8 +320,13 @@ module Roupe
       end
     end
 
-    # The type of a condition, and the variables after it is true and after it is false
-    Condition = Data.define(:type, :truthy, :falsy)
+    # The type of a condition, the variables after it is true and after it is false, and the SMT term of its value when
+    # the checker knows it
+    Condition = Data.define(:type, :truthy, :falsy, :value) do
+      def initialize(**fields)
+        super(value: nil, **fields)
+      end
+    end
 
     # The parts of an interpolation, as `"a#{b}c"`: the variables after them, and for each part the characters that are
     # written or what the expression gives, nil of a part that is neither

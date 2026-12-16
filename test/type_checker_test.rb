@@ -3458,6 +3458,78 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # The value of `a || b` is the new object of a call or of `new` on its left, which no variable has, and that of a
+  # variable, which still has it, is shared or only read
+  def test_new_objects_of_logical_values
+    assert_errors(
+      [
+        "35:10: `<<` changes an object of `String`, which is not in the `modifies` of `joined`",
+        "44:4: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
+        "49:4: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
+        "55:4: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩ | fresh Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Box
+          def initialize → void
+          end
+        end
+
+        class Reader
+          pure def line(text :: String) → fresh String?
+            text.empty? ? nil : text.dup
+          end
+
+          pure def read(text :: String) → String
+            line(text) || "".dup
+          end
+
+          pure def fresh_read(text :: String) → fresh String
+            line(text) || "".dup
+          end
+
+          def declared(text :: String) → fresh String
+            let found = line(text) || "".dup
+            found << "."
+            found
+          end
+
+          # An object that each branch creates is new
+          def joined(flag :: bool, text :: String) → void
+            let first = flag ? "".dup : "a".dup
+            first << "."
+            var second = "b".dup
+            if flag
+              second = "c".dup
+            end
+            second << "."
+            let third = flag ? "".dup : text
+            third << "."
+          end
+
+          pure def created → fresh Box
+            new Box() || new Box()
+          end
+
+          pure def pushed → fresh Array⟨Integer⟩
+            let made = new Array⟨Integer⟩()
+            made.push(2) || new Array⟨Integer⟩()
+          end
+
+          pure def parenthesized(flag :: bool) → fresh Array⟨Integer⟩
+            let made = flag ? new Array⟨Integer⟩() : nil
+            (made) || new Array⟨Integer⟩()
+          end
+
+          pure def variable(flag :: bool) → fresh Array⟨Integer⟩
+            let made = flag ? new Array⟨Integer⟩() : nil
+            let other = made || new Array⟨Integer⟩()
+            other
+          end
+        end
+      ROUPE
+    )
+  end
+
   # An error of the type of a field, an instance variable, or a type alias is reported once
   def test_errors_of_declared_types
     assert_errors(
