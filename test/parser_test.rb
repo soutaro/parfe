@@ -592,6 +592,25 @@ class ParserTest < Minitest::Test
     )
   end
 
+  def test_differences_of_types
+    # `∖` takes the union after it away from the union before it, from the left
+    assert_equal(
+      [:Difference, {
+        type: [:Difference, { type: [:Union, { types: [named(:A), named(:B)] }], removed: [:Union, { types: [named(:B), [:Nil]] }] }],
+        removed: [:Literal, { value: :x }]
+      }],
+      statement("type t = A | B ∖ B | nil ∖ :x")[1][:type]
+    )
+    assert_equal(
+      [:Name, { path: [:Array], arguments: [[:Difference, { type: named(:ty), removed: [:Union, { types: [named(:Union), named(:Bottom)] }] }]] }],
+      statement("let xs = [] :: Array⟨ty \\ (Union | Bottom)⟩")[1][:value][1][:type]
+    )
+    assert_equal(
+      [:Union, { types: [named(:A), [:Difference, { type: named(:B), removed: named(:C) }]] }],
+      statement("type t = A | (B ∖ C)")[1][:type]
+    )
+  end
+
   def test_keywords_as_names
     # Keywords are method names after `.` and `def`
     assert_equal call(:type, receiver: call(:token)), statement("token.type")

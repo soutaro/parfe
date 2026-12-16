@@ -351,6 +351,8 @@ module Roupe
         type.types.any? { |member| nilable?(member) }
       when ::Roupe::AST::Types::Refinement
         nilable?(type.type)
+      when ::Roupe::AST::Types::Difference
+        nilable?(type.type) && !nilable?(type.removed)
       else
         false
       end

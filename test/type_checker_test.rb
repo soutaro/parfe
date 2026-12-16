@@ -14757,6 +14757,113 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The types of the specifications are named in lower case, so a class of a program can have their names
+  def test_differences_of_types
+    assert_errors(
+      [
+        "86:20: `∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `T`",
+        "29:14: `∖` cannot take `nil` away from `Object`, which has other values too: write the members that are left",
+        "30:14: `∖` cannot take `:x` away from `Symbol`, which has other values too: write the members that are left",
+        "31:12: `∖` cannot take `Sub` away from `Base`, which has other values too: write the members that are left",
+        "32:13: `∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `Shape`",
+        "33:19: `∖` takes away the values of classes, `nil`, `bool`, and literals, not of `Shape`",
+        "34:13: `∖` cannot take `true` away from `bool`, which has other values too: write the members that are left",
+        "35:15: `again ∖ Base` is a member of itself",
+        "57:19: expected `Named | Bottom`, but `Named | Union`",
+        "68:12: expected `:x`, but `(:x | :y | Integer) ∖ :x`"
+      ],
+      <<~ROUPE
+        data Named(name :: Symbol)
+        end
+
+        data Union(types :: frozen Array⟨ty ∖ (Union | Bottom)⟩)
+        end
+
+        data Bottom()
+        end
+
+        type ty = Named | Union | Bottom
+
+        class Base
+        end
+
+        class Sub < Base
+        end
+
+        module Tagged
+        end
+
+        class Tag
+          mix Tagged
+        end
+
+        interface Shape
+          abstract def area → Integer
+        end
+
+        type object = Object ∖ nil
+        type symbol = Symbol ∖ :x
+        type base = Base ∖ Sub
+        type shape = Shape ∖ Base
+        type implemented = Integer ∖ Shape
+        type truth = bool ∖ true
+        type looping = again ∖ Base
+        type again = looping | Sub
+
+        class Build
+          def flat(types :: Array⟨ty⟩) → Array⟨ty ∖ (Union | Bottom)⟩
+            let members = [] :: Array⟨ty ∖ (Union | Bottom)⟩
+            types.each do |each_type|
+              if each_type.is_a?(Union)
+                each_type.types.each { |member| members << member }
+              elsif each_type.is_a?(Named)
+                members << each_type
+              end
+            end
+            members
+          end
+
+          def wrong(types :: Array⟨ty⟩) → Array⟨ty ∖ Union⟩
+            let members = [] :: Array⟨ty ∖ Union⟩
+            types.each do |each_type|
+              if each_type.is_a?(Bottom)
+                members << each_type
+              else
+                members << each_type
+              end
+            end
+            members
+          end
+
+          def sub(x :: Sub ∖ Base) → Integer
+            x
+          end
+
+          def literals(x :: (:x | :y | Integer) ∖ :x, y :: (:x | :y | Integer) \\ :x) → :y | Integer
+            let z = y :: :x
+            x
+          end
+
+          def optional(x :: Integer? ∖ nil) → Integer
+            x
+          end
+
+          def mixed(x :: (Tag | Symbol | nil) ∖ Tagged) → Symbol?
+            x
+          end
+
+          def kept(x :: (Named | Union)? ∖ Union) → Named?
+            x
+          end
+        end
+
+        class Box⟨T⟩
+          def take(value :: T ∖ nil) → void
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_types_of_the_specifications_in_lower_case
     assert_errors(
       [

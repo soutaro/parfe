@@ -13,6 +13,9 @@ module Roupe
       # `Circle | Rect`
       Union = ::Data.define(:types, :location)
 
+      # `ty ∖ (Union | Bottom)`: the members of `type` without those of `removed`
+      Difference = ::Data.define(:type, :removed, :location)
+
       # `[A, B]`
       Tuple = ::Data.define(:types, :location)
 
