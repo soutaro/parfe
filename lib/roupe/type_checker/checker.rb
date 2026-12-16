@@ -1181,11 +1181,10 @@ module Roupe
           end
           element = collection_argument(expected, :Array, 0)
           if element
-            # A refinement is proved of the array, with its elements
-            refined = !refinements(expected).empty?
-            typed, elements = array(node, element, locals, context, refined ? Types.union(members(expected)) : expected)
-            literal = created(typed, "array", literal_size(node.elements), elements)
-            return refined ? check_typed(literal, expected, node.location) : literal
+            # The literal is frozen, and a refinement is proved of it with its elements
+            typed, elements = array(node, element, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "array", literal_size(node.elements), elements))
+            return check_typed(literal, expected, node.location, literal: :Array)
           end
         when AST::HashNode
           fields = record_fields(expected)
@@ -1195,10 +1194,9 @@ module Roupe
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
           if key && value
-            refined = !refinements(expected).empty?
-            typed, entries = hash_node(node, key, value, locals, context, refined ? Types.union(members(expected)) : expected)
-            literal = created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
-            return refined ? check_typed(literal, expected, node.location) : literal
+            typed, entries = hash_node(node, key, value, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries))
+            return check_typed(literal, expected, node.location, literal: :Hash)
           end
         when AST::SymbolNode, AST::StringNode, AST::IntegerNode, AST::TrueNode, AST::FalseNode
           literal = literal_value(node)
@@ -1343,7 +1341,7 @@ module Roupe
       end
 
       # Checks the type of a value, which the facts about it can narrow
-      private def check_typed(given_typed, expected, location)
+      private def check_typed(given_typed, expected, location, literal: nil)
         typed = frozen_given(given_typed, expected)
         if subtype?(typed.type, expected)
           return typed
@@ -1359,8 +1357,35 @@ module Roupe
         if proved
           return proved
         end
-        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}", location)
+        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}#{literal_hint(literal, expected)}", location)
         Typed.new(type: expected, locals: typed.locals)
+      end
+
+      # The members of the type, without the refinements and the ownership of the classes: the types of a literal and
+      # of its elements, before it is frozen, which `check_typed` compares with the type
+      private def unowned(subject)
+        Types.union(members(subject).map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: nil) : member })
+      end
+
+      # Where a literal, which is frozen, goes where an array or a hash that changes is expected
+      private def literal_hint(name, expected)
+        unless name
+          return ""
+        end
+        changing = members(expected).find do |member|
+          member.is_a?(Types::ClassInstance) && member.name == [name] && member.ownership != :frozen && member.ownership != :view
+        end
+        unless changing.is_a?(Types::ClassInstance)
+          return ""
+        end
+        noun = name == :Array ? "an array" : "a hash"
+        ": a literal is frozen, so write `new #{changing.with(ownership: nil)}()` for #{noun} that changes"
+      end
+
+      # An array or a hash literal, which the Ruby freezes where it is written: its state is its state there, and it is
+      # not a new object, as Ruby makes a frozen literal of constants once
+      private def frozen_literal_value(node, literal)
+        freeze_call(node, literal.type, literal.value, literal, node.location, nil) || literal
       end
 
       # Where a new object goes where `frozen T` is expected, and the place does not freeze it, as an element or an
@@ -1601,10 +1626,10 @@ module Roupe
           Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context).locals)
         when AST::ArrayNode
           typed, elements = array(node, nil, locals, context, nil)
-          created(typed, "array", literal_size(node.elements), elements)
+          frozen_literal_value(node, created(typed, "array", literal_size(node.elements), elements))
         when AST::HashNode
           typed, entries = hash_node(node, nil, nil, locals, context, nil)
-          created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries)
+          frozen_literal_value(node, created(typed, "hash", node.elements.empty? ? 0 : nil, nil, entries))
         when AST::KeywordHashNode
           hash_node(AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil).fetch(0)
         when AST::RangeNode
@@ -1922,7 +1947,7 @@ module Roupe
           return [check_type(Types::ClassInstance.new(name: [:Array], arguments: [element], ownership: :fresh), expected, current, node.location), elements]
         end
         if types.empty?
-          error("the type of an empty array needs an annotation: `[] :: Array⟨T⟩`", node.location)
+          error("the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes", node.location)
           return [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [unknown_type]), locals: current), elements]
         end
         [Typed.new(type: Types::ClassInstance.new(name: [:Array], arguments: [Types.union(types)]), locals: current), elements]
@@ -1967,7 +1992,7 @@ module Roupe
           return [check_type(Types::ClassInstance.new(name: [:Hash], arguments: [key, value], ownership: :fresh), expected, current, node.location), entries]
         end
         if keys.empty?
-          error("the type of an empty hash needs an annotation: `{} :: Hash⟨K, V⟩`", node.location)
+          error("the type of an empty hash needs an annotation: `{} :: frozen Hash⟨K, V⟩`, or `new Hash⟨K, V⟩()` for one that changes", node.location)
           return [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [unknown_type, unknown_type]), locals: current), entries]
         end
         [Typed.new(type: Types::ClassInstance.new(name: [:Hash], arguments: [Types.union(keys), Types.union(values)]), locals: current), entries]
@@ -3538,7 +3563,7 @@ module Roupe
           return nil
         end
         found = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [name] }
-        found.is_a?(Types::ClassInstance) ? found.with(ownership: nil) : nil
+        found.is_a?(Types::ClassInstance) ? found.with(ownership: :frozen) : nil
       end
 
       # `xs.freeze` of a new array, hash, or string, which does not change from then on, as no other reference can
@@ -7065,13 +7090,21 @@ module Roupe
         conditions
       end
 
-      # A view is only read, and a `pure` method changes only the objects that it creates
+      # A view is only read, a frozen object and a tuple or a record, which the Ruby freezes, do not change, and a `pure`
+      # method changes only the objects that it creates
       private def check_impure_call(method, receiver_type, receiver_value, locals, location, context)
         read_only = members(receiver_type).find do |member|
-          member.is_a?(Types::ClassInstance) && (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+          case member
+          when Types::ClassInstance
+            (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+          when Types::Tuple, Types::Record
+            true
+          else
+            false
+          end
         end
-        if read_only.is_a?(Types::ClassInstance)
-          reason = read_only.ownership == :frozen ? "which does not change" : "which is only read"
+        if read_only
+          reason = read_only.is_a?(Types::ClassInstance) && read_only.ownership == :view ? "which is only read" : "which does not change"
           error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
           return
         end

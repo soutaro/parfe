@@ -415,6 +415,14 @@ module Roupe
             return accessor(subject.base, name)
           when Types::Alias
             return accessor(@definitions.expand(subject), name)
+          when Types::Union
+            # The objects of a class that differ in who changes them, as a new array and a frozen one, whose state is
+            # read where it is, as the frozen one keeps its state
+            first = subject.types[0]
+            same = first.is_a?(Types::ClassInstance) && subject.types.all? do |member|
+              member.is_a?(Types::ClassInstance) && member.name == first.name && member.arguments == first.arguments
+            end
+            return same && first.is_a?(Types::ClassInstance) ? accessor(first.with(ownership: nil), name) : nil
           else
             subject
           end
