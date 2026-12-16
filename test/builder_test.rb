@@ -427,6 +427,51 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The prelude declares libraries of Ruby's standard library, which `loader.rb` requires where a program uses them
+  def test_libraries_of_the_prelude
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/settings.roupe" => <<~ROUPE,
+        class Settings
+          def self.first_word(text :: String) → String?
+          def self.load(path :: String) → unknown
+            raises SystemCallError
+        end
+      ROUPE
+      "src/settings.roupeb" => <<~ROUPE
+        class Settings
+          def self.first_word(text)
+            let scanner = new StringScanner(text)
+            scanner.skip(/\\s+/)
+            scanner.scan(/\\w+/)
+          end
+
+          def self.load(path)
+            FileUtils.mkdir_p(File.dirname(path))
+            YAML.safe_load(File.read(path))
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      loader = ::File.read(::File.join(project.output, "loader.rb"))
+      assert_includes loader, "\nrequire \"fileutils\"\nrequire \"strscan\"\nrequire \"yaml\"\n"
+      path = ::File.join(project.output, "settings", "roupe.yml")
+      output = run_ruby(project, <<~RUBY)
+        puts Settings.first_word("  source: src")
+        ::FileUtils.rm_rf(#{::File.dirname(path).inspect})
+        begin
+          Settings.load(#{path.inspect})
+        rescue ::Errno::ENOENT
+          ::File.write(#{path.inspect}, "source: src\\n")
+        end
+        puts Settings.load(#{path.inspect}).inspect
+      RUBY
+      assert_equal "source\n{\"source\" => \"src\"}\n", output
+    end
+  end
+
   # A class is created after its superclass, whose methods it does not need until an object is called, so a class and
   # its subclass are written in one pair of files
   def test_class_and_subclass_in_one_pair_of_files
