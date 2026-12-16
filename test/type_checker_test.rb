@@ -10921,6 +10921,116 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # inspect of Object calls inspect of the instance variables, == of a string calls == of an object with to_str,
+  # a range calls succ, <=>, ==, and inspect of its values, and an exception calls to_s of itself: a cycle through them needs decreases,
+  # and each of a range of objects of the program may not end
+  def test_more_core_methods_that_call_back
+    assert_errors(
+      [
+        "11:17: `each` of `Range⟨N⟩` calls `succ` of `N` until it reaches the end, which is not known to come, or say `diverges` of `succ`",
+        "79:6: `each` of `Range⟨E⟩` calls `succ` of `E` until it reaches the end, which is not known to come, or say `diverges` of `many`",
+        "10:11: `N#succ` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "20:20: `N#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "41:20: `Item#inspect` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "53:20: `Named#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "67:20: `Failed#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+      ],
+      <<~ROUPE
+        class N
+          let @v :: Integer
+          attr_reader :v
+
+          def initialize(v :: Integer) → void
+            @v = v
+          end
+
+          # `each` of a range calls `succ` of its elements
+          pure def succ → N
+            (self..self).each { |x| x }
+            new N(@v + 1)
+          end
+
+          pure def <=>(other :: N) → Integer
+            @v <=> other.v
+          end
+
+          # `==` of a range calls `==` of its ends
+          override pure def ==(other :: unknown) → bool
+            (self..self) == (self..self)
+          end
+        end
+
+        class Holder
+          let @item :: Item
+
+          def initialize(item :: Item) → void
+            @item = item
+          end
+        end
+
+        class Item
+          var @holder :: Holder?
+
+          def initialize → void
+            @holder = nil
+          end
+
+          # `inspect` of `Object` calls `inspect` of the instance variables
+          override pure def inspect → String
+            let holder = @holder
+            holder ? holder.inspect : "item"
+          end
+        end
+
+        class Named
+          pure def to_str → String
+            "x"
+          end
+
+          # `==` of a string calls `==` of an object with `to_str`
+          override pure def ==(other :: unknown) → bool
+            "x" == self
+          end
+        end
+
+        class Plain
+          # Not of an object without `to_str`
+          override pure def ==(other :: unknown) → bool
+            "x" == other
+          end
+        end
+
+        class Failed < StandardError
+          # `inspect` of an exception calls `to_s`
+          override pure def to_s → String
+            inspect
+          end
+        end
+
+        class Counting
+          pure def ints → Integer
+            (1..3).each { |i| i }
+            ("a".."c").map { |s| s }.size
+          end
+
+          pure def many⟨E⟩(r :: Range⟨E⟩) → void
+            r.each { |x| x }
+          end
+
+          # A method that may not end can
+          def walk(r :: Range⟨N⟩) → void
+            diverges
+            r.each { |x| x }
+          end
+
+          pure def endless(n :: Integer) → bool
+            (1..n).include?(2)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # `each` and `map` of a range without an end, whose type argument has nil, do not end.
   def test_ranges_without_an_end
     assert_errors(

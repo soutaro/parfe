@@ -1150,7 +1150,9 @@ module Roupe
         return concat("#{node.block} keeps ", join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_POSTFIX) }, ", "))
       end
       if node.is_a?(::Roupe::AST::CallsNode)
-        return concat("calls #{node.names.join(", ")} of ", spec_doc(node.target, ::Roupe::Formatter::SPEC_QUANTIFIER))
+        target = node.type ? type_doc(node.type, false) : spec_doc(node.target, ::Roupe::Formatter::SPEC_QUANTIFIER)
+        having = node.having ? text(" with #{node.having}") : text("")
+        return concat("calls #{node.names.join(", ")} of ", target, having)
       end
       keyword = text(clause_keyword(node).ljust(width) + " ")
       case node
