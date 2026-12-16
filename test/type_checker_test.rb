@@ -1098,6 +1098,54 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An object of a class of `extern` that is frozen or only read gives the values of its type arguments only, as its
+  # `pure` methods only compare what they take. A `pure` method of a class of the program can do more with them.
+  def test_variance_of_frozen_collections
+    assert_errors(
+      [
+        "15:11: `T` is `out`, but `shared` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "19:11: `T` is `out`, but `boxed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
+        "32:6: `T` is `in`, but `copied` has it in a type argument that is neither `out` nor `in`, whose values are given and taken"
+      ],
+      <<~ROUPE
+        data Node⟨out T⟩(children :: frozen Array⟨T⟩, names :: frozen Hash⟨Symbol, T⟩)
+        end
+
+        class Box⟨T⟩
+        end
+
+        class Holder⟨out T⟩
+          let @items :: frozen Array⟨T⟩
+          attr_reader :items
+
+          def initialize(items :: frozen Array⟨T⟩) → void
+            @items = items
+          end
+
+          pure def shared → fresh Array⟨T⟩
+            @items.dup
+          end
+
+          pure def boxed → view Box⟨T⟩?
+            nil
+          end
+
+          pure def viewed → view Array⟨T⟩
+            @items
+          end
+        end
+
+        class Sink⟨in T⟩
+          def take(items :: view Array⟨T⟩, members :: frozen Set⟨T⟩) → void
+          end
+
+          def copied(items :: Array⟨T⟩) → void
+          end
+        end
+      ROUPE
+    )
+  end
+
   # An exception that is not checked stops the program: `rescue` takes the checked ones only
   def test_exceptions_that_stop_the_program
     assert_errors(
