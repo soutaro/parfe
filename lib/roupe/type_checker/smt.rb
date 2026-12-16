@@ -442,6 +442,14 @@ module Roupe
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
         LIMIT = 2_000_000
 
+        # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
+        def self.version
+          text = IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }
+          text.start_with?("Z3 version") ? text.strip : nil
+        rescue SystemCallError
+          nil
+        end
+
         def initialize(limit: LIMIT)
           @limit = limit
           @io = nil

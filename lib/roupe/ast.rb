@@ -440,5 +440,13 @@ module Roupe
 
     # `check! x ≠ nil`, which the program checks when it runs
     CheckNode = ::Data.define(:formula, :location)
+
+    # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
+    # there, and what it is is not read. A walk of the fields of the nodes that comes to it raises.
+    ElidedNode = ::Data.define(:location) do
+      def to_h
+        raise "the body at #{location} is not read where another is checked"
+      end
+    end
   end
 end

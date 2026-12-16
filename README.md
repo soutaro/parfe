@@ -28,6 +28,8 @@ bundle exec rake test     # run the tests
 bundle exec exe/roupe     # run the CLI
 ```
 
+`roupe check` keeps what it has proved in `~/.cache/roupe` (or in `roupe` of `XDG_CACHE_HOME`), and does not prove again a method body, a lemma, or a measure that an earlier check proved with the same declarations, the same checker, and the same Z3. `roupe check --no-cache` proves everything, as `roupe review` always does.
+
 ## License
 
 MIT
