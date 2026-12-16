@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The terms of SMT-LIB that the checker gives Z3. A formula is a term of the sort `Bool`, and the values of Ruby are
@@ -444,6 +446,8 @@ module Roupe
           @limit = limit
           @io = nil
           @failure = nil
+          # Whether Z3 has answered a query since it started or forgot the ones before
+          @asked = false
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
@@ -481,9 +485,24 @@ module Roupe
             end
             io.write(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
             io.flush
+            @asked = !again
             Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
           rescue SystemCallError => error
             stopped(io, error.message)
+          end
+        end
+
+        # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
+        # whatever those before them were
+        def forget
+          io = @io
+          if io && @asked
+            @asked = false
+            begin
+              io.write("(reset)\n#{OPTIONS}")
+            rescue SystemCallError => error
+              stopped(io, error.message)
+            end
           end
         end
 
@@ -511,6 +530,7 @@ module Roupe
             io = IO.popen(["z3", "-in"], "r+")
             io.write(OPTIONS)
             @io = io
+            @asked = false
             io
           rescue SystemCallError => error
             @failure = "cannot run `z3 -in`: #{error.message}"

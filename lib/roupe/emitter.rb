@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Writes the Ruby program of a Roupe file.
   #

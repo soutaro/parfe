@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The calls of the measures in the terms of the measures: which measures call each other, and where.

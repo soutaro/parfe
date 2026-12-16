@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Prints a syntax tree as Roupe source in one canonical layout.
   #

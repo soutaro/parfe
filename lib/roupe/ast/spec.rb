@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module AST
     # The syntax of specifications: the formulas of contracts and the terms in them, which share one grammar. The type
