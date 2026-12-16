@@ -1890,6 +1890,9 @@ module Roupe
           typed = synthesize(right, current, context)
           current = typed.locals
           types << widen(typed.type)
+        else
+          # A range without an end has nil as its end
+          types << nil_type
         end
         Typed.new(type: Types::ClassInstance.new(name: [:Range], arguments: [Types.union(types)]), locals: current)
       end
@@ -3712,7 +3715,10 @@ module Roupe
         if name == :with && owner && owner.private_new && context.class_name != method.owner
           error("`#{method.owner.join("::")}` has `private new`, and `with` is used only in its methods", name_location)
         end
-        found.each { |member, member_found| check_copy(member, member_found.method, name_location) }
+        found.each do |member, member_found|
+          check_copy(member, member_found.method, name_location)
+          check_endless(member, member_found.method, name_location, context)
+        end
         foreign = !receiver.nil? && !receiver.is_a?(AST::SelfNode)
         # The block runs while one of the methods does
         during = block ? during_call(found.map { |member, member_found| [member, member_found.method] }, receiver, receiver_value, locals, context) : nil
@@ -7000,6 +7006,21 @@ module Roupe
         if node.formula
           error("`#{node.name}` has a formula, which it returns, so it ends and is not `diverges`", clauses.fetch(0).location)
         end
+      end
+
+      # A method of `Range` with a block calls it for each element, which does not end where the range has no end, as
+      # `1..` and `1..n` of an `Integer?`, whose type argument has nil
+      private def check_endless(member, method, location, context)
+        unless member.is_a?(Types::ClassInstance) && member.name == [:Range] && extern_method?(method) && !method.overloads.fetch(0).block.nil?
+          return
+        end
+        argument = member.arguments[0]
+        unless argument && subtype?(nil_type, argument) && !diverging?(context)
+          return
+        end
+        frame = context.frame
+        diverges = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : ""
+        error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges}", location)
       end
 
       # A method that `diverges` is called where the code may not end
