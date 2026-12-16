@@ -310,6 +310,8 @@ extern
   # without the keys of `s`.
   class set⟨out T⟩
   end
+  # A method that calls its block for each element reads the size of the array again in each round, so its block
+  # keeps the array, `blk keeps self`, and the method ends
   class Array⟨T⟩
     # The elements in their order
     model elements :: seq⟨T⟩
@@ -369,77 +371,107 @@ extern
       ensures result ⇔ size = 0
     pure def any? → bool
     pure def any?(&blk :: λ(T) → unknown) → bool
+      blk keeps self
       ensures result ⇔ ∃ x ∈ elements. blk(x)
     pure def all?(&blk :: λ(T) → unknown) → bool
+      blk keeps self
       ensures result ⇔ ∀ x ∈ elements. blk(x)
     pure def none?(&blk :: λ(T) → unknown) → bool
+      blk keeps self
       ensures result ⇔ ¬(∃ x ∈ elements. blk(x))
     pure def count → Integer
     pure def count(&blk :: λ(T) → unknown) → Integer
+      blk keeps self
     pure def count(element :: unknown) → Integer
     pure def include?(element :: unknown) → bool
     pure def index(element :: unknown) → Integer?
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def index(&blk :: λ(T) → unknown) → Integer?
+      blk keeps self
       ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
       ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def rindex(element :: unknown) → Integer?
       ensures result ≠ nil ⇒ 0 ≤ result < size
     pure def rindex(&blk :: λ(T) → unknown) → Integer?
+      blk keeps self
       ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
       ensures result = nil ⇒ ∀ x ∈ elements. ¬blk(x)
     pure def find(&blk :: λ(T) → unknown) → T?
+      blk keeps self
       ensures (∃ x ∈ elements. blk(x)) ⇒ ∃ x ∈ elements. x = result ∧ blk(x)
       ensures ¬(∃ x ∈ elements. blk(x)) ⇒ result = nil
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
+      blk keeps self
     pure def bsearch_index(&blk :: λ(T) → bool) → Integer?
+      blk keeps self
     pure def each(&blk :: λ(T) → void) → self
+      blk keeps self
     pure def each_with_index(&blk :: λ(T, Integer) → void) → self
+      blk keeps self
     pure def each_with_index → IndexedEnumerator⟨T⟩
     pure def reverse_each(&blk :: λ(T) → void) → self
+      blk keeps self
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+      blk keeps self
       ensures result.size = size
       ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])
     pure def flat_map⟨U⟩(&blk :: λ(T) → Array⟨U⟩) → fresh Array⟨U⟩
+      blk keeps self
     pure def filter_map⟨U⟩(&blk :: λ(T) → U?) → fresh Array⟨U⟩
+      blk keeps self
     pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def filter(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures ∀ x ∈ elements. blk(x) ⇒ x ∈ result.elements
     pure def reject(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
       ensures result.size ≤ size
       ensures ∀ x ∈ result.elements. x ∈ elements
       ensures ∀ x ∈ result.elements. ¬blk(x)
       ensures ∀ x ∈ elements. ¬blk(x) ⇒ x ∈ result.elements
     pure def partition(&blk :: λ(T) → unknown) → [Array⟨T⟩, Array⟨T⟩]
+      blk keeps self
     pure def group_by⟨K⟩(&blk :: λ(T) → K) → fresh Hash⟨K, Array⟨T⟩⟩
+      blk keeps self
     pure def sort_by⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨T⟩
+      blk keeps self
     pure def min_by(&blk :: λ(T) → Integer) → T?
+      blk keeps self
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(result) ≤ blk(x)
     pure def min_by⟨U⟩(&blk :: λ(T) → U) → T?
+      blk keeps self
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     pure def max_by(&blk :: λ(T) → Integer) → T?
+      blk keeps self
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
       ensures result ≠ nil ⇒ ∀ x ∈ elements. blk(x) ≤ blk(result)
     pure def max_by⟨U⟩(&blk :: λ(T) → U) → T?
+      blk keeps self
       ensures size = 0 ⇒ result = nil
       ensures size > 0 ⇒ result ∈ elements
     # Of integers: the sum of no elements is 0, which is not a `Float` or a `String`
     pure def sum(&blk :: λ(T) → Integer) → Integer
+      blk keeps self
     pure def reduce⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
+      blk keeps self
     pure def inject⟨U⟩(initial :: U, &blk :: λ(U, T) → U) → U
+      blk keeps self
     pure def each_slice(size :: Integer, &blk :: λ(Array⟨T⟩) → void) → self
+      blk keeps self
     pure def each_with_object⟨U⟩(object :: U, &blk :: λ(T, U) → void) → U
+      blk keeps self
     pure def zip⟨U⟩(other :: Array⟨U⟩) → fresh Array⟨[T, U?]⟩
     pure def join(separator = "" :: String) → fresh String
     pure def reverse → fresh Array⟨T⟩
@@ -451,6 +483,7 @@ extern
     pure def take(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.first(count)
     pure def take_while(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
       ensures result.elements ⊑ elements
       ensures ∀ x ∈ result.elements. blk(x)
       ensures result.size < size ⇒ ¬blk(elements[result.size])
@@ -476,6 +509,7 @@ extern
     pure def max → T?
     pure def to_a → Array⟨T⟩
     pure def each_index(&blk :: λ(Integer) → void) → self
+      blk keeps self
   end
   class Hash⟨K, V⟩
     # The values of the keys, without the keys whose values are nil. The contracts that read it are known of a hash
@@ -630,22 +664,34 @@ extern
   end
   class Enumerator⟨T⟩
     pure def each(&blk :: λ(T) → void) → self
+      blk keeps self
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+      blk keeps self
     pure def all?(&blk :: λ(T) → unknown) → bool
+      blk keeps self
     pure def any?(&blk :: λ(T) → unknown) → bool
+      blk keeps self
     pure def select(&blk :: λ(T) → unknown) → fresh Array⟨T⟩
+      blk keeps self
     pure def find(&blk :: λ(T) → unknown) → T?
+      blk keeps self
     pure def to_a → fresh Array⟨T⟩
   end
   # The `Enumerator` of `each_with_index`, which gives a block two values, the element and its index: a block with one
   # parameter takes the element. `select` and `find` give their blocks one array of the two. Ruby has no class for it.
   interface IndexedEnumerator⟨T⟩
     pure def each(&blk :: λ(T, Integer) → void) → self
+      blk keeps self
     pure def map⟨U⟩(&blk :: λ(T, Integer) → U) → fresh Array⟨U⟩
+      blk keeps self
     pure def all?(&blk :: λ(T, Integer) → unknown) → bool
+      blk keeps self
     pure def any?(&blk :: λ(T, Integer) → unknown) → bool
+      blk keeps self
     pure def select(&blk :: λ([T, Integer]) → unknown) → fresh Array⟨[T, Integer]⟩
+      blk keeps self
     pure def find(&blk :: λ([T, Integer]) → unknown) → [T, Integer]?
+      blk keeps self
     pure def to_a → fresh Array⟨[T, Integer]⟩
   end
   class Random
