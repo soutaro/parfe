@@ -2323,8 +2323,12 @@ module Roupe
       end
 
       # What the query says of `rank.of`, where it reads it: that it is smaller of the value of each field of a `data`
-      # that it reads, of the type of a `data` or nil, than of the value of the `data` that has it. Of nil, it is the
-      # smallest, and of a value of a `data`, larger than of those of its fields.
+      # that it reads, of the type of a `data` or nil, than of the value of the `data` that has it, and of each element
+      # that it reads of a field that is a frozen array of such values. Of nil, it is the smallest, and of a value of a
+      # `data`, larger than of those of its fields and of the elements of its arrays.
+      #
+      # A frozen array of a field is frozen where the value of the `data` is made, which it was before, and it does
+      # not change: it does not have the value, which a field of `Array⟨T⟩` could be given after.
       private def rank_facts(assertions)
         used = {}
         assertions.each { |assertion| SMT.functions(assertion, used) }
@@ -2333,14 +2337,65 @@ module Roupe
         end
         applications = []
         assertions.each { |assertion| collect_applications(assertion, applications) }
-        applications.uniq.filter_map do |application|
-          family = @values.family(application.function)
-          path, _, _field = application.function.rpartition(".")
-          owner = path.split("::").map { |part| part.to_sym }
-          if family && !family.mutable && !path.empty? && data_path?(owner) && data_values?(family.type)
+        facts = applications.uniq.filter_map do |application|
+          owner = data_field(application, false)
+          if owner
             object = application.arguments.fetch(0)
             SMT.implication(instance_of(owner, object), SMT.apply("<", [SMT.apply("rank.of", [application]), SMT.apply("rank.of", [object])]))
           end
+        end
+        elements = []
+        assertions.each { |assertion| collect_elements(assertion, elements) }
+        elements.uniq.each do |element|
+          sequence, index = element.arguments
+          application = frozen_elements(sequence)
+          owner = application ? data_field(application, true) : nil
+          unless owner
+            next
+          end
+          object = application.arguments.fetch(0)
+          within = [instance_of(owner, object), SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [sequence])])]
+          facts << SMT.implication(SMT.conjunction(within), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [object])]))
+        end
+        facts
+      end
+
+      # The path of the `data` whose field the application reads, where the field does not change and its values are
+      # values of `data` or nil, or, with `array`, frozen arrays of them, or nil
+      private def data_field(application, array)
+        family = @values.family(application.function)
+        path, _, _field = application.function.rpartition(".")
+        owner = path.split("::").map { |part| part.to_sym }
+        unless family && !family.mutable && !path.empty? && data_path?(owner)
+          return nil
+        end
+        values = array ? frozen_arrays(family.type) : data_values?(family.type)
+        values ? owner : nil
+      end
+
+      # The field that the elements of a sequence are of, where they are those of a frozen `Array` in it,
+      # `(seq.of (|Array#elements| (|Array#frozen| (Node.children t))))`, or nil
+      private def frozen_elements(sequence)
+        unless sequence.is_a?(SMT::Apply) && sequence.function == "seq.of"
+          return nil
+        end
+        observed = sequence.arguments.fetch(0)
+        unless observed.is_a?(SMT::Apply) && observed.function == "Array#elements"
+          return nil
+        end
+        state = observed.arguments.fetch(0)
+        unless state.is_a?(SMT::Apply) && @values.frozen_version?(state.function)
+          return nil
+        end
+        field = state.arguments.fetch(0)
+        field.is_a?(SMT::Apply) && field.arguments.size == 1 ? field : nil
+      end
+
+      # Whether the values of the type are frozen arrays of values of `data` or nil, or nil
+      private def frozen_arrays(subject)
+        found = members(subject).reject { |member| member.is_a?(Types::Nil) }
+        !found.empty? && found.all? do |member|
+          member.is_a?(Types::ClassInstance) && member.name == [:Array] && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))
         end
       end
 
