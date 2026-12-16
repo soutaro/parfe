@@ -895,7 +895,7 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
-  def test_calls
+  def test_calls_clauses
     assert_format(<<~ROUPE, <<~INPUT)
       extern
         class Bag⟨T⟩
