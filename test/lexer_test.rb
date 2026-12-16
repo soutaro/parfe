@@ -260,6 +260,7 @@ class LexerTest < Minitest::Test
     assert_equal [[:identifier, "fresh"], [:"(", "("]], lex("fresh(", :expr_end)
     assert_equal [[:fresh, "fresh"], [:"(", "("]], lex("fresh (", :expr_beg)
     assert_equal [[:assert, "assert"], [:"(", "("]], lex("assert(", :expr_beg)
+    assert_equal [[:ractor, "ractor"], [:"(", "("]], lex("ractor(", :expr_beg)
     assert_equal [[:if, "if"], [:"(", "("]], lex("if(", :expr_beg)
     assert_equal(
       [[:identifier, "paid?"], [:identifier, "save!"], [:identifier, "x"], [:"!=", "!="], [:identifier, "y"]],
