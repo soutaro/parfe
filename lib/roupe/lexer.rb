@@ -14,9 +14,13 @@ module Roupe
     LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content)
     InterpolationFrame = ::Data.define(:start_pos, :depth)
     RubyExprFrame = ::Data.define(:start_pos)
+    # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
+    # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
+    # body ends.
+    HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos)
 
     # What `save` returns, so that the parser can lex a token again in another mode
-    State = ::Data.define(:pos, :frames, :last_type, :comment_count)
+    State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip)
 
     MODES = [:expr_beg, :expr_end, :type, :spec]
 
@@ -122,6 +126,9 @@ module Roupe
       @frames = []
       @comments = []
       @last_type = nil
+      # The line break of the line with heredocs whose bodies have been read, and where the source goes on after them
+      @heredoc_line_end = nil
+      @heredoc_skip = nil
 
       unless source.content.encoding == ::Encoding::UTF_8 && source.content.valid_encoding?
         raise ::Roupe::SyntaxError.new("source is not valid UTF-8", location(0, 0))
@@ -137,6 +144,9 @@ module Roupe
       if frame.is_a?(::Roupe::Lexer::LiteralFrame)
         return next_literal_part(frame)
       end
+      if frame.is_a?(::Roupe::Lexer::HeredocFrame)
+        return next_heredoc_part(frame)
+      end
 
       space = skip_space
       start = @scanner.pos
@@ -149,7 +159,19 @@ module Roupe
       end
 
       if @scanner.skip(/\n/)
-        return make_token(:newline, start, space)
+        token = make_token(:newline, start, space)
+        # The bodies of the heredocs of the line are after it
+        skip = @heredoc_skip
+        if skip && start == @heredoc_line_end
+          @scanner.pos = skip
+          @heredoc_line_end = nil
+          @heredoc_skip = nil
+        end
+        return token
+      end
+
+      if mode == :expr_beg && @scanner.check(::Roupe::Lexer::HEREDOC_START)
+        return lex_heredoc_start(start, space)
       end
 
       type =
@@ -163,13 +185,18 @@ module Roupe
     end
 
     def save
-      ::Roupe::Lexer::State.new(pos: @scanner.pos, frames: @frames.dup, last_type: @last_type, comment_count: @comments.size)
+      ::Roupe::Lexer::State.new(
+        pos: @scanner.pos, frames: @frames.dup, last_type: @last_type, comment_count: @comments.size,
+        heredoc_line_end: @heredoc_line_end, heredoc_skip: @heredoc_skip
+      )
     end
 
     def restore(state)
       @scanner.pos = state.pos
       @frames = state.frames.dup
       @last_type = state.last_type
+      @heredoc_line_end = state.heredoc_line_end
+      @heredoc_skip = state.heredoc_skip
       if @comments.size > state.comment_count
         @comments = @comments.first(state.comment_count)
       end
@@ -201,10 +228,20 @@ module Roupe
 
     private def skip_space
       skipped = false
+      start = @scanner.pos
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
         skipped = true
       end
+      check_heredoc_line(start, @scanner.pos)
       skipped
+    end
+
+    # The line of a heredoc ends with a line break of its own, after which its body starts
+    private def check_heredoc_line(start, pos)
+      line_end = @heredoc_line_end
+      if line_end && start <= line_end && line_end < pos
+        raise ::Roupe::SyntaxError.new("the line of a heredoc must end before its body", location(line_end, line_end + 1))
+      end
     end
 
     private def skip_comment
@@ -349,9 +386,6 @@ module Roupe
           return bracket(:"⟧", start)
         end
         if mode == :expr_beg
-          if @scanner.check(::Roupe::Lexer::HEREDOC_START)
-            raise ::Roupe::SyntaxError.new("heredocs are not supported yet", location(start, start + 2))
-          end
           literal = lex_percent_start(start) || lex_character
           if literal
             return literal
@@ -470,10 +504,13 @@ module Roupe
     end
 
     private def lex_literal_part(frame)
+      start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
+        check_heredoc_line(start, @scanner.pos)
         return :words_separator
       end
       if @scanner.skip(frame.content)
+        check_heredoc_line(start, @scanner.pos)
         return :string_content
       end
       if frame.interpolate
@@ -515,6 +552,85 @@ module Roupe
         raise ::Roupe::SyntaxError.new("write `\#{...}` to interpolate a variable", location(start, start + 2))
       end
       nil
+    end
+
+    # `<<~EOS`, `<<~'EOS'` without escapes and interpolation, or `<<~"EOS"`. The body is read first, from the line after
+    # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
+    private def lex_heredoc_start(start, space)
+      if @scanner.check(/<<[~\-]?`/)
+        raise ::Roupe::SyntaxError.new("command literals are not supported", location(start, start + 3))
+      end
+      unless @scanner.skip(/<<~/)
+        raise ::Roupe::SyntaxError.new("write a heredoc as `<<~EOS`, whose body is indented with the code", location(start, start + 3))
+      end
+      if @frames.any? { |frame| frame.is_a?(::Roupe::Lexer::HeredocFrame) }
+        raise ::Roupe::SyntaxError.new("a heredoc in the body of a heredoc is not supported", location(start, start + 3))
+      end
+      quote = @scanner.scan(/['"]/)
+      identifier = @scanner.scan(/[A-Za-z_][A-Za-z0-9_]*/)
+      if identifier.nil? || (quote && !@scanner.skip(quote))
+        raise ::Roupe::SyntaxError.new("the name of a heredoc is a word, as `<<~EOS`", location(start, @scanner.pos))
+      end
+      resume = @scanner.pos
+      body_start = @heredoc_skip
+      unless body_start
+        line_end = @source.content.byteindex("\n", resume)
+        unless line_end
+          raise ::Roupe::SyntaxError.new("unterminated heredoc: `#{identifier}` is not found", location(start, resume))
+        end
+        @heredoc_line_end = line_end
+        body_start = line_end + 1
+      end
+      token = make_token(:heredoc_begin, start, space)
+      @frames.push(
+        ::Roupe::Lexer::HeredocFrame.new(
+          start_pos: start, identifier: identifier, interpolate: quote != "'", body_start: body_start, resume_pos: resume
+        )
+      )
+      @scanner.pos = body_start
+      token
+    end
+
+    # A run of the characters of a line of the body of a heredoc, with its line break, an interpolation, or the line
+    # of the name, which ends the body: its token has the location of the body and of the name
+    private def next_heredoc_part(frame)
+      start = @scanner.pos
+      content = @source.content
+      line_start = start == frame.body_start || content.getbyte(start - 1) == 10
+      if line_start
+        name = @scanner.check(/[ \t]*#{frame.identifier}(?=\r?\n|\z)/)
+        if name
+          name_end = start + name.bytesize
+          @scanner.pos = name_end
+          @scanner.skip(/\r?\n/)
+          @heredoc_skip = @scanner.pos
+          @frames.pop
+          @scanner.pos = frame.resume_pos
+          @last_type = :string_end
+          return ::Roupe::Token.new(
+            type: :string_end,
+            value: content.byteslice(frame.body_start, name_end - frame.body_start),
+            location: location(frame.body_start, name_end),
+            space_before: false
+          )
+        end
+      end
+      if @scanner.eos?
+        raise ::Roupe::SyntaxError.new("unterminated heredoc: `#{frame.identifier}` is not found", location(frame.start_pos, frame.resume_pos))
+      end
+      if frame.interpolate
+        interpolation = lex_interpolation_begin
+        if interpolation
+          return make_token(interpolation, start, false)
+        end
+        if @scanner.check(/\\\r?\n/)
+          raise ::Roupe::SyntaxError.new("a line of a heredoc does not go on in the next line with `\\`", location(start, start + 1))
+        end
+        @scanner.skip(/(?:[^\\\n#]|\\[^\n]|#(?![{@$]))+\n?|\n/)
+      else
+        @scanner.skip(/[^\n]+\n?|\n/)
+      end
+      make_token(:string_content, start, false)
     end
 
     private def raise_unterminated(frame)

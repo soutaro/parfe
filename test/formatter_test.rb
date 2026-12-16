@@ -51,6 +51,54 @@ class FormatterTest < Minitest::Test
     assert_format ":foo=\n", ":\"foo=\""
   end
 
+  # The body of a heredoc is indented under the line where it is, and printed after that line
+  def test_heredocs
+    assert_format(<<~'EXPECTED', <<~'INPUT')
+      def greet(name)
+        puts <<~EOS
+          Hello, #{name}!
+            "Indented" \t\\ \#{not}
+        EOS
+        x = [<<~'A', <<~B.strip] # two
+          raw \t #{a}
+
+        A
+          b
+        B
+        foo(
+          <<~EOS,
+            in a call
+          EOS
+          aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        )
+
+        x
+      end
+    EXPECTED
+      def greet(name)
+          puts <<~"EOS"
+        Hello, #{name}!
+          "Indented" \t\\ \#{not}
+        EOS
+        x = [<<~'A', <<~B.strip] # two
+      raw \t #{a}
+
+      A
+      b
+      B
+        foo(<<~EOS, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+                in a call
+              EOS
+
+        x
+      end
+    INPUT
+    # A line that would be read as indentation or as the end starts with an escape, and a body of spaces is not indented
+    assert_format("x = <<~EOS\n  \\s a\n   b\nEOS\n", "x = <<~EOS\n    \\s a\n    \\x20b\n EOS\n")
+    assert_format("x = <<~EOS\n  \\u{45}OS\nEOS\n", "x = <<~EOS\n\\x45OS\nEOS\n")
+    assert_formatted("x = <<~EOS\n   \nEOS\n")
+  end
+
   def test_calls
     assert_format "foo(x: x)\n", "foo x: x"
     assert_format "puts(xs.map { |x| x })\n", "puts xs.map { |x| x }"

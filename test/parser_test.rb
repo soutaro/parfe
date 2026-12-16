@@ -182,6 +182,46 @@ class ParserTest < Minitest::Test
     assert_equal [:RangeNode, { left: int(1), exclude_end: true }], statement("(1...)")[1][:body][1][:body][0]
   end
 
+  # The common indentation of the lines of a heredoc is removed, as Ruby does: a line of spaces and tabs does not count,
+  # a tab is up to the next multiple of 8 columns, and an escape or an interpolation is not indentation
+  def test_heredocs
+    assert_equal [:StringNode, { value: "a\n  b\n\n\tc \\n\n" }], statement("<<~'EOS'\n    a\n      b\n  \n    \tc \\n\n  EOS\n")
+    assert_equal [:StringNode, { value: "\ttab\n    eight\nfour\n" }], statement("<<~EOS\n\ttab\n        eight\n    four\nEOS\n")
+    assert_equal [:StringNode, { value: "  one\n\ttwo\n" }], statement("<<~\"EOS\"\n    one\n  \\ttwo\n  EOS\n")
+    assert_equal [:StringNode, { value: "  \n" }], statement("<<~EOS\n  \nEOS\n")
+    assert_equal [:StringNode, { value: "" }], statement("<<~EOS\nEOS\n")
+    assert_equal(
+      [:InterpolatedStringNode, { parts: [
+        [:StringNode, { value: "  " }],
+        [:EmbeddedStatementsNode, { statements: [:StatementsNode, { body: [call(:a)] }] }],
+        [:StringNode, { value: " y\nz\n" }]
+      ] }],
+      statement("<<~EOS\n    \#{a} y\n  z\nEOS\n")
+    )
+    # The rest of the line is read after the body, and the next line after the body
+    assert_equal(
+      [
+        [:LocalVariableWriteNode, { name: :x, value: [:ArrayNode, { elements: [
+          [:StringNode, { value: "a\n" }],
+          call(:strip, receiver: [:StringNode, { value: "b\n" }])
+        ] }] }],
+        call(:puts, arguments: [lvar(:x)])
+      ],
+      statements("x = [<<~A, <<~B.strip]\n  a\nA\n  b\nB\nputs x\n")
+    )
+    # The location of a heredoc is of `<<~EOS`, which the expression around it ends with
+    node = parse("foo(<<~EOS, 1)\n  a\nEOS\nbar\n").program.statements.body
+    assert_equal ["foo(<<~EOS, 1)", "bar"], node.map { |statement| statement.location.text }
+    heredoc = node[0].arguments[0]
+    assert_equal ["<<~EOS", "  a\nEOS"], [heredoc.location.text, heredoc.heredoc_location.text]
+
+    assert_syntax_error(
+      "a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant",
+      "def f(text = <<~EOS)\n  a\nEOS\nend\n"
+    )
+    assert_syntax_error("a heredoc is not in a specification", "def f → String\n  ensures ⟦<<~EOS⟧\n  a\nEOS\n")
+  end
+
   def test_assignments
     assert_equal(
       [:MultiWriteNode, {

@@ -13938,6 +13938,41 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+  # A heredoc is a string literal with the characters of its lines, without their common indentation
+  def test_texts_of_heredocs
+    assert_errors(
+      [
+        "20:4: the postcondition `result.text = \"b\"` of `indented` does not hold, when result.text = \"b\\n\""
+      ],
+      <<~'ROUPE'
+        class Greeter
+          pure def hello(name :: String) → String
+            ensures result.text = "Hello, " + name.text + "!\n  bye\n"
+            <<~EOS
+              Hello, #{name}!
+                bye
+            EOS
+          end
+
+          pure def raw → String
+            ensures result.text = "\\t \#{x}\n"
+            ensures result.size = 8
+            <<~'EOS'
+              \t #{x}
+            EOS
+          end
+
+          pure def indented → String
+            ensures result.text = "b"
+            <<~EOS
+              b
+            EOS
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_texts_in_formulas
     assert_errors(
       [

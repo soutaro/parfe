@@ -168,6 +168,37 @@ class EmitterTest < Minitest::Test
     assert_equal ["test.roupe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
   end
 
+  # A heredoc is kept, with the edits of the code in its interpolations, and its body stays in its lines
+  def test_heredocs
+    assert_emit(<<~'RUBY', <<~'ROUPE')
+      class Item
+        def show
+
+          text = <<~EOS
+            #{::Item.new().size} items
+          EOS
+          puts text, <<~'RAW'
+            #{raw} \t
+          RAW
+          text
+        end
+      end
+    RUBY
+      class Item
+        def show → String
+          raises ArgumentError
+          let text = <<~EOS
+            #{new Item().size} items
+          EOS
+          puts text, <<~'RAW'
+            #{raw} \t
+          RAW
+          text
+        end
+      end
+    ROUPE
+  end
+
   def test_new
     assert_emit(<<~RUBY, <<~ROUPE)
       class Item
