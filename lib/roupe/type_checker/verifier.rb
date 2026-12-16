@@ -2187,12 +2187,13 @@ module Roupe
         integer_terms(definition.node.decreases.terms, scope, "a measure")
       end
 
-      # The numbers of the terms of `decreases` of a measure or a lemma, which are integers
-      private def integer_terms(terms, scope, kind)
+      # The numbers of the terms of `decreases` of a measure, a lemma, or a method, which are integers. `labels` takes
+      # the texts of the values that they read.
+      def integer_terms(terms, scope, kind, labels = {})
         integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
         numbers = []
         terms.each do |term|
-          bound = value(term, scope, {})
+          bound = value(term, scope, labels)
           unless bound
             return nil
           end
@@ -2207,12 +2208,104 @@ module Roupe
 
       # That the numbers of `decreases` of a call are smaller than those where it is made: one of them is smaller and
       # the one of the caller is not negative, after those that are the same
-      private def smaller(called, caller)
+      def smaller(called, caller)
         alternatives = caller.each_index.map do |index|
           same = (0...index).map { |before| SMT.equality(called.fetch(before), caller.fetch(before)) }
           SMT.conjunction(same + [SMT.apply("<=", [SMT.number(0), caller.fetch(index)]), SMT.apply("<", [called.fetch(index), caller.fetch(index)])])
         end
         SMT.disjunction(alternatives)
+      end
+
+      # --- Terms of `decreases` of methods
+      #
+      # A term of `decreases` of a method is an integer, which is smaller where it is smaller and is not negative where
+      # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
+      # value of a `data`, which is smaller where it is the value of a field of it, as a value of a `data` is made after
+      # the values of its fields. Z3 reads the order of the values of `data` as `rank.of`, an integer of the values,
+      # which a query says is smaller of the value of a field of a `data`, of the type of a `data`, than of the value
+      # that has it.
+
+      # A term of `decreases` of the `kind`, `:integer`, `:set`, or `:data`, with its term: the number of an integer,
+      # and the members of a set
+      Ordered = Data.define(:kind, :term)
+
+      # The terms of `decreases` of a method, or nil after reporting an error. `labels` takes the texts of the values
+      # that they read.
+      def decreases_terms(terms, scope, kind, labels = {})
+        integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
+        terms.map do |term|
+          bound = value(term, scope, labels)
+          unless bound
+            return nil
+          end
+          if @subtyping.subtype?(bound.type, integer)
+            Ordered.new(kind: :integer, term: SMT.number_of(bound.term))
+          elsif set_members(bound.type)
+            Ordered.new(kind: :set, term: members_of(bound, term).fetch(0))
+          elsif data_values?(bound.type)
+            Ordered.new(kind: :data, term: bound.term)
+          else
+            error("`decreases` of #{kind} takes integers, sets, and values of `data`, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            return nil
+          end
+        end
+      end
+
+      # That the terms of `decreases` of a call are smaller than those where it is made: one of them is smaller, after
+      # those that are the same. It is nil where two of them are of different kinds.
+      def decreasing(called, caller)
+        unless called.size == caller.size && called.each_index.all? { |index| called.fetch(index).kind == caller.fetch(index).kind }
+          return nil
+        end
+        alternatives = caller.each_index.map do |index|
+          same = (0...index).map { |before| SMT.equality(called.fetch(before).term, caller.fetch(before).term) }
+          SMT.conjunction(same + [smaller_term(called.fetch(index), caller.fetch(index))])
+        end
+        SMT.disjunction(alternatives)
+      end
+
+      private def smaller_term(called, caller)
+        case caller.kind
+        when :integer
+          SMT.conjunction([SMT.apply("<=", [SMT.number(0), caller.term]), SMT.apply("<", [called.term, caller.term])])
+        when :set
+          SMT.conjunction([SMT.apply("set.subset", [called.term, caller.term]), SMT.negation(SMT.equality(called.term, caller.term))])
+        else
+          SMT.apply("<", [SMT.apply("rank.of", [called.term]), SMT.apply("rank.of", [caller.term])])
+        end
+      end
+
+      # Whether the values of the type are values of `data`, or nil
+      private def data_values?(subject)
+        found = members(subject).reject { |member| member.is_a?(Types::Nil) }
+        !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && data_path?(member.name) }
+      end
+
+      private def data_path?(path)
+        definition = @definitions.class_definition(path)
+        definition ? definition.kind == :data : false
+      end
+
+      # What the query says of `rank.of`, where it reads it: that it is smaller of the value of each field of a `data`
+      # that it reads, of the type of a `data` or nil, than of the value of the `data` that has it. Of nil, it is the
+      # smallest, and of a value of a `data`, larger than of those of its fields.
+      private def rank_facts(assertions)
+        used = {}
+        assertions.each { |assertion| SMT.functions(assertion, used) }
+        unless used.key?("rank.of")
+          return []
+        end
+        applications = []
+        assertions.each { |assertion| collect_applications(assertion, applications) }
+        applications.uniq.filter_map do |application|
+          family = @values.family(application.function)
+          path, _, _field = application.function.rpartition(".")
+          owner = path.split("::").map { |part| part.to_sym }
+          if family && !family.mutable && !path.empty? && data_path?(owner) && data_values?(family.type)
+            object = application.arguments.fetch(0)
+            SMT.implication(instance_of(owner, object), SMT.apply("<", [SMT.apply("rank.of", [application]), SMT.apply("rank.of", [object])]))
+          end
+        end
       end
 
       # --- Least predicates and least functions
@@ -3610,6 +3703,7 @@ module Roupe
           (mapped ? map_facts(maps.uniq, variables, applications.uniq) : []) +
           (setted ? set_facts(sets.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
+        all += rank_facts(all)
         names = {}
         functions = {}
         all.each do |assertion|
@@ -3648,6 +3742,9 @@ module Roupe
             fields = data_fields(data_path(name))
             commands << "(declare-fun #{SMT.quote(name)} (#{fields.map { "Value" }.join(" ")}) Value)"
           end
+        end
+        if functions.key?("rank.of")
+          commands << "(declare-fun rank.of (Value) Int)"
         end
         if functions.key?("own.of")
           commands << "(declare-fun own.of (Value) Value)"
