@@ -905,6 +905,30 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # `blk takes elements` begins with the name of the block too
+  def test_takes
+    assert_format(<<~ROUPE, <<~INPUT)
+      extern
+        class Bag⟨T⟩
+          pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
+            blk keeps items
+            blk takes items.elements, object
+            ensures result = object
+        end
+      end
+    ROUPE
+      extern
+        class Bag⟨T⟩
+          pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
+            blk keeps items
+            blk   takes items.elements,
+              object
+            ensures result = object
+        end
+      end
+    INPUT
+  end
+
   def test_calls_clauses
     assert_format(<<~ROUPE, <<~INPUT)
       extern

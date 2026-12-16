@@ -10681,6 +10681,126 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A method of `extern` says what it gives its block, `blk takes elements`, of the state where it begins: the block of
+  # `each` of an array is given an element of the array, which is smaller than the value of a `data` that has the
+  # array, frozen, in a field
+  def test_blocks_given_elements
+    assert_errors(
+      [
+        "72:6: the block of `wrong` is `blk`: write `blk takes`",
+        "74:6: `blk` takes 1 argument, and `blk takes` gives 2",
+        "76:6: `none` takes no block, which `blk takes` is of",
+        "81:6: `blk takes` is written once, with what each parameter of the block is given",
+        "78:16: `nothing` is not a parameter or a variable",
+        "98:4: `blk takes` is written of the methods of `extern`, whose bodies are not read",
+        "50:27: `decreases t` of `other` does not decrease at the call `other(x, xs)`",
+        "59:49: `decreases t` of `sliced` does not decrease at the call `sliced(pair.fetch(0))`"
+      ],
+      <<~ROUPE
+        data Leaf(value :: Integer)
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+        end
+
+        type tree = Leaf | Node
+
+        module Walk
+          # The block of `each` is given an element of the array
+          def self.count(t :: tree) → Integer
+            decreases t
+            if t.is_a?(Node)
+              var total = 0
+              t.children.each { |c| total += count(c) }
+              total
+            else
+              1
+            end
+          end
+
+          def self.leafy?(t :: tree) → bool
+            decreases t
+            t.is_a?(Node) ? t.children.any? { |c| leafy?(c) } : true
+          end
+
+          def self.leaves(t :: tree) → Array⟨Leaf⟩
+            decreases t
+            t.is_a?(Node) ? t.children.flat_map { |c| leaves(c) } : [t]
+          end
+
+          def self.numbered(t :: tree) → Integer
+            decreases t
+            var total = 0
+            if t.is_a?(Node)
+              t.children.each_with_index { |c, i| total += numbered(c) + i }
+            end
+            total
+          end
+
+          def self.sizes(t :: tree) → Array⟨Integer⟩
+            decreases t
+            t.is_a?(Node) ? t.children.map { |c| sizes(c).size } : []
+          end
+
+          # An element of another array
+          def self.other(t :: tree, xs :: frozen Array⟨tree⟩) → Integer
+            decreases t
+            var total = 0
+            xs.each { |x| total += other(x, xs) }
+            total
+          end
+
+          # `each_slice` gives arrays of the elements, which `takes` does not say
+          def self.sliced(t :: tree) → Integer
+            decreases t
+            var total = 0
+            if t.is_a?(Node)
+              t.children.each_slice(2) { |pair| total += sliced(pair.fetch(0)) }
+            end
+            total
+          end
+        end
+
+        extern
+          module Bag
+            # A method of `extern` says what it gives its block
+            pure def self.each⟨T⟩(items :: frozen Array⟨T⟩, &blk :: λ(T) → void) → nil
+              blk keeps items
+              blk takes items.elements
+            pure def self.wrong⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
+              block takes items.elements
+            pure def self.many⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T) → void) → nil
+              blk takes items.elements, items
+            pure def self.none⟨T⟩(items :: view Array⟨T⟩) → nil
+              blk takes items.elements
+            pure def self.unknown⟨T⟩(&blk :: λ(T) → void) → nil
+              blk takes nothing
+            pure def self.twice⟨T⟩(items :: view Array⟨T⟩, &blk :: λ(T, T) → void) → nil
+              blk takes items.elements
+              blk takes items.elements, items.elements
+          end
+        end
+
+        module Walked
+          def self.count(t :: tree) → Integer
+            decreases t
+            var total = 0
+            if t.is_a?(Node)
+              Bag.each(t.children) { |c| total += count(c) }
+            end
+            total
+          end
+        end
+
+        class Program
+          def run(&blk :: λ(Integer) → void) → void
+            blk takes 1
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The body of `ractor` runs in another Ractor, with copies of the variables that it lists: it uses no other variable,
   # no instance variable, and no method of the class, and it is an escaping block, which changes only the objects that
   # it creates, ends, and raises no checked exception. `value` waits for it, and `diverges`, so no body waits.
