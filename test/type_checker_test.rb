@@ -10346,7 +10346,10 @@ class TypeCheckerTest < Minitest::Test
         "68:15: `loose` is not compatible with `Bag#loose`: its block keeps `self`, which the block of the parent does not",
         "95:12: the block of `each` can change `xs` at the end of the block, and `each` says that its block keeps it",
         "109:8: the block of `each` can change `xs` at `next`, and `each` says that its block keeps it",
-        "116:27: the block of `map` can change `xs.each_with_index` at the end of the block, and `map` says that its block keeps it"
+        "116:27: the block of `map` can change `xs.each_with_index` at the end of the block, and `map` says that its block keeps it",
+        "146:14: the block of `each` can change `xs` at the end of the block, and `each` says that its block keeps it",
+        "179:10: the block of `each` can change `xs` at `next`, and `each` says that its block keeps it",
+        "174:6: the block of `each` can change `xs` at the end of the loop, and `each` says that its block keeps it"
       ],
       <<~ROUPE
         class Bag
@@ -10470,6 +10473,68 @@ class TypeCheckerTest < Minitest::Test
           def self.bags(bag :: Bag, log :: Array⟨Integer⟩) → void
             modifies bag, log
             bag.each { |x| log << x }
+          end
+
+          # The inner call keeps `xs`, as each of its rounds does, so the outer round keeps it too
+          def self.nested(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              xs.each { |y| log << y }
+            end
+            log
+          end
+
+          # The inner block keeps what the outer one keeps too
+          def self.apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              ys.each { |y| log << y }
+            end
+            log
+          end
+
+          def self.inner_grows(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+            requires xs ≠ ys
+            modifies xs
+            xs.each do |x|
+              ys.each { |y| xs << y }
+            end
+          end
+
+          # A frozen array does not change
+          def self.frozen(xs :: frozen Array⟨Integer⟩, log :: Array⟨Integer⟩) → void
+            modifies log
+            xs.each { |x| log << x }
+          end
+
+          # A loop in the block keeps what the block keeps
+          def self.loops(xs :: Array⟨Integer⟩) → Array⟨Integer⟩
+            let log = [] :: Array⟨Integer⟩
+            xs.each do |x|
+              var i = 0
+              while i < 3
+                decreases 3 - i
+                log << i
+                i += 1
+              end
+            end
+            log
+          end
+
+          def self.loop_grows(xs :: Array⟨Integer⟩) → void
+            modifies xs
+            xs.each do |x|
+              var i = 0
+              while i < 3
+                decreases 3 - i
+                i += 1
+                if i == 2
+                  xs << i
+                  next
+                end
+                xs << i
+              end
+            end
           end
         end
       ROUPE

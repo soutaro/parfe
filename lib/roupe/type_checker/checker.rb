@@ -2632,6 +2632,13 @@ module Roupe
         entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], locals, context))
         keeps = keeps_invariants([condition_node, body], locals, "before the loop", condition_node.location, context)
         entry = kept_invariants(entry, keeps, context)
+        # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
+        kept = context.keeping.map do |keeping|
+          keeping.with(pairs: kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)] })
+        end
+        kept.each do |keeping|
+          keeping.pairs.each { |family, object, value| entry = entry.assume(SMT.equality(entry.read(family, object), value)) }
+        end
         invariants.each do |clause|
           term = translate(clause.formula, state_scope(entry, type_context(context)), {}, false)
           if term
@@ -2644,7 +2651,7 @@ module Roupe
         takes = taken_names([condition_node, body], context)
         loop_context = context.with(
           breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [], loop_invariants: invariants,
-          loop_decreasing: loop_decreasing(contract, round, location, context), keeping: [], held: context.held + locals.variables.keys,
+          loop_decreasing: loop_decreasing(contract, round, location, context), keeping: kept, held: context.held + locals.variables.keys,
           takes: takes, keeps: keeps
         )
         body_typed = statements(body, round, loop_context, nil)
@@ -2652,6 +2659,7 @@ module Roupe
           check_loop_invariants(invariants, body_typed.locals, "at the end of the loop", context)
           check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop")
           check_round(body_typed.locals, loop_context, "at the end of the loop", body ? body.location : condition_node.location)
+          check_keeping(body_typed.locals, loop_context, "at the end of the loop", location)
         end
         # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
         # invariants of the loop need not hold
@@ -4090,6 +4098,10 @@ module Roupe
           targets = keeping_targets(name, method_block.kept, during, positional, keywords, parameters, values, splat, current, prepare)
           during = during ? during.with(kept: targets) : During.new(families: [], keeps: false, kept: targets)
         end
+        # A block in a round of another block keeps what that one keeps
+        if during && !context.keeping.empty? && method_block && !method_block.escaping
+          during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
+        end
         # `each_with_object` gives its block the object that it is given, after each element
         if during && during.callee == "Array#each_with_object" && positional.size == 1 && !splat
           object = values[positional[0]] || simple_value(positional[0], current)
@@ -4547,7 +4559,20 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        escapes ? after : kept_after(after, released, during)
+      end
+
+      # What the block of a call keeps is as it was before the call after its rounds, as each round keeps it
+      private def kept_after(after, before, during)
+        unless during
+          return after
+        end
+        during.kept.reduce(after) do |current, keeping|
+          kept_state(keeping.bound, before).reduce(current) do |state, (family, object)|
+            state.assume(SMT.equality(state.read(family, object), before.read(family, object)))
+          end
+        end
       end
 
       # The free variables that are not inferred yet are `unknown`
@@ -7071,11 +7096,12 @@ module Roupe
       # `var` instance variables, and those of the objects in its instance variables of `own T` and `unique T`, which
       # are of its representation, to a depth that does not depend on the classes, so that a caller keeps what a method
       # of a class that inherits the class of its receiver reads. An enumerator, as that of `each_with_index`, reads an
-      # array that is not known.
+      # array that is not known, and a frozen object does not change.
       private def kept_state(bound, locals, depth = 2)
         pairs = []
         members(bound.type).each do |member|
-          unless named?(member)
+          # A frozen object does not change
+          unless named?(member) && !(member.is_a?(Types::ClassInstance) && member.ownership == :frozen)
             next
           end
           if [[:Enumerator], [:IndexedEnumerator]].include?(member.name)
