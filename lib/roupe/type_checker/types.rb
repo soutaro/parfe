@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are

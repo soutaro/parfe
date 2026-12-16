@@ -1392,18 +1392,18 @@ class LinkerTest < Minitest::Test
     lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
     assert_equal(
-      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 26930, sum_to(n) = -1"],
+      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "")))
     )
     assert_equal(
       [
         "src/sums.roupeb:2:2: `sum_to_nonnegative` does not call itself, and has no `decreases`",
-        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 15923, sum_to(n) = -1"
+        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"
       ],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)", "assert n > 0")))
     )
     assert_equal(
-      ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 283, sum_to(n) = -1"],
+      ["src/sums.roupe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub(/\Alemma.*?^end\n/m, "")))
     )
     assert_equal(

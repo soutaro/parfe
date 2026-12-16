@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # What a name stands for in a formula: the SMT term of its value, and its type
@@ -96,18 +98,18 @@ module Roupe
       VALUES_MARK = ", when "
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      OBSERVED = [[:Array], [:Hash], [:String], [:Set]].freeze
+      OBSERVED = [[:Array], [:Hash], [:String], [:Set]]
 
       # The functions of the sets and of the maps, which a query defines with the arrays
-      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"].freeze
+      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"]
 
-      def initialize(definitions, subtyping, values, diagnostics)
+      def initialize(definitions, subtyping, values, diagnostics, solver)
         @definitions = definitions
         @subtyping = subtyping
         @values = values
-        @solver = SMT::Solver.new
+        @solver = solver
         @diagnostics = diagnostics
-        # The error of the first proof that Z3 did not run for, which `close` reports
+        # The error of the first proof that Z3 did not run for
         @unavailable = nil
         @checked = {}
         # Whether the objects of each class can be shared while they have owners, and the classes whose methods give
@@ -163,15 +165,9 @@ module Roupe
         @changing = false
       end
 
-      # Stops Z3. When it did not run, the proofs were not checked: one error says so, where the first of them is.
-      def close
-        @solver.close
-        unavailable = @unavailable
-        if unavailable
-          @diagnostics << unavailable
-        end
-        @unavailable = nil
-      end
+      # The error of the first proof that Z3 did not run for, or nil: when it did not run, the proofs were not checked,
+      # which one error says, where the first of them is
+      attr_reader :unavailable
 
       private def error(message, location)
         @diagnostics << Diagnostic.new(message: message, location: location)
@@ -3525,8 +3521,8 @@ module Roupe
           # The query is wrong, and the others can be right: each of them is reported
           error("#{message}: Z3 does not accept the query: #{answer.message || ""}", location)
         else
-          # Z3 does not run for any proof. The error is kept until `close`, as the errors of a check that is tried are
-          # taken back.
+          # Z3 does not run for any proof. The error is kept apart, as the errors of a check that is tried are taken
+          # back.
           unless @unavailable
             @unavailable = Diagnostic.new(message: "cannot check the contracts: #{answer.message || "Z3 fails"}", location: location)
           end

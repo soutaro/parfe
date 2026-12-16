@@ -112,6 +112,52 @@ class CLITest < Minitest::Test
     end
   end
 
+  # `-j N` is the number of the method bodies, the lemmas, and the measures that are checked at the same time
+  def test_check_with_jobs
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::Dir.mkdir(::File.join(dir, "src"))
+      ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\n  def b → Integer\n  def c → Integer\nend\n")
+      ::File.write(::File.join(dir, "src", "a.roupeb"), <<~ROUPE)
+        class A
+          def a
+            "a"
+          end
+
+          def b
+            2
+          end
+
+          def c
+            :c
+          end
+        end
+      ROUPE
+      errors = "src/a.roupeb:3:4: expected `Integer`, but `String`\nsrc/a.roupeb:11:4: expected `Integer`, but `Symbol`\n"
+      [["-j", "1"], ["-j", "2"], ["--jobs", "8"]].each do |options|
+        status, stdout, stderr = run_cli("check", *options, ::File.join(dir, "roupe.yml"))
+
+        assert_equal 1, status, options.inspect
+        assert_equal "2 errors\n", stdout, options.inspect
+        assert_equal errors, stderr, options.inspect
+      end
+      status, stdout, stderr = run_cli("check", ::File.join(dir, "roupe.yml"), "--jobs", "3")
+
+      assert_equal 1, status
+      assert_equal "2 errors\n", stdout
+      assert_equal errors, stderr
+    end
+  end
+
+  def test_check_usage
+    [["a", "b"], ["-j"], ["-j", "0"], ["-j", "two"], ["--jobs", "-1"], ["-j", "1.5", "a"]].each do |arguments|
+      status, _, stderr = run_cli("check", *arguments)
+
+      assert_equal 1, status, arguments.inspect
+      assert_equal "Usage: roupe check [-j N] [CONFIG]\n", stderr, arguments.inspect
+    end
+  end
+
   def test_build_without_config
     ::Dir.mktmpdir do |dir|
       status, _, stderr = run_cli("build", ::File.join(dir, "roupe.yml"))
@@ -396,9 +442,11 @@ class CLITest < Minitest::Test
   end
 
   def test_review_usage
-    status, _, stderr = run_cli("review", "a", "b")
+    [["a", "b"], ["-j", "0"]].each do |arguments|
+      status, _, stderr = run_cli("review", *arguments)
 
-    assert_equal 1, status
-    assert_equal "Usage: roupe review [CONFIG]\n", stderr
+      assert_equal 1, status, arguments.inspect
+      assert_equal "Usage: roupe review [-j N] [CONFIG]\n", stderr, arguments.inspect
+    end
   end
 end

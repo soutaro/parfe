@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # Where the code is: the class whose instance variables it sees, `self`, the namespaces of the names, the type
@@ -120,6 +122,26 @@ module Roupe
       end
     end
 
+    # A part of the program that is checked on its own: the body of a method, a lemma with its proof, or a measure,
+    # which `node` is, with the context of the body of the class or of the file where it is written. Its check reads
+    # the declarations and its own code, and nothing that the check of another task finds, so the tasks are checked in
+    # any order, each by a checker of its own, and what is found of one is the same whatever the others are.
+    # `declared`, `reported`, and `trusted` are the numbers of the errors of the definitions, of the errors of the
+    # checker, and of the methods that the proofs trust, which the code before the task in the files has: those of the
+    # task are after them.
+    Task = Data.define(:node, :context, :declared, :reported, :trusted) do
+      # The bytes of the code, which tell the tasks that take long
+      def size
+        location = node.location
+        location.end_pos - location.start_pos
+      end
+    end
+
+    # What a checker has found: the errors of the definitions and its own, the methods of `extern` that the code calls,
+    # the error of the first proof that Z3 did not run for, and the calls of the methods of the program in the bodies
+    # that it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other
+    Outcome = Data.define(:declared, :reported, :trusted, :unavailable, :calls)
+
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
       # The calls in class bodies that declare members, which the definitions have read
@@ -138,7 +160,7 @@ module Roupe
       # What an error of an `ensure` clause says after its message, before how the code has left
       CLEANUP_MARK = ", where the `ensure` clause runs after "
 
-      def initialize(definitions)
+      def initialize(definitions, solver)
         @definitions = definitions
         # The subtyping with the type parameters where the checked code is
         @subtyping = Subtyping.new(definitions)
@@ -146,7 +168,7 @@ module Roupe
         @counter = 0
         @values = Values.new
         # The contracts are read without the type parameters of the code
-        @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics)
+        @verifier = Verifier.new(definitions, Subtyping.new(definitions), @values, @diagnostics, solver)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
         @represented = {}
         # Whether each `initialize`, by its node, can give `self` to another object
@@ -167,6 +189,8 @@ module Roupe
         # The methods of `extern` that the bodies of the methods call, by their declarations
         @trusted = {}
         @trusted.compare_by_identity
+        # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
+        @tasks = []
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = MethodCalls.new
@@ -175,21 +199,52 @@ module Roupe
         @argument_types = {}.compare_by_identity
       end
 
-      attr_reader :diagnostics
-
-      # The methods of `extern` that the bodies of the methods call, in the order of the calls: no proof reads their
-      # bodies, so the proofs of the specifications take their types and their contracts as they are declared
-      def trusted
-        @trusted.values
+      # What is found so far. The methods of `extern` that the bodies of the methods call are in the order of the
+      # calls: no proof reads their bodies, so the proofs of the specifications take their types and their contracts as
+      # they are declared.
+      def outcome
+        Outcome.new(
+          declared: @definitions.diagnostics, reported: @diagnostics, trusted: @trusted.values, unavailable: @verifier.unavailable,
+          calls: @method_calls.calls
+        )
       end
 
-      # Stops Z3
-      def close
-        @verifier.close
+      # The method bodies, the lemmas, and the measures of the files that are read, in their order, which
+      # `check_program` does not check. They are frozen copies, with the syntax trees themselves: the check of a task
+      # changes nothing of it, and a Ractor reads it.
+      def tasks
+        Ractor.make_shareable(@tasks, copy: true)
       end
 
       def check_program(program)
         body(program.statements, Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, []))
+      end
+
+      # Checks the task
+      def check_task(task)
+        node = task.node
+        context = task.context
+        case node
+        when AST::DefNode
+          method_body(node, context)
+        when AST::MeasureNode
+          measure = @definitions.resolve_measure(node.name, context.scopes)
+          if measure
+            @verifier.check_measure(measure)
+          end
+        when AST::LemmaNode
+          lemma = @definitions.resolve_lemma(node.name, context.scopes)
+          if lemma
+            @verifier.check_lemma(lemma, context.scopes)
+          end
+        end
+      end
+
+      # The task of the statement, which is checked after the files are read
+      private def add_task(statement, context)
+        @tasks << Task.new(
+          node: statement, context: context, declared: @definitions.diagnostics.size, reported: @diagnostics.size, trusted: @trusted.size
+        )
       end
 
       # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
@@ -361,7 +416,9 @@ module Roupe
               check_signature(statement, current_context)
               check_override(statement, current_context)
               check_formula_method(statement, current_context)
-              method_body(statement, current_context)
+              if statement.body
+                add_task(statement, current_context)
+              end
             else
               # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
               # object, and no class declares
@@ -389,13 +446,13 @@ module Roupe
           when AST::MeasureNode
             measure = @definitions.resolve_measure(statement.name, current_context.scopes)
             if measure && measure.node.equal?(statement)
-              @verifier.check_measure(measure)
+              add_task(statement, current_context)
             end
           when AST::LemmaNode
             # A lemma of a specification is checked where the implementation proves it
             lemma = @definitions.resolve_lemma(statement.name, current_context.scopes)
             if lemma && lemma.node.equal?(statement)
-              @verifier.check_lemma(lemma, current_context.scopes)
+              add_task(statement, current_context)
             end
           when AST::CallNode
             if statement.receiver.nil? && DECLARING_CALLS.include?(statement.name)
@@ -7471,8 +7528,10 @@ module Roupe
       end
 
       # The methods that call each other have `decreases`, with as many terms, which each call between them makes
-      # smaller, and a method that does not call itself has no `decreases`
-      def check_terminations
+      # smaller, and a method that does not call itself has no `decreases`. The calls are those that the checks of the
+      # tasks have read, in `outcomes`, in the order of the tasks.
+      def check_terminations(outcomes)
+        outcomes.each { |outcome| @method_calls.read(outcome.calls) }
         grouped, alone = @method_calls.groups
         grouped.each do |group|
           # A method that does not diverge and calls one that does is an error at the call, so a group with one is

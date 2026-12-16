@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # Writes the assertions of a query without their quantifiers. Z3 does not read them: the facts that a query adds

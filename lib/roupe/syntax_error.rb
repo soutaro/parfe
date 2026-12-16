@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   class SyntaxError < ::StandardError
     attr_reader :location

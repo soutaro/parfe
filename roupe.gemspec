@@ -19,5 +19,5 @@ Gem::Specification.new do |spec|
   spec.executables   = ["roupe"]
   spec.require_paths = ["lib"]
 
-  spec.required_ruby_version = ">= 4.0.0"
+  spec.required_ruby_version = ">= 4.1.0.preview2"
 end
