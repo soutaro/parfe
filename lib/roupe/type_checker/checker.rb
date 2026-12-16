@@ -4757,7 +4757,7 @@ module Roupe
                 value =
                   if default
                     simple_value(default, before)
-                  elsif @definitions.nilable?(data_field.type)
+                  elsif data_field.optional
                     @verifier.nil_value
                   end
                 field = @verifier.accessor(bound.type, data_field.name)

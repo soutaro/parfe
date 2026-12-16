@@ -78,9 +78,10 @@ module Roupe
     # An invariant of a class, with the context of the types and the measures of its formula
     Invariant = Data.define(:node, :type_context)
 
-    # A field of a `data`, as it is declared, with its default value, a literal
-    FieldDefinition = Data.define(:name, :type, :visibility, :default) do
-      def initialize(default: nil, **fields)
+    # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
+    # optional keyword
+    FieldDefinition = Data.define(:name, :type, :visibility, :default, :optional) do
+      def initialize(default: nil, optional: false, **fields)
         super
       end
     end
@@ -505,8 +506,11 @@ module Roupe
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
           definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name))
-          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value))
-          if field.value || nilable?(field_type)
+          # A field of a type that has nil as it is written is nil where `new` does not give it, as the Ruby has it. One
+          # of an alias of such a type is given, as the Ruby, which does not read the alias, needs it.
+          optional = !field.value.nil? || AST::Types.nilable?(field.type)
+          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional))
+          if optional
             optional_keywords[field.name] = field_type
           else
             required_keywords[field.name] = field_type

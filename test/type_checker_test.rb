@@ -10860,7 +10860,8 @@ class TypeCheckerTest < Minitest::Test
         "5:11: expected `T`, but `Integer`",
         "26:4: the postcondition `result.depth = 1` of `wrong_depth` does not hold, when result.depth = 0",
         "31:4: the postcondition `result.note ≠ nil` of `wrong_note` does not hold, when result.note = nil",
-        "35:8: `new` needs the keywords `name`"
+        "35:8: `new` needs the keywords `name`",
+        "40:8: `new` needs the keywords `note`"
       ],
       <<~ROUPE
         data Wrong⟨T⟩(
@@ -10899,6 +10900,16 @@ class TypeCheckerTest < Minitest::Test
           pure def missing → Locals
             new Locals()
           end
+
+          # The Ruby, which does not read the alias, needs the field
+          pure def aliased → Aliased
+            new Aliased()
+          end
+        end
+
+        type maybe = String?
+
+        data Aliased(note :: maybe)
         end
       ROUPE
     )
