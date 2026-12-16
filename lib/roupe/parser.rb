@@ -3216,7 +3216,23 @@ module Roupe
         raise_expected("`of`")
       end
       advance(:spec)
-      ::Roupe::AST::CallsNode.new(names: names, target: parse_term, location: location_from(start))
+      target = nil
+      type = nil
+      if peek.type == :constant || peek.type == :"::"
+        # `calls succ of T`: the values of a type
+        switch_mode(:type)
+        type = parse_type
+        switch_mode(:spec)
+      else
+        target = parse_term
+      end
+      having = nil
+      if peek.type == :identifier && peek.value == "with"
+        # `calls == of other with to_str`: only of the objects of the classes with the method
+        advance(:expr_end)
+        having = parse_def_name
+      end
+      ::Roupe::AST::CallsNode.new(names: names, target: target, type: type, having: having, location: location_from(start))
     end
 
     # `blk keeps self, xs`: the objects that the block of the method does not change

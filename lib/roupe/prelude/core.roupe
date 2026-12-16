@@ -69,7 +69,8 @@ extern
     final pure def instance_of?(klass :: Module) → bool
     pure def class → Class
     pure def to_s → String
-    # Calls `inspect` of the instance variables of an object of a class without its own, which `calls` does not say
+    # Calls `inspect` of the instance variables of an object of a class of the program without its own, which the
+    # type checker reads, as `calls` cannot name them
     pure def inspect → String
     pure def hash → Integer
     pure def eql?(other :: unknown) → bool
@@ -219,8 +220,9 @@ extern
     # The characters of the string, which the contracts read
     model text :: text
 
-    # Calls `==` of an object that is not a string and has `to_str`, which `calls` does not say
+    # Calls `==` of an object that is not a string and has `to_str`, with the string
     pure def ==(other :: unknown) → bool
+      calls == of other with to_str
     pure def +(other :: view String) → fresh String
       ensures result.text = text + other.text
     pure def *(count :: Integer) → fresh String
@@ -333,8 +335,10 @@ extern
     # The elements in their order
     model elements :: seq⟨T⟩
 
+    # Calls `==` of an object that is not an array and has `to_ary`, with the array
     pure def ==(other :: unknown) → bool
       calls == of elements
+      calls == of other with to_ary
     pure def eql?(other :: unknown) → bool
       calls eql? of elements
     pure def hash → Integer
@@ -565,9 +569,11 @@ extern
     # finds a key only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
     model entries :: map⟨K, V⟩
 
+    # Calls `==` of an object that is not a hash and has `to_hash`, with the hash
     pure def ==(other :: unknown) → bool
       calls hash, eql? of entries.keys
       calls == of entries
+      calls == of other with to_hash
     pure def [](key :: K) → V?
       calls hash, eql? of key
       ensures result = entries[key]
@@ -633,18 +639,31 @@ extern
     pure def to_a → fresh Array⟨[K, V]⟩
     pure def to_h → Hash⟨K, V⟩
   end
-  # A range without an end, `1..`, is of `Range⟨Integer | nil⟩`, whose `each` and `map` do not end. `each` of a range
-  # of objects of the program calls their `succ` and `<=>`, which `calls` does not say.
+  # A range without an end, `1..`, is of `Range⟨Integer | nil⟩`, whose `each` and `map` do not end. The methods that
+  # make the elements call `succ` of the values from the beginning, and `<=>` with the end, until they reach it, which
+  # a value of a class of the program is not known to do, and `include?` calls `==` of the elements too, of a range of
+  # values that are not numbers.
   class Range⟨out T⟩
     pure def ==(other :: unknown) → bool
+      calls == of T
+    pure def ===(other :: unknown) → bool
+      calls <=> of T
+    pure def inspect → fresh String
+      calls inspect of T
+    pure def to_s → fresh String
+      calls to_s of T
     pure def first → T
     pure def last → T
     pure def begin → T?
     pure def end → T?
     pure def include?(value :: unknown) → bool
+      calls succ, <=>, == of T
     pure def each(&blk :: λ(T) → void) → self
+      calls succ, <=> of T
     pure def map⟨U⟩(&blk :: λ(T) → U) → fresh Array⟨U⟩
+      calls succ, <=> of T
     pure def to_a → fresh Array⟨T⟩
+      calls succ, <=> of T
   end
   class Set⟨T⟩
     # The members. The contracts that read them are known of a set whose members are compared by identity, as the keys
@@ -835,11 +854,16 @@ extern
     pure def value → T
       diverges
   end
+  # Ruby calls `detailed_message` of an exception that stops the program, which calls `message`, where it prints it
   class Exception
     pure def ==(other :: unknown) → bool
     def initialize(message = nil :: String?) → void
     pure def message → String
+      calls to_s of self
     pure def full_message → String
+      calls detailed_message, message of self
+    pure def inspect → String
+      calls to_s of self
     pure def backtrace → Array⟨String⟩?
   end
   class NoMemoryError < Exception

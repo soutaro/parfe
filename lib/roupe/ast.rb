@@ -379,8 +379,11 @@ module Roupe
     KeepsNode = ::Data.define(:block, :block_location, :targets, :location)
 
     # `calls to_s of elements` of a method of `extern`: it calls the methods of `names` of the values of `target`, a
-    # term, of each element of a sequence and each member of a set, which can be methods of the program
-    CallsNode = ::Data.define(:names, :target, :location)
+    # term, of each element of a sequence and each member of a set, or of the values of `type`, as `calls succ of T`,
+    # one of which is nil, which can be methods of the program. `having`, of `calls == of other with to_str`, is the
+    # name of a method that a class has where the method calls them of its objects, and nil where it calls them of
+    # every value.
+    CallsNode = ::Data.define(:names, :target, :type, :having, :location)
 
     # `model state :: :open | :ordered` in a class body: a part of the state of the objects as the contracts read it,
     # which the code does not see
