@@ -87,9 +87,10 @@ module Roupe
     # An invariant of a class, with the context of the types and the measures of its formula
     Invariant = Data.define(:node, :type_context)
 
-    # A field of a `data`, as it is declared, with its default value, a literal
-    FieldDefinition = Data.define(:name, :type, :visibility, :default) do
-      def initialize(default: nil, **fields)
+    # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
+    # optional keyword
+    FieldDefinition = Data.define(:name, :type, :visibility, :default, :optional) do
+      def initialize(default: nil, optional: false, **fields)
         super
       end
     end
@@ -180,6 +181,7 @@ module Roupe
         programs.each { |program| definitions.declare(program.statements, [], definitions.top_scopes) }
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
+        definitions.check_differences
         definitions
       end
 
@@ -197,6 +199,11 @@ module Roupe
         # The types of the aliases, which are resolved once
         @expanded = {}
         @diagnostics = []
+        # The differences of the declarations with their locations, which are checked once the classes are known
+        @differences = []
+        # The ancestors of the classes that the differences read, once they are known
+        @difference_subtyping = nil
+        @checking_difference = false
       end
 
       def private_type?(name)
@@ -508,8 +515,11 @@ module Roupe
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
           definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name))
-          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value))
-          if field.value || nilable?(field_type)
+          # A field of a type that has nil as it is written is nil where `new` does not give it, as the Ruby has it. One
+          # of an alias of such a type is given, as the Ruby, which does not read the alias, needs it.
+          optional = !field.value.nil? || AST::Types.nilable?(field.type)
+          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional))
+          if optional
             optional_keywords[field.name] = field_type
           else
             required_keywords[field.name] = field_type
@@ -620,6 +630,174 @@ module Roupe
       end
 
       # A model is declared with its type, and is the value of an instance variable of this type
+      # The differences, which read the ancestors of the classes, are checked after the definitions
+      def check_differences
+        @difference_subtyping = Subtyping.new(self)
+        @differences.each { |difference, location| check_difference(difference, location) }
+        @differences.clear
+      end
+
+      private def check_difference(difference, location)
+        @checking_difference = true
+        message = difference(difference, [difference]).fetch(1)
+        if message
+          error(message, location)
+        end
+      ensure
+        @checking_difference = false
+      end
+
+      # The members of the first argument of a difference without those of the second, with the message of an error.
+      # A member of a class is taken away with its subclasses; one whose values are only some of those of a member
+      # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
+      # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
+      private def difference(subject, expanding)
+        type = subject.arguments.fetch(0)
+        removed = subject.arguments.fetch(1)
+        members = flat_members(type, expanding)
+        taken = flat_members(removed, expanding)
+        unless members && taken
+          return [Types::Invalid.new, "`#{subject}` is a member of itself", true]
+        end
+        if (members + taken).any? { |member| member.is_a?(Types::Invalid) }
+          return [Types::Invalid.new, nil, false]
+        end
+        taken.each do |member|
+          unless member.is_a?(Types::ClassInstance) || member.is_a?(Types::Nil) || member.is_a?(Types::Literal) || member.is_a?(Types::Bool)
+            return [Types::Invalid.new, "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false]
+          end
+        end
+        subtyping = @difference_subtyping || Subtyping.new(self)
+        kept = []
+        members.each do |member|
+          classes = value_classes(member, subtyping)
+          unless classes
+            return [Types::Invalid.new, "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false]
+          end
+          inside = false
+          taken.each do |away|
+            case removal(member, classes, away, subtyping)
+            when :all
+              inside = true
+            when :some
+              return [Types::Invalid.new, "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false]
+            end
+          end
+          unless inside
+            kept << member
+          end
+        end
+        [Types.union(kept), nil, false]
+      end
+
+      # The members of the type, with the aliases expanded, or nil where an alias is a member of itself
+      private def flat_members(subject, expanding)
+        case subject
+        when Types::Alias
+          if expanding.include?(subject)
+            return nil
+          end
+          inner = expanding + [subject]
+          if subject.name == Types::DIFFERENCE
+            result = difference(subject, inner)
+            # The error of a difference that is not a cycle is reported where it is written
+            return result.fetch(2) ? nil : flat_members(result.fetch(0), inner)
+          end
+          flat_members(expand(subject), inner)
+        when Types::Union
+          members = []
+          subject.types.each do |member|
+            found = flat_members(member, expanding)
+            unless found
+              return nil
+            end
+            members.concat(found)
+          end
+          members
+        when Types::Bottom
+          []
+        else
+          [subject]
+        end
+      end
+
+      # The classes of the values of a member of a difference, or nil of one of any class
+      private def value_classes(member, subtyping)
+        case member
+        when Types::ClassInstance
+          [member]
+        when Types::Nil
+          [Types::ClassInstance.new(name: [:NilClass], arguments: [])]
+        when Types::Bool
+          [Types::ClassInstance.new(name: [:TrueClass], arguments: []), Types::ClassInstance.new(name: [:FalseClass], arguments: [])]
+        when Types::Literal
+          [subtyping.literal_class(member)]
+        when Types::Tuple
+          [Types::ClassInstance.new(name: [:Array], arguments: [])]
+        when Types::Record
+          [Types::ClassInstance.new(name: [:Hash], arguments: [])]
+        when Types::Function
+          [Types::ClassInstance.new(name: [:Proc], arguments: [])]
+        when Types::ClassSingleton
+          [Types::ClassInstance.new(name: [:Class], arguments: [])]
+        when Types::Refinement
+          value_classes(member.base, subtyping)
+        end
+      end
+
+      # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
+      private def removal(member, classes, away, subtyping)
+        base = member.is_a?(Types::Refinement) ? member.base : member
+        case away
+        when Types::Literal
+          if base.is_a?(Types::Literal)
+            return base.value == away.value ? :all : :none
+          end
+          if base.is_a?(Types::Bool) && (away.value == true || away.value == false)
+            return :some
+          end
+          inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
+          return inherits ? :some : :none
+        when Types::Nil
+          away_classes = [Types::ClassInstance.new(name: [:NilClass], arguments: [])]
+        when Types::Bool
+          if base.is_a?(Types::Literal) && (base.value == true || base.value == false)
+            return :all
+          end
+          away_classes = [Types::ClassInstance.new(name: [:TrueClass], arguments: []), Types::ClassInstance.new(name: [:FalseClass], arguments: [])]
+        else
+          away_classes = [away]
+        end
+        # A value is of one of the classes: it is taken where an ancestor of its class is taken away, and an object of a
+        # class that has both as ancestors is some of the values
+        if base.is_a?(Types::Literal)
+          return classes.all? { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } } ? :all : :none
+        end
+        taken_count = classes.count { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } }
+        if taken_count == classes.size
+          return :all
+        end
+        if taken_count > 0
+          return :some
+        end
+        shared = away_classes.any? do |taken|
+          classes.any? { |each_class| sharing_class?(each_class, taken, subtyping) }
+        end
+        shared ? :some : :none
+      end
+
+      private def ancestor_names(subject, subtyping)
+        subtyping.supertypes(Types::ClassInstance.new(name: subject.name, arguments: [])).map { |ancestor| ancestor.name }
+      end
+
+      # Whether a class of the program has both as ancestors
+      private def sharing_class?(left, right, subtyping)
+        ([right] + @classes.keys.map { |name| Types::ClassInstance.new(name: name, arguments: []) }).any? do |candidate|
+          names = ancestor_names(candidate, subtyping)
+          names.include?(left.name) && names.include?(right.name)
+        end
+      end
+
       def check_models
         @classes.each_value do |definition|
           definition.models.each_value do |model|
@@ -943,6 +1121,15 @@ module Roupe
           Types.optional(resolve(node.type, context))
         when AST::Types::Union
           Types.union(node.types.map { |member| resolve(member, context) })
+        when AST::Types::Difference
+          difference = Types.difference(resolve(node.type, context), resolve(node.removed, context))
+          if !@difference_subtyping
+            @differences << [difference, node.location]
+          elsif !@checking_difference
+            # A difference in an alias that a check expands is checked where the alias is resolved
+            check_difference(difference, node.location)
+          end
+          difference
         when AST::Types::Tuple
           Types::Tuple.new(types: node.types.map { |member| resolve(member, context) })
         when AST::Types::Record
@@ -1117,6 +1304,14 @@ module Roupe
         known = @expanded[alias_type]
         if known
           return known
+        end
+        if alias_type.name == Types::DIFFERENCE
+          expanded = difference(alias_type, [alias_type]).fetch(0)
+          # The ancestors of the classes are known after the definitions
+          if @difference_subtyping
+            @expanded.store(alias_type, expanded)
+          end
+          return expanded
         end
         definition = @aliases.fetch(alias_type.name)
         context = TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)

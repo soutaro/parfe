@@ -461,6 +461,12 @@ class FormatterTest < Minitest::Test
     assert_formatted "xs.each { |x :: (A | B)| x }\n"
     assert_formatted "type cents = { n :: Integer where n ≥ 0 }\n"
     assert_formatted "type names = frozen Array⟨Symbol⟩\n"
+    # A union in a difference is in parentheses, and so is a difference in a union
+    assert_format "type t = (A | B) ∖ (B | nil) ∖ :x\n", "type t = A | B \\ B | nil ∖ :x\n"
+    assert_format "type t = A ∖ (B ∖ C)\n", "type t = A ∖ (B \\ C)\n"
+    assert_formatted "type t = (A ∖ B) | C\n"
+    assert_formatted "type t = Array⟨(ty ∖ Union)?⟩\n"
+    assert_formatted "xs.each { |x :: A ∖ (B | C)| x }\n"
     assert_formatted "class A\n  var @balance :: Integer where @balance ≥ 0\nend\n"
     assert_formatted "data Item(price :: Integer where price ≥ 0, name :: String)\nend\n"
     assert_format(

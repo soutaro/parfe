@@ -1557,12 +1557,20 @@ module Roupe
 
     # --- Types
 
-    # A function or a union in a union needs parentheses
+    # A function, a union, or a difference in a union needs parentheses
     private def union_member_docs(union)
       union.types.map do |member|
         doc = type_doc(member, false)
-        member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) ? concat("(", doc, ")") : doc
+        member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) || member.is_a?(::Roupe::AST::Types::Difference) ? concat("(", doc, ")") : doc
       end
+    end
+
+    # A union and a function in a difference are in parentheses, and so is a difference that is taken away
+    private def difference_operand_doc(type, removed)
+      doc = type_doc(type, false)
+      grouped = type.is_a?(::Roupe::AST::Types::Union) || type.is_a?(::Roupe::AST::Types::Function) ||
+                (removed && type.is_a?(::Roupe::AST::Types::Difference))
+      grouped ? concat("(", doc, ")") : doc
     end
 
     # The type of an instance variable or a field `name`, whose refinement is `T where φ`
@@ -1583,13 +1591,15 @@ module Roupe
       when ::Roupe::AST::Types::Optional
         inner = type.type
         doc = type_doc(inner, false)
-        if inner.is_a?(::Roupe::AST::Types::Union) || inner.is_a?(::Roupe::AST::Types::Function)
+        if inner.is_a?(::Roupe::AST::Types::Union) || inner.is_a?(::Roupe::AST::Types::Function) || inner.is_a?(::Roupe::AST::Types::Difference)
           doc = concat("(", doc, ")")
         end
         concat(doc, "?")
       when ::Roupe::AST::Types::Union
         doc = join(union_member_docs(type), " | ")
         no_union ? concat("(", doc, ")") : doc
+      when ::Roupe::AST::Types::Difference
+        concat(difference_operand_doc(type.type, false), " ∖ ", difference_operand_doc(type.removed, true))
       when ::Roupe::AST::Types::Tuple
         concat("[", join(type.types.map { |member| type_doc(member, false) }, ", "), "]")
       when ::Roupe::AST::Types::Record
