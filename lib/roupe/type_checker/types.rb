@@ -34,11 +34,30 @@ module Roupe
         end
       end
 
-      # A type alias, which is expanded where its structure matters
+      # A type alias, which is expanded where its structure matters. One named `DIFFERENCE` is `ty ∖ (Union | Bottom)`,
+      # of its two arguments, which the definitions expand once they know the classes.
       Alias = Data.define(:name, :arguments) do
         def to_s
+          if name == DIFFERENCE
+            type = arguments.fetch(0)
+            removed = arguments.fetch(1)
+            removed_text = removed.is_a?(Union) || removed.is_a?(Function) || Types.difference?(removed) ? "(#{removed})" : removed.to_s
+            type_text = type.is_a?(Union) || type.is_a?(Function) ? "(#{type})" : type.to_s
+            return "#{type_text} ∖ #{removed_text}"
+          end
           Types.name_with_arguments(name, arguments)
         end
+      end
+
+      # The name of the aliases of differences, which no alias of a program has
+      DIFFERENCE = [:"∖"].freeze
+
+      def self.difference(type, removed)
+        Alias.new(name: DIFFERENCE, arguments: [type, removed])
+      end
+
+      def self.difference?(subject)
+        subject.is_a?(Alias) && subject.name == DIFFERENCE
       end
 
       # Its members are not unions, and are different

@@ -2661,7 +2661,12 @@ module Roupe
         skip_type_newlines
         types << parse_optional_type(true)
       end
-      types.size == 1 ? types[0] : ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
+      type = types.size == 1 ? types[0] : ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
+      while accept(:"∖", :type)
+        removed = parse_union_type(true)
+        type = ::Roupe::AST::Types::Difference.new(type: type, removed: removed, location: location_from(start))
+      end
+      type
     end
 
     private def skip_type_newlines
@@ -2827,8 +2832,19 @@ module Roupe
 
     # --- Types
 
-    # Parses a type in the `:type` mode. Without `union`, `|` ends the type, as in block parameters.
+    # Parses a type in the `:type` mode. Without `union`, `|` ends the type, as in block parameters. `∖` takes the
+    # members of a union away from the type before it, `ty ∖ Union | Bottom` the members of `Union | Bottom`.
     private def parse_type(union = true)
+      start = peek.location.start_pos
+      type = parse_union_type(union)
+      while accept(:"∖", :type)
+        removed = parse_union_type(union)
+        type = ::Roupe::AST::Types::Difference.new(type: type, removed: removed, location: location_from(start))
+      end
+      type
+    end
+
+    private def parse_union_type(union)
       start = peek.location.start_pos
       type = parse_optional_type(union)
       unless union && peek.type == :"|"

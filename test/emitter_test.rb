@@ -485,6 +485,19 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  def test_differences_of_types
+    # A field whose type has nil after the difference takes nil, as the type checker reads it
+    assert_emit(<<~RUBY, <<~ROUPE)
+      ::Pair = ::Data.define(:left, :right); class ::Pair; def initialize(**fields) = super(left: nil, **fields)
+      end
+      x = 1
+    RUBY
+      data Pair(left :: (Integer | Symbol)? ∖ Symbol, right :: Integer? ∖ nil)
+      end
+      let x = 1 :: Integer? \\ nil
+    ROUPE
+  end
+
   def test_mix_and_extension
     assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
       class Item
