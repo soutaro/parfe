@@ -8,6 +8,14 @@ class CLITest < Minitest::Test
     [status, stdout.string, stderr.string]
   end
 
+  # Runs the command with the directory where `check` keeps what it has proved
+  def run_cli_with_cache(cache, *argv)
+    stdout = StringIO.new
+    stderr = StringIO.new
+    status = ::Roupe::CLI.new(stdout: stdout, stderr: stderr, cache: cache).run(argv)
+    [status, stdout.string, stderr.string]
+  end
+
   def test_version
     status, stdout, _ = run_cli("--version")
 
@@ -150,12 +158,95 @@ class CLITest < Minitest::Test
   end
 
   def test_check_usage
-    [["a", "b"], ["-j"], ["-j", "0"], ["-j", "two"], ["--jobs", "-1"], ["-j", "1.5", "a"]].each do |arguments|
+    [["a", "b"], ["-j"], ["-j", "0"], ["-j", "two"], ["--jobs", "-1"], ["-j", "1.5", "a"], ["--no-cache", "a", "b"]].each do |arguments|
       status, _, stderr = run_cli("check", *arguments)
 
       assert_equal 1, status, arguments.inspect
-      assert_equal "Usage: roupe check [-j N] [CONFIG]\n", stderr, arguments.inspect
+      assert_equal "Usage: roupe check [-j N] [--no-cache] [CONFIG]\n", stderr, arguments.inspect
     end
+  end
+
+  # The files of a project with two method bodies
+  def write_cached_project(dir)
+    ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+    ::Dir.mkdir(::File.join(dir, "src"))
+    ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\n  def b → Integer\nend\n")
+    ::File.write(::File.join(dir, "src", "a.roupeb"), "class A\n  def a\n    1\n  end\n\n  def b\n    2\n  end\nend\n")
+  end
+
+  # The files of the cache, with the times that they were read last
+  def cached_proofs(cache)
+    ::Dir.glob(::File.join(cache, "proved", "*", "*")).sort.map { |path| [path, ::File.mtime(path)] }
+  end
+
+  # `check` does not prove again what a check before has proved, with the directory of the cache: a method body that
+  # changes is checked, and `--no-cache` has all of them checked
+  def test_check_with_cache
+    ::Dir.mktmpdir do |dir|
+      write_cached_project(dir)
+      config = ::File.join(dir, "roupe.yml")
+      cache = ::File.join(dir, "cache", "roupe")
+
+      assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", config)
+      assert_equal 2, cached_proofs(cache).size
+      assert_equal [0, "Read 2 of 2 proofs from the cache\nNo errors\n", ""], run_cli_with_cache(cache, "check", config)
+      assert_equal [0, "Read 2 of 2 proofs from the cache\nNo errors\n", ""], run_cli_with_cache(cache, "check", "-j", "2", config)
+      assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", "--no-cache", config)
+      assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", config, "--no-cache", "-j", "1")
+      assert_equal [0, "No errors\n", ""], run_cli("check", config)
+
+      path = ::File.join(dir, "src", "a.roupeb")
+      ::File.write(path, ::File.read(path).sub("    2\n", "    :b\n"))
+      2.times do
+        status, stdout, stderr = run_cli_with_cache(cache, "check", config)
+
+        assert_equal 1, status
+        assert_equal "Read 1 of 2 proofs from the cache\n1 error\n", stdout
+        assert_equal "src/a.roupeb:7:4: expected `Integer`, but `Symbol`\n", stderr
+      end
+      assert_equal 2, cached_proofs(cache).size
+      ::File.write(path, ::File.read(path).sub("    :b\n", "    3\n"))
+
+      assert_equal [0, "Read 1 of 2 proofs from the cache\nNo errors\n", ""], run_cli_with_cache(cache, "check", config)
+      assert_equal 3, cached_proofs(cache).size
+    end
+  end
+
+  # `review` proves everything, whatever the cache has: it reads no file of it, and keeps none
+  def test_review_without_cache
+    ::Dir.mktmpdir do |dir|
+      write_cached_project(dir)
+      config = ::File.join(dir, "roupe.yml")
+      cache = ::File.join(dir, "cache", "roupe")
+      status, stdout, _ = run_cli_with_cache(cache, "review", config)
+
+      assert_equal 0, status
+      assert_equal "Specifications (read these):\n", stdout.lines.fetch(0)
+      assert_equal [], cached_proofs(cache)
+      assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", config)
+      long_ago = ::Time.now - 3600
+      cached_proofs(cache).each { |path, _| ::File.utime(long_ago, long_ago, path) }
+      proofs = cached_proofs(cache)
+
+      assert_equal 2, proofs.size
+      assert_equal [0, stdout, ""], run_cli_with_cache(cache, "review", config)
+      assert_equal proofs, cached_proofs(cache)
+
+      # A check reads them
+      assert_equal [0, "Read 2 of 2 proofs from the cache\nNo errors\n", ""], run_cli_with_cache(cache, "check", config)
+      refute_equal proofs, cached_proofs(cache)
+      assert_equal proofs.map { |path, _| path }, cached_proofs(cache).map { |path, _| path }
+    end
+  end
+
+  def test_cache_directory
+    assert_equal "/caches/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "/caches", "HOME" => "/home/user" })
+    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "HOME" => "/home/user" })
+    # A path that is not absolute is not read
+    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "caches", "HOME" => "/home/user" })
+    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "", "HOME" => "/home/user" })
+    assert_nil ::Roupe::CLI.cache_directory({})
+    assert_nil ::Roupe::CLI.cache_directory({ "HOME" => "" })
   end
 
   def test_build_without_config
@@ -442,7 +533,7 @@ class CLITest < Minitest::Test
   end
 
   def test_review_usage
-    [["a", "b"], ["-j", "0"]].each do |arguments|
+    [["a", "b"], ["-j", "0"], ["--no-cache"], ["--no-cache", "a"]].each do |arguments|
       status, _, stderr = run_cli("review", *arguments)
 
       assert_equal 1, status, arguments.inspect

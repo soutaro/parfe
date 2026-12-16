@@ -15,14 +15,35 @@ module Roupe
 
       Options of check and review:
         -j, --jobs N    Check N method bodies, lemmas, or measures at the same time (default: the number of processors)
+
+      Options of check:
+        --no-cache      Prove the method bodies, the lemmas, and the measures that an earlier check proved again
     TEXT
 
-    # What `check` and `review` are given: the number of the Ractors that check, and the other arguments
-    Checking = ::Data.define(:jobs, :paths)
+    # What `check` and `review` are given: the number of the Ractors that check, whether the proofs of the checks
+    # before are read, and the other arguments
+    Checking = ::Data.define(:jobs, :cached, :paths)
 
-    def initialize(stdout:, stderr:)
+    # The directory where `check` keeps what it has proved, for the checks after it: `roupe` in the directory of
+    # `XDG_CACHE_HOME`, or in `.cache` of the home directory. `variables` are those of the environment. It is nil
+    # without a home directory.
+    def self.cache_directory(variables)
+      caches = variables["XDG_CACHE_HOME"]
+      unless caches && caches.start_with?("/")
+        home = variables["HOME"]
+        unless home && home.start_with?("/")
+          return nil
+        end
+        caches = ::File.join(home, ".cache")
+      end
+      ::File.join(caches, "roupe")
+    end
+
+    # `cache` is the directory where `check` keeps what it has proved, and nil keeps nothing
+    def initialize(stdout:, stderr:, cache: nil)
       @stdout = stdout
       @stderr = stderr
+      @cache = cache
     end
 
     def run(argv)
@@ -68,9 +89,11 @@ module Roupe
     end
 
     # The arguments of `check` and `review`: `-j N` or `--jobs N` is the number of the Ractors that check, which is the
-    # number of the processors without it. It is nil when the number is not written or is not positive.
+    # number of the processors without it, and `--no-cache` has the proofs of the checks before not read. It is nil
+    # when the number is not written or is not positive.
     private def checking(arguments)
       jobs = nil
+      cached = true
       paths = []
       index = 0
       while index < arguments.size
@@ -82,25 +105,36 @@ module Roupe
           end
           jobs = number.to_i
           index += 2
+        elsif argument == "--no-cache"
+          cached = false
+          index += 1
         else
           paths << argument
           index += 1
         end
       end
-      ::Roupe::CLI::Checking.new(jobs: jobs || ::Etc.nprocessors, paths: paths)
+      ::Roupe::CLI::Checking.new(jobs: jobs || ::Etc.nprocessors, cached: cached, paths: paths)
     end
 
+    # A method body, a lemma, or a measure that a check before proved, with the same declarations, the same checker,
+    # and the same Z3, is not proved again: what is proved is kept in the files of the directory of the cache
     private def run_check(arguments)
       checking = checking(arguments)
       unless checking && checking.paths.size <= 1
-        @stderr.puts "Usage: roupe check [-j N] [CONFIG]"
+        @stderr.puts "Usage: roupe check [-j N] [--no-cache] [CONFIG]"
         return 1
       end
       project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
       loaded = ::Roupe::Builder.new(project).load
       diagnostics = loaded.diagnostics
       if diagnostics.empty?
-        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs)
+        directory = checking.cached ? @cache : nil
+        cache = directory ? ::Roupe::TypeChecker::Cache.new(directory) : nil
+        checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs, cache: cache)
+        diagnostics = checked.diagnostics
+        if checked.known > 0
+          @stdout.puts "Read #{checked.known} of #{checked.tasks} #{checked.tasks == 1 ? "proof" : "proofs"} from the cache"
+        end
       end
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       if diagnostics.empty?
@@ -116,10 +150,11 @@ module Roupe
     end
 
     # The review is of the specifications as they are proved: the errors of the check are printed first, and with them
-    # the command fails
+    # the command fails. It proves everything, and reads no proof of a check before, so what a person reviews is
+    # proved whatever the files of the cache are.
     private def run_review(arguments)
       checking = checking(arguments)
-      unless checking && checking.paths.size <= 1
+      unless checking && checking.cached && checking.paths.size <= 1
         @stderr.puts "Usage: roupe review [-j N] [CONFIG]"
         return 1
       end
