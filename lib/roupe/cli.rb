@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   class CLI
     USAGE = <<~TEXT
@@ -10,7 +12,13 @@ module Roupe
         review [CONFIG] Print what a person reads to review the project of CONFIG (roupe.yml), which it checks
         version         Print the version
         help            Print this message
+
+      Options of check and review:
+        -j, --jobs N    Check N method bodies, lemmas, or measures at the same time (default: the number of processors)
     TEXT
+
+    # What `check` and `review` are given: the number of the Ractors that check, and the other arguments
+    Checking = ::Data.define(:jobs, :paths)
 
     def initialize(stdout:, stderr:)
       @stdout = stdout
@@ -59,16 +67,40 @@ module Roupe
       1
     end
 
+    # The arguments of `check` and `review`: `-j N` or `--jobs N` is the number of the Ractors that check, which is the
+    # number of the processors without it. It is nil when the number is not written or is not positive.
+    private def checking(arguments)
+      jobs = nil
+      paths = []
+      index = 0
+      while index < arguments.size
+        argument = arguments.fetch(index)
+        if argument == "-j" || argument == "--jobs"
+          number = arguments[index + 1]
+          unless number && number.match?(/\A[1-9][0-9]*\z/)
+            return nil
+          end
+          jobs = number.to_i
+          index += 2
+        else
+          paths << argument
+          index += 1
+        end
+      end
+      ::Roupe::CLI::Checking.new(jobs: jobs || ::Etc.nprocessors, paths: paths)
+    end
+
     private def run_check(arguments)
-      unless arguments.size <= 1
-        @stderr.puts "Usage: roupe check [CONFIG]"
+      checking = checking(arguments)
+      unless checking && checking.paths.size <= 1
+        @stderr.puts "Usage: roupe check [-j N] [CONFIG]"
         return 1
       end
-      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
       loaded = ::Roupe::Builder.new(project).load
       diagnostics = loaded.diagnostics
       if diagnostics.empty?
-        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+        diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs)
       end
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       if diagnostics.empty?
@@ -86,18 +118,19 @@ module Roupe
     # The review is of the specifications as they are proved: the errors of the check are printed first, and with them
     # the command fails
     private def run_review(arguments)
-      unless arguments.size <= 1
-        @stderr.puts "Usage: roupe review [CONFIG]"
+      checking = checking(arguments)
+      unless checking && checking.paths.size <= 1
+        @stderr.puts "Usage: roupe review [-j N] [CONFIG]"
         return 1
       end
-      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
       loaded = ::Roupe::Builder.new(project).load
       unless loaded.diagnostics.empty?
         loaded.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
         @stdout.puts "#{loaded.diagnostics.size} #{loaded.diagnostics.size == 1 ? "error" : "errors"}"
         return 1
       end
-      checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs)
       diagnostics = checked.diagnostics
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       unless diagnostics.empty?

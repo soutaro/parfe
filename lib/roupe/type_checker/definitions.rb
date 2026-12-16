@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
@@ -173,6 +175,7 @@ module Roupe
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
+        definitions.finish
         definitions
       end
 
@@ -274,6 +277,38 @@ module Roupe
 
       def error(message, location)
         @diagnostics << Diagnostic.new(message: message, location: location)
+      end
+
+      # The definitions of the same declarations with no error reported: they report the errors of the types that are
+      # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
+      # whatever was checked before it.
+      def fresh
+        definitions = dup
+        definitions.restart
+        definitions
+      end
+
+      # No error is reported, and no alias is read. The differences read the ancestors of the classes with these
+      # definitions, and not with those that these are a copy of.
+      def restart
+        @expanded = {}
+        @diagnostics = []
+        if @difference_subtyping
+          @difference_subtyping = Subtyping.new(self)
+        end
+      end
+
+      # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
+      # Ractor. The syntax trees and the environment are frozen with them.
+      def finish
+        Ractor.make_shareable(@environment)
+        Ractor.make_shareable(@linkage)
+        Ractor.make_shareable(@classes)
+        Ractor.make_shareable(@aliases)
+        Ractor.make_shareable(@measures)
+        Ractor.make_shareable(@lemmas)
+        Ractor.make_shareable(@constants)
+        Ractor.make_shareable(@private_types)
       end
 
       # --- The first pass: the names and the type parameters

@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # The constants a program declares: the classes, modules, data, interfaces, and constants of its files and of the
   # `extern` declarations.

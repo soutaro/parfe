@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The lemmas that call each other in their proofs, by `assert φ by L(a)`: a group, of which each call is the

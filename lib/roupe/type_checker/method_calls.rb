@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   module TypeChecker
     # The calls of the methods of the program in the bodies of the methods: which methods call each other, and where.
@@ -10,11 +12,15 @@ module Roupe
     # only `pure` methods, which do not call a lambda or an escaping block, so no group goes through them.
     #
     # The checker proves `decreases` where it reads a call, before the groups are known, and the errors of the proof
-    # are reported when the call is in a group.
+    # are reported when the call is in a group. The body of each method is checked by a checker of its own, which
+    # reads its calls, and the groups are of the calls of all of them, which one `MethodCalls` reads from the others.
     class MethodCalls
-      # A call of `callee` in the body of `caller`, by their nodes, with the errors of the proof that `decreases`
+      # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
       Site = Data.define(:caller, :callee, :diagnostics)
+
+      # What is read of the bodies: the methods, in the order they are read, and the calls
+      Calls = Data.define(:methods, :sites)
 
       # A method as a member of the calls, with its number in the order the methods are read, which `Tarjan` takes as
       # its name
@@ -45,7 +51,18 @@ module Roupe
         unless callees.include?(to)
           callees << to
         end
-        @sites << Site.new(caller: caller.node, callee: callee.node, diagnostics: diagnostics)
+        @sites << Site.new(caller: caller, callee: callee, diagnostics: diagnostics)
+      end
+
+      # The methods and the calls that are read
+      def calls
+        Calls.new(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
+      end
+
+      # Reads the methods and the calls that another has read, after its own
+      def read(calls)
+        calls.methods.each { |method| enter(method) }
+        calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end
 
       # The groups of the methods that call each other, each in the order the methods are read, and the methods that
@@ -70,7 +87,7 @@ module Roupe
       def sites(group)
         nodes = {}.compare_by_identity
         group.each { |method| nodes[method.node] = true }
-        @sites.select { |site| nodes.key?(site.caller) && nodes.key?(site.callee) }
+        @sites.select { |site| nodes.key?(site.caller.node) && nodes.key?(site.callee.node) }
       end
     end
   end

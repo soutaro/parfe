@@ -1,3 +1,5 @@
+# shareable_constant_value: literal
+
 module Roupe
   # Compiles the Roupe files of a project into Ruby files, and writes `loader.rb`, which requires the features of the
   # `extern` declarations they use and then the files, each after the ones it needs when it is loaded. Before them, it
