@@ -35,10 +35,18 @@ module Roupe
     # The method whose body is checked, with what its contract needs: the state at its entry, the instance variables it
     # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
     # with the type of `self` that its formula reads, and the context of the types in its
-    # contract
+    # contract. `decreasing` is its `decreases` where it begins, which the calls of the methods that call it decrease.
     Frame = Data.define(
-      :method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type
-    )
+      :method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type,
+      :decreasing
+    ) do
+      def initialize(decreasing: nil, **fields)
+        super
+      end
+    end
+
+    # `decreases` of a method, with its terms where the method begins and the texts of the values that they read
+    Decreasing = Data.define(:clause, :terms, :labels)
 
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
@@ -139,6 +147,10 @@ module Roupe
         # The methods of `extern` that the bodies of the methods call, by their declarations
         @trusted = {}
         @trusted.compare_by_identity
+        # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
+        # by the method that the call reads, its singleton, and the class of the receiver
+        @method_calls = MethodCalls.new
+        @dispatched = {}
       end
 
       attr_reader :diagnostics
@@ -224,6 +236,9 @@ module Roupe
             if condition
               @verifier.check_declared_formula(condition, entry)
             end
+          when AST::DecreasesNode
+            # What the calls of a body make smaller
+            error("`#{node.name}` has no body, and has no `decreases`", clause.location)
           end
         end
       end
@@ -798,6 +813,8 @@ module Roupe
           type_context: found.type_context || TypeContext.new(scopes: context.scopes, variables: variables),
           return_type: method_type.return_type
         )
+        @method_calls.enter(found)
+        frame = frame.with(decreasing: method_decreasing(frame))
         inner = context.with(
           self_type: self_type,
           variables: variables,
@@ -3656,7 +3673,7 @@ module Roupe
           narrowed = element ? typed.with(type: element) : typed
           contracted = call_contract(
             chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
-            unknown_return?(called, chosen)
+            unknown_return?(called, chosen), call: location
           )
           return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
         end
@@ -3665,6 +3682,7 @@ module Roupe
         found.each do |member_receiver, member_found|
           member_bound = Bound.new(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
+          check_call_decreases(member_found.method, member_bound, member_receiver, arguments, values, locals, called.entry, true, location, context)
         end
         changed = typed
         found.each do |member_receiver, member_found|
@@ -4640,7 +4658,10 @@ module Roupe
           :new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals,
           during ? context.with(during: during) : context, expected, true, true
         )
-        new_object(found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context)
+        new_object(
+          found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
+          dispatch: type_node.is_a?(AST::Types::Self), call: node.location
+        )
       end
 
       # `new self` creates an object of the class of `self`, which can be a class of the program that inherits the class,
@@ -4696,7 +4717,10 @@ module Roupe
 
       # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
       # `data` are the values of its keywords. `entry` is the state where `initialize` begins, before its block.
-      private def new_object(method, definition, arguments, values, created, entry, location, before, context)
+      #
+      # `dispatch` is whether the class of the object is that of `self`, which can be a class that inherits the class and
+      # runs its own `initialize`, and `call` the location of `new`.
+      private def new_object(method, definition, arguments, values, created, entry, location, before, context, dispatch: false, call: nil)
         # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
         # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
         # new object and what it creates.
@@ -4727,6 +4751,7 @@ module Roupe
         bound = Bound.new(term: object, type: typed.type.is_a?(Types::ClassInstance) ? typed.type : definition.self_type)
         parameters = parameter_bounds(method, arguments, before, values)
         check_requires(method, bound, parameters, pre, location)
+        check_call_decreases(method, bound, bound.type, arguments, values, before, pre, dispatch, call || location, context)
         current = typed.locals.created(name)
         definition.instance_variables.each do |field_name, variable|
           family = @verifier.instance_family(definition.name, field_name)
@@ -4861,7 +4886,7 @@ module Roupe
         chosen = found.method.overload(called.overload)
         contracted = call_contract(
           chosen, nil, context.self_type, nil, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, node.location,
-          locals, context, true, called.block, unknown_return?(called, chosen)
+          locals, context, true, called.block, unknown_return?(called, chosen), exact: true
         )
         unless method_name == :initialize
           return Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
@@ -6211,7 +6236,13 @@ module Roupe
       # `entry` is the state where the method begins, after the arguments and before the block of the call, which the
       # method calls: the invariant and the precondition are proved there, and it is what the postconditions read
       # without `′`. `typed` has the state after the block, which the changes of the method are made to.
-      private def call_contract(method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false)
+      #
+      # `call` is the location of the whole call, and `exact` whether it runs the method, as `super` does, and not one
+      # that the class of the receiver chooses.
+      private def call_contract(
+        method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false,
+        call: nil, exact: false
+      )
         frame = context.frame
         trust(method, context)
         current = typed.locals
@@ -6242,6 +6273,9 @@ module Roupe
         parameters = parameter_bounds(method, arguments, before, values)
         if known
           check_requires(method, bound, parameters, entry, location)
+          # A method of a class that its constant names is that of the class itself
+          named = (receiver.is_a?(AST::ConstantReadNode) || receiver.is_a?(AST::ConstantPathNode)) && receiver_type.is_a?(Types::ClassSingleton)
+          check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
         end
         pre = entry
         changes = footprint(method, bound, parameters, pre)
@@ -6716,6 +6750,180 @@ module Roupe
         node.contract.each do |clause|
           if clause.is_a?(AST::RequiresNode)
             prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location)
+          end
+        end
+      end
+
+      # --- Termination
+      #
+      # A method that calls itself, directly or through other methods, through the blocks of its calls, or through the
+      # methods that take the place of those it calls, says in `decreases` what each of those calls makes smaller, as a
+      # measure does: of `decreases a, b`, a call makes `a` smaller, or keeps it and makes `b` smaller. A term is an
+      # integer, which is not negative where the method begins, a set, of which a smaller one is a subset that is not
+      # the set, or a value of a `data`, of which a smaller one is the value of a field of it, as `Verifier` says. The
+      # terms of the method that is called are read where it begins, with the arguments, and those of the method that
+      # calls where it began.
+
+      # `decreases` of the method where it begins
+      private def method_decreasing(frame)
+        clauses = frame.node.contract.select { |clause| clause.is_a?(AST::DecreasesNode) }
+        if clauses.size > 1
+          error("a method has one `decreases`", clauses.fetch(1).location)
+        end
+        clause = clauses[0]
+        unless clause
+          return nil
+        end
+        labels = {}
+        terms = @verifier.decreases_terms(clause.terms, condition_scope(frame), "a method", labels)
+        terms ? Decreasing.new(clause: clause, terms: terms, labels: labels) : nil
+      end
+
+      # The first `decreases` of the method
+      private def decreases_clause(node)
+        node.contract.find { |clause| clause.is_a?(AST::DecreasesNode) }
+      end
+
+      # A call in a method, or in a block of a call there, is of the method: it calls the methods of the program that it
+      # can run, and where the two have `decreases`, that the call makes it smaller is proved, which is reported where
+      # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
+      # is the location of the call, whose text the error says.
+      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context)
+        frame = context.frame
+        # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
+        unless frame && context.escaping.nil?
+          return
+        end
+        decreasing = frame.decreasing
+        running_methods(method, receiver_type, dispatch).each do |running|
+          diagnostics = []
+          clause = decreases_clause(running.node)
+          if decreasing && clause && clause.terms.size == decreasing.terms.size && running.type_context
+            owner = @definitions.class_definition(running.owner)
+            # A method of a class that inherits the class of the receiver reads its object as one of its own class
+            object = owner && !running.singleton && !running.node.equal?(method.node) ? receiver.with(type: owner.self_type) : receiver
+            parameters = parameter_bounds(running, arguments, before, values)
+            scope = SpecScope.new(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: running.type_context, narrowed: {})
+            # The values shown are of the method that calls
+            labels = decreasing.labels
+            count = @diagnostics.size
+            called = @verifier.decreases_terms(clause.terms, scope, "a method")
+            # The errors of the terms are reported where they are written
+            @diagnostics.slice!(count..)
+            terms = decreasing.clause.terms.map { |term| term.location.text }.join(", ")
+            runs = running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
+            text = call.text.gsub(/\s+/, " ").gsub("( ", "(").gsub(" )", ")")
+            message = "`decreases #{terms}` of `#{frame.node.name}` does not decrease at the call `#{text}`#{runs}"
+            goal = called ? @verifier.decreasing(called, decreasing.terms) : nil
+            if goal
+              @verifier.report(@verifier.prove(state.facts, goal, labels), message, call, labels)
+            elsif called
+              other = clause.terms.map { |term| term.location.text }.join(", ")
+              error("`decreases #{terms}` of `#{frame.node.name}` and `decreases #{other}` of `#{method_label(running)}` have terms of different kinds, at the call `#{text}`", call)
+            else
+              error("#{message}: `decreases` of `#{method_label(running)}` is not read there", call)
+            end
+            diagnostics = @diagnostics.slice!(count..)
+          end
+          @method_calls.add(frame.method, running, diagnostics)
+        end
+      end
+
+      # The methods of the program with bodies that a call of the method can run: the method, and where the class of the
+      # receiver chooses, those of its name that the classes that inherit the class of the receiver, mix its module in,
+      # or implement its interface run in its place, as an override or a method that redefines it
+      private def running_methods(method, receiver_type, dispatch)
+        found = []
+        node = method.node
+        if node && node.body
+          found << method
+        end
+        unless dispatch
+          return found
+        end
+        paths = members(receiver_type).filter_map do |member|
+          case member
+          when Types::ClassInstance, Types::Interface, Types::ClassSingleton
+            member.name
+          end
+        end
+        if paths.empty?
+          paths = [method.owner]
+        end
+        paths.uniq.each do |path|
+          dispatched(method, path).each do |running|
+            unless found.any? { |known| known.node.equal?(running.node) }
+              found << running
+            end
+          end
+        end
+        found
+      end
+
+      # The methods of the program with bodies of the name of the method that the class or the module of the path, and
+      # the classes that inherit it, mix it in, or implement it, run
+      private def dispatched(method, path)
+        key = [method.name, method.singleton, path]
+        known = @dispatched[key]
+        if known
+          return known
+        end
+        found = []
+        @definitions.class_definitions.each do |definition|
+          related =
+            if method.singleton
+              definition.name == path || inherits?(definition, path)
+            else
+              @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
+            end
+          unless related
+            next
+          end
+          running = method.singleton ? singleton_lookup(definition.name, method.name) : lookup(definition.self_type, method.name)
+          node = running ? running.method.node : nil
+          if node && node.body && found.none? { |other| other.node.equal?(node) }
+            found << running.method
+          end
+        end
+        @dispatched[key] = found
+        found
+      end
+
+      # `Cart#add`, or `Cart.create` of a method of the class
+      private def method_label(method)
+        "#{method.owner.join("::")}#{method.singleton ? "." : "#"}#{method.name}"
+      end
+
+      # The methods that call each other have `decreases`, with as many terms, which each call between them makes
+      # smaller, and a method that does not call itself has no `decreases`
+      def check_terminations
+        grouped, alone = @method_calls.groups
+        grouped.each do |group|
+          clauses = group.map { |method| decreases_clause(method.node) }
+          group.each_with_index do |method, index|
+            clause = clauses.fetch(index)
+            unless clause
+              others = group.reject { |member| member.node.equal?(method.node) }.map { |member| "`#{method_label(member)}`" }
+              through = others.empty? ? "" : " through #{others.join(", ")}"
+              error("`#{method_label(method)}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", method.node.name_location)
+              next
+            end
+            if clauses.any? { |other| other && other.terms.size != clause.terms.size }
+              error("the methods that call each other have as many terms in `decreases`", clause.location)
+            end
+          end
+          @method_calls.sites(group).each do |site|
+            site.diagnostics.each do |diagnostic|
+              unless @diagnostics.include?(diagnostic)
+                @diagnostics << diagnostic
+              end
+            end
+          end
+        end
+        alone.each do |method|
+          clause = decreases_clause(method.node)
+          if clause
+            error("`#{method_label(method)}` does not call itself, and has no `decreases`", clause.location)
           end
         end
       end

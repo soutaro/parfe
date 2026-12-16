@@ -9775,6 +9775,303 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A method that calls itself, directly, through other methods, through the blocks of its calls, or through the
+  # methods that take the place of those it calls, says in `decreases` what each of those calls makes smaller
+  def test_decreases_of_methods
+    assert_errors(
+      [
+        "59:4: the postcondition `result = 42` of `loops` does not hold, when result = 1",
+        "78:14: `decreases` of a method takes integers, sets, and values of `data`, and `:a` is `:a`",
+        "84:4: a method has one `decreases`",
+        "137:2: `Walker` needs `count` of `Visitor`",
+        "133:4: `count` has no body, and has no `decreases`",
+        "14:4: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+        "57:11: `Count.loops` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "63:4: the methods that call each other have as many terms in `decreases`",
+        "68:4: the methods that call each other have as many terms in `decreases`",
+        "119:15: `Sub#walk` calls itself through `Sub#other`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "123:6: `Sub#other` calls itself through `Sub#walk`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "142:6: `Walker#visit` calls itself through `Walker#go`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "146:6: `Walker#go` calls itself through `Walker#visit`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "168:6: `Leaf#initialize` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "73:4: `Count.same` does not call itself, and has no `decreases`",
+        "104:4: `Base#walk` does not call itself, and has no `decreases`"
+      ],
+      <<~ROUPE
+        module Count
+          def self.down(n :: Integer) → Integer
+            decreases n
+            if n <= 0
+              0
+            else
+              down(n - 1)
+            end
+          end
+
+          def self.up(n :: Integer) → Integer
+            decreases n
+            ensures result = 42
+            up(n + 1)
+          end
+
+          def self.even?(n :: Integer) → bool
+            decreases n
+            if n == 0
+              true
+            elsif n > 0
+              odd?(n - 1)
+            else
+              false
+            end
+          end
+
+          def self.odd?(n :: Integer) → bool
+            decreases n
+            n > 0 ? even?(n - 1) : false
+          end
+
+          def self.ack(m :: Integer, n :: Integer) → Integer
+            requires m ≥ 0 ∧ n ≥ 0
+            ensures result ≥ 0
+            decreases m, n
+            if m == 0
+              n + 1
+            elsif n == 0
+              ack(m - 1, 1)
+            else
+              ack(m - 1, ack(m, n - 1))
+            end
+          end
+
+          # A call in a block is of the method
+          def self.sum(n :: Integer) → Integer
+            decreases n
+            if n <= 0
+              return 0
+            end
+            var total = 0
+            [1, 2].each { |x| total = total + sum(n - 1) }
+            total
+          end
+
+          def self.loops(n :: Integer) → Integer
+            ensures result = 42
+            [n].map { |x| loops(x) }.size
+          end
+
+          def self.ping(n :: Integer) → Integer
+            decreases n, 0
+            n > 0 ? pong(n - 1) : 0
+          end
+
+          def self.pong(n :: Integer) → Integer
+            decreases n
+            ping(n)
+          end
+
+          def self.same(n :: Integer) → Integer
+            decreases n
+            n
+          end
+
+          def self.label(n :: Integer) → Integer
+            decreases :a
+            label(n - 1)
+          end
+
+          def self.twice(n :: Integer) → Integer
+            decreases n
+            decreases n
+            n > 0 ? twice(n - 1) : 0
+          end
+        end
+
+        # A call runs the methods that override the one that it reads, and `super` runs the one of the superclass
+        class Base
+          def initialize → void
+          end
+
+          overridable def step(n :: Integer) → Integer
+            0
+          end
+
+          def run(n :: Integer) → Integer
+            decreases n, 1
+            step(n)
+          end
+
+          overridable def walk(n :: Integer) → Integer
+            decreases n
+            n
+          end
+        end
+
+        class Sub < Base
+          def initialize → void
+            super()
+          end
+
+          override def step(n :: Integer) → Integer
+            decreases n, 0
+            n > 0 ? run(n - 1) : super(n)
+          end
+
+          override def walk(n :: Integer) → Integer
+            super(n) + other(n)
+          end
+
+          def other(n :: Integer) → Integer
+            walk(n)
+          end
+        end
+
+        # and those that implement the interface of the receiver
+        interface Visitor
+          abstract def visit(n :: Integer) → Integer
+
+          abstract def count(n :: Integer) → Integer
+            decreases n
+        end
+
+        class Walker
+          implements Visitor
+
+          def initialize → void
+          end
+
+          def visit(n :: Integer) → Integer
+            n > 0 ? go(self, n) : 0
+          end
+
+          def go(visitor :: Visitor, n :: Integer) → Integer
+            visitor.visit(n - 1)
+          end
+        end
+
+        # `new` runs `initialize`
+        class Tree
+          let @children :: Array⟨Tree⟩
+
+          def initialize(depth :: Integer) → void
+            decreases depth
+            let children = [] :: Array⟨Tree⟩
+            if depth > 0
+              children << new Tree(depth - 1)
+            end
+            @children = children
+          end
+        end
+
+        class Leaf
+          let @count :: Integer
+
+          def initialize(count :: Integer) → void
+            @count = count
+            new Leaf(count)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A value of a `data` is smaller than the value that has it as a field, and nil than a value; a set is smaller
+  # than a set of which it is a subset, and is not
+  def test_decreases_of_data_and_sets
+    assert_errors(
+      [
+        "46:14: `decreases` of a method takes integers, sets, and values of `data`, and `name` is `String`",
+        "23:4: `decreases name` of `same` does not decrease at the call `same(name)`",
+        "28:4: `decreases name` of `made` does not decrease at the call `made(new Name(namespace: name, name: :x))`",
+        "42:11: `decreases pair` of `pair` does not decrease at the call `pair(new Pair(left: left, right: left))`",
+        "68:4: `decreases all.elements - names.elements` of `again` does not decrease at the call `again(added, all, :next)`",
+        "73:12: `decreases name` of `mixed` and `decreases n` of `Names.other` have terms of different kinds, at the call `other(name, n - 1)`",
+        "78:4: `decreases n` of `other` and `decreases name` of `Names.mixed` have terms of different kinds, at the call `mixed(name, n)`"
+      ],
+      <<~ROUPE
+        data Name(namespace :: Name?, name :: Symbol)
+        end
+
+        data Pair(left :: Name, right :: Name)
+        end
+
+        module Names
+          def self.show(name :: Name?) → String
+            decreases name
+            return "nil" unless name
+            let namespace = name.namespace
+            namespace ? "\#{show(namespace)}::\#{name.name}" : name.name.to_s
+          end
+
+          # nil is smaller than a value
+          def self.depth(name :: Name?) → Integer
+            decreases name
+            name ? depth(name.namespace) + 1 : 0
+          end
+
+          def self.same(name :: Name) → Integer
+            decreases name
+            same(name)
+          end
+
+          def self.made(name :: Name) → Integer
+            decreases name
+            made(new Name(namespace: name, name: :x))
+          end
+
+          # The value of a field of a field is smaller, and a new value is not
+          def self.deep(name :: Name) → Integer
+            decreases name
+            let namespace = name.namespace
+            let outer = namespace ? namespace.namespace : nil
+            outer ? deep(outer) : 0
+          end
+
+          def self.pair(pair :: Pair) → Integer
+            decreases pair
+            let left = pair.left.namespace
+            left ? pair(new Pair(left: left, right: left)) : 0
+          end
+
+          def self.text(name :: String) → Integer
+            decreases name
+            text(name)
+          end
+
+          # A smaller set is a subset that is not the set
+          def self.visit(names :: Set⟨Symbol⟩, all :: Set⟨Symbol⟩, name :: Symbol) → Integer
+            decreases all.elements - names.elements
+            if names.include?(name) || !all.include?(name)
+              return 0
+            end
+            let added = names.dup
+            added << name
+            visit(added, all, :next)
+          end
+
+          def self.again(names :: Set⟨Symbol⟩, all :: Set⟨Symbol⟩, name :: Symbol) → Integer
+            decreases all.elements - names.elements
+            if names.include?(name)
+              return 0
+            end
+            let added = names.dup
+            added << name
+            again(added, all, :next)
+          end
+
+          def self.mixed(name :: Name, n :: Integer) → Integer
+            decreases name
+            n > 0 ? other(name, n - 1) : 0
+          end
+
+          def self.other(name :: Name, n :: Integer) → Integer
+            decreases n
+            mixed(name, n)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The walk of the names of RBS through the aliases of modules, with fuel: a lemma proved by induction over measures
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks

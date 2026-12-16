@@ -91,14 +91,14 @@ module RBS
         visited :: Set⟨TypeName⟩,
         names :: Set⟨TypeName⟩
       ) → Resolution
-        ensures result.type_name = means_from(
+        ensures   result.type_name = means_from(
           declared,
           aliases,
           type_name,
           context,
           visited.elements
         )
-        ensures means_within(
+        ensures   means_within(
           declared,
           aliases,
           result.names.elements′,
@@ -106,7 +106,8 @@ module RBS
           context,
           visited.elements
         )
-        ensures names.elements ⊆ result.names.elements′
+        ensures   names.elements ⊆ result.names.elements′
+        decreases aliases.keys - visited.elements, 1, type_name
         let namespace = type_name.namespace
         if namespace
           let outer = resolve_namespace0(namespace, context, visited, names)
@@ -212,11 +213,11 @@ module RBS
         visited :: Set⟨TypeName⟩,
         names :: Set⟨TypeName⟩
       ) → Resolution
-        requires aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared
-        ensures  result.type_name = (if type_name ∈ visited.elements
+        requires  aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared
+        ensures   result.type_name = (if type_name ∈ visited.elements
           then nil
           else means_from(declared, aliases, rhs, context, visited.elements ∪ {type_name}))
-        ensures  type_name ∉ visited.elements ⇒
+        ensures   type_name ∉ visited.elements ⇒
           means_within(
             declared,
             aliases,
@@ -225,7 +226,8 @@ module RBS
             context,
             visited.elements ∪ {type_name}
           )
-        ensures  names.elements ⊆ result.names.elements′
+        ensures   names.elements ⊆ result.names.elements′
+        decreases aliases.keys - visited.elements, 0, type_name
         return new Resolution(type_name: nil, names: names) if visited.include?(type_name)
         let added = visited.dup
         added << type_name
@@ -240,12 +242,13 @@ module RBS
         context :: Context?,
         names :: Set⟨TypeName⟩
       ) → Resolution
-        requires kind ≠ :class
-        ensures  result.type_name = found(declared, aliases, context, name, kind)
-        ensures  result.type_name ≠ nil ⇒
+        requires  kind ≠ :class
+        ensures   result.type_name = found(declared, aliases, context, name, kind)
+        ensures   result.type_name ≠ nil ⇒
           result.type_name ∈ declared ∧ result.type_name ∈ result.names.elements′
-        ensures  found_within(declared, aliases, result.names.elements′, context, name, kind)
-        ensures  names.elements ⊆ result.names.elements′
+        ensures   found_within(declared, aliases, result.names.elements′, context, name, kind)
+        ensures   names.elements ⊆ result.names.elements′
+        decreases context
         if context
           let inner = context.module_name
           if inner
@@ -274,12 +277,13 @@ module RBS
         context :: Context?,
         names :: Set⟨TypeName⟩
       ) → Resolution
-        ensures result.type_name = found(declared, aliases, context, head, kind)
-        ensures result.type_name ≠ nil ⇒
+        ensures   result.type_name = found(declared, aliases, context, head, kind)
+        ensures   result.type_name ≠ nil ⇒
           (result.type_name ∈ declared ∨ result.type_name ∈ aliases) ∧
             result.type_name ∈ result.names.elements′
-        ensures found_within(declared, aliases, result.names.elements′, context, head, kind)
-        ensures names.elements ⊆ result.names.elements′
+        ensures   found_within(declared, aliases, result.names.elements′, context, head, kind)
+        ensures   names.elements ⊆ result.names.elements′
+        decreases context
         if context
           let inner = context.module_name
           if inner
