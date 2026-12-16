@@ -2164,7 +2164,7 @@ module Roupe
           end
           skip_separators
           contract_start = peek.location.start_pos
-          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause?
+          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || calls_clause?
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -3146,7 +3146,7 @@ module Roupe
         advance(:spec)
         ::Roupe::AST::DivergesNode.new(location: location_from(start))
       when :identifier
-        parse_keeps_clause
+        keeps_clause? ? parse_keeps_clause : parse_calls_clause
       else
         ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
       end
@@ -3160,6 +3160,29 @@ module Roupe
       end
       # The source after the name, which code reads in other modes
       @lexer.looking_at?(/[ \t]+keeps(?![\w?!])/)
+    end
+
+    # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
+    private def calls_clause?
+      if peek.type != :identifier || peek.value != "calls"
+        return false
+      end
+      @lexer.looking_at?(/[ \t]+[^\s,]+(?:[ \t]*,[ \t]*[^\s,]+)*[ \t]+of(?![\w?!])/)
+    end
+
+    # `calls hash, eql? of key`: the methods that a method of `extern` calls of the values of the term
+    private def parse_calls_clause
+      start = peek.location.start_pos
+      advance(:expr_end)
+      names = [parse_def_name]
+      while accept(:",", :expr_end)
+        names << parse_def_name
+      end
+      unless peek.type == :identifier && peek.value == "of"
+        raise_expected("`of`")
+      end
+      advance(:spec)
+      ::Roupe::AST::CallsNode.new(names: names, target: parse_term, location: location_from(start))
     end
 
     # `blk keeps self, xs`: the objects that the block of the method does not change

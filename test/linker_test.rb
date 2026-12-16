@@ -1067,6 +1067,45 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `calls` says what a method of `extern` calls, and a method with a body is read
+  def test_calls
+    specification = <<~ROUPE
+      class Bag
+        def initialize → void
+
+        pure def show → String
+
+        pure def same(other :: unknown) → bool
+          calls == of other
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Bag
+        def initialize
+        end
+
+        def show
+          [self].join(",")
+        end
+
+        def same(other)
+          true
+        end
+      end
+    ROUPE
+    assert_equal(
+      ["src/bag.roupe:7:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
+      check({ "bag.roupe" => specification, "bag.roupeb" => implementation })
+    )
+    assert_equal(
+      ["src/bag.roupeb:6:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
+      check({
+        "bag.roupe" => specification.sub("\n      calls == of other", ""),
+        "bag.roupeb" => implementation.sub("def show\n", "def show\n    calls to_s of self\n")
+      })
+    )
+  end
+
   def test_constraints
     specification = <<~ROUPE
       class Journal
