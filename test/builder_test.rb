@@ -549,30 +549,30 @@ class BuilderTest < Minitest::Test
   def test_features_of_extern
     files = {
       "roupe.yml" => CONFIG,
-      "extern/json.roupe" => <<~ROUPE,
-        extern "json"
-          module JSON
-            def self.generate(value :: unknown) → String
+      "extern/shellwords.roupe" => <<~ROUPE,
+        extern "shellwords"
+          module Shellwords
+            def self.escape(text :: String) → String
           end
         end
       ROUPE
       "src/report.roupe" => <<~ROUPE,
         class Report
-          def self.to_json → String
+          def self.command → String
         end
       ROUPE
       "src/report.roupeb" => <<~ROUPE
         class Report
-          def self.to_json
-            JSON.generate({ count: 1 })
+          def self.command
+            "ls " + Shellwords.escape("a b")
           end
         end
       ROUPE
     }
     build(files) do |project, result|
       assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
-      assert_includes ::File.read(::File.join(project.output, "loader.rb")), "\nrequire \"json\"\n"
-      assert_equal "{\"count\":1}\n", run_ruby(project, "puts Report.to_json")
+      assert_includes ::File.read(::File.join(project.output, "loader.rb")), "\nrequire \"shellwords\"\n"
+      assert_equal "ls a\\ b\n", run_ruby(project, "puts Report.command")
     end
   end
 

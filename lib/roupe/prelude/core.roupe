@@ -37,6 +37,8 @@ extern
   module Math
   end
   module Process
+    # The number of the process, which another process that runs at the same time does not have
+    pure def self.pid → Integer
   end
   module Signal
   end
@@ -49,6 +51,9 @@ extern
   module FileTest
   end
   module Warning
+    # Whether Ruby prints the warnings of the category, as `:experimental`
+    pure def self.[](category :: Symbol) → bool
+    def self.[]=(category :: Symbol, enabled :: bool) → bool
   end
   class BasicObject
     # Whether the two are the same object, which the type checker reads as `=`. A class whose `==` compares the
@@ -220,6 +225,9 @@ extern
     # The characters of the string, which the contracts read
     model text :: text
 
+    # An empty string, whose bytes are of `encoding`, or UTF-8 where it is nil, with room for `capacity` bytes
+    def initialize(capacity: 0 :: Integer, encoding: nil :: Encoding?) → void
+      ensures text′ = ""
     # Calls `==` of an object that is not a string and has `to_str`, with the string
     pure def ==(other :: unknown) → bool
       calls == of other with to_str
@@ -250,9 +258,14 @@ extern
     pure def bytesize → Integer
       ensures result ≥ size
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
+    # The byte offset where the substring is first at `offset` or after it, of an `offset` from the end where it is
+    # negative. An `offset` that is not where a character begins raises `IndexError`.
     pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?
+      ensures result ≠ nil ⇒ 0 ≤ result ∧ offset ≤ result ≤ bytesize
     pure def getbyte(index :: Integer) → Integer?
     pure def bytes → fresh Array⟨Integer⟩
+    # Adds the bytes of the strings, and an integer as one byte, without converting them to the encoding of the string
+    def append_as_bytes(*objects :: Array⟨view String | Integer⟩) → self
     pure def ord → Integer
     pure def hex → Integer
     pure def oct → Integer
@@ -277,6 +290,9 @@ extern
     pure def end_with?(*suffixes :: Array⟨String⟩) → bool
     pure def include?(substring :: view String) → bool
     pure def index(substring :: view String | Regexp, offset = 0 :: Integer) → Integer?
+    # The text before the last match of the separator, the match, and the text after it, or two empty strings and the
+    # string where it does not match
+    pure def rpartition(separator :: view String | Regexp) → [String, String, String]
     pure def match?(pattern :: Regexp | view String) → bool
     pure def match(pattern :: Regexp | view String, position = 0 :: Integer) → MatchData?
     pure def sub(pattern :: Regexp | view String, replacement :: view String) → fresh String
@@ -356,6 +372,7 @@ extern
       ensures result ≠ nil ⇒ -size ≤ index < size
     pure def [](range :: Range⟨Integer?⟩) → fresh Array⟨T⟩?
     pure def [](start :: Integer, length :: Integer) → fresh Array⟨T⟩?
+    pure def slice(start :: Integer, length :: Integer) → fresh Array⟨T⟩?
     def []=(index :: Integer, value :: T) → T
       requires index ≤ size
       ensures size′ = (if index = size then size + 1 else size)
@@ -823,7 +840,19 @@ extern
     pure def ==(other :: unknown) → bool
   end
   class Time
+    # The time of the clock, a new object each time
+    def self.now → fresh Time
     pure def ==(other :: unknown) → bool
+    pure def <=>(other :: Time) → Integer
+    pure def <(other :: Time) → bool
+    pure def <=(other :: Time) → bool
+    pure def >(other :: Time) → bool
+    pure def >=(other :: Time) → bool
+    pure def +(seconds :: Integer | Float) → Time
+    pure def -(seconds :: Integer | Float) → Time
+    # The seconds between the two times
+    pure def -(other :: Time) → Float
+    pure def to_i → Integer
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
@@ -855,6 +884,20 @@ extern
     def self.write(path :: view String, content :: view String) → Integer
       raises SystemCallError
     pure def self.exist?(path :: view String) → bool
+    # Whether the path is of a file, and not of a directory
+    pure def self.file?(path :: view String) → bool
+    # The bytes of the file, in a string whose encoding is `Encoding::BINARY`
+    def self.binread(path :: view String) → String
+      raises SystemCallError
+    # When the file was written last
+    def self.mtime(path :: view String) → Time
+      raises SystemCallError
+    # The number of the files, which it removes
+    def self.delete(*paths :: Array⟨String⟩) → Integer
+      raises SystemCallError
+    # Moves the file to the other path, where it takes the place of the file that is there
+    def self.rename(from :: view String, to :: view String) → Integer
+      raises SystemCallError
     pure def self.join(*parts :: Array⟨String⟩) → String
     pure def self.dirname(path :: view String) → String
     pure def self.basename(path :: view String) → String
@@ -1350,10 +1393,59 @@ extern "yaml"
   end
 end
 
+extern "digest"
+  module Digest
+    # The SHA-256 digest of bytes
+    class SHA256
+      def initialize → void
+      # The digest of the string, in 64 hexadecimal digits
+      pure def self.hexdigest(bytes :: view String) → fresh String
+      # Adds the bytes of the string to those of the digest
+      def <<(bytes :: view String) → self
+      # The digest of the bytes that were added, in 64 hexadecimal digits
+      pure def hexdigest → fresh String
+    end
+  end
+end
+
+extern "etc"
+  module Etc
+    # The number of the processors that the process can run on
+    pure def self.nprocessors → Integer
+  end
+end
+
 extern "fileutils"
   module FileUtils
     # The path, in an array
     def self.mkdir_p(path :: view String) → fresh Array⟨String⟩
       raises SystemCallError
+    # Creates the file where it is not, and sets when it was written last to now. The path, in an array.
+    def self.touch(path :: view String) → fresh Array⟨String⟩
+      raises SystemCallError
+  end
+end
+
+extern "json"
+  module JSON
+    class JSONError < StandardError
+    end
+    # A text that is not JSON, or that is nested too deeply. A class of the library, which is checked.
+    class ParserError < JSONError
+    end
+    class NestingError < ParserError
+    end
+    # A string whose bytes are not of its encoding, or a float that is not a number, which the caller gives
+    unchecked class GeneratorError < JSONError
+    end
+
+    # The text of the value: of a string, a number, a symbol, `true`, `false`, nil, an array, or a hash, with such
+    # values, and of the `to_json` of another object, which calls its `to_s` where the object does not define it
+    pure def self.generate(object :: unknown) → fresh String
+      calls to_json, to_s of object
+    # The value of the text: a string, a number, `true`, `false`, nil, an array, or a hash, with such values, whose
+    # keys are strings
+    def self.parse(source :: view String) → unknown
+      raises JSON::ParserError
   end
 end
