@@ -73,5 +73,5 @@ Write Ruby that maps directly onto Roupe and onto Roupe's Ruby output:
 - No global variables, class variables, `alias`, `defined?`, `_1` / `it`, or `proc {}` / `Proc.new` (use `->`).
 - No overloading: a method does not branch on the shape of its arguments to act as several methods.
 - Access an instance variable only from the class that declares it.
-- Begin a file of `lib/` with `# shareable_constant_value: literal`: the constants are frozen with what they have, as the Ractors that check read them. A constant that is not written as a literal is given to `Ractor.make_shareable`.
+- Begin a file of `lib/` with `# shareable_constant_value: literal`: the constants are frozen with what they have, as the Ractors that check read them. A constant that is not written as a literal is a new object, frozen with `.freeze`, as `(a + b).freeze`: Roupe does not declare `Ractor.make_shareable`, which freezes the objects that others change.
 - Keep no state in a class or a module, as in an instance variable of it: a Ractor does not read it. The syntax trees, the environment, and the declarations do not change after they are built.

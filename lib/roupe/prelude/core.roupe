@@ -898,10 +898,10 @@ extern
     # Moves the file to the other path, where it takes the place of the file that is there
     def self.rename(from :: view String, to :: view String) → Integer
       raises SystemCallError
-    pure def self.join(*parts :: Array⟨String⟩) → String
-    pure def self.dirname(path :: view String) → String
-    pure def self.basename(path :: view String) → String
-    pure def self.expand_path(path :: view String, base = nil :: view String?) → String
+    pure def self.join(*parts :: Array⟨String⟩) → fresh String
+    pure def self.dirname(path :: view String) → fresh String
+    pure def self.basename(path :: view String) → fresh String
+    pure def self.expand_path(path :: view String, base = nil :: view String?) → fresh String
   end
   class Dir
     def self.glob(pattern :: view String, base: nil :: view String?) → fresh Array⟨String⟩
