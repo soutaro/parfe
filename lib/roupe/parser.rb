@@ -1548,7 +1548,6 @@ module Roupe
       end
       opening = advance
       interpolating = !opening.value.include?("'")
-      body = peek.type == :string_end ? peek.location.start_pos : nil
       items = []
       while peek.type != :string_end
         token = peek
