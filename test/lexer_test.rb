@@ -254,6 +254,12 @@ class LexerTest < Minitest::Test
       [[:requires, "requires"], [:result, "result"], [:check!, "check!"], [:defined?, "defined?"]],
       lex("requires result check! defined?", :expr_beg)
     )
+    # A keyword of Roupe with `(` after it is a method name, but of statements, clauses, and modifiers
+    assert_equal [[:identifier, "import"], [:"(", "("]], lex("import(", :expr_beg)
+    assert_equal [[:identifier, "fresh"], [:"(", "("]], lex("fresh(", :expr_end)
+    assert_equal [[:fresh, "fresh"], [:"(", "("]], lex("fresh (", :expr_beg)
+    assert_equal [[:assert, "assert"], [:"(", "("]], lex("assert(", :expr_beg)
+    assert_equal [[:if, "if"], [:"(", "("]], lex("if(", :expr_beg)
     assert_equal(
       [[:identifier, "paid?"], [:identifier, "save!"], [:identifier, "x"], [:"!=", "!="], [:identifier, "y"]],
       lex("paid? save! x!= y", :expr_beg)
@@ -369,9 +375,47 @@ class LexerTest < Minitest::Test
     )
   end
 
+  # The body of a heredoc is read when its `<<~EOS` is, a line at a time, and then the rest of the line, after which
+  # the lexer goes on after the body
+  def test_heredocs
+    assert_equal(
+      [
+        [:identifier, "x"], [:"=", "="], [:heredoc_begin, "<<~EOS"], [:string_content, "  a "], [:interpolation_begin, "\#{"],
+        [:identifier, "b"], [:interpolation_end, "}"], [:string_content, "\n"], [:string_content, "\n"],
+        [:string_end, "  a \#{b}\n\n  EOS"], [:".", "."], [:identifier, "strip"], [:newline, "\n"], [:identifier, "y"]
+      ],
+      lex("x = <<~EOS.strip\n  a \#{b}\n\n  EOS\ny", :expr_beg)
+    )
+    assert_equal(
+      [
+        [:"[", "["], [:heredoc_begin, "<<~'A'"], [:string_content, "\#{a}\n"], [:string_end, "\#{a}\nA"], [:",", ","],
+        [:heredoc_begin, "<<~B"], [:string_content, "b\n"], [:string_end, "b\nB"], [:"]", "]"], [:newline, "\n"],
+        [:identifier, "c"]
+      ],
+      lex("[<<~'A', <<~B]\n\#{a}\nA\nb\nB\nc", :expr_beg)
+    )
+    # After an operand, `<<` is the operator
+    assert_equal [[:identifier, "a"], [:"<<", "<<"], [:~, "~"], [:identifier, "b"]], lex("a <<~b", :expr_end)
+
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS\nabc\n", :expr_beg) }
+    assert_equal "unterminated heredoc: `EOS` is not found", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS", :expr_beg) }
+    assert_equal "unterminated heredoc: `EOS` is not found", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS\na \\\nb\nEOS\n", :expr_beg) }
+    assert_equal "a line of a heredoc does not go on in the next line with `\\`", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~A\n\#{<<~B}\nb\nB\nA\n", :expr_beg) }
+    assert_equal "a heredoc in the body of a heredoc is not supported", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = [<<~A, \"b\nc\"]\na\nA\n", :expr_beg) }
+    assert_equal "the line of a heredoc must end before its body", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<EOS\nabc\nEOS\n", :expr_beg) }
+    assert_equal "write a heredoc as `<<~EOS`, whose body is indented with the code", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~`EOS`\nls\nEOS\n", :expr_beg) }
+    assert_equal "command literals are not supported", error.message
+  end
+
   def test_unsupported_literals
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS\nabc\nEOS\n", :expr_beg) }
-    assert_equal "heredocs are not supported yet", error.message
+    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<-EOS\nabc\nEOS\n", :expr_beg) }
+    assert_equal "write a heredoc as `<<~EOS`, whose body is indented with the code", error.message
     assert_equal [[:identifier, "a"], [:"<<", "<<"], [:identifier, "b"]], lex("a <<b", :expr_end)
 
     error = assert_raises(::Roupe::SyntaxError) { lex("`ls`", :expr_beg) }

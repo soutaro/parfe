@@ -168,6 +168,37 @@ class EmitterTest < Minitest::Test
     assert_equal ["test.roupe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
   end
 
+  # A heredoc is kept, with the edits of the code in its interpolations, and its body stays in its lines
+  def test_heredocs
+    assert_emit(<<~'RUBY', <<~'ROUPE')
+      class Item
+        def show
+
+          text = <<~EOS
+            #{::Item.new().size} items
+          EOS
+          puts text, <<~'RAW'
+            #{raw} \t
+          RAW
+          text
+        end
+      end
+    RUBY
+      class Item
+        def show → String
+          raises ArgumentError
+          let text = <<~EOS
+            #{new Item().size} items
+          EOS
+          puts text, <<~'RAW'
+            #{raw} \t
+          RAW
+          text
+        end
+      end
+    ROUPE
+  end
+
   def test_new
     assert_emit(<<~RUBY, <<~ROUPE)
       class Item
@@ -434,6 +465,22 @@ class EmitterTest < Minitest::Test
                      protected to :: T | nil)
           private new
         end
+      end
+    ROUPE
+  end
+
+  def test_default_values_of_data_fields
+    assert_emit(<<~RUBY, <<~ROUPE)
+      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [], model: false, note: nil, table: {
+        a: [1],
+      }, **fields)
+
+      end
+    RUBY
+      data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool, note :: String?, table = {
+        a: [1],
+      } :: Hash⟨Symbol, Array⟨Integer⟩⟩
+      )
       end
     ROUPE
   end

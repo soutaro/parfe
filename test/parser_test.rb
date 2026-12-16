@@ -182,6 +182,46 @@ class ParserTest < Minitest::Test
     assert_equal [:RangeNode, { left: int(1), exclude_end: true }], statement("(1...)")[1][:body][1][:body][0]
   end
 
+  # The common indentation of the lines of a heredoc is removed, as Ruby does: a line of spaces and tabs does not count,
+  # a tab is up to the next multiple of 8 columns, and an escape or an interpolation is not indentation
+  def test_heredocs
+    assert_equal [:StringNode, { value: "a\n  b\n\n\tc \\n\n" }], statement("<<~'EOS'\n    a\n      b\n  \n    \tc \\n\n  EOS\n")
+    assert_equal [:StringNode, { value: "\ttab\n    eight\nfour\n" }], statement("<<~EOS\n\ttab\n        eight\n    four\nEOS\n")
+    assert_equal [:StringNode, { value: "  one\n\ttwo\n" }], statement("<<~\"EOS\"\n    one\n  \\ttwo\n  EOS\n")
+    assert_equal [:StringNode, { value: "  \n" }], statement("<<~EOS\n  \nEOS\n")
+    assert_equal [:StringNode, { value: "" }], statement("<<~EOS\nEOS\n")
+    assert_equal(
+      [:InterpolatedStringNode, { parts: [
+        [:StringNode, { value: "  " }],
+        [:EmbeddedStatementsNode, { statements: [:StatementsNode, { body: [call(:a)] }] }],
+        [:StringNode, { value: " y\nz\n" }]
+      ] }],
+      statement("<<~EOS\n    \#{a} y\n  z\nEOS\n")
+    )
+    # The rest of the line is read after the body, and the next line after the body
+    assert_equal(
+      [
+        [:LocalVariableWriteNode, { name: :x, value: [:ArrayNode, { elements: [
+          [:StringNode, { value: "a\n" }],
+          call(:strip, receiver: [:StringNode, { value: "b\n" }])
+        ] }] }],
+        call(:puts, arguments: [lvar(:x)])
+      ],
+      statements("x = [<<~A, <<~B.strip]\n  a\nA\n  b\nB\nputs x\n")
+    )
+    # The location of a heredoc is of `<<~EOS`, which the expression around it ends with
+    node = parse("foo(<<~EOS, 1)\n  a\nEOS\nbar\n").program.statements.body
+    assert_equal ["foo(<<~EOS, 1)", "bar"], node.map { |statement| statement.location.text }
+    heredoc = node[0].arguments[0]
+    assert_equal ["<<~EOS", "  a\nEOS"], [heredoc.location.text, heredoc.heredoc_location.text]
+
+    assert_syntax_error(
+      "a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant",
+      "def f(text = <<~EOS)\n  a\nEOS\nend\n"
+    )
+    assert_syntax_error("a heredoc is not in a specification", "def f → String\n  ensures ⟦<<~EOS⟧\n  a\nEOS\n")
+  end
+
   def test_assignments
     assert_equal(
       [:MultiWriteNode, {
@@ -456,6 +496,32 @@ class ParserTest < Minitest::Test
     )
   end
 
+  def test_default_values_of_data_fields
+    assert_equal(
+      [
+        [:DataFieldNode, { name: :name, type: named(:Symbol) }],
+        [:DataFieldNode, { name: :taken, type: named(:Array, arguments: [named(:Symbol)]), value: [:ArrayNode] }],
+        [:DataFieldNode, { name: :model, type: [:Bool], value: [:FalseNode] }],
+        [:DataFieldNode, { name: :depth, type: named(:Integer), value: int(-1), visibility: :private }],
+        [:DataFieldNode, {
+          name: :table,
+          type: named(:Hash, arguments: [named(:Symbol), named(:Integer)]),
+          value: [:HashNode, { elements: [[:AssocNode, { key: [:SymbolNode, { value: :a }], value: int(1) }]] }]
+        }]
+      ],
+      statement(<<~ROUPE)[1][:fields]
+        data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool,
+                    private depth = -1 :: Integer, table = { a: 1 } :: Hash⟨Symbol, Integer⟩)
+        end
+      ROUPE
+    )
+    message = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
+    assert_syntax_error(message, "data Point(x = y :: Integer)\nend")
+    assert_syntax_error(message, "data Point(x = [Y] :: Array⟨Integer⟩)\nend")
+    assert_syntax_error(message, "data Point(x = \"\#{1}\" :: String)\nend")
+    assert_syntax_error(message, "data Point(x = <<~EOS :: String)\n  a\nEOS\nend")
+  end
+
   def test_extern
     assert_equal(
       [:ExternNode, {
@@ -540,6 +606,14 @@ class ParserTest < Minitest::Test
       [[:DataFieldNode, { name: :type, type: named(:Symbol) }], [:DataFieldNode, { name: :private, type: [:Bool] }]],
       statement("data Token(type :: Symbol, private :: bool)\nend")[1][:fields]
     )
+    # and the names of methods called without a receiver, with `(` after the name
+    assert_equal call(:import, arguments: [call(:node), int(1)]), statement("import(node, 1)")
+    assert_equal call(:lemma, arguments: [call(:node)]), statement("lemma(node)")
+    assert_equal call(:puts, arguments: [call(:type, arguments: [call(:a)])]), statement("puts type(a)")
+    assert_equal [:ArrayNode, { elements: [call(:fresh, arguments: [int(1)]), call(:instance)] }], statement("[fresh(1), instance()]")
+    # where the keywords of statements and clauses stay keywords
+    assert_equal [:CheckNode, { formula: [:Variable, { name: :x }] }], statement("check!(x)")
+    assert_syntax_error "expected a constant name, but found `(`", "import (node)"
     # but not the names of variables
     assert_syntax_error "expected a name, but found `type`", "let type = 1"
     assert_syntax_error "`type:` cannot stand for `type: type` because `type` is a keyword", "foo(type:)"
