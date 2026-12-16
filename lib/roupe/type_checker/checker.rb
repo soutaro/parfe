@@ -91,6 +91,10 @@ module Roupe
     # A method found for a call, with the type arguments of its class
     Found = Data.define(:method, :mapping)
 
+    # What `when x` of a `case` says of the value of its subject: `fact` holds where the clause is taken, and its
+    # negation where it is not, if `exact`
+    WhenTest = Data.define(:fact, :exact)
+
     # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
     # arguments chose, and the values of the arguments that the checker knows. `block` is the block that the method
     # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
@@ -2791,10 +2795,12 @@ module Roupe
         subject_node = node.predicate
         current = locals
         subject = nil
+        subject_value = nil
         if subject_node
           typed = synthesize(subject_node, current, context)
           current = typed.locals
           subject = typed.type
+          subject_value = typed.value
         end
         variable = subject_node.is_a?(AST::LocalVariableReadNode) ? subject_node.name : nil
         remaining = subject
@@ -2802,6 +2808,7 @@ module Roupe
         node.conditions.each do |clause|
           branch = current
           narrowed = []
+          tests = []
           clause.conditions.each do |when_condition|
             typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| Typed.new(type: nil_type, locals: truthy) }
             branch = typed.locals
@@ -2815,12 +2822,22 @@ module Roupe
             elsif when_condition.is_a?(AST::NilNode) && subject
               narrowed << intersect(subject, nil_type)
             end
+            tests << (subject_value ? when_test(when_condition, checked, subject_value, context) : nil)
           end
           if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
             branch = branch.narrow(variable, Types.union(narrowed))
             current_remaining = remaining
             if current_remaining
               remaining = clause.conditions.reduce(current_remaining) { |rest, when_condition| subtract_class(rest, when_condition, context) }
+            end
+          end
+          # The branch knows that one of its conditions holds, and the clauses after it that none of them held
+          if !tests.empty? && tests.all? { |test| test }
+            branch = branch.assume(SMT.disjunction(tests.map { |test| test.fact }))
+          end
+          tests.each do |test|
+            if test && test.exact
+              current = current.assume(SMT.negation(test.fact))
             end
           end
           typed = statements(clause.statements, branch, context, expected)
@@ -2843,6 +2860,25 @@ module Roupe
           end
         previous = joined
         previous ? branches(previous, else_typed) : else_typed
+      end
+
+      # What `when x` says of the value of the subject where `x === subject` holds: of a class, that the value is an
+      # instance of it, and of nil, `true`, `false`, and a symbol, that the value is it. `exact` says that it does not hold
+      # where `x === subject` does not, as of a class that its constant names, and not of another value of a class, as
+      # `self` of a class method, which can be a class that inherits the class of its type. It is nil of another value,
+      # as an integer, whose `===` is `==`, which takes a float of the same value too.
+      private def when_test(condition, checked, value, context)
+        case condition
+        when AST::NilNode, AST::TrueNode, AST::FalseNode, AST::SymbolNode
+          WhenTest.new(fact: SMT.equality(value, simple_value(condition, Locals.empty(@values))), exact: true)
+        else
+          path = class_constant(condition, context)
+          if path
+            WhenTest.new(fact: @verifier.instance_of(path, value), exact: true)
+          elsif checked.is_a?(Types::ClassSingleton)
+            WhenTest.new(fact: @verifier.instance_of(checked.name, value), exact: false)
+          end
+        end
       end
 
       # The type without the instances of the class of `when C`, and without nil of `when nil`

@@ -488,6 +488,71 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `when C` says to the proofs that the subject is an instance of `C` in its clause, and that it is not in the clauses
+  # after it, and `when :x` that the subject is `:x`; `when self` of a class method can be a class that inherits it
+  def test_facts_of_case
+    assert_errors(
+      [
+        "37:4: the postcondition `s = :high ⇒ result = 1` of `wrong` does not hold, when s = :high, result = 0",
+        "47:4: the postcondition `result = 0` of `test` does not hold, when result = 1"
+      ],
+      <<~ROUPE
+        data Leaf(n :: Integer)
+        end
+
+        data Pair(left :: tree, right :: tree)
+        end
+
+        type tree = Leaf | Pair
+
+        class Walker
+          pure def count(t :: tree) → Integer
+            decreases t
+            case t
+            when Leaf then 1
+            when Pair then count(t.left) + count(t.right)
+            end
+          end
+
+          pure def leaves(t :: tree) → Integer
+            decreases t
+            case t
+            when Leaf then 1
+            else leaves(t.left) + leaves(t.right)
+            end
+          end
+
+          pure def rank(s :: :low | :high | :none) → Integer
+            ensures s = :low ⇒ result = 1
+            ensures s = :none ⇒ result = 1
+            case s
+            when :low, :none then 1
+            else 0
+            end
+          end
+
+          pure def wrong(s :: :low | :high | :none) → Integer
+            ensures s = :high ⇒ result = 1
+            case s
+            when :low, :none then 1
+            else 0
+            end
+          end
+        end
+
+        class Base
+          def self.test(x :: Base) → Integer
+            ensures result = 0
+            case x
+            when self then 0
+            else 1
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # A literal tells the type of a constant, and the other values need an annotation
   def test_constants
     assert_errors(
