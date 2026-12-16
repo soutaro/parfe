@@ -42,6 +42,14 @@ module Roupe
 
     KEYWORDS = ::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS
 
+    # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
+    # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
+    KEYWORDS_BEFORE_PARENTHESES = [
+      "new", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "invariant",
+      "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final", "pure",
+      "trusted"
+    ]
+
     SPEC_WORDS = {
       "forall" => :"∀",
       "exists" => :"∃",
@@ -274,6 +282,13 @@ module Roupe
         if word == "not" && @scanner.skip(/[ \t]+in(?![A-Za-z0-9_])/)
           return :"∉"
         end
+      end
+
+      # `import(node, context)` calls a method named by a keyword of Roupe without a receiver, which no syntax of Roupe
+      # writes with `(` after the keyword
+      if (mode == :expr_beg || mode == :expr_end) && ::Roupe::Lexer::ROUPE_KEYWORDS.include?(word) && !::Roupe::Lexer::KEYWORDS_BEFORE_PARENTHESES.include?(word) &&
+         @scanner.check(/\(/)
+        return :identifier
       end
 
       if ::Roupe::Lexer::KEYWORDS.include?(word)

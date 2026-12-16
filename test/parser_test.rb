@@ -606,6 +606,14 @@ class ParserTest < Minitest::Test
       [[:DataFieldNode, { name: :type, type: named(:Symbol) }], [:DataFieldNode, { name: :private, type: [:Bool] }]],
       statement("data Token(type :: Symbol, private :: bool)\nend")[1][:fields]
     )
+    # and the names of methods called without a receiver, with `(` after the name
+    assert_equal call(:import, arguments: [call(:node), int(1)]), statement("import(node, 1)")
+    assert_equal call(:lemma, arguments: [call(:node)]), statement("lemma(node)")
+    assert_equal call(:puts, arguments: [call(:type, arguments: [call(:a)])]), statement("puts type(a)")
+    assert_equal [:ArrayNode, { elements: [call(:fresh, arguments: [int(1)]), call(:instance)] }], statement("[fresh(1), instance()]")
+    # where the keywords of statements and clauses stay keywords
+    assert_equal [:CheckNode, { formula: [:Variable, { name: :x }] }], statement("check!(x)")
+    assert_syntax_error "expected a constant name, but found `(`", "import (node)"
     # but not the names of variables
     assert_syntax_error "expected a name, but found `type`", "let type = 1"
     assert_syntax_error "`type:` cannot stand for `type: type` because `type` is a keyword", "foo(type:)"
