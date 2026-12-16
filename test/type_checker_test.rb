@@ -1,4 +1,5 @@
 require_relative "test_helper"
+require "open3"
 
 class TypeCheckerTest < Minitest::Test
   def parse(text, name)
@@ -1009,6 +1010,103 @@ class TypeCheckerTest < Minitest::Test
       end
       ROUPE
     )
+  end
+
+  # A class of exceptions is checked unless it is marked `unchecked`, and the mark is of the class, not of those that
+  # inherit it: a class of the program or of a library that inherits `RuntimeError` is checked, as `Psych::Exception`
+  # of `YAML.safe_load`, and one of the program marked `unchecked` stops the program, as the classes of the core that
+  # a caller causes do. `raises` and `rescue` name the checked classes, and a value of a class that is not checked can
+  # be one of a class that inherits it and is, which `raise` raises.
+  def test_unchecked_classes
+    assert_errors(
+      [
+        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program",
+        "23:4: `ConfigError` can be raised: add `raises ConfigError` to `config`",
+        "37:11: `Bug` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "42:4: `ConfigError` can be raised: add `raises ConfigError` to `relay`",
+        "42:4: `Psych::Exception` can be raised: add `raises Psych::Exception` to `relay`",
+        "42:4: `Strict` can be raised: add `raises Strict` to `relay`",
+        "27:11: `RuntimeError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:25: `Bug` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:30: `KeyError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue"
+      ],
+      <<~ROUPE
+      unchecked class Halt < Exception
+      end
+
+      unchecked class Bug < StandardError
+      end
+
+      class ConfigError < RuntimeError
+      end
+
+      class Strict < FrozenError
+      end
+
+      class Loader
+        def settings(text :: String) → unknown
+          begin
+            YAML.safe_load(text)
+          rescue Psych::Exception
+            nil
+          end
+        end
+
+        def config(text :: String) → void
+          raise new ConfigError("empty") if text.empty?
+        end
+
+        def declared → void
+          raises RuntimeError, Bug, KeyError
+        end
+
+        def stop → void
+          raise new Bug("stop")
+        end
+
+        def caught → void
+          begin
+            stop
+          rescue Bug
+          end
+        end
+
+        def relay(error :: RuntimeError) → void
+          raise error
+        end
+
+        def plain → void
+          raise new RuntimeError("stop")
+        end
+      end
+      ROUPE
+    )
+  end
+
+  # The prelude declares every class of the exceptions of the core with its superclass, but those of `Errno`, which
+  # differ by the system, and marks `unchecked` each one that a caller causes, which the core raises where no contract
+  # says: every `StandardError` but `IOError`, `SystemCallError`, and those that inherit them
+  def test_exception_classes_of_the_core
+    listing = <<~RUBY
+      ObjectSpace.each_object(Class).each do |klass|
+        name = klass.name
+        if klass < Exception && name && !name.start_with?("Errno::") && name != "fatal"
+          puts "\#{name} \#{klass.superclass.name}"
+        end
+      end
+    RUBY
+    stdout, status = ::Open3.capture2({ "RUBYOPT" => nil, "RUBYLIB" => nil }, ::RbConfig.ruby, "--disable-gems", "-e", listing)
+    assert status.success?
+    environment = ::Roupe::Environment.new
+    environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
+    paths = stdout.lines.map { |line| line.split.map { |name| name.split("::").map { |part| part.to_sym } } }
+    refute_empty paths
+    paths.each do |path, superclass|
+      assert environment.core?(path), "#{path.join("::")} is declared"
+      assert_equal superclass, environment.superclass_path(path), "the superclass of #{path.join("::")}"
+      checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError])
+      assert_equal !checked, environment.unchecked?(path), "#{path.join("::")} is marked `unchecked` where a caller causes it"
+    end
   end
 
   # The methods of `IO` raise `IOError` and `SystemCallError`, which the methods that call them declare, and an `ensure`
@@ -4211,9 +4309,10 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The libraries of Ruby's standard library that the prelude declares in `extern "strscan"`, `extern "yaml"`, and
-  # `extern "fileutils"`
+  # `extern "fileutils"`. `YAML.safe_load` raises a `Psych::Exception`, which is checked though it inherits
+  # `RuntimeError`.
   def test_standard_libraries
-    assert_errors(["24:11: `Psych::SyntaxError` is not checked, and stops the program: `rescue` takes the checked exceptions"], <<~ROUPE)
+    assert_errors([], <<~ROUPE)
       module Reader
         def self.words(text :: String) → Array⟨String⟩
           diverges
@@ -4237,7 +4336,7 @@ class TypeCheckerTest < Minitest::Test
           FileUtils.mkdir_p(File.dirname(path))
           begin
             YAML.safe_load(File.read(path))
-          rescue Psych::SyntaxError
+          rescue Psych::Exception
             nil
           end
         end
@@ -12632,7 +12731,7 @@ class TypeCheckerTest < Minitest::Test
       class Overdraft < StandardError
       end
 
-      class Invalid < ArgumentError
+      unchecked class Invalid < ArgumentError
       end
 
       class Counter
@@ -14031,8 +14130,8 @@ class TypeCheckerTest < Minitest::Test
         def bump(by :: Integer) → void
           requires by > nope
           modifies @level
-          raises   ArgumentError ensures level′ = missing
-          raises   RangeError when by > most
+          raises   IOError ensures level′ = missing
+          raises   EOFError when by > most
         # A product of two parameters is read by a call that gives a literal for one
         pure def scaled(by :: Integer) → Integer
           ensures result = level * by
@@ -14059,7 +14158,7 @@ class TypeCheckerTest < Minitest::Test
       class Probe
         def run(meter :: Meter, by :: Integer) → void
           modifies meter
-          raises ArgumentError, RangeError
+          raises IOError, EOFError
           let double = meter.scaled(2)
           assert double = meter.level * 2
           let half = meter.share(2)
@@ -14075,8 +14174,8 @@ class TypeCheckerTest < Minitest::Test
         "46:4: cannot prove `some = 0`",
         "8:21: `nothing` is not a parameter or a variable",
         "10:18: `nope` is not a parameter or a variable",
-        "12:44: `missing` is not a parameter or a variable",
-        "13:34: `most` is not a parameter or a variable",
+        "12:38: `missing` is not a parameter or a variable",
+        "13:32: `most` is not a parameter or a variable",
         "24:21: `other` is not a parameter or a variable",
         "20:21: `none` is not a parameter or a variable",
         "29:21: `least` is not a parameter or a variable",

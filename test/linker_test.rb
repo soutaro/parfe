@@ -629,6 +629,16 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # The specification of a class says whether its exceptions are checked, and an internal class says it itself
+  def test_unchecked_classes
+    specification = "class Failure < StandardError\nend\n"
+    assert_equal(
+      ["src/failure.roupeb:1:16: `unchecked` is written in the specification of `Failure`"],
+      check({ "failure.roupe" => specification, "failure.roupeb" => "unchecked class Failure\nend\n" })
+    )
+    assert_equal [], check({ "failure.roupe" => specification, "main.roupeb" => "unchecked class Bug < StandardError\nend\n\nraise new Bug(\"stop\")\n" })
+  end
+
   # A reader of the implementation has the type that the specification declares
   def test_attributes
     specification = "class Point\n  def initialize(x :: Integer) → void\n  def x → Integer\nend\n"

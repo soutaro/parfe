@@ -44,7 +44,7 @@ class EmitterTest < Minitest::Test
     RUBY
       class Box⟨out T⟩
         def map⟨U⟩(f :: λ(T) → U, count = 1 :: Integer, *rest :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, (String | Integer)⟩, escaping &blk :: λ() → void) → Box⟨U⟩
-          raises ArgumentError, KeyError
+          raises IOError, EOFError
           let items = [] :: Array⟨U⟩
           var total = 0
           xs.map⟨Integer⟩ { |x :: Integer, y :: (A | B)?| x }
@@ -186,7 +186,7 @@ class EmitterTest < Minitest::Test
     RUBY
       class Item
         def show → String
-          raises ArgumentError
+          raises IOError
           let text = <<~EOS
             #{new Item().size} items
           EOS
@@ -263,8 +263,8 @@ class EmitterTest < Minitest::Test
         def ==(other :: Item) → bool
         end
         def d → Integer
-          raises ArgumentError
-          raises KeyError
+          raises IOError
+          raises EOFError
           1
         end
       end
@@ -539,12 +539,14 @@ class EmitterTest < Minitest::Test
     assert_emit("x = begin obj.send(:foo)  end\ny = begin\n  1\nend\nz = begin end\n", "let x = dynamic { obj.send(:foo) }\nlet y = dynamic do\n  1\nend\nlet z = dynamic {}\n")
   end
 
-  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it
+  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it: the
+  # nearest of the ancestors of its class where the mark changes, `unchecked` or not, says whether it is checked
   def test_exceptions_that_stop_the_program
-    unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::RuntimeError, ::EncodingError, " \
-      "::RegexpError, ::NameError, ::LocalJumpError, ::NoMatchingPatternError, ::FiberError, ::ThreadError"
+    unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, ::LocalJumpError, ::Math::DomainError, ::NameError, " \
+      "::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError"
+    marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : [])"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
-    stopping = "#{unchecked}, ::NoMemoryError, ::ScriptError, ::SecurityError, ::SignalException, ::SystemExit, ::SystemStackError"
+    stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
     result = emit(<<~ROUPE)
       class Failure < StandardError
       end
@@ -588,23 +590,23 @@ class EmitterTest < Minitest::Test
           begin
             raise ::Failure.new("empty") if xs.empty?
             count(xs)
-          rescue #{stopping}; #{stop}; rescue ::StandardError
+          rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue ::StandardError
             puts("rescued")
             0
-          ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+          ensure (#{stop}) if $! && (#{stopping});
             puts("ensured")
           end
         end
 
         def count(xs)
           xs.fetch(1)
-        ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+        ensure (#{stop}) if $! && (#{stopping});
           puts("not printed")
         end
 
         def size(xs)
           xs.fetch(1)
-        rescue #{stopping}; #{stop}; rescue
+        rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue
           0
         end
       end
@@ -681,6 +683,53 @@ class EmitterTest < Minitest::Test
         assert_equal "", stdout
         assert_equal 1, status.exitstatus
         assert_includes stderr, message
+      end
+    end
+  end
+
+  # A class of the program that inherits `RuntimeError` and one of a library, as `Psych::SyntaxError`, are checked, and
+  # `rescue` and `ensure` take them. A class marked `unchecked`, and one of the core that no file declares, which is as
+  # the nearest of its ancestors that a file declares, stop the program.
+  def test_exceptions_marked_unchecked
+    result = emit(<<~ROUPE)
+      unchecked class Bug < StandardError
+      end
+
+      class ConfigError < RuntimeError
+      end
+
+      def run(kind :: Symbol) → String
+        begin
+          if kind == :config
+            raise new ConfigError("config")
+          elsif kind == :yaml
+            YAML.safe_load("a: [")
+          elsif kind == :bug
+            raise new Bug("bug")
+          else
+            puts("é" + 255.chr)
+          end
+          "none"
+        rescue StandardError => error
+          error.class.name
+        ensure
+          puts("ensured")
+        end
+      end
+    ROUPE
+    {
+      config: ["ensured\nConfigError\n", 0, ""],
+      yaml: ["ensured\nPsych::SyntaxError\n", 0, ""],
+      bug: ["", 1, "bug (Bug)"],
+      text: ["", 1, "(Encoding::CompatibilityError)"]
+    }.each do |kind, (output, code, message)|
+      ::Dir.mktmpdir do |dir|
+        path = ::File.join(dir, "run.rb")
+        ::File.write(path, "require 'yaml'; #{result.ruby}puts run(:#{kind})\n")
+        stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
+        assert_equal output, stdout, kind
+        assert_equal code, status.exitstatus, kind
+        assert_includes stderr, message, kind
       end
     end
   end

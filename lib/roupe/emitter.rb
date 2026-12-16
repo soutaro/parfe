@@ -26,9 +26,6 @@ module Roupe
       ::Roupe::AST::ModelValueNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
     ]
 
-    # The exceptions of the core that are not `StandardError`s, which stop the program
-    STOPPING = ["::NoMemoryError", "::ScriptError", "::SecurityError", "::SignalException", "::SystemExit", "::SystemStackError"]
-
     # The Ruby operators of the logical and arithmetic operators of specifications
     SPEC_OPERATORS = {
       :"=" => "==", :"≠" => "!=", :< => "<", :"≤" => "<=", :> => ">", :"≥" => ">=", :"∧" => "&&", :"∨" => "||",
@@ -51,6 +48,7 @@ module Roupe
     end
 
     def emit(program)
+      @boundaries = @environment.exception_boundaries
       top = ::Roupe::Environment::Scope.new(namespace: [], imports: {})
       body(program.statements, ::Roupe::Emitter::Context.new(scopes: [top], singleton: false, load_time: true))
       ::Roupe::Emitter::Result.new(
@@ -150,21 +148,32 @@ module Roupe
     # An exception that is not checked, or that is not a `StandardError`, stops the program where a `rescue` or an
     # `ensure` clause would take it: they would see the objects that the body left midway. A clause before the first
     # `rescue` takes it, so that `rescue StandardError` takes the checked exceptions only, and an `ensure` clause runs
-    # where the body ends, jumps out, or raises a checked exception.
+    # where the body ends, jumps out, or raises a checked exception. The nearest of the ancestors of the class of the
+    # exception where the mark changes, `unchecked` or not, says whether it is checked, as `Psych::Exception` of
+    # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
+    # know whether the program has loaded the files and the libraries that define it.
     private def stop_unchecked(node)
-      unchecked = ::Roupe::TypeChecker::Checker::UNCHECKED.map { |name| "::#{name}" }
+      unchecked, checked = @boundaries
       stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+      marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ")
+      stopping = "!$!.is_a?(::StandardError) || [#{unchecked.map { |path| boundary_class(path) }.join(", ")}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
       first = node.rescue_clauses.first
       if first
         start = first.location.start_pos
-        replace(start, start + "rescue".bytesize, "rescue #{(unchecked + ::Roupe::Emitter::STOPPING).join(", ")}; #{stop}; rescue")
+        replace(start, start + "rescue".bytesize, "rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue")
       end
       ensure_clause = node.ensure_clause
       if ensure_clause
         start = ensure_clause.location.start_pos
-        stopping = "$! && !($!.is_a?(::StandardError) && [#{unchecked.join(", ")}].none? { |unchecked| $!.is_a?(unchecked) })"
-        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if #{stopping};")
+        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if $! && (#{stopping});")
       end
+    end
+
+    # A class where the mark of the exceptions changes, which is not there where the code does not define it: one of
+    # the core is defined everywhere
+    private def boundary_class(path)
+      name = absolute(path)
+      @environment.core?(path) ? name : "*(defined?(#{name}) ? [#{name}] : [])"
     end
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
@@ -281,7 +290,7 @@ module Roupe
     end
 
     private def class_definition(node, context)
-      if node.visibility != :public
+      if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ")
       end
       erase_location(node.type_parameters_location)

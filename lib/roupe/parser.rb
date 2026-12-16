@@ -463,6 +463,11 @@ module Roupe
       if least
         return parse_least(least)
       end
+      if unchecked_class?
+        unchecked = advance(:expr_beg)
+        node = parse_class(unchecked.location.start_pos, :public)
+        return node.with(unchecked: true)
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -2423,6 +2428,7 @@ module Roupe
         type_parameters_location: type_parameters_location,
         superclass: superclass,
         visibility: visibility,
+        unchecked: false,
         body: body,
         location: location_from(start)
       )
@@ -3301,6 +3307,17 @@ module Roupe
       end
       expect(:")", mode)
       parameters
+    end
+
+    # Whether the statement is `unchecked class`, a class of exceptions that are not checked: `unchecked` is a name
+    # elsewhere
+    private def unchecked_class?
+      token = peek
+      unless token.type == :identifier && token.value == "unchecked"
+        return false
+      end
+      after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
+      after.match?(/\A[ \t]+class\b/)
     end
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name

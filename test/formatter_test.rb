@@ -388,6 +388,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_declarations
+    assert_formatted("unchecked class Bug < StandardError\nend\n")
     assert_formatted(<<~ROUPE)
       module Shop
         self :: Base

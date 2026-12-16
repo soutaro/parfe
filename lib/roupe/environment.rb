@@ -38,6 +38,10 @@ module Roupe
       @implementation = false
       # The names of the files of the implementations
       @implementation_sources = {}
+      # The superclass of each class that has one, as it is written, with the namespace where it is written
+      @superclasses = {}
+      # The classes of exceptions marked `unchecked`
+      @unchecked = {}
     end
 
     # Adds the declarations of a specification, or of a file of `extern`
@@ -74,6 +78,50 @@ module Roupe
       @declarations[path]
     end
 
+    # Whether the constant at the absolute path is of the core: declared in `extern` without a feature, as the classes
+    # of Ruby that every program has
+    def core?(path)
+      declaration = @declarations[path]
+      !declaration.nil? && declaration.extern && declaration.feature.nil?
+    end
+
+    # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
+    # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
+    def unchecked?(path)
+      @unchecked.key?(path)
+    end
+
+    # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose
+    # superclasses are not, and those that are not whose superclasses are, as `Psych::Exception` of `RuntimeError`. An
+    # exception of a class that no file declares, as `Encoding::CompatibilityError`, is as the nearest of its ancestors
+    # that a file declares, and so the nearest of these.
+    def exception_boundaries
+      unchecked = []
+      checked = []
+      @declarations.each_value do |declaration|
+        path = declaration.path
+        superclass = superclass_path(path)
+        if declaration.kind == :class && superclass && standard_error?(path)
+          if unchecked?(path) && !unchecked?(superclass)
+            unchecked << path
+          elsif !unchecked?(path) && unchecked?(superclass)
+            checked << path
+          end
+        end
+      end
+      [unchecked.sort, checked.sort]
+    end
+
+    # The classes that are not marked `unchecked` and whose superclasses are, which inherit the class at the path
+    def checked_under(path)
+      exception_boundaries[1].select { |checked| inherits?(checked, path) }
+    end
+
+    # Whether the class at the path inherits `StandardError`, or is it
+    def standard_error?(path)
+      inherits?(path, [:StandardError])
+    end
+
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
     def erased?(path)
       @erased.key?(path)
@@ -93,6 +141,31 @@ module Roupe
         end
       end
       path
+    end
+
+    # Whether `ancestor` is the class at the path or one of its superclasses
+    def inherits?(path, ancestor)
+      seen = {}
+      current = path
+      while current && !seen.key?(current)
+        if current == ancestor
+          return true
+        end
+        seen[current] = true
+        current = superclass_path(current)
+      end
+      false
+    end
+
+    # The absolute path of the superclass of the class at the path, looked up from the namespaces around it
+    def superclass_path(path)
+      written = @superclasses[path]
+      unless written
+        return nil
+      end
+      name, namespace = written
+      scopes = (0..namespace.size).map { |size| ::Roupe::Environment::Scope.new(namespace: namespace.first(size), imports: {}) }
+      resolve(name.path, name.absolute, scopes.reverse)
     end
 
     # A name is looked up in each namespace and then in its imports, and the inheritance is not looked at
@@ -116,7 +189,20 @@ module Roupe
         when ::Roupe::AST::ClassNode
           path = namespace + [statement.name]
           definition = !statement.superclass.nil? || members?(statement.body)
+          if statement.superclass && !@superclasses.key?(path)
+            @superclasses[path] = [statement.superclass, namespace]
+          end
           declare(path, :class, extern, feature, definition, statement.name_location)
+          if statement.unchecked
+            if @implementation && !@internal.key?(path)
+              @diagnostics << ::Roupe::Diagnostic.new(
+                message: "`unchecked` is written in the specification of `#{path.join("::")}`",
+                location: statement.name_location
+              )
+            else
+              @unchecked[path] = true
+            end
+          end
           collect(statement.body, path, extern, feature)
         when ::Roupe::AST::ModuleNode
           path = namespace + [statement.name]
