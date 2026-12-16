@@ -44,7 +44,7 @@ class EmitterTest < Minitest::Test
     RUBY
       class Box⟨out T⟩
         def map⟨U⟩(f :: λ(T) → U, count = 1 :: Integer, *rest :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, (String | Integer)⟩, escaping &blk :: λ() → void) → Box⟨U⟩
-          raises ArgumentError, KeyError
+          raises IOError, EOFError
           let items = [] :: Array⟨U⟩
           var total = 0
           xs.map⟨Integer⟩ { |x :: Integer, y :: (A | B)?| x }
@@ -186,7 +186,7 @@ class EmitterTest < Minitest::Test
     RUBY
       class Item
         def show → String
-          raises ArgumentError
+          raises IOError
           let text = <<~EOS
             #{new Item().size} items
           EOS
@@ -263,8 +263,8 @@ class EmitterTest < Minitest::Test
         def ==(other :: Item) → bool
         end
         def d → Integer
-          raises ArgumentError
-          raises KeyError
+          raises IOError
+          raises EOFError
           1
         end
       end
@@ -469,6 +469,82 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
+  # A parameter of `frozen T` is frozen where the body begins, an instance variable where it is assigned, a method
+  # freezes what it returns but in its lambdas, a field of `data` its value, and an annotation its expression
+  def test_places_that_freeze
+    assert_emit(<<~RUBY, <<~ROUPE)
+      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(**fields); fields = { notes: [], **fields }; super(**fields, tags: fields.fetch(:tags).freeze, notes: fields.fetch(:notes).freeze); end
+      end
+      class Keeper
+
+
+
+        def initialize(names, count, extra:); names.freeze; extra.freeze
+          @names = (names).freeze
+          @count = count
+        end
+
+        def labels(c)
+
+          return ([]).freeze if c
+          @count = 1
+          if @count > 0
+            (@names.map { |name| name.to_s }).freeze
+          else
+            xs = (["a"]).freeze
+            c ? (xs).freeze : ([]).freeze
+          end
+        end
+
+        def first
+          @names.each { |name| return ([name.to_s]).freeze }
+          f = -> () { return [] }
+          (f.call).freeze
+        end
+
+        def self.make
+          @made = [:a]
+          ::Keeper.new([:a], 1, extra: {})
+        end
+      end
+    RUBY
+      data Entry(name :: Symbol, tags :: frozen Array⟨Symbol⟩, notes = [] :: frozen Array⟨String⟩?)
+      end
+      class Keeper
+        let @names :: frozen Array⟨Symbol⟩
+        var @count :: Integer
+
+        def initialize(names :: frozen Array⟨Symbol⟩, count :: Integer, extra: :: frozen Hash⟨Symbol, Integer⟩) → void
+          @names = names
+          @count = count
+        end
+
+        def labels(c :: bool) → frozen Array⟨String⟩
+          modifies @count
+          return [] if c
+          @count = 1
+          if @count > 0
+            @names.map { |name| name.to_s }
+          else
+            let xs = ["a"] :: frozen Array⟨String⟩
+            c ? xs : []
+          end
+        end
+
+        def first → frozen Array⟨String⟩
+          @names.each { |name| return [name.to_s] }
+          let f = -> () { return [] :: Array⟨String⟩ }
+          f.call
+        end
+
+        def self.make → Keeper
+          @made = [:a]
+          new Keeper([:a], 1, extra: {})
+        end
+      end
+    ROUPE
+  end
+
   def test_default_values_of_data_fields
     assert_emit(<<~RUBY, <<~ROUPE)
       ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [], model: false, note: nil, table: {
@@ -569,12 +645,14 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
-  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it
+  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it: the
+  # nearest of the ancestors of its class where the mark changes, `unchecked` or not, says whether it is checked
   def test_exceptions_that_stop_the_program
-    unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::RuntimeError, ::EncodingError, " \
-      "::RegexpError, ::NameError, ::LocalJumpError, ::NoMatchingPatternError, ::FiberError, ::ThreadError"
+    unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, ::LocalJumpError, ::Math::DomainError, ::NameError, " \
+      "::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError"
+    marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : [])"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
-    stopping = "#{unchecked}, ::NoMemoryError, ::ScriptError, ::SecurityError, ::SignalException, ::SystemExit, ::SystemStackError"
+    stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
     result = emit(<<~ROUPE)
       class Failure < StandardError
       end
@@ -618,23 +696,23 @@ class EmitterTest < Minitest::Test
           begin
             raise ::Failure.new("empty") if xs.empty?
             count(xs)
-          rescue #{stopping}; #{stop}; rescue ::StandardError
+          rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue ::StandardError
             puts("rescued")
             0
-          ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+          ensure (#{stop}) if $! && (#{stopping});
             puts("ensured")
           end
         end
 
         def count(xs)
           xs.fetch(1)
-        ensure (#{stop}) if $! && !($!.is_a?(::StandardError) && [#{unchecked}].none? { |unchecked| $!.is_a?(unchecked) });
+        ensure (#{stop}) if $! && (#{stopping});
           puts("not printed")
         end
 
         def size(xs)
           xs.fetch(1)
-        rescue #{stopping}; #{stop}; rescue
+        rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue
           0
         end
       end
@@ -711,6 +789,56 @@ class EmitterTest < Minitest::Test
         assert_equal "", stdout
         assert_equal 1, status.exitstatus
         assert_includes stderr, message
+      end
+    end
+  end
+
+  # A class of the program that inherits `RuntimeError`, one of a library, as `Psych::SyntaxError`, and one of `Errno`
+  # are checked, and `rescue` and `ensure` take them. A class marked `unchecked`, of the program or of the core, stops
+  # the program.
+  def test_exceptions_marked_unchecked
+    result = emit(<<~ROUPE)
+      unchecked class Bug < StandardError
+      end
+
+      class ConfigError < RuntimeError
+      end
+
+      def run(kind :: Symbol) → String
+        begin
+          if kind == :config
+            raise new ConfigError("config")
+          elsif kind == :yaml
+            YAML.safe_load("a: [")
+          elsif kind == :bug
+            raise new Bug("bug")
+          elsif kind == :again
+            raise Errno::EAGAIN
+          else
+            puts("é" + 255.chr)
+          end
+          "none"
+        rescue StandardError => error
+          error.class.name
+        ensure
+          puts("ensured")
+        end
+      end
+    ROUPE
+    {
+      config: ["ensured\nConfigError\n", 0, ""],
+      yaml: ["ensured\nPsych::SyntaxError\n", 0, ""],
+      bug: ["", 1, "bug (Bug)"],
+      again: ["ensured\nErrno::EAGAIN\n", 0, ""],
+      text: ["", 1, "(Encoding::CompatibilityError)"]
+    }.each do |kind, (output, code, message)|
+      ::Dir.mktmpdir do |dir|
+        path = ::File.join(dir, "run.rb")
+        ::File.write(path, "require 'yaml'; #{result.ruby}puts run(:#{kind})\n")
+        stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
+        assert_equal output, stdout, kind
+        assert_equal code, status.exitstatus, kind
+        assert_includes stderr, message, kind
       end
     end
   end

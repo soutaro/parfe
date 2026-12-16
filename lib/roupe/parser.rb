@@ -465,6 +465,11 @@ module Roupe
       if least
         return parse_least(least)
       end
+      if unchecked_class?
+        unchecked = advance(:expr_beg)
+        node = parse_class(unchecked.location.start_pos, :public)
+        return node.with(unchecked: true)
+      end
       if peek.type == :lemma
         return parse_lemma
       end
@@ -2465,6 +2470,7 @@ module Roupe
         type_parameters_location: type_parameters_location,
         superclass: superclass,
         visibility: visibility,
+        unchecked: false,
         body: body,
         location: location_from(start)
       )
@@ -3216,7 +3222,23 @@ module Roupe
         raise_expected("`of`")
       end
       advance(:spec)
-      ::Roupe::AST::CallsNode.new(names: names, target: parse_term, location: location_from(start))
+      target = nil
+      type = nil
+      if peek.type == :constant || peek.type == :"::"
+        # `calls succ of T`: the values of a type
+        switch_mode(:type)
+        type = parse_type
+        switch_mode(:spec)
+      else
+        target = parse_term
+      end
+      having = nil
+      if peek.type == :identifier && peek.value == "with"
+        # `calls == of other with to_str`: only of the objects of the classes with the method
+        advance(:expr_end)
+        having = parse_def_name
+      end
+      ::Roupe::AST::CallsNode.new(names: names, target: target, type: type, having: having, location: location_from(start))
     end
 
     # `blk keeps self, xs`: the objects that the block of the method does not change
@@ -3405,6 +3427,17 @@ module Roupe
       end
       expect(:")", mode)
       parameters
+    end
+
+    # Whether the statement is `unchecked class`, a class of exceptions that are not checked: `unchecked` is a name
+    # elsewhere
+    private def unchecked_class?
+      token = peek
+      unless token.type == :identifier && token.value == "unchecked"
+        return false
+      end
+      after = (@source.content.byteslice(token.location.end_pos, 64) || "").scrub("")
+      after.match?(/\A[ \t]+class\b/)
     end
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name

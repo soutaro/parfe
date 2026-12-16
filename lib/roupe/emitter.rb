@@ -12,8 +12,21 @@ module Roupe
     Edit = ::Data.define(:start_pos, :end_pos, :text)
 
     # `scopes` are the namespaces from the innermost. `singleton` is true in `def self.foo`, and `load_time` is true
-    # outside methods, where the code runs when the file is loaded.
-    Context = ::Data.define(:scopes, :singleton, :load_time)
+    # outside methods, where the code runs when the file is loaded. `frozen_fields` are the instance variables of
+    # `frozen T` of the class of the code.
+    Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields)
+
+    # Where the Ruby freezes what a place of `frozen T` takes, as the type checker reads it: a parameter of a method
+    # freezes its value where the body begins, an instance variable what is assigned to it, a method what it returns,
+    # a field of a `data` its value, and an annotation the value of its expression. `declarations` are the
+    # declarations of the methods of the specifications, with the types, by the methods of the implementations that
+    # are linked to them, and `fields` the instance variables of `frozen T` of the classes by their paths.
+    Freezing = ::Data.define(:declarations, :fields) do
+      # The declaration of a method with its types: the one of a specification, or the method itself
+      def declaration(node)
+        declarations[node] || node
+      end
+    end
 
     # The Ruby program, the absolute paths of the constants it refers to, the ones it uses when it is loaded, the
     # namespaces it opens, the classes and modules that it creates the classes and modules with, as pairs of the
@@ -28,9 +41,6 @@ module Roupe
       ::Roupe::AST::ModelValueNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
     ]
 
-    # The exceptions of the core that are not `StandardError`s, which stop the program
-    STOPPING = ["::NoMemoryError", "::ScriptError", "::SecurityError", "::SignalException", "::SystemExit", "::SystemStackError"]
-
     # What stops the program where `$!` is raised, with its status where it is `exit`
     STOP = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
 
@@ -40,13 +50,40 @@ module Roupe
       :+ => "+", :- => "-", :* => "*", :/ => "/", :% => "%", :"∪" => "|", :"∩" => "&"
     }
 
-    def self.emit(environment, program)
-      ::Roupe::Emitter.new(environment, program.location.source.content).emit(program)
+    # `freezing` is of the files of the project, or of the program alone without it
+    def self.emit(environment, program, freezing = nil)
+      ::Roupe::Emitter.new(environment, program.location.source.content, freezing || ::Roupe::Emitter.freezing([program], nil)).emit(program)
     end
 
-    def initialize(environment, content)
+    # The places that freeze what they take in the programs, with the declarations of the methods that `linkage` links
+    def self.freezing(programs, linkage)
+      fields = {}
+      programs.each { |program| ::Roupe::Emitter.collect_frozen_fields(program.statements, [], fields) }
+      ::Roupe::Emitter::Freezing.new(declarations: linkage ? linkage.declarations : {}.compare_by_identity, fields: fields)
+    end
+
+    # The instance variables of `frozen T` of the classes in the statements, by the paths of the classes
+    def self.collect_frozen_fields(statements, namespace, fields)
+      statements.body.each do |statement|
+        case statement
+        when ::Roupe::AST::ClassNode
+          path = namespace + [statement.name]
+          statement.body.body.each do |member|
+            if member.is_a?(::Roupe::AST::InstanceVariableDeclarationNode) && ::Roupe::AST::Types.frozen?(member.type)
+              (fields[path] ||= []) << member.name
+            end
+          end
+          ::Roupe::Emitter.collect_frozen_fields(statement.body, path, fields)
+        when ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode
+          ::Roupe::Emitter.collect_frozen_fields(statement.body, namespace + [statement.name], fields)
+        end
+      end
+    end
+
+    def initialize(environment, content, freezing)
       @environment = environment
       @content = content
+      @freezing = freezing
       @edits = []
       @references = []
       @load_references = []
@@ -56,8 +93,9 @@ module Roupe
     end
 
     def emit(program)
+      @boundaries = @environment.exception_boundaries
       top = ::Roupe::Environment::Scope.new(namespace: [], imports: {})
-      body(program.statements, ::Roupe::Emitter::Context.new(scopes: [top], singleton: false, load_time: true))
+      body(program.statements, ::Roupe::Emitter::Context.new(scopes: [top], singleton: false, load_time: true, frozen_fields: []))
       ::Roupe::Emitter::Result.new(
         ruby: apply,
         references: @references.uniq,
@@ -88,7 +126,17 @@ module Roupe
         new_instance(node, context)
       when ::Roupe::AST::AnnotationNode
         visit(node.expression, context)
-        erase(node.expression.location.end_pos, node.location.end_pos)
+        if ::Roupe::AST::Types.frozen?(node.type)
+          insert(node.expression.location.start_pos, "(")
+          replace(node.expression.location.end_pos, node.location.end_pos, ").freeze")
+        else
+          erase(node.expression.location.end_pos, node.location.end_pos)
+        end
+      when ::Roupe::AST::InstanceVariableWriteNode
+        visit(node.value, context)
+        if !context.singleton && !context.load_time && context.frozen_fields.include?(node.name)
+          freeze_value(node.value)
+        end
       when ::Roupe::AST::LocalVariableDeclarationNode
         erase(node.location.start_pos, node.target.location.start_pos)
         visit(node.value, context)
@@ -157,21 +205,32 @@ module Roupe
     # An exception that is not checked, or that is not a `StandardError`, stops the program where a `rescue` or an
     # `ensure` clause would take it: they would see the objects that the body left midway. A clause before the first
     # `rescue` takes it, so that `rescue StandardError` takes the checked exceptions only, and an `ensure` clause runs
-    # where the body ends, jumps out, or raises a checked exception.
+    # where the body ends, jumps out, or raises a checked exception. The nearest of the ancestors of the class of the
+    # exception where the mark changes, `unchecked` or not, says whether it is checked, as `Psych::Exception` of
+    # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
+    # know whether the program has loaded the files and the libraries that define it.
     private def stop_unchecked(node)
-      unchecked = ::Roupe::TypeChecker::Checker::UNCHECKED.map { |name| "::#{name}" }
+      unchecked, checked = @boundaries
       stop = ::Roupe::Emitter::STOP
+      marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ")
+      stopping = "!$!.is_a?(::StandardError) || [#{unchecked.map { |path| boundary_class(path) }.join(", ")}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
       first = node.rescue_clauses.first
       if first
         start = first.location.start_pos
-        replace(start, start + "rescue".bytesize, "rescue #{(unchecked + ::Roupe::Emitter::STOPPING).join(", ")}; #{stop}; rescue")
+        replace(start, start + "rescue".bytesize, "rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue")
       end
       ensure_clause = node.ensure_clause
       if ensure_clause
         start = ensure_clause.location.start_pos
-        stopping = "$! && !($!.is_a?(::StandardError) && [#{unchecked.join(", ")}].none? { |unchecked| $!.is_a?(unchecked) })"
-        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if #{stopping};")
+        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if $! && (#{stopping});")
       end
+    end
+
+    # A class where the mark of the exceptions changes, which is not there where the code does not define it: one of
+    # the core is defined everywhere
+    private def boundary_class(path)
+      name = absolute(path)
+      @environment.core?(path) ? name : "*(defined?(#{name}) ? [#{name}] : [])"
     end
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
@@ -240,14 +299,91 @@ module Roupe
       if parameters
         visit_parameters(parameters, inner)
       end
+      signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
+      # The parameters of `frozen T` are frozen where the body begins, in the line of the signature
+      declaration = @freezing.declaration(node)
+      frozen_parameters = declaration.parameters ? frozen_parameters(declaration.parameters) : []
+      unless frozen_parameters.empty?
+        insert(signature_end, frozen_parameters.map { |name| "; #{name}.freeze" }.join)
+      end
       # The return type and the formula, from the end of the signature before `→`
       erased = node.formula || node.return_type
       if erased
-        signature_end = parameters ? parameters.location.end_pos : (node.type_parameters_location || node.name_location).end_pos
         erase(signature_end, erased.location.end_pos)
       end
       erase_location_lines(node.contract_location)
       visit(node.body, inner)
+      # A method of `frozen T` freezes what it returns
+      if ::Roupe::AST::Types.frozen?(declaration.return_type)
+        freeze_values(node.body)
+        freeze_returns(node.body)
+      end
+    end
+
+    # The names of the parameters of `frozen T`, but the rest, which are arrays that the call creates
+    private def frozen_parameters(node)
+      positional = (node.requireds + node.optionals).select do |parameter|
+        (parameter.is_a?(::Roupe::AST::RequiredParameterNode) || parameter.is_a?(::Roupe::AST::OptionalParameterNode)) && ::Roupe::AST::Types.frozen?(parameter.type)
+      end
+      keywords = node.keywords.select { |parameter| ::Roupe::AST::Types.frozen?(parameter.type) }
+      (positional + keywords).map { |parameter| parameter.name }
+    end
+
+    # Freezes the value of the expression, which is not a jump: `(e).freeze`
+    private def freeze_value(node)
+      insert(node.location.start_pos, "(")
+      insert(node.location.end_pos, ").freeze")
+    end
+
+    # Freezes the values that the statements give as their value: of their last statement, of the branches of an `if`
+    # or a `case` there, and of the body and the `rescue` clauses of a `begin`. A jump gives none.
+    private def freeze_values(node)
+      case node
+      when nil, ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::WhileNode,
+           ::Roupe::AST::UntilNode, ::Roupe::AST::AssertNode
+        nil
+      when ::Roupe::AST::StatementsNode
+        freeze_values(node.body[-1])
+      when ::Roupe::AST::ParenthesesNode
+        freeze_values(node.body)
+      when ::Roupe::AST::BeginNode
+        else_clause = node.else_clause
+        freeze_values(else_clause ? else_clause.statements : node.statements)
+        node.rescue_clauses.each { |clause| freeze_values(clause.statements) }
+      when ::Roupe::AST::IfNode
+        freeze_values(node.statements)
+        freeze_values(node.subsequent)
+      when ::Roupe::AST::ElseNode
+        freeze_values(node.statements)
+      when ::Roupe::AST::UnlessNode
+        freeze_values(node.statements)
+        freeze_values(node.else_clause)
+      when ::Roupe::AST::CaseNode
+        node.conditions.each { |condition| freeze_values(condition.statements) }
+        freeze_values(node.else_clause)
+      else
+        freeze_value(node)
+      end
+    end
+
+    # Freezes the values of the `return`s of the method, which its blocks have too, but not its lambdas
+    private def freeze_returns(node)
+      case node
+      when ::Roupe::AST::ReturnNode
+        value = node.value
+        if value
+          freeze_returns(value)
+          freeze_value(value)
+        end
+      when ::Roupe::AST::LambdaNode, ::Roupe::AST::DefNode, ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode
+        nil
+      when ::Array
+        node.each { |element| freeze_returns(element) }
+      when ::Roupe::Location
+        nil
+      when ::Data
+        node.to_h.each_value { |value| freeze_returns(value) }
+      end
     end
 
     # The type of a parameter is erased from the end of its name or its default value
@@ -288,7 +424,7 @@ module Roupe
     end
 
     private def class_definition(node, context)
-      if node.visibility != :public
+      if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ")
       end
       erase_location(node.type_parameters_location)
@@ -312,7 +448,7 @@ module Roupe
 
     private def inner_context(path, context)
       scope = ::Roupe::Environment::Scope.new(namespace: path, imports: {})
-      ::Roupe::Emitter::Context.new(scopes: [scope] + context.scopes, singleton: false, load_time: true)
+      ::Roupe::Emitter::Context.new(scopes: [scope] + context.scopes, singleton: false, load_time: true, frozen_fields: @freezing.fields[path] || [])
     end
 
     # `data Point(x :: Integer, note :: String?)` is `::Point = ::Data.define(:x, :note); class ::Point` in one line,
@@ -330,7 +466,12 @@ module Roupe
           "#{field.name}: nil, "
         end
       end
-      unless defaults.empty?
+      # A field of `frozen T` freezes its value
+      frozen = node.fields.select { |field| ::Roupe::AST::Types.frozen?(field.type) }.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
+      if !frozen.empty?
+        given = defaults.empty? ? "" : "fields = { #{defaults.join}**fields }; "
+        header += "; def initialize(**fields); #{given}super(**fields, #{frozen.join(", ")}); end"
+      elsif !defaults.empty?
         header += "; def initialize(**fields) = super(#{defaults.join}**fields)"
       end
       node.fields.each do |field|
@@ -602,6 +743,10 @@ module Roupe
     # --- Edits
 
     # Replaces the bytes, keeping the line breaks in them after the text
+    private def insert(position, text)
+      @edits << ::Roupe::Emitter::Edit.new(start_pos: position, end_pos: position, text: text)
+    end
+
     private def replace(start_pos, end_pos, text)
       newlines = @content.byteslice(start_pos, end_pos - start_pos).count("\n")
       @edits << ::Roupe::Emitter::Edit.new(start_pos: start_pos, end_pos: end_pos, text: text + "\n" * newlines)
@@ -659,7 +804,8 @@ module Roupe
     private def apply
       output = +""
       position = 0
-      @edits.sort_by { |edit| edit.start_pos }.each do |edit|
+      # An insertion comes before a replacement where it is
+      @edits.each_with_index.sort_by { |edit, index| [edit.start_pos, edit.end_pos, index] }.map(&:first).each do |edit|
         if edit.start_pos < position
           raise ::ArgumentError.new("overlapping edits at byte #{edit.start_pos}")
         end

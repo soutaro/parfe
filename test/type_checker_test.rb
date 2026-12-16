@@ -1,4 +1,5 @@
 require_relative "test_helper"
+require "open3"
 
 class TypeCheckerTest < Minitest::Test
   def parse(text, name)
@@ -1116,6 +1117,118 @@ class TypeCheckerTest < Minitest::Test
       end
       ROUPE
     )
+  end
+
+  # A class of exceptions is checked unless it is marked `unchecked`, and the mark is of the class, not of those that
+  # inherit it: a class of the program or of a library that inherits `RuntimeError` is checked, as `Psych::Exception`
+  # of `YAML.safe_load`, and one of the program marked `unchecked` stops the program, as the classes of the core that
+  # a caller causes do. `raises` and `rescue` name the checked classes, and a value of a class that is not checked can
+  # be one of a class that inherits it and is, which `raise` raises.
+  def test_unchecked_classes
+    assert_errors(
+      [
+        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program",
+        "23:4: `ConfigError` can be raised: add `raises ConfigError` to `config`",
+        "37:11: `Bug` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "42:4: `ConfigError` can be raised: add `raises ConfigError` to `relay`",
+        "42:4: `Psych::Exception` can be raised: add `raises Psych::Exception` to `relay`",
+        "42:4: `Strict` can be raised: add `raises Strict` to `relay`",
+        "27:11: `RuntimeError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:25: `Bug` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:30: `KeyError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue"
+      ],
+      <<~ROUPE
+      unchecked class Halt < Exception
+      end
+
+      unchecked class Bug < StandardError
+      end
+
+      class ConfigError < RuntimeError
+      end
+
+      class Strict < FrozenError
+      end
+
+      class Loader
+        def settings(text :: String) → unknown
+          begin
+            YAML.safe_load(text)
+          rescue Psych::Exception
+            nil
+          end
+        end
+
+        def config(text :: String) → void
+          raise new ConfigError("empty") if text.empty?
+        end
+
+        def declared → void
+          raises RuntimeError, Bug, KeyError
+        end
+
+        def stop → void
+          raise new Bug("stop")
+        end
+
+        def caught → void
+          begin
+            stop
+          rescue Bug
+          end
+        end
+
+        def relay(error :: RuntimeError) → void
+          raise error
+        end
+
+        def plain → void
+          raise new RuntimeError("stop")
+        end
+      end
+      ROUPE
+    )
+  end
+
+  # The prelude declares every class of the exceptions of the core with its superclass, and marks `unchecked` each one
+  # that a caller causes, which the core raises where no contract says: every `StandardError` but `IOError`,
+  # `SystemCallError`, and those that inherit them. The classes of `Errno` are declared as Linux has them, without the
+  # other names of the classes, which other systems do not have: there, they are not compared.
+  def test_exception_classes_of_the_core
+    listing = <<~RUBY
+      ObjectSpace.each_object(Class).each do |klass|
+        name = klass.name
+        if klass < Exception && name && name != "fatal"
+          puts "class \#{name} \#{klass.superclass.name}"
+        end
+      end
+      Errno.constants.each do |name|
+        unless Errno.const_get(name).name == "Errno::\#{name}"
+          puts "alias Errno::\#{name}"
+        end
+      end
+    RUBY
+    stdout, status = ::Open3.capture2({ "RUBYOPT" => nil, "RUBYLIB" => nil }, ::RbConfig.ruby, "--disable-gems", "-e", listing)
+    assert status.success?
+    environment = ::Roupe::Environment.new
+    environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
+    linux = ::RUBY_PLATFORM.include?("linux")
+    lines = stdout.lines.map { |line| line.split }
+    refute_empty lines
+    lines.each do |kind, name, superclass|
+      path = name.split("::").map { |part| part.to_sym }
+      if path[0] == :Errno && !linux
+        next
+      end
+      if kind == "class"
+        assert environment.core?(path), "#{name} is declared"
+        assert_equal superclass.split("::").map { |part| part.to_sym }, environment.superclass_path(path), "the superclass of #{name}"
+        checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError])
+        assert_equal !checked, environment.unchecked?(path), "#{name} is marked `unchecked` where a caller causes it"
+      else
+        assert_nil environment.declaration(path), "#{name}, another name of a class, is not declared"
+      end
+    end
   end
 
   # The methods of `IO` raise `IOError` and `SystemCallError`, which the methods that call them declare, and an `ensure`
@@ -2893,12 +3006,11 @@ class TypeCheckerTest < Minitest::Test
   def test_frozen
     assert_errors(
       [
-        "75:25: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
+        "75:25: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "13:35: `[3].take(0).freeze` may not be `{ overloads :: frozen Array⟨Integer⟩ where overloads.size > 0 }`",
         "48:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
         "52:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
-        "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`",
-        "68:4: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`"
+        "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`"
       ],
       <<~ROUPE
         class Counter
@@ -3033,7 +3145,6 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "5:12: expected `Integer`, but `String`",
-        "6:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`",
         "17:41: expected `Integer | nil`, but `String`"
       ],
       <<~ROUPE
@@ -3054,6 +3165,156 @@ class TypeCheckerTest < Minitest::Test
 
           def self.counts → Integer
             count([1, nil].freeze) + count([nil, "a"].freeze) + EMPTY.size + CLASSES.size
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A parameter of a method of the program, an instance variable, the value of a method, a field of `data`, and an
+  # annotation of `frozen T` take a new object, which the Ruby freezes there, and whose variable is frozen from then
+  # on. An element and an argument of a method of `extern` do not freeze it, and a method that takes the place of
+  # another freezes where that one does.
+  def test_places_that_freeze
+    assert_errors(
+      [
+        "82:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "85:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "89:9: expected `frozen Array⟨Integer⟩`, but `Array⟨Integer⟩`",
+        "97:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which does not change",
+        "105:9: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "111:9: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
+        "116:11: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
+        "127:15: `take` is not compatible with `Base#take`: the parameter 1 is `view Array⟨Integer⟩`, which does not freeze what the callers give as `frozen Array⟨Integer⟩`"
+      ],
+      <<~ROUPE
+        class Failed < StandardError
+        end
+
+        data Entry(name :: Symbol, overloads :: frozen Array⟨Integer⟩ where overloads.size > 0)
+        end
+
+        class Keeper
+          let @names :: frozen Set⟨Symbol⟩
+          var @sizes :: frozen Hash⟨Symbol, Integer⟩
+
+          attr_reader :names
+
+          def initialize(given :: frozen Set⟨Symbol⟩) → void
+            ensures names′ = given
+            @names = given
+            @sizes = {}
+          end
+
+          def count(name :: Symbol, size :: Integer) → void
+            modifies @sizes
+            let sizes = @sizes.dup
+            sizes[name] = size
+            @sizes = sizes
+          end
+        end
+
+        class Keep
+          pure def keep(xs :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
+            ensures result.size = xs.size
+            xs
+          end
+
+          pure def keep_any⟨U⟩(xs :: frozen Array⟨U⟩) → frozen Array⟨U⟩
+            ensures result.size = xs.size
+            xs
+          end
+
+          def literal → Integer
+            let xs = [1, 2]
+            let ys = keep(xs)
+            assert ys.size = 2
+            assert xs.size = 2
+            ys.size
+          end
+
+          def results(xs :: Array⟨Integer⟩) → Integer
+            modifies xs
+            let ys = keep(xs.map { |x| x + 1 })
+            let zs = keep_any([4, 5, 6])
+            let before = xs.size
+            xs << 1
+            assert zs.size = 3
+            assert ys.size = before
+            ys.size + zs.size
+          end
+
+          def built(n :: Integer) → frozen Array⟨Integer⟩
+            ensures result.size = 1
+            let parts = [] :: fresh Array⟨Integer⟩
+            parts << n
+            parts
+          end
+
+          def sets → Keeper
+            let names = new Set⟨Symbol⟩
+            names << :a
+            let keeper = new Keeper(names)
+            assert :a ∈ keeper.names.elements
+            keeper
+          end
+
+          def entries(xs :: Array⟨Integer⟩) → Entry
+            let kept = [1, 2] :: frozen Array⟨Integer⟩
+            new Entry(name: :a, overloads: kept)
+            new Entry(name: :b, overloads: [1, 2])
+            new Entry(name: :c, overloads: xs.map { |x| x } + [1])
+          end
+
+          def changed → void
+            let xs = [1, 2]
+            keep(xs)
+            xs << 3
+            let ys = [1, 2]
+            keep_any(ys)
+            ys << 3
+          end
+
+          def shared(xs :: Array⟨Integer⟩) → frozen Array⟨Integer⟩
+            keep(xs)
+          end
+
+          def branch(c :: bool) → void
+            let xs = [1, 2]
+            if c
+              keep(xs)
+            end
+            xs << 1
+          end
+
+          def ensured → frozen Array⟨Integer⟩
+            let xs = [1, 2]
+            begin
+              return xs
+            ensure
+              xs << 1
+            end
+          end
+
+          def elements → frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
+            let xs = [1, 2]
+            { a: xs } :: frozen Hash⟨Symbol, frozen Array⟨Integer⟩⟩
+          end
+
+          def extern_place → frozen Array⟨frozen Array⟨Integer⟩⟩
+            let xss = [] :: fresh Array⟨frozen Array⟨Integer⟩⟩
+            xss << [1]
+            xss
+          end
+        end
+
+        class Base
+          overridable def take(xs :: frozen Array⟨Integer⟩) → void
+          end
+        end
+
+        class Sub < Base
+          override def take(xs :: view Array⟨Integer⟩) → void
           end
         end
       ROUPE
@@ -3090,10 +3351,10 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_declared_types
     assert_errors(
       [
-        "4:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "10:18: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "12:28: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`",
-        "7:22: only `Array`, `Hash`, and `String` can be `frozen`: `frozen Counter`"
+        "4:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "10:18: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "7:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
       ],
       <<~ROUPE
         class Counter
@@ -4083,14 +4344,14 @@ class TypeCheckerTest < Minitest::Test
   def test_elements_within_the_size
     assert_errors(
       [
-        "46:13: expected `String`, but `String | nil`",
-        "58:14: expected `String`, but `String | nil`",
+        "46:13: expected `view String`, but `String | nil`",
+        "58:14: expected `view String`, but `String | nil`",
         "68:4: expected `String`, but `String | nil`",
-        "72:46: expected `String`, but `String | nil`",
-        "72:55: expected `String`, but `String | nil`",
+        "72:46: expected `view String`, but `String | nil`",
+        "72:55: expected `view String`, but `String | nil`",
         "77:6: expected `String`, but `String | nil`",
         "114:13: expected `Integer`, but `Integer | nil`",
-        "125:12: expected `String`, but `String | nil`",
+        "125:12: expected `view String`, but `String | nil`",
         "134:6: expected `String`, but `String | nil`",
         "146:21: expected `String`, but `String | nil`",
         "159:11: expected `String`, but `String | nil`",
@@ -4318,9 +4579,10 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # The libraries of Ruby's standard library that the prelude declares in `extern "strscan"`, `extern "yaml"`, and
-  # `extern "fileutils"`
+  # `extern "fileutils"`. `YAML.safe_load` raises a `Psych::Exception`, which is checked though it inherits
+  # `RuntimeError`.
   def test_standard_libraries
-    assert_errors(["24:11: `Psych::SyntaxError` is not checked, and stops the program: `rescue` takes the checked exceptions"], <<~ROUPE)
+    assert_errors([], <<~ROUPE)
       module Reader
         def self.words(text :: String) → Array⟨String⟩
           diverges
@@ -4344,7 +4606,7 @@ class TypeCheckerTest < Minitest::Test
           FileUtils.mkdir_p(File.dirname(path))
           begin
             YAML.safe_load(File.read(path))
-          rescue Psych::SyntaxError
+          rescue Psych::Exception
             nil
           end
         end
@@ -10332,6 +10594,93 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An element of a frozen array of a field of a `data` is smaller than the value that has it, as the array is frozen
+  # where the value is made. An array that is not frozen can be given the value after.
+  def test_decreases_of_array_fields
+    assert_errors(
+      [
+        "39:6: `decreases t` of `open` does not decrease at the call `open(t.children.fetch(0))`",
+        "49:6: `decreases t` of `outside` does not decrease at the call `outside(t.children.fetch(i), i)`",
+        "58:18: `decreases t` of `other` does not decrease at the call `other(xs.fetch(0), xs)`"
+      ],
+      <<~ROUPE
+        data Leaf(value :: Integer)
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+        end
+
+        data Open(children :: Array⟨tree⟩)
+        end
+
+        data Branch(label :: Symbol, kids :: frozen Array⟨Branch⟩?)
+        end
+
+        type tree = Leaf | Node | Open
+
+        module Walk
+          # An element of a frozen array of a field is smaller than the value that has it
+          def self.count(t :: tree) → Integer
+            decreases t
+            if t.is_a?(Node)
+              var total = 0
+              var i = 0
+              let children = t.children
+              while i < children.size
+                invariant i ≥ 0
+                decreases children.size - i
+                total += count(children.fetch(i))
+                i += 1
+              end
+              total
+            else
+              1
+            end
+          end
+
+          # An array that is not frozen can be given the value after it is made
+          def self.open(t :: tree) → Integer
+            decreases t
+            if t.is_a?(Open) && t.children.size > 0
+              open(t.children.fetch(0))
+            else
+              0
+            end
+          end
+
+          # The element is at an index within the array
+          def self.outside(t :: tree, i :: Integer) → Integer
+            decreases t
+            if t.is_a?(Node)
+              outside(t.children.fetch(i), i)
+            else
+              0
+            end
+          end
+
+          # An element of a frozen array that is not of a field of the value
+          def self.other(t :: tree, xs :: frozen Array⟨tree⟩) → Integer
+            decreases t
+            xs.size > 0 ? other(xs.fetch(0), xs) : 0
+          end
+
+          # A field of an element, of an array that can be nil, is smaller too
+          def self.deep(b :: Branch) → Integer
+            decreases b
+            let kids = b.kids
+            if kids && kids.size > 0
+              let first = kids.fetch(0)
+              let inner = first.kids
+              inner && inner.size > 1 ? deep(inner.fetch(1)) : deep(first)
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The body of `ractor` runs in another Ractor, with copies of the variables that it lists: it uses no other variable,
   # no instance variable, and no method of the class, and it is an escaping block, which changes only the objects that
   # it creates, ends, and raises no checked exception. `value` waits for it, and `diverges`, so no body waits.
@@ -11058,6 +11407,116 @@ class TypeCheckerTest < Minitest::Test
         class Program
           def run → void
             calls to_s of self
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # inspect of Object calls inspect of the instance variables, == of a string calls == of an object with to_str,
+  # a range calls succ, <=>, ==, and inspect of its values, and an exception calls to_s of itself: a cycle through them needs decreases,
+  # and each of a range of objects of the program may not end
+  def test_more_core_methods_that_call_back
+    assert_errors(
+      [
+        "11:17: `each` of `Range⟨N⟩` calls `succ` of `N` until it reaches the end, which is not known to come, or say `diverges` of `succ`",
+        "79:6: `each` of `Range⟨E⟩` calls `succ` of `E` until it reaches the end, which is not known to come, or say `diverges` of `many`",
+        "10:11: `N#succ` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "20:20: `N#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "41:20: `Item#inspect` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "53:20: `Named#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "67:20: `Failed#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+      ],
+      <<~ROUPE
+        class N
+          let @v :: Integer
+          attr_reader :v
+
+          def initialize(v :: Integer) → void
+            @v = v
+          end
+
+          # `each` of a range calls `succ` of its elements
+          pure def succ → N
+            (self..self).each { |x| x }
+            new N(@v + 1)
+          end
+
+          pure def <=>(other :: N) → Integer
+            @v <=> other.v
+          end
+
+          # `==` of a range calls `==` of its ends
+          override pure def ==(other :: unknown) → bool
+            (self..self) == (self..self)
+          end
+        end
+
+        class Holder
+          let @item :: Item
+
+          def initialize(item :: Item) → void
+            @item = item
+          end
+        end
+
+        class Item
+          var @holder :: Holder?
+
+          def initialize → void
+            @holder = nil
+          end
+
+          # `inspect` of `Object` calls `inspect` of the instance variables
+          override pure def inspect → String
+            let holder = @holder
+            holder ? holder.inspect : "item"
+          end
+        end
+
+        class Named
+          pure def to_str → String
+            "x"
+          end
+
+          # `==` of a string calls `==` of an object with `to_str`
+          override pure def ==(other :: unknown) → bool
+            "x" == self
+          end
+        end
+
+        class Plain
+          # Not of an object without `to_str`
+          override pure def ==(other :: unknown) → bool
+            "x" == other
+          end
+        end
+
+        class Failed < StandardError
+          # `inspect` of an exception calls `to_s`
+          override pure def to_s → String
+            inspect
+          end
+        end
+
+        class Counting
+          pure def ints → Integer
+            (1..3).each { |i| i }
+            ("a".."c").map { |s| s }.size
+          end
+
+          pure def many⟨E⟩(r :: Range⟨E⟩) → void
+            r.each { |x| x }
+          end
+
+          # A method that may not end can
+          def walk(r :: Range⟨N⟩) → void
+            diverges
+            r.each { |x| x }
+          end
+
+          pure def endless(n :: Integer) → bool
+            (1..n).include?(2)
           end
         end
       ROUPE
@@ -13298,7 +13757,7 @@ class TypeCheckerTest < Minitest::Test
       class Overdraft < StandardError
       end
 
-      class Invalid < ArgumentError
+      unchecked class Invalid < ArgumentError
       end
 
       class Counter
@@ -14697,8 +15156,8 @@ class TypeCheckerTest < Minitest::Test
         def bump(by :: Integer) → void
           requires by > nope
           modifies @level
-          raises   ArgumentError ensures level′ = missing
-          raises   RangeError when by > most
+          raises   IOError ensures level′ = missing
+          raises   EOFError when by > most
         # A product of two parameters is read by a call that gives a literal for one
         pure def scaled(by :: Integer) → Integer
           ensures result = level * by
@@ -14725,7 +15184,7 @@ class TypeCheckerTest < Minitest::Test
       class Probe
         def run(meter :: Meter, by :: Integer) → void
           modifies meter
-          raises ArgumentError, RangeError
+          raises IOError, EOFError
           let double = meter.scaled(2)
           assert double = meter.level * 2
           let half = meter.share(2)
@@ -14741,8 +15200,8 @@ class TypeCheckerTest < Minitest::Test
         "46:4: cannot prove `some = 0`",
         "8:21: `nothing` is not a parameter or a variable",
         "10:18: `nope` is not a parameter or a variable",
-        "12:44: `missing` is not a parameter or a variable",
-        "13:34: `most` is not a parameter or a variable",
+        "12:38: `missing` is not a parameter or a variable",
+        "13:32: `most` is not a parameter or a variable",
         "24:21: `other` is not a parameter or a variable",
         "20:21: `none` is not a parameter or a variable",
         "29:21: `least` is not a parameter or a variable",

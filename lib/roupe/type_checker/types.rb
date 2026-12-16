@@ -8,14 +8,16 @@ module Roupe
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
       # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
       # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
-      # the representation or shared, and `:frozen` for one that does not change.
+      # the representation or shared, and `:frozen` for one that does not change. `:freezing` is the type of a place
+      # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
+      # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
       ClassInstance = Data.define(:name, :arguments, :ownership) do
         def initialize(ownership: nil, **fields)
           super
         end
 
         def to_s
-          ownership_text = ownership ? "#{ownership} " : ""
+          ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
           "#{ownership_text}#{Types.name_with_arguments(name, arguments)}"
         end
       end
@@ -250,6 +252,21 @@ module Roupe
 
       # The type with the ownership `from` replaced with `to`, as another object sees it: a parameter of the
       # representation of the receiver takes a new object. `read` is what it sees of a result.
+      # The place of a type that is written `frozen T`, as a member of a union or the base of a refinement, which
+      # freezes what it takes. A type alias is not looked into, as Ruby freezes where `frozen` is written.
+      def self.freezing(subject)
+        case subject
+        when ClassInstance
+          subject.ownership == :frozen ? subject.with(ownership: :freezing) : subject
+        when Union
+          union(subject.types.map { |member| freezing(member) })
+        when Refinement
+          subject.with(base: freezing(subject.base))
+        else
+          subject
+        end
+      end
+
       def self.adapt(subject, from, to)
         case subject
         when ClassInstance
