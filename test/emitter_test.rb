@@ -539,6 +539,36 @@ class EmitterTest < Minitest::Test
     assert_emit("x = begin obj.send(:foo)  end\ny = begin\n  1\nend\nz = begin end\n", "let x = dynamic { obj.send(:foo) }\nlet y = dynamic do\n  1\nend\nlet z = dynamic {}\n")
   end
 
+  # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with the
+  # standard streams of `loader.rb` and an exception that stops the program
+  def test_ractor
+    streams = "::Roupe::StandardStream.install($stdout, $stderr) if defined?(::Roupe::StandardStream)"
+    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+    assert_emit(<<~RUBY, <<~ROUPE)
+      n = 1
+      r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
+      s = ::Ractor.new() do begin; #{streams}; begin;
+        Integer("2")
+      ; end; rescue ::Exception; #{stop}; end end
+      t = ::Ractor.new(
+        n,
+        s,
+      ) { |n, s| begin; #{streams}; begin; n ; end; rescue ::Exception; #{stop}; end }
+      p r.value + s.value + t.value
+    RUBY
+      let n = 1
+      let r = ractor [n] { n + 1 }
+      let s = ractor [] do
+        Integer("2")
+      end
+      let t = ractor [
+        n,
+        s,
+      ] { n }
+      p r.value + s.value + t.value
+    ROUPE
+  end
+
   # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it
   def test_exceptions_that_stop_the_program
     unchecked = "::ArgumentError, ::TypeError, ::ZeroDivisionError, ::IndexError, ::RangeError, ::RuntimeError, ::EncodingError, " \

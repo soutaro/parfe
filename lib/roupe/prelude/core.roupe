@@ -828,6 +828,9 @@ extern
   class Dir
     def self.glob(pattern :: String, base: nil :: String?) → fresh Array⟨String⟩
   end
+  # A thread shares the objects of the program with the others, which change them between the facts that a proof
+  # reads, and a fiber leaves a method midway, where its objects do not have their invariants: they have no methods,
+  # and are not created, and neither are the classes that work with threads
   class Thread
   end
   class Mutex
@@ -840,7 +843,16 @@ extern
   end
   class Fiber
   end
-  class Ractor
+  # A Ractor runs code that shares no object with the other Ractors, `ractor [n, xs] { ... }`, which has copies of the
+  # variables that it lists, and `value` gives what the code returns. Nothing else is declared: Ruby raises
+  # `Ractor::ClosedError`, a `StopIteration`, which `loop` takes, where a message is sent to a Ractor that has ended,
+  # and a message is of no type; the values of a Ractor, as `Ractor.current[key]`, change as a global variable; and
+  # `Ractor.make_shareable` freezes the objects that others change.
+  class Ractor⟨out T⟩
+    # Waits for the code of `ractor` to end. A Ractor that waits for another could wait for one that waits for it, so
+    # it `diverges`, and is not called in the code of `ractor`, which ends.
+    pure def value → T
+      diverges
   end
   # Ruby calls `detailed_message` of an exception that stops the program, which calls `message`, where it prints it
   class Exception

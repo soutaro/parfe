@@ -24,15 +24,16 @@ module Roupe
     # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
     #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
     #   call that is checked does while its block runs, for its block.
+    # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
       :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
-      :during
+      :during, :isolated
     ) do
       def initialize(
         class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
         frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [], in_use: nil, keeps: false,
-        during: nil, **fields
+        during: nil, isolated: false, **fields
       )
         super
       end
@@ -1166,6 +1167,8 @@ module Roupe
           if members.any? { |member| member.is_a?(Types::Literal) && member.value == literal }
             return Typed.new(type: Types::Literal.new(value: literal), locals: locals, value: simple_value(node, locals))
           end
+        when AST::RactorNode
+          return check_typed(ractor_node(node, locals, context, expected), expected, node.location)
         when AST::LambdaNode
           function = members(expected).find { |member| member.is_a?(Types::Function) }
           if function.is_a?(Types::Function)
@@ -1650,6 +1653,8 @@ module Roupe
         when AST::DynamicNode
           # The code in `dynamic` is not checked, and its value is `unknown`
           Typed.new(type: unknown_type, locals: locals)
+        when AST::RactorNode
+          ractor_node(node, locals, context, nil)
         when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
           AST::TypeAliasNode, AST::ImportNode, AST::ExternNode, AST::MixNode, AST::ImplementsNode,
           AST::InstanceVariableDeclarationNode, AST::SelfTypeNode, AST::ConstantDeclarationNode
@@ -1801,7 +1806,7 @@ module Roupe
       # An escaping block or a lambda cannot assign the variables outside it
       private def check_outer_assignment(name, location, context)
         if context.escaping && context.outer.include?(name)
-          place = context.escaping == :lambda ? "a lambda" : "an escaping block"
+          place = escaping_place(context)
           error("`#{name}` is outside #{place}, which cannot assign it", location)
         end
       end
@@ -2284,10 +2289,28 @@ module Roupe
         )
       end
 
+      # A lambda, an escaping block, or the body of `ractor`, which the errors of the code there name
+      private def escaping_place(context)
+        if context.escaping == :lambda
+          "a lambda"
+        elsif context.isolated
+          "the body of `ractor`"
+        else
+          "an escaping block"
+        end
+      end
+
+      # The code that ends, though it is called from code that may not
+      private def ending_place(context)
+        context.isolated && context.escaping != :lambda ? "the body of `ractor`" : "a lambda or an escaping block"
+      end
+
       # The instance variables of a class are seen only in its own body
       private def instance_variable(name, location, context)
         variable = declared_instance_variable(name, context)
-        unless variable
+        if variable.nil? && context.isolated
+          error("the body of `ractor` runs with the Ractor as `self`, which has no `#{name}`", location)
+        elsif variable.nil?
           error("`#{name}` is not declared in the class", location)
         end
         variable
@@ -2477,7 +2500,7 @@ module Roupe
           take_sites(taken, sites, context)
         when Array
           value.each { |element| take_sites(element, sites, context) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| take_sites(field, sites, context) }
@@ -2565,7 +2588,7 @@ module Roupe
       private def check_field_assignment(variable, location, context)
         place = context.escaping
         if place
-          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot assign `#{variable.name}`", location)
+          error("#{escaping_place(context)} cannot assign `#{variable.name}`", location)
           return
         end
         frame = context.frame
@@ -2809,7 +2832,7 @@ module Roupe
             breaks << Typed.new(type: typed.type, locals: left)
           end
         elsif context.escaping == :block
-          error("an escaping block cannot `break`", node.location)
+          error("#{escaping_place(context)} cannot `break`", node.location)
         else
           error("`break` is outside a loop or a block", node.location)
         end
@@ -2864,7 +2887,7 @@ module Roupe
 
       private def return_node(node, locals, context)
         if context.escaping == :block
-          error("an escaping block cannot `return`", node.location)
+          error("#{escaping_place(context)} cannot `return`", node.location)
         end
         value = node.value
         return_type = context.return_type
@@ -3109,7 +3132,7 @@ module Roupe
           collect_assigned(value.value, names)
         when Array
           value.each { |element| collect_assigned(element, names) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_assigned(field, names) }
@@ -4817,6 +4840,10 @@ module Roupe
           error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
         end
+        if resolved_instance.name == [:Ractor]
+          error("a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists", type_node.location)
+          return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
         if definition.private_new && context.class_name != definition.name
           error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
         end
@@ -4872,6 +4899,131 @@ module Roupe
           found.method, definition, node.arguments, called.values, Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
           dispatch: type_node.is_a?(AST::Types::Self), call: node.location
         )
+      end
+
+      # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
+      # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
+      # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
+      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, and `puts`
+      # and the other methods of `Kernel` on `self`, ends, and raises no checked exception, which `value` would give
+      # as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which `value` waits for, and
+      # so `diverges`: a call of a method that `diverges` is not in an escaping block, so no Ractor waits for another
+      # but the code that may not end.
+      private def ractor_node(node, locals, context, expected)
+        listed = []
+        node.variables.each do |variable|
+          if listed.any? { |name, _type| name == variable.name }
+            error("`#{variable.name}` is listed twice", variable.location)
+            next
+          end
+          read = local_read(variable, locals)
+          if members(read.type).any? { |member| member.is_a?(Types::Function) }
+            error("a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda", variable.location)
+          end
+          listed << [variable.name, copied(read.type)]
+        end
+        given = ractor_result(expected)
+        # The variables of the body are its own: it uses none of those outside it, which Ruby would not copy
+        names = listed.map { |name, _type| name }
+        found = []
+        outer_variables(node.body, locals.variables.keys, names, found)
+        outside = found.uniq { |variable| variable.name }
+        outside.each do |variable|
+          error("the body of `ractor` runs in another Ractor, and cannot use `#{variable.name}`, which is outside it: list it in `ractor […]`", variable.location)
+        end
+        # The Ractor is `self`, an object of its own, on which the body calls the methods of `Kernel`
+        receiver = @values.fresh("ractor", class_type(:Object))
+        @values.declare_created(receiver)
+        inner = locals.with(
+          variables: {}, heap: {}, facts: [], fresh: [receiver], receiver: receiver, owner: nil, taken: [], lent: [], written: [],
+          unassigned: [], began: nil
+        )
+        listed.each { |name, type| inner = inner.declare(name, :let, type) }
+        # A variable from outside is read as one with an error, which the body does not declare again
+        outside.each do |variable|
+          unless variable.is_a?(AST::LocalVariableTargetNode)
+            inner = inner.declare(variable.name, :var, invalid)
+          end
+        end
+        nexts = []
+        raised = []
+        body_context = context.with(
+          class_name: nil, self_type: class_type(:Object), method_name: nil, return_type: nil, block: nil, raised: raised,
+          rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [], frame: nil, rescues: [],
+          cleanup: [], round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil,
+          keeps: false, during: nil, isolated: true
+        )
+        body = body_statements(node.body, inner, body_context, given)
+        raised.each do |exception|
+          error("`#{exception.type}` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there", exception.location)
+        end
+        result = given || widen(Types.union([body.type] + nexts))
+        created_type = Types::ClassInstance.new(name: [:Ractor], arguments: [result], ownership: :fresh)
+        name = @values.fresh("ractor", created_type)
+        @values.declare_created(name)
+        Typed.new(type: created_type, locals: locals.created(name), value: SMT.name(name))
+      end
+
+      # What the body of `ractor` is given for a variable of the type: a copy, which nothing else has, or the object
+      # itself where it does not change. Its variable is of the type, shared, or frozen where the variable is.
+      private def copied(subject)
+        Types.union(members(subject).map do |member|
+          member.is_a?(Types::ClassInstance) && member.ownership != :frozen ? member.with(ownership: nil) : member
+        end)
+      end
+
+      # The type of what the body of `ractor` returns, where the expected type says it
+      private def ractor_result(expected)
+        unless expected
+          return nil
+        end
+        ractor = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [:Ractor] }
+        ractor ? ractor.arguments.fetch(0, nil) : nil
+      end
+
+      # The names of the parameters of a block or a lambda
+      private def block_parameter_names(parameters)
+        names = []
+        collect_parameter_names(parameters, names)
+        names
+      end
+
+      private def collect_parameter_names(value, names)
+        case value
+        when AST::RequiredParameterNode, AST::OptionalParameterNode, AST::RestParameterNode, AST::RequiredKeywordParameterNode,
+          AST::OptionalKeywordParameterNode, AST::KeywordRestParameterNode, AST::BlockParameterNode, AST::LocalVariableTargetNode
+          names << value.name
+        when AST::ParametersNode, AST::MultiTargetNode
+          value.to_h.each_value { |field| collect_parameter_names(field, names) }
+        when Array
+          value.each { |element| collect_parameter_names(element, names) }
+        end
+      end
+
+      # The variables of `outer` that the code reads or assigns, without the parameters of the blocks and the lambdas in
+      # it, which are their own
+      private def outer_variables(value, outer, shadowed, found)
+        case value
+        when AST::LocalVariableReadNode, AST::LocalVariableWriteNode, AST::LocalVariableTargetNode
+          if outer.include?(value.name) && !shadowed.include?(value.name)
+            found << value
+          end
+          if value.is_a?(AST::LocalVariableWriteNode)
+            outer_variables(value.value, outer, shadowed, found)
+          end
+        when AST::BlockNode, AST::LambdaNode
+          inner = shadowed + block_parameter_names(value.parameters)
+          value.to_h.each_value { |field| outer_variables(field, outer, inner, found) }
+        when AST::RactorNode
+          outer_variables(value.variables, outer, shadowed, found)
+          outer_variables(value.body, outer, shadowed + value.variables.map { |variable| variable.name }, found)
+        when Array
+          value.each { |element| outer_variables(element, outer, shadowed, found) }
+        when Location
+          nil
+        when Data
+          value.to_h.each_value { |field| outer_variables(field, outer, shadowed, found) }
+        end
       end
 
       # `new self` creates an object of the class of `self`, which can be a class of the program that inherits the class,
@@ -5050,7 +5202,7 @@ module Roupe
         place = context.escaping
         owner = method.owner.join("::")
         if place && !outside.empty?
-          error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+          error("#{escaping_place(context)} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         elsif node && node.pure && !node.trusted && !outside.empty?
           error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
         end
@@ -5622,8 +5774,12 @@ module Roupe
       # `yield` calls the block of the method
       private def yield_node(node, locals, context)
         block = context.block
-        unless block
+        if block.nil? && context.isolated
+          error("the body of `ractor` runs in another Ractor, which does not have the block of the method", node.location)
+        elsif block.nil?
           error("`yield` needs a block parameter in the method", node.location)
+        end
+        unless block
           return Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, nil, locals, context))
         end
         # A block that does not escape is not called after the method, as the block parameter is not
@@ -5687,7 +5843,7 @@ module Roupe
           given || value.to_h.each_value.any? { |field| calls_block?(field, locals) }
         when Array
           value.any? { |element| calls_block?(element, locals) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           false
         when Data
           value.to_h.each_value.any? { |field| calls_block?(field, locals) }
@@ -6480,7 +6636,8 @@ module Roupe
           check_taken(current, "before calling `#{method.name}`", location)
         end
         unless reads
-          check_impure_call(method, receiver_type, receiver_value, current, location, context)
+          # A call without a receiver is of `self`
+          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? SMT.name(self_value) : nil), current, location, context)
         end
         object =
           if on_self && self_value
@@ -6811,7 +6968,7 @@ module Roupe
         place = context.escaping
         if place
           unless created
-            error("#{place == :lambda ? "a lambda" : "an escaping block"} cannot call `#{method.name}`, which is not pure", location)
+            error("#{escaping_place(context)} cannot call `#{method.name}`, which is not pure", location)
           end
           return
         end
@@ -7597,7 +7754,7 @@ module Roupe
         if frame && context.escaping.nil?
           error("#{text}, so `#{frame.node.name}`, which calls it, says `diverges` too", call)
         else
-          error("#{text}, and a lambda or an escaping block ends", call)
+          error("#{text}, and #{ending_place(context)} ends", call)
         end
       end
 
@@ -7615,7 +7772,7 @@ module Roupe
             if frame && context.escaping.nil?
               error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
             else
-              error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends", location)
+              error("the loop may not end: write `decreases` with what each round makes smaller, as #{ending_place(context)} ends", location)
             end
           end
           return nil
@@ -8087,7 +8244,8 @@ module Roupe
           value.to_h.each_value.any? { |field| given?(field, self_type) }
         when Array
           value.any? { |element| given?(element, self_type) }
-        when Location, AST::DefNode
+        when Location, AST::DefNode, AST::RactorNode
+          # The body of `ractor` has the Ractor as `self`
           false
         when Data
           value.to_h.each_value.any? { |field| given?(field, self_type) }
@@ -8301,7 +8459,7 @@ module Roupe
           value.to_h.each_value { |field| collect_fields(field, names, context) }
         when Array
           value.each { |element| collect_fields(element, names, context) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_fields(field, names, context) }
@@ -8411,7 +8569,7 @@ module Roupe
           value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
         when Array
           value.each { |element| collect_called(element, names, self_names, method_name) }
-        when Location, AST::DefNode, AST::LambdaNode
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
           value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
