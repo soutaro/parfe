@@ -150,7 +150,8 @@ module Roupe
           when true then :TrueClass
           else :FalseClass
           end
-        Types::ClassInstance.new(name: [name], arguments: [])
+        # A string literal is frozen
+        Types::ClassInstance.new(name: [name], arguments: [], ownership: name == :String ? :frozen : nil)
       end
 
       # `bool` is `true | false`

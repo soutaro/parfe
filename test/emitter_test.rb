@@ -177,7 +177,7 @@ class EmitterTest < Minitest::Test
           text = <<~EOS
             #{::Item.new().size} items
           EOS
-          puts text, <<~'RAW'
+          puts text, <<~'RAW'.freeze
             #{raw} \t
           RAW
           text
@@ -210,7 +210,7 @@ class EmitterTest < Minitest::Test
         end
 
         def self.make
-          raise ::ArgumentError.new("bad") if false
+          raise ::ArgumentError.new("bad".freeze) if false
           self.new(3)
         end
       end
@@ -491,7 +491,7 @@ class EmitterTest < Minitest::Test
           if @count > 0
             (@names.map { |name| name.to_s }).freeze
           else
-            xs = ["a"].freeze
+            xs = ["a".freeze].freeze
             c ? (xs).freeze : [].freeze
           end
         end
@@ -552,8 +552,8 @@ class EmitterTest < Minitest::Test
       class Box
         def run(xs)
           a, b = [1, 2].freeze
-          table = { k: [1].freeze, "l" => { m: 2 }.freeze, **{ n: 3 }.freeze }.freeze
-          rows = [[1].freeze, [{a: 1}.freeze].freeze, %w[x y].freeze, [*xs, 2].freeze].freeze
+          table = { k: [1].freeze, "l".freeze => { m: 2 }.freeze, **{ n: 3 }.freeze }.freeze
+          rows = [[1].freeze, [{a: 1}.freeze].freeze, %w[x y].each(&:freeze).freeze, [*xs, 2].freeze].freeze
           copy = [1, 2].freeze.dup
           same = [3].freeze
           given = [4].freeze
@@ -572,6 +572,60 @@ class EmitterTest < Minitest::Test
           let given = [4] :: frozen Array⟨Integer⟩
           return [a, b] if a > 0
           [b, 2]
+        end
+      end
+    ROUPE
+  end
+
+  # A string literal is frozen, as the words of `%w` and a heredoc without interpolation are, and a string with
+  # interpolation is new
+  def test_string_literals_are_frozen
+    assert_emit(<<~'RUBY', <<~'ROUPE')
+      class Box
+        def run(n)
+          a = "a".freeze
+          b = 'b'.freeze
+          c = "c#{n}d"
+          d = "e" "f".freeze
+          e = %w[g h].each(&:freeze).freeze
+          f = %W[i j#{n}k l].each_with_index { |word, index| word.freeze if [0, 2].include?(index) }.freeze
+          g = :"m#{n}"
+          h = /o#{n}p/
+          i = "q".freeze
+          j = "r".freeze.dup
+          k = <<~EOS.freeze
+            text
+          EOS
+          puts(<<~EOS, "s".freeze)
+            more #{n}
+          EOS
+          m = { "t".freeze => 1, "u": 2 }.freeze
+          return "x".freeze if n > 0
+          "y".freeze
+        end
+      end
+    RUBY
+      class Box
+        def run(n :: Integer) → frozen String
+          let a = "a"
+          let b = 'b'
+          let c = "c#{n}d"
+          let d = "e" "f"
+          let e = %w[g h]
+          let f = %W[i j#{n}k l]
+          let g = :"m#{n}"
+          let h = /o#{n}p/
+          let i = "q".freeze
+          let j = "r".dup
+          let k = <<~EOS
+            text
+          EOS
+          puts(<<~EOS, "s")
+            more #{n}
+          EOS
+          let m = { "t" => 1, "u": 2 }
+          return "x" if n > 0
+          "y"
         end
       end
     ROUPE
@@ -656,7 +710,7 @@ class EmitterTest < Minitest::Test
       n = 1
       r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
       s = ::Ractor.new() do begin; #{streams}; begin;
-        Integer("2")
+        Integer("2".freeze)
       ; end; rescue ::Exception; #{stop}; end end
       t = ::Ractor.new(
         n,
@@ -726,20 +780,20 @@ class EmitterTest < Minitest::Test
       class Reader
         def read(xs)
           begin
-            raise ::Failure.new("empty") if xs.empty?
+            raise ::Failure.new("empty".freeze) if xs.empty?
             count(xs)
           rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue ::StandardError
-            puts("rescued")
+            puts("rescued".freeze)
             0
           ensure (#{stop}) if $! && (#{stopping});
-            puts("ensured")
+            puts("ensured".freeze)
           end
         end
 
         def count(xs)
           xs.fetch(1)
         ensure (#{stop}) if $! && (#{stopping});
-          puts("not printed")
+          puts("not printed".freeze)
         end
 
         def size(xs)
@@ -902,7 +956,7 @@ class EmitterTest < Minitest::Test
 
 
 
-          raise "no" if amount > @balance
+          raise "no".freeze if amount > @balance
           @balance = @balance - amount
         end
       end

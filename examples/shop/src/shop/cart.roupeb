@@ -35,7 +35,7 @@ module Shop
           if date
             "#{item.name} (best before #{date})"
           else
-            item.name
+            item.name.dup
           end
         end
       end
