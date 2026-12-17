@@ -4017,9 +4017,88 @@ module Roupe
         end
       end
 
+      # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
+      # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
+      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums
+      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(**fields); super(**fields, assertions: fields.fetch(:assertions).freeze, wanted: fields.fetch(:wanted).freeze, shown: fields.fetch(:shown).freeze, sums: fields.fetch(:sums).freeze); end
+      end
+
+      # The names of the values in the assertions of a query, the applications in them, and the facts of their types
+      ::Roupe::TypeChecker::Verifier::Typing = ::Data.define(:variables, :applications, :facts); class ::Roupe::TypeChecker::Verifier::Typing; def initialize(**fields); super(**fields, variables: fields.fetch(:variables).freeze, applications: fields.fetch(:applications).freeze, facts: fields.fetch(:facts).freeze); end
+      end
+
+      # The assertions of a query with the facts of its types and of the theories that it reads, which the flags say, and
+      # the integers in it
+      ::Roupe::TypeChecker::Verifier::Theories = ::Data.define(:all, :integers, :numbered, :sequenced, :written, :mapped, :setted); class ::Roupe::TypeChecker::Verifier::Theories; def initialize(**fields); super(**fields, all: fields.fetch(:all).freeze, integers: fields.fetch(:integers).freeze); end
+
+
+
+
+
+
+
+
+      end
+
+      # The commands that declare the sorts, the constants, and the functions of a query, with its constants, the paths
+      # of the classes that it tests, and the intervals of the numbers of the classes
+      ::Roupe::TypeChecker::Verifier::Declared = ::Data.define(:commands, :constants, :paths, :intervals); class ::Roupe::TypeChecker::Verifier::Declared; def initialize(**fields); super(**fields, commands: fields.fetch(:commands).freeze, constants: fields.fetch(:constants).freeze, paths: fields.fetch(:paths).freeze, intervals: fields.fetch(:intervals).freeze); end
+
+
+
+
+
+      end
+
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
       private def query(given, asked)
+
+        prepared = prepared_query(given, asked)
+        typing = query_types(prepared.assertions)
+        theories = theory_facts(prepared, typing)
+        declared = query_declarations(prepared, typing, theories)
+        variables = typing.variables
+        applications = typing.applications
+        integers = theories.integers
+        paths = declared.paths
+        constants = declared.constants
+        intervals = declared.intervals
+        all = theories.all
+        numbered = theories.numbered
+        written = theories.written
+        shown = prepared.shown
+        commands = declared.commands.dup
+        listed = ::Array.new()
+        variables.each { |name| listed << ::Roupe::TypeChecker::SMT.named(name) }
+        applications.uniq.each { |application| listed << application }
+        integers.uniq.each { |integer| listed << integer }
+        # The texts that are written have names, which the terms are written with
+        text_names = ::Hash.new()
+        texts_written = ::Hash.new()
+        classes_written = ::Hash.new()
+        asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
+          "(assert #{::Roupe::TypeChecker::SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
+        end
+        # The numbers of the values shown, which are integers
+        numbers = numbered ? shown.flat_map { |term| ([::Roupe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze), instance_of([:Integer].freeze, term)].freeze) } : ([].freeze)
+        # The characters of those that are texts
+        characters = written ? shown.flat_map { |term| ([::Roupe::TypeChecker::SMT.text_of(term), instance_of([:text].freeze, term)].freeze) } : ([].freeze)
+        queried = (shown + numbers + characters).freeze
+        asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, ::Hash.new()), intervals, ::Hash.new()).to_s.freeze }
+        text_names.each_value do |name|
+          commands << "(declare-const #{name} Value)"
+          commands << "(assert #{::Roupe::TypeChecker::SMT.equality(name, ::Roupe::TypeChecker::SMT.text(::Roupe::TypeChecker::SMT.apply("text.of".freeze, [name].freeze)))})"
+        end
+        commands.concat(asserted)
+        quoted = constants.map { |name| ::Roupe::TypeChecker::SMT.quote(name).dup.freeze }
+        answer = @solver.check(commands, asked_texts + quoted)
+        answered(answer, prepared, queried, asked_texts, constants)
+      end
+
+      # The query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written, and
+      # the fields of the objects expanded
+      private def prepared_query(given, asked)
 
         wanted = asked.dup.freeze
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
@@ -4077,6 +4156,12 @@ module Roupe
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         expanded = expanded_assertions + observer_facts(state_applications.uniq)
         expanded += data_facts(expanded)
+        ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
+      end
+
+      # The names of the values in the assertions, the applications in them, and the facts of their types
+      private def query_types(expanded); expanded.freeze
+
         found = ::Hash.new()
         versioned = ::Array.new()
         observations = ::Array.new()
@@ -4149,6 +4234,17 @@ module Roupe
             applications << member
           end
         end
+        ::Roupe::TypeChecker::Verifier::Typing.new(variables: variables, applications: applications, facts: type_facts)
+      end
+
+      # The assertions with the facts of their types and of the theories that they read
+      private def theory_facts(prepared, typing)
+
+        expanded = prepared.assertions
+        shown = prepared.shown
+        variables = typing.variables
+        applications = typing.applications
+        type_facts = typing.facts
         integers = ::Array.new()
         sequences = ::Array.new()
         texts = ::Array.new()
@@ -4180,6 +4276,19 @@ module Roupe
           (setted ? set_facts(sets.uniq, variables, applications.uniq) : [].freeze) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
         all += rank_facts(all)
+        ::Roupe::TypeChecker::Verifier::Theories.new(all: all, integers: integers.dup, numbered: numbered, sequenced: sequenced, written: written, mapped: mapped, setted: setted)
+      end
+
+      # The commands that declare the sorts, the constants, and the functions of the query
+      private def query_declarations(prepared, typing, theories)
+
+        all = theories.all
+        variables = typing.variables
+        numbered = theories.numbered
+        sequenced = theories.sequenced
+        written = theories.written
+        mapped = theories.mapped
+        setted = theories.setted
         names = ::Hash.new()
         functions = ::Hash.new()
         all.each do |assertion|
@@ -4206,7 +4315,7 @@ module Roupe
           commands << "(declare-fun int.of (Value) Int)".freeze
         end
         versions.each { |name| commands << "(declare-fun #{::Roupe::TypeChecker::SMT.quote(name)} (Value) Value)" }
-        sums.functions.each { |name| commands << "(declare-fun #{::Roupe::TypeChecker::SMT.quote(name)} ((Seq Value)) Int)" }
+        prepared.sums.each { |name| commands << "(declare-fun #{::Roupe::TypeChecker::SMT.quote(name)} ((Seq Value)) Int)" }
         functions.each_key do |name|
           recursive_function = @recursions.function(name)
           if recursive_function
@@ -4256,30 +4365,13 @@ module Roupe
           commands << "(define-fun int.text ((n Int)) String (ite (>= n 0) (str.from_int n) (str.++ \"-\" (str.from_int (- n)))))".freeze
         end
         variables.each { |name| commands << "(declare-const #{::Roupe::TypeChecker::SMT.quote(name)} Value)" }
-        listed = ::Array.new()
-        variables.each { |name| listed << ::Roupe::TypeChecker::SMT.named(name) }
-        applications.uniq.each { |application| listed << application }
-        integers.uniq.each { |integer| listed << integer }
-        # The texts that are written have names, which the terms are written with
-        text_names = ::Hash.new()
-        texts_written = ::Hash.new()
-        classes_written = ::Hash.new()
-        asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
-          "(assert #{::Roupe::TypeChecker::SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
-        end
-        # The numbers of the values shown, which are integers
-        numbers = numbered ? shown.flat_map { |term| ([::Roupe::TypeChecker::SMT.apply("int.of".freeze, [term].freeze), instance_of([:Integer].freeze, term)].freeze) } : ([].freeze)
-        # The characters of those that are texts
-        characters = written ? shown.flat_map { |term| ([::Roupe::TypeChecker::SMT.text_of(term), instance_of([:text].freeze, term)].freeze) } : ([].freeze)
-        queried = (shown + numbers + characters).freeze
-        asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, ::Hash.new()), intervals, ::Hash.new()).to_s.freeze }
-        text_names.each_value do |name|
-          commands << "(declare-const #{name} Value)"
-          commands << "(assert #{::Roupe::TypeChecker::SMT.equality(name, ::Roupe::TypeChecker::SMT.text(::Roupe::TypeChecker::SMT.apply("text.of".freeze, [name].freeze)))})"
-        end
-        commands.concat(asserted)
-        quoted = constants.map { |name| ::Roupe::TypeChecker::SMT.quote(name).dup.freeze }
-        answer = @solver.check(commands, asked_texts + quoted)
+        ::Roupe::TypeChecker::Verifier::Declared.new(commands: commands, constants: constants, paths: paths, intervals: intervals.dup)
+      end
+
+      # The answer with the values of the terms as the query asks them
+      private def answered(answer, prepared, queried, asked_texts, constants); queried.freeze
+        wanted = prepared.wanted
+        shown = prepared.shown
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
         # constants by their names, which are not what is written for a symbol as `:"a|b"`
         values = answer.values.dup

@@ -4017,9 +4017,88 @@ module Roupe
         end
       end
 
+      # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
+      # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
+      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums
+      data Prepared(assertions :: frozen Array⟨SMT::term⟩, wanted :: frozen Array⟨SMT::term⟩, shown :: frozen Array⟨SMT::term⟩, sums :: frozen Array⟨frozen String⟩)
+      end
+
+      # The names of the values in the assertions of a query, the applications in them, and the facts of their types
+      data Typing(variables :: frozen Array⟨frozen String⟩, applications :: frozen Array⟨SMT::term⟩, facts :: frozen Array⟨SMT::term⟩)
+      end
+
+      # The assertions of a query with the facts of its types and of the theories that it reads, which the flags say, and
+      # the integers in it
+      data Theories(
+        all :: frozen Array⟨SMT::term⟩,
+        integers :: frozen Array⟨SMT::Apply⟩,
+        numbered :: bool,
+        sequenced :: bool,
+        written :: bool,
+        mapped :: bool,
+        setted :: bool
+      )
+      end
+
+      # The commands that declare the sorts, the constants, and the functions of a query, with its constants, the paths
+      # of the classes that it tests, and the intervals of the numbers of the classes
+      data Declared(
+        commands :: frozen Array⟨view String⟩,
+        constants :: frozen Array⟨frozen String⟩,
+        paths :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+        intervals :: frozen Hash⟨frozen String, [Integer, Integer]⟩
+      )
+      end
+
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
       private def query(given :: view Array⟨SMT::term⟩, asked :: view Array⟨SMT::term⟩) → SMT::Answer
+        modifies self
+        let prepared = prepared_query(given, asked)
+        let typing = query_types(prepared.assertions)
+        let theories = theory_facts(prepared, typing)
+        let declared = query_declarations(prepared, typing, theories)
+        let variables = typing.variables
+        let applications = typing.applications
+        let integers = theories.integers
+        let paths = declared.paths
+        let constants = declared.constants
+        let intervals = declared.intervals
+        let all = theories.all
+        let numbered = theories.numbered
+        let written = theories.written
+        let shown = prepared.shown
+        let commands = declared.commands.dup
+        let listed = new Array⟨SMT::term⟩()
+        variables.each { |name| listed << SMT.named(name) }
+        applications.uniq.each { |application| listed << application }
+        integers.uniq.each { |integer| listed << integer }
+        # The texts that are written have names, which the terms are written with
+        let text_names = new Hash⟨frozen String, SMT::Name⟩()
+        let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
+        let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
+        let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
+          "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
+        end
+        # The numbers of the values shown, which are integers
+        let numbers = numbered ? shown.flat_map { |term| ([SMT.apply("int.of", [term]), instance_of([:Integer], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
+        # The characters of those that are texts
+        let characters = written ? shown.flat_map { |term| ([SMT.text_of(term), instance_of([:text], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
+        let queried = (shown + numbers + characters).freeze
+        let asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, new Hash⟨SMT::Apply, SMT::term⟩()), intervals, new Hash⟨SMT::Apply, SMT::term⟩()).to_s.freeze }
+        text_names.each_value do |name|
+          commands << "(declare-const #{name} Value)"
+          commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
+        end
+        commands.concat(asserted)
+        let quoted = constants.map { |name| SMT.quote(name).dup.freeze }
+        let answer = @solver.check(commands, asked_texts + quoted)
+        answered(answer, prepared, queried, asked_texts, constants)
+      end
+
+      # The query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written, and
+      # the fields of the objects expanded
+      private def prepared_query(given :: view Array⟨SMT::term⟩, asked :: view Array⟨SMT::term⟩) → Prepared
         modifies self
         var wanted = asked.dup.freeze
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
@@ -4077,6 +4156,12 @@ module Roupe
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
         var expanded = expanded_assertions + observer_facts(state_applications.uniq)
         expanded += data_facts(expanded)
+        new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
+      end
+
+      # The names of the values in the assertions, the applications in them, and the facts of their types
+      private def query_types(expanded :: frozen Array⟨SMT::term⟩) → Typing
+        modifies self
         let found = new Hash⟨frozen String, bool⟩()
         let versioned = new Array⟨SMT::Apply⟩()
         let observations = new Array⟨SMT::Apply⟩()
@@ -4149,6 +4234,17 @@ module Roupe
             applications << member
           end
         end
+        new Typing(variables: variables, applications: applications, facts: type_facts)
+      end
+
+      # The assertions with the facts of their types and of the theories that they read
+      private def theory_facts(prepared :: Prepared, typing :: Typing) → Theories
+        modifies self
+        let expanded = prepared.assertions
+        let shown = prepared.shown
+        let variables = typing.variables
+        let applications = typing.applications
+        let type_facts = typing.facts
         let integers = new Array⟨SMT::Apply⟩()
         let sequences = new Array⟨SMT::Apply⟩()
         let texts = new Array⟨SMT::Apply⟩()
@@ -4170,7 +4266,7 @@ module Roupe
         end
         let numbered = !integers.empty? || used.key?("int.of")
         let sequenced = !sequences.empty? || used.key?("seq.of")
-        var written = !texts.empty? || used.key?("text.of")
+        let written = !texts.empty? || used.key?("text.of")
         let mapped = !maps.empty? || used.key?("map.of")
         let setted = !sets.empty? || used.key?("set.of")
         var all = expanded + type_facts + (numbered ? integer_facts(integers.uniq, variables, applications.uniq) : []) +
@@ -4180,6 +4276,19 @@ module Roupe
           (setted ? set_facts(sets.uniq, variables, applications.uniq) : []) + created_facts(variables, applications.uniq) +
           owned_facts(applications.uniq)
         all += rank_facts(all)
+        new Theories(all: all, integers: integers.dup, numbered: numbered, sequenced: sequenced, written: written, mapped: mapped, setted: setted)
+      end
+
+      # The commands that declare the sorts, the constants, and the functions of the query
+      private def query_declarations(prepared :: Prepared, typing :: Typing, theories :: Theories) → Declared
+        modifies self
+        let all = theories.all
+        let variables = typing.variables
+        let numbered = theories.numbered
+        let sequenced = theories.sequenced
+        let written = theories.written
+        let mapped = theories.mapped
+        let setted = theories.setted
         let names = new Hash⟨frozen String, bool⟩()
         let functions = new Hash⟨frozen String, bool⟩()
         all.each do |assertion|
@@ -4206,7 +4315,7 @@ module Roupe
           commands << "(declare-fun int.of (Value) Int)"
         end
         versions.each { |name| commands << "(declare-fun #{SMT.quote(name)} (Value) Value)" }
-        sums.functions.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
+        prepared.sums.each { |name| commands << "(declare-fun #{SMT.quote(name)} ((Seq Value)) Int)" }
         functions.each_key do |name|
           let recursive_function = @recursions.function(name)
           if recursive_function
@@ -4256,30 +4365,13 @@ module Roupe
           commands << "(define-fun int.text ((n Int)) String (ite (>= n 0) (str.from_int n) (str.++ \"-\" (str.from_int (- n)))))"
         end
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
-        let listed = new Array⟨SMT::term⟩()
-        variables.each { |name| listed << SMT.named(name) }
-        applications.uniq.each { |application| listed << application }
-        integers.uniq.each { |integer| listed << integer }
-        # The texts that are written have names, which the terms are written with
-        let text_names = new Hash⟨frozen String, SMT::Name⟩()
-        let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
-        let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
-        let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
-          "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
-        end
-        # The numbers of the values shown, which are integers
-        let numbers = numbered ? shown.flat_map { |term| ([SMT.apply("int.of", [term]), instance_of([:Integer], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
-        # The characters of those that are texts
-        let characters = written ? shown.flat_map { |term| ([SMT.text_of(term), instance_of([:text], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
-        let queried = (shown + numbers + characters).freeze
-        let asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, new Hash⟨SMT::Apply, SMT::term⟩()), intervals, new Hash⟨SMT::Apply, SMT::term⟩()).to_s.freeze }
-        text_names.each_value do |name|
-          commands << "(declare-const #{name} Value)"
-          commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
-        end
-        commands.concat(asserted)
-        let quoted = constants.map { |name| SMT.quote(name).dup.freeze }
-        let answer = @solver.check(commands, asked_texts + quoted)
+        new Declared(commands: commands, constants: constants, paths: paths, intervals: intervals.dup)
+      end
+
+      # The answer with the values of the terms as the query asks them
+      private pure def answered(answer :: SMT::Answer, prepared :: Prepared, queried :: frozen Array⟨SMT::term⟩, asked_texts :: view Array⟨frozen String⟩, constants :: view Array⟨frozen String⟩) → SMT::Answer
+        let wanted = prepared.wanted
+        let shown = prepared.shown
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
         # constants by their names, which are not what is written for a symbol as `:"a|b"`
         let values = answer.values.dup
