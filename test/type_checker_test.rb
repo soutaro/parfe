@@ -1438,7 +1438,7 @@ class TypeCheckerTest < Minitest::Test
 
   # The prelude declares every class of the exceptions of the core with its superclass, and marks `unchecked` each one
   # that a caller causes, which the core raises where no contract says: every `StandardError` but `IOError`,
-  # `SystemCallError`, and those that inherit them. The classes of `Errno` are declared as Linux has them, without the
+  # `SystemCallError`, `Ractor::ClosedError` of a message to a port, and those that inherit them. The classes of `Errno` are declared as Linux has them, without the
   # other names of the classes, which other systems do not have: there, they are not compared.
   def test_exception_classes_of_the_core
     listing = <<~RUBY
@@ -1469,7 +1469,8 @@ class TypeCheckerTest < Minitest::Test
       if kind == "class"
         assert environment.core?(path), "#{name} is declared"
         assert_equal superclass.split("::").map { |part| part.to_sym }, environment.superclass_path(path), "the superclass of #{name}"
-        checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError])
+        checked = !environment.standard_error?(path) || path == [:StandardError] || environment.inherits?(path, [:IOError]) || environment.inherits?(path, [:SystemCallError]) ||
+          path == [:Ractor, :ClosedError]
         assert_equal !checked, environment.unchecked?(path), "#{name} is marked `unchecked` where a caller causes it"
       else
         assert_nil environment.declaration(path), "#{name}, another name of a class, is not declared"
@@ -11444,9 +11445,104 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A Ractor receives the messages of the ports that it creates, `Ractor::Port⟨T⟩`, which are of their type. `receive`
+  # waits for one, and `diverges`, and `send` raises `Ractor::ClosedError` where the Ractor of the port has ended,
+  # which the method declares or rescues, and the block of `loop`, which would take it, rescues.
+  def test_ractor_ports
+    assert_errors(
+      [
+        "50:14: expected `Integer`, but `frozen String`",
+        "49:9: `Ractor::ClosedError` can be raised: add `raises Ractor::ClosedError` to `tell`",
+        "50:9: `Ractor::ClosedError` can be raised: add `raises Ractor::ClosedError` to `tell`",
+        "54:4: `Ractor::Port#receive` may not end (`diverges`), so `wait`, which calls it, says `diverges` too",
+        "59:16: `Ractor::ClosedError` can be raised in the block of `loop`, which ends where its block raises a `StopIteration` and returns: rescue it in the block",
+        "70:25: `Ractor::ClosedError` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
+        "74:9: `Ractor::Port#receive` may not end (`diverges`), and a lambda or an escaping block ends"
+      ],
+      <<~ROUPE
+        data Ready(worker :: Integer, inbox :: Ractor::Port⟨Integer?⟩)
+        end
+
+        data Done(worker :: Integer, value :: Integer)
+        end
+
+        module Pool
+          def self.square(results :: Ractor::Port⟨Ready | Done⟩, number :: Integer) → Ractor⟨nil⟩
+            ractor [results, number] {
+              let inbox = new Ractor::Port⟨Integer?⟩()
+              begin
+                results.send(new Ready(worker: number, inbox: inbox))
+                var n = inbox.receive
+                while n
+                  results << new Done(worker: number, value: n * n)
+                  n = inbox.receive
+                end
+              rescue Ractor::ClosedError
+                nil
+              end
+              nil
+            }
+          end
+
+          def self.run(numbers :: Array⟨Integer⟩) → Integer
+            diverges
+            raises Ractor::ClosedError
+            let results = new Ractor::Port⟨Ready | Done⟩()
+            let worker = square(results, 0)
+            var total = 0
+            var sent = 0
+            var received = 0
+            while received < numbers.size
+              let message = results.receive
+              case message
+              when Ready
+                message.inbox.send(numbers.fetch(sent))
+                sent += 1
+              when Done
+                total += message.value
+                received += 1
+              end
+            end
+            worker.value
+            total
+          end
+
+          def self.tell(port :: Ractor::Port⟨Integer⟩) → void
+            port.send(1)
+            port.send("x")
+          end
+
+          def self.wait(port :: Ractor::Port⟨Integer⟩) → Integer
+            port.receive
+          end
+
+          def self.loops(port :: Ractor::Port⟨Integer⟩) → void
+            diverges
+            loop { port.send(1) }
+            loop do
+              begin
+                port.send(2)
+              rescue Ractor::ClosedError
+                break
+              end
+            end
+          end
+
+          def self.unsent(port :: Ractor::Port⟨Integer⟩) → Ractor⟨nil⟩
+            ractor [port] { port.send(1); nil }
+          end
+
+          def self.escapes(port :: Ractor::Port⟨Integer⟩) → λ() → Integer
+            -> { port.receive }
+          end
+        end
+      ROUPE
+    )
+  end
+
   # The body of `ractor` runs in another Ractor, with copies of the variables that it lists: it uses no other variable,
   # no instance variable, and no method of the class, and it is an escaping block, which changes only the objects that
-  # it creates, ends, and raises no checked exception. `value` waits for it, and `diverges`, so no body waits.
+  # it creates and raises no checked exception, but may not end, as `value`, which waits for it, `diverges`.
   def test_ractors
     assert_errors(
       [
@@ -11460,8 +11556,6 @@ class TypeCheckerTest < Minitest::Test
         "66:12: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
         "67:21: the body of `ractor` cannot call `<<`, which is not pure",
         "71:4: `Ractor#value` may not end (`diverges`), so `waits`, which calls it, says `diverges` too",
-        "78:6: `Ractor#value` may not end (`diverges`), and the body of `ractor` ends",
-        "86:6: the loop may not end: write `decreases` with what each round makes smaller, as the body of `ractor` ends",
         "95:24: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
         "96:24: the body of `ractor` runs in another Ractor, which does not have the block of the method",
         "97:24: the body of `ractor` cannot `return`",

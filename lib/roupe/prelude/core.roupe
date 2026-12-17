@@ -926,13 +926,13 @@ extern
   class Fiber
   end
   # A Ractor runs code that shares no object with the other Ractors, `ractor [n, xs] { ... }`, which has copies of the
-  # variables that it lists, and `value` gives what the code returns. Nothing else is declared: Ruby raises
-  # `Ractor::ClosedError`, a `StopIteration`, which `loop` takes, where a message is sent to a Ractor that has ended,
-  # and a message is of no type; the values of a Ractor, as `Ractor.current[key]`, change as a global variable; and
+  # variables that it lists, and `value` gives what the code returns. The Ractors send messages to the ports of
+  # `Ractor::Port⟨T⟩`, whose messages are of a type. Nothing else is declared: the messages of a Ractor itself, as
+  # `Ractor.receive`, are of no type; the values of a Ractor, as `Ractor.current[key]`, change as a global variable; and
   # `Ractor.make_shareable` freezes the objects that others change.
   class Ractor⟨out T⟩
     # Waits for the code of `ractor` to end. A Ractor that waits for another could wait for one that waits for it, so
-    # it `diverges`, and is not called in the code of `ractor`, which ends.
+    # it `diverges`.
     pure def value → T
       diverges
   end
@@ -1332,7 +1332,22 @@ extern
     end
   end
   class Ractor
-    unchecked class ClosedError < StopIteration
+    # A port, `new Ractor::Port⟨T⟩()`, takes messages of `T`, which are copies of the objects that are not shareable,
+    # as the variables that `ractor` lists are. The Ractor that creates it receives them: `receive` waits for one, and
+    # so `diverges`, and raises `Ractor::Error`, which stops the program, in another Ractor. A message to a port whose
+    # Ractor has ended raises `Ractor::ClosedError`. Neither changes what the proofs read, so they are `pure`, and the
+    # body of `ractor` sends messages to a port that it lists.
+    class Port⟨T⟩
+      def initialize → void
+      pure def send(message :: T) → self
+        raises Ractor::ClosedError
+      pure def <<(message :: T) → self
+        raises Ractor::ClosedError
+      pure def receive → T
+        diverges
+    end
+    # `loop` takes it where its block raises it, so the block rescues it
+    class ClosedError < StopIteration
     end
     unchecked class Error < RuntimeError
     end
