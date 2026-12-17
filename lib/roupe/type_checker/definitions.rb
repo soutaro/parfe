@@ -1295,6 +1295,10 @@ module Roupe
         if ownership.nil?
           return resolved
         end
+        # A value of a type parameter that is only read, as a key that `Hash#[]` looks up
+        if ownership == :view && resolved.is_a?(Types::Variable)
+          return resolved.with(ownership: :view)
+        end
         unless resolved.is_a?(Types::ClassInstance)
           error("`#{ownership}` takes a class: `#{ownership} #{resolved}`", node.location)
           return resolved

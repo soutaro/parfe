@@ -619,7 +619,8 @@ extern
     # whose keys are compared by identity, as integers, symbols, and objects without `==`, `eql?`, and `hash` of their
     # own: a hash finds a string or an array by its contents, and takes a copy of a string as a key. A hash of Roupe has
     # no default value, as `new` takes no default. `compare_by_identity` is not declared: after it, a hash finds a key
-    # only by the object, and not a large integer or a value of a `data` by its value, as the contracts do.
+    # only by the object, and not a large integer or a value of a `data` by its value, as the contracts do. A key that
+    # is looked up is only read, `view K`, so a hash of `frozen String` keys is looked up with any string.
     model entries :: map⟨K, V⟩
 
     # An empty hash that changes, as a literal is frozen
@@ -630,7 +631,7 @@ extern
       calls hash, eql? of entries.keys
       calls == of entries
       calls == of other with to_hash
-    pure def [](key :: K) → V?
+    pure def [](key :: view K) → V?
       calls hash, eql? of key
       ensures result = entries[key]
     def []=(key :: K, value :: V) → V
@@ -641,10 +642,10 @@ extern
       calls hash, eql? of key
       ensures size ≤ size′ ≤ size + 1 ∧ size′ ≥ 1
       ensures entries′ = entries + {key => value}
-    pure def fetch(key :: K) → V
+    pure def fetch(key :: view K) → V
       calls hash, eql? of key
       ensures result = entries[key]
-    pure def fetch(key :: K, default :: V) → V
+    pure def fetch(key :: view K, default :: V) → V
       calls hash, eql? of key
       ensures key ∈ entries ⇒ result = entries[key]
     pure def key?(key :: unknown) → bool
@@ -653,7 +654,7 @@ extern
     pure def include?(key :: unknown) → bool
       calls hash, eql? of key
       ensures key ∈ entries ⇒ result
-    def delete(key :: K) → V?
+    def delete(key :: view K) → V?
       calls hash, eql? of key
       ensures size - 1 ≤ size′ ≤ size
       ensures result = entries[key] ∧ entries′ = entries + {key => nil}

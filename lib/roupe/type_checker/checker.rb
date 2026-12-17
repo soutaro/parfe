@@ -749,8 +749,7 @@ module Roupe
         when Types::ClassInstance, Types::Interface
           definition = @definitions.class_definition(subject.name)
           parameters = definition ? definition.type_parameters : []
-          read_only = subject.is_a?(Types::ClassInstance) && [:frozen, :freezing, :view].include?(subject.ownership) &&
-            [[:Array], [:Hash], [:Set]].include?(subject.name)
+          read_only = subject.is_a?(Types::ClassInstance) && @subtyping.read_only?(subject)
           found = []
           subject.arguments.each_with_index do |argument, index|
             parameter = parameters[index]
@@ -4622,7 +4621,7 @@ module Roupe
       private def read_arguments(subject, mapping, kept)
         case subject
         when Types::Variable
-          mapping.fetch(subject.name, subject)
+          Types.substitute(subject, mapping)
         when Types::Union
           Types.union(subject.types.map { |member| read_arguments(member, mapping, kept) })
         when Types::Tuple
