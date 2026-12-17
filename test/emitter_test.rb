@@ -683,7 +683,7 @@ class EmitterTest < Minitest::Test
     unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), " \
       "::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, " \
       "::ThreadError, ::TypeError, ::ZeroDivisionError"
-    marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : [])"
+    marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
     result = emit(<<~ROUPE)

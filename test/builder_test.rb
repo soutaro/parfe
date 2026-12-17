@@ -396,6 +396,66 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # The Ractors send messages to the ports that the others create, and a message to the port of a Ractor that has
+  # ended raises `Ractor::ClosedError`
+  def test_ractor_ports
+    files = {
+      "roupe.yml" => CONFIG,
+      "src/main.roupeb" => <<~ROUPE
+        data Ready(inbox :: Ractor::Port⟨Integer?⟩)
+        end
+
+        data Square(value :: Integer)
+        end
+
+        let results = new Ractor::Port⟨Ready | Square⟩()
+        let worker = ractor [results] {
+          let inbox = new Ractor::Port⟨Integer?⟩()
+          begin
+            results << new Ready(inbox: inbox)
+            var n = inbox.receive
+            while n
+              results.send(new Square(value: n * n))
+              n = inbox.receive
+            end
+          rescue Ractor::ClosedError
+            nil
+          end
+          :done
+        }
+        begin
+          let ready = results.receive
+          if ready.is_a?(Ready)
+            ready.inbox << 2
+            ready.inbox << 3
+            ready.inbox << nil
+          end
+        rescue Ractor::ClosedError
+          puts "closed"
+        end
+        let a = results.receive
+        let b = results.receive
+        if a.is_a?(Square) && b.is_a?(Square)
+          puts a.value + b.value
+        end
+        puts worker.value
+        let port = ractor [] { new Ractor::Port⟨Integer⟩() }.value
+        begin
+          port << 1
+        rescue Ractor::ClosedError
+          puts "closed"
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      loaded = ::Roupe::Builder.new(project).load
+      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage)
+      assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_equal "13\ndone\nclosed\n", run_ruby(project, "")
+    end
+  end
+
   # The body of `ractor` runs in another Ractor, with its own standard streams, where a write that fails stops the
   # program too, and an exception that leaves it stops the program, and not that Ractor only
   def test_ractors_stop_the_program

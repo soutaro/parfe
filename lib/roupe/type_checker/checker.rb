@@ -24,17 +24,18 @@ module Roupe
     # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
     #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
     #   call that is checked does while its block runs, for its block.
-    # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor.
+    # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor, and `unending` whether it
+    #   is the body itself or a block of a call there, which may not end, and not a lambda or an escaping block there.
     Context = Data.define(
       :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
       :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
-      :during, :isolated
+      :during, :isolated, :unending
     ) do
       def initialize(**fields)
         super(
           class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
           escaping: nil, frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [],
-          in_use: nil, keeps: false, during: nil, isolated: false, **fields
+          in_use: nil, keeps: false, during: nil, isolated: false, unending: false, **fields
         )
       end
     end
@@ -634,6 +635,26 @@ module Roupe
           if inherited && stop_iteration?(inherited)
             error("`#{name}` does not inherit `#{inherited}`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`", superclass.location)
           end
+        end
+      end
+
+      # Whether the method is `loop` of `Kernel`, which takes a `StopIteration` that its block raises, and returns
+      private def kernel_loop?(method)
+        method.owner == [:Kernel] && method.name == :loop && !method.singleton
+      end
+
+      # The block of `loop` does not raise a `StopIteration`, as `Ractor::ClosedError` of a message to a Ractor that has
+      # ended: `loop` takes it and returns, where the proofs read it as raised. The exceptions after `count` are those of
+      # the block, which do not leave `loop`.
+      private def leave_loop(count, context)
+        stopping = context.raised.drop(count).select { |exception| stop_iteration?(exception.type) }
+        stopping.each do |exception|
+          error("`#{exception.type}` can be raised in the block of `loop`, which ends where its block raises a `StopIteration` and returns: rescue it in the block", exception.location)
+        end
+        unless stopping.empty?
+          others = context.raised.drop(count).reject { |exception| stop_iteration?(exception.type) }
+          context.raised.slice!(count..)
+          context.raised.concat(others)
         end
       end
 
@@ -2101,7 +2122,7 @@ module Roupe
         lambda_context = context.with(
           return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
           escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-          loop_decreasing: nil, keeping: [], takes: [], keeps: false
+          loop_decreasing: nil, keeping: [], takes: [], keeps: false, unending: false
         )
         return_type = expected ? expected.return_type : nil
         body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(Types::Void) ? return_type : nil)
@@ -2388,11 +2409,6 @@ module Roupe
         else
           "an escaping block"
         end
-      end
-
-      # The code that ends, though it is called from code that may not
-      private def ending_place(context)
-        context.isolated && context.escaping != :lambda ? "the body of `ractor`" : "a lambda or an escaping block"
       end
 
       # The instance variables of a class are seen only in its own body
@@ -4381,6 +4397,7 @@ module Roupe
         # The block that the method calls
         run = nil
         changes = false
+        raised_count = context.raised.size
         case block
         when AST::BlockNode
           if method_block
@@ -4438,6 +4455,9 @@ module Roupe
           if method_block && method_block.required
             error("`#{name}` needs a block", name_location)
           end
+        end
+        if declaration && kernel_loop?(declaration)
+          leave_loop(raised_count, context)
         end
 
         # The type parameters that nothing decided are their upper bounds, and `unknown` without one. The others are
@@ -4883,7 +4903,7 @@ module Roupe
             context.with(
               raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
               outer: locals.variables.keys, frame: nil, rescues: [], cleanup: [], round_cleanup: [], loop_invariants: nil,
-              loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false
+              loop_decreasing: nil, keeping: [], held: context.held + locals.variables.keys, takes: [], keeps: false, unending: false
             )
           else
             # The code that leaves the block leaves the method that runs it
@@ -5107,11 +5127,11 @@ module Roupe
       # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
       # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
       # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
-      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, and `puts`
-      # and the other methods of `Kernel` on `self`, ends, and raises no checked exception, which `value` would give
-      # as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which `value` waits for, and
-      # so `diverges`: a call of a method that `diverges` is not in an escaping block, so no Ractor waits for another
-      # but the code that may not end.
+      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, as `send` of
+      # a `Ractor::Port`, and `puts` and the other methods of `Kernel` on `self`, and raises no checked exception, which
+      # `value` would give as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which
+      # `value` waits for, and so `diverges`: the body may not end, as it can wait for messages, which a code that ends
+      # does not wait for.
       private def ractor_node(node, locals, context, expected)
         listed = []
         node.variables.each do |variable|
@@ -5154,7 +5174,7 @@ module Roupe
           class_name: nil, self_type: class_type(:Object), method_name: nil, return_type: nil, block: nil, raised: raised,
           rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [], frame: nil, rescues: [],
           cleanup: [], round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, held: [], takes: [], in_use: nil,
-          keeps: false, during: nil, isolated: true
+          keeps: false, during: nil, isolated: true, unending: true
         )
         body = body_statements(node.body, inner, body_context, given)
         raised.each do |exception|
@@ -7742,12 +7762,12 @@ module Roupe
         node ? node.contract.any? { |clause| clause.is_a?(AST::DivergesNode) } : false
       end
 
-      # Whether the code may not end: a method that `diverges`, and the code at the top of a file or in the body of a
-      # class, which runs where the program is loaded, and the blocks of the calls there, but not a lambda or an
-      # escaping block, which another method calls
+      # Whether the code may not end: a method that `diverges`, the code at the top of a file or in the body of a class,
+      # which runs where the program is loaded, and the body of `ractor`, which no code waits for but by `value`, which
+      # `diverges`, and the blocks of the calls there, but not a lambda or an escaping block, which another method calls
       private def diverging?(context)
         frame = context.frame
-        context.escaping.nil? && (frame.nil? || diverges?(frame.method))
+        context.unending || (context.escaping.nil? && (frame.nil? || diverges?(frame.method)))
       end
 
       # A method that `diverges` has one `diverges`, and no `decreases`, and a method with a formula ends
@@ -7998,7 +8018,7 @@ module Roupe
         if frame && context.escaping.nil?
           error("#{text}, so `#{frame.node.name}`, which calls it, says `diverges` too", call)
         else
-          error("#{text}, and #{ending_place(context)} ends", call)
+          error("#{text}, and a lambda or an escaping block ends", call)
         end
       end
 
@@ -8016,7 +8036,7 @@ module Roupe
             if frame && context.escaping.nil?
               error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
             else
-              error("the loop may not end: write `decreases` with what each round makes smaller, as #{ending_place(context)} ends", location)
+              error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends", location)
             end
           end
           return nil
