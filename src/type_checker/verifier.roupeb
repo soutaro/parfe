@@ -4071,7 +4071,7 @@ module Roupe
         # What a field was where the method began is said only of a field that is read so
         let read = assertions.reject { |assertion| unread?(assertion, applied) }
         let known = known_objects(read, named.keys, making)
-        let terms = new Hash⟨Integer, SMT::term⟩()
+        let terms = new Hash⟨SMT::Apply, SMT::term⟩()
         let expanded_assertions = read.freeze.map { |assertion| expand(assertion, objects, known, making, terms) }
         let state_applications = new Array⟨SMT::Apply⟩()
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
@@ -4262,8 +4262,8 @@ module Roupe
         integers.uniq.each { |integer| listed << integer }
         # The texts that are written have names, which the terms are written with
         let text_names = new Hash⟨frozen String, SMT::Name⟩()
-        let texts_written = new Hash⟨Integer, SMT::term⟩()
-        let classes_written = new Hash⟨Integer, SMT::term⟩()
+        let texts_written = new Hash⟨SMT::Apply, SMT::term⟩()
+        let classes_written = new Hash⟨SMT::Apply, SMT::term⟩()
         let asserted = (class_facts(paths, constants, listed, intervals) + all).freeze.map do |assertion|
           "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
         end
@@ -4272,7 +4272,7 @@ module Roupe
         # The characters of those that are texts
         let characters = written ? shown.flat_map { |term| ([SMT.text_of(term), instance_of([:text], term)] :: frozen Array⟨SMT::term⟩) } : ([] :: frozen Array⟨SMT::term⟩)
         let queried = (shown + numbers + characters).freeze
-        let asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, new Hash⟨Integer, SMT::term⟩()), intervals, new Hash⟨Integer, SMT::term⟩()).to_s.freeze }
+        let asked_texts = queried.map { |term| numbered_classes(name_texts(term, text_names, new Hash⟨SMT::Apply, SMT::term⟩()), intervals, new Hash⟨SMT::Apply, SMT::term⟩()).to_s.freeze }
         text_names.each_value do |name|
           commands << "(declare-const #{name} Value)"
           commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
@@ -4356,22 +4356,22 @@ module Roupe
       end
 
       # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
-      # `written` has the terms that are written so, by the `object_id` of the terms, which are the same objects in many
-      # places of a query, and a term without them is itself
-      private def numbered_classes(subject :: SMT::term, intervals :: view Hash⟨frozen String, [Integer, Integer]⟩, written :: Hash⟨Integer, SMT::term⟩) → SMT::term
+      # `written` has the terms that are written so, by the terms, which are in many places of a query, and a term without
+      # them is itself
+      private def numbered_classes(subject :: SMT::term, intervals :: view Hash⟨frozen String, [Integer, Integer]⟩, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
         modifies self, written
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = written[subject.object_id]
+        let found = written[subject]
         if found
           return found
         end
         let arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals, written) }
         let interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
         let value = arguments[0]
-        written[subject.object_id] =
+        written[subject] =
           if interval && value
             let first, last = interval
             let number = SMT.apply("class.of", [value])
@@ -4650,20 +4650,20 @@ module Roupe
       # The term with a name for each text `(v.text t)` whose characters are written: Z3 does not decide a query where
       # a function of the values is of characters as those of `n.to_s`, and it decides the one where a name has them.
       # `named` has the names by the characters, and a name is the text of its characters, as any value of `text` is.
-      private def name_texts(subject :: SMT::term, named :: Hash⟨frozen String, SMT::Name⟩, written :: Hash⟨Integer, SMT::term⟩) → SMT::term
+      private def name_texts(subject :: SMT::term, named :: Hash⟨frozen String, SMT::Name⟩, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
         modifies named, written
         decreases subject, 1
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = written[subject.object_id]
+        let found = written[subject]
         if found
           return found
         end
-        written[subject.object_id] = name_text(subject, named, written)
+        written[subject] = name_text(subject, named, written)
       end
 
-      private def name_text(subject :: SMT::Apply, named :: Hash⟨frozen String, SMT::Name⟩, written :: Hash⟨Integer, SMT::term⟩) → SMT::term
+      private def name_text(subject :: SMT::Apply, named :: Hash⟨frozen String, SMT::Name⟩, written :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
         modifies named, written
         decreases subject, 0
         let arguments = subject.arguments.map { |argument| name_texts(argument, named, written) }
@@ -4961,18 +4961,18 @@ module Roupe
       end
 
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
-      # `expanded` has the terms that are written so, by the terms, which are the same objects in many places of a
-      # query, and a term without them is itself.
-      private def expand(subject :: SMT::term, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: Known?, making :: bool, expanded :: Hash⟨Integer, SMT::term⟩) → SMT::term
+      # `expanded` has the terms that are written so, by the terms, which are in many places of a query, and a term
+      # without them is itself.
+      private def expand(subject :: SMT::term, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: Known?, making :: bool, expanded :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
         modifies self, expanded
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = expanded[subject.object_id]
+        let found = expanded[subject]
         if found
           return found
         end
-        expanded[subject.object_id] = expand_term(subject, objects, known, making, expanded)
+        expanded[subject] = expand_term(subject, objects, known, making, expanded)
       end
 
       # The objects whose fields of the version are read in the query, as they are where it is expanded
@@ -4982,7 +4982,7 @@ module Roupe
         found ? found.dup.freeze : ([] :: frozen Array⟨SMT::term⟩)
       end
 
-      private def expand_term(subject :: SMT::Apply, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: Known?, making :: bool, expanded :: Hash⟨Integer, SMT::term⟩) → SMT::term
+      private def expand_term(subject :: SMT::Apply, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: Known?, making :: bool, expanded :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
         decreases trusted
         modifies self, expanded
         let arguments = subject.arguments

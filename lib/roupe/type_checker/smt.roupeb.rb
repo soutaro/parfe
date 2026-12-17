@@ -22,8 +22,22 @@ module Roupe
         end
       end
 
-      # `(f a b)`
-      ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze, arguments: fields.fetch(:arguments).freeze); end
+      # `(f a b)`. An application is compared by what it is written with, and is a key of the hashes of the terms that
+      # a query has in many places, each of which is the same term wherever it is: `digest`, the hash of the function
+      # and of the arguments, is computed where it is made, and is compared first, so that a hash finds it without
+      # reading the terms in it.
+      ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:digest, :function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze, arguments: fields.fetch(:arguments).freeze); end
+
+
+        def self.of(function, arguments); function.freeze; arguments.freeze
+          digest = [function.hash, arguments.map { |argument| argument.hash }.hash].freeze.hash
+          ::Roupe::TypeChecker::SMT::Apply.new(digest: digest, function: function, arguments: arguments)
+        end
+
+        def hash
+          digest
+        end
+
         def to_s
           ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
@@ -147,14 +161,13 @@ module Roupe
         text
       end
 
-      # The text of the term, where an application that is in it more than once, as the same object, is written once,
-      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term. The
-      # applications are told apart by their objects, by `object_id`.
+      # The text of the term, where an application that is in it more than once is written once, with a name in `let`:
+      # a query has the same terms in many places, as the arguments of a measure in its term
       def self.shared_text(subject)
         counts = ::Hash.new()
         order = ::Array.new()
         count_terms(subject, counts, order)
-        shared = order.select { |term| counts.fetch(term.object_id) > 1 && term.arguments.any? { |argument| argument.is_a?(::Roupe::TypeChecker::SMT::Apply) } }
+        shared = order.select { |term| counts.fetch(term) > 1 && term.arguments.any? { |argument| argument.is_a?(::Roupe::TypeChecker::SMT::Apply) } }
         names = ::Hash.new()
         text = "".freeze.dup
         index = 0
@@ -167,7 +180,7 @@ module Roupe
           text << " ".freeze
           write_named(term, text, names)
           text << ")) ".freeze
-          names[term.object_id] = name
+          names[term] = name
           index += 1
         end
         write_named(subject, text, names)
@@ -182,12 +195,12 @@ module Roupe
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return
         end
-        count = counts[subject.object_id]
+        count = counts[subject]
         if count
-          counts[subject.object_id] = count + 1
+          counts[subject] = count + 1
           return
         end
-        counts[subject.object_id] = 1
+        counts[subject] = 1
         subject.arguments.each { |argument| count_terms(argument, counts, order) }
         order << subject
       end
@@ -200,7 +213,7 @@ module Roupe
           write(subject, text)
           return
         end
-        name = names[subject.object_id]
+        name = names[subject]
         if name
           text << name
           return
@@ -240,7 +253,7 @@ module Roupe
       end
 
       def self.apply(function, arguments); function.freeze; arguments.freeze
-        ::Roupe::TypeChecker::SMT::Apply.new(function: function, arguments: arguments)
+        ::Roupe::TypeChecker::SMT::Apply.of(function, arguments)
       end
 
       def self.number(value)

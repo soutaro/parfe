@@ -4356,22 +4356,22 @@ module Roupe
       end
 
       # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
-      # `written` has the terms that are written so, by the `object_id` of the terms, which are the same objects in many
-      # places of a query, and a term without them is itself
+      # `written` has the terms that are written so, by the terms, which are in many places of a query, and a term without
+      # them is itself
       private def numbered_classes(subject, intervals, written)
 
 
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return subject
         end
-        found = written[subject.object_id]
+        found = written[subject]
         if found
           return found
         end
         arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals, written) }
         interval = subject.function.start_with?("is ".freeze) ? intervals[subject.function.delete_prefix("is ".freeze)] : nil
         value = arguments[0]
-        written[subject.object_id] =
+        written[subject] =
           if interval && value
             first, last = interval
             number = ::Roupe::TypeChecker::SMT.apply("class.of".freeze, [value].freeze)
@@ -4656,11 +4656,11 @@ module Roupe
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return subject
         end
-        found = written[subject.object_id]
+        found = written[subject]
         if found
           return found
         end
-        written[subject.object_id] = name_text(subject, named, written)
+        written[subject] = name_text(subject, named, written)
       end
 
       private def name_text(subject, named, written)
@@ -4961,18 +4961,18 @@ module Roupe
       end
 
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
-      # `expanded` has the terms that are written so, by the terms, which are the same objects in many places of a
-      # query, and a term without them is itself.
+      # `expanded` has the terms that are written so, by the terms, which are in many places of a query, and a term
+      # without them is itself.
       private def expand(subject, objects, known, making, expanded)
 
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return subject
         end
-        found = expanded[subject.object_id]
+        found = expanded[subject]
         if found
           return found
         end
-        expanded[subject.object_id] = expand_term(subject, objects, known, making, expanded)
+        expanded[subject] = expand_term(subject, objects, known, making, expanded)
       end
 
       # The objects whose fields of the version are read in the query, as they are where it is expanded

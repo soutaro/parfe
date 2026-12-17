@@ -22,8 +22,22 @@ module Roupe
         end
       end
 
-      # `(f a b)`
-      data Apply(function :: frozen String, arguments :: frozen Array⟨term⟩)
+      # `(f a b)`. An application is compared by what it is written with, and is a key of the hashes of the terms that
+      # a query has in many places, each of which is the same term wherever it is: `digest`, the hash of the function
+      # and of the arguments, is computed where it is made, and is compared first, so that a hash finds it without
+      # reading the terms in it.
+      data Apply(digest :: Integer, function :: frozen String, arguments :: frozen Array⟨term⟩)
+        private new
+
+        pure def self.of(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
+          let digest = [function.hash, arguments.map { |argument| argument.hash }.hash].hash
+          new Apply(digest: digest, function: function, arguments: arguments)
+        end
+
+        override pure def hash → Integer
+          digest
+        end
+
         override pure def to_s → fresh String
           SMT.text_of_term(self)
         end
@@ -147,15 +161,14 @@ module Roupe
         text
       end
 
-      # The text of the term, where an application that is in it more than once, as the same object, is written once,
-      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term. The
-      # applications are told apart by their objects, by `object_id`.
+      # The text of the term, where an application that is in it more than once is written once, with a name in `let`:
+      # a query has the same terms in many places, as the arguments of a measure in its term
       def self.shared_text(subject :: term) → fresh String
-        let counts = new Hash⟨Integer, Integer⟩()
+        let counts = new Hash⟨Apply, Integer⟩()
         let order = new Array⟨Apply⟩()
         count_terms(subject, counts, order)
-        let shared = order.select { |term| counts.fetch(term.object_id) > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
-        let names = new Hash⟨Integer, frozen String⟩()
+        let shared = order.select { |term| counts.fetch(term) > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
+        let names = new Hash⟨Apply, frozen String⟩()
         let text = "".dup
         var index = 0
         while index < shared.size
@@ -167,7 +180,7 @@ module Roupe
           text << " "
           write_named(term, text, names)
           text << ")) "
-          names[term.object_id] = name
+          names[term] = name
           index += 1
         end
         write_named(subject, text, names)
@@ -176,31 +189,31 @@ module Roupe
       end
 
       # The applications in the term, after those in their arguments, with how many times each is in it
-      def self.count_terms(subject :: term, counts :: Hash⟨Integer, Integer⟩, order :: Array⟨Apply⟩) → void
+      def self.count_terms(subject :: term, counts :: Hash⟨Apply, Integer⟩, order :: Array⟨Apply⟩) → void
         modifies counts, order
         decreases subject
         unless subject.is_a?(Apply)
           return
         end
-        let count = counts[subject.object_id]
+        let count = counts[subject]
         if count
-          counts[subject.object_id] = count + 1
+          counts[subject] = count + 1
           return
         end
-        counts[subject.object_id] = 1
+        counts[subject] = 1
         subject.arguments.each { |argument| count_terms(argument, counts, order) }
         order << subject
       end
 
       # Adds the term to the text, with the names of the terms that have them
-      def self.write_named(subject :: term, text :: String, names :: view Hash⟨Integer, frozen String⟩) → void
+      def self.write_named(subject :: term, text :: String, names :: view Hash⟨Apply, frozen String⟩) → void
         modifies text
         decreases subject
         unless subject.is_a?(Apply)
           write(subject, text)
           return
         end
-        let name = names[subject.object_id]
+        let name = names[subject]
         if name
           text << name
           return
@@ -240,7 +253,7 @@ module Roupe
       end
 
       pure def self.apply(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
-        new Apply(function: function, arguments: arguments)
+        Apply.of(function, arguments)
       end
 
       pure def self.number(value :: Integer) → Number
