@@ -9,7 +9,7 @@ module Roupe
     Checked = Data.define(:diagnostics, :trusted, :tasks, :known)
 
     # The directory of the files of the checker, which a digest is of
-    LIBRARY = Ractor.make_shareable(File.dirname(__dir__))
+    LIBRARY = File.dirname(__dir__).freeze
 
     # Checks the files in `sources`, with the declarations of `programs`, which are the `extern` declarations and all
     # the files, the specifications before the implementations. `linkage` has the methods of the implementations for

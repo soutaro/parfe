@@ -1395,10 +1395,10 @@ module Roupe
       start = negative ? token.location.start_pos - 1 : token.location.start_pos
       loc = location(start, token.location.end_pos)
       if token.type == :integer
-        value = ::Kernel.Integer(text)
+        value = Integer(text)
         ::Roupe::AST::IntegerNode.new(value: negative ? -value : value, location: loc)
       else
-        value = ::Kernel.Float(text)
+        value = Float(text)
         ::Roupe::AST::FloatNode.new(value: negative ? -value : value, location: loc)
       end
     end
@@ -2945,11 +2945,11 @@ module Roupe
         ::Roupe::AST::Types::Literal.new(value: token.type == :true, location: token.location)
       when :integer
         advance(:type)
-        ::Roupe::AST::Types::Literal.new(value: ::Kernel.Integer(token.value), location: token.location)
+        ::Roupe::AST::Types::Literal.new(value: Integer(token.value), location: token.location)
       when :"-"
         advance(:type)
         number = expect(:integer, :type)
-        ::Roupe::AST::Types::Literal.new(value: -::Kernel.Integer(number.value), location: location_from(start))
+        ::Roupe::AST::Types::Literal.new(value: -Integer(number.value), location: location_from(start))
       when :symbol
         advance(:type)
         ::Roupe::AST::Types::Literal.new(value: token.value.delete_prefix(":").to_sym, location: token.location)
@@ -3989,7 +3989,7 @@ module Roupe
         ::Roupe::AST::Spec::Data.new(type: ty, arguments: arguments, location: location_from(start))
       when :integer
         advance(:spec)
-        ::Roupe::AST::Spec::Literal.new(value: ::Kernel.Integer(token.value), location: token.location)
+        ::Roupe::AST::Spec::Literal.new(value: Integer(token.value), location: token.location)
       when :float
         raise_error("floating-point numbers are not supported in specifications", token)
       when :symbol

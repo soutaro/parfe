@@ -104,10 +104,10 @@ class EmitterTest < Minitest::Test
         end
         type pair⟨A, B⟩ = [A, B]
       end
-      extern "json"
-        module JSON
+      extern "zlib"
+        module Zlib
           VERSION :: String
-          def self.generate(value :: unknown) → String
+          def self.crc32(text :: String) → Integer
         end
       end
     ROUPE
@@ -734,8 +734,9 @@ class EmitterTest < Minitest::Test
   # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it: the
   # nearest of the ancestors of its class where the mark changes, `unchecked` or not, says whether it is checked
   def test_exceptions_that_stop_the_program
-    unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, ::LocalJumpError, ::Math::DomainError, ::NameError, " \
-      "::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError"
+    unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), " \
+      "::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, " \
+      "::ThreadError, ::TypeError, ::ZeroDivisionError"
     marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : [])"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"

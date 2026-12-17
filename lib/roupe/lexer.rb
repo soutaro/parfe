@@ -42,7 +42,7 @@ module Roupe
       "measure", "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
     ]
 
-    KEYWORDS = ::Ractor.make_shareable(::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS)
+    KEYWORDS = (::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS).freeze
 
     # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`

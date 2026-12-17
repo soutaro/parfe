@@ -635,7 +635,7 @@ class TypeCheckerTest < Minitest::Test
         "28:16: `new` takes no block",
         "32:8: `new` takes 0 arguments, but 1 given",
         "36:8: `new` takes 1 arguments, but 0 given",
-        "40:8: `String` does not declare `initialize`, which `new` calls: declare it in `extern`",
+        "40:8: `Time` does not declare `initialize`, which `new` calls: declare it in `extern`",
         "44:8: `Queue` does not declare `initialize`, which `new` calls: declare it in `extern`",
         "48:8: `new` takes 0 arguments, but 1 given"
       ],
@@ -678,8 +678,8 @@ class TypeCheckerTest < Minitest::Test
             new Inherited()
           end
 
-          def self.extern → frozen String
-            new String(1, :two, [3])
+          def self.extern → Time
+            new Time(1, :two, [3])
           end
 
           def self.extern_superclass → Jobs
@@ -5093,6 +5093,102 @@ class TypeCheckerTest < Minitest::Test
         end
       end
     ROUPE
+  end
+
+  # The files, the times, the digests, and the texts of JSON that `roupe check` reads and writes for its cache:
+  # `extern "digest"`, `extern "etc"`, and `extern "json"`, whose `JSON.parse` raises a `JSON::ParserError`, which is
+  # checked, and the methods of `File`, `FileUtils`, `Time`, `Process`, `Warning`, `String`, and `Array` that it calls
+  def test_files_times_digests_and_json
+    assert_errors(
+      [
+        "45:4: the postcondition `result < text.bytesize` of `inside` does not hold, when result = 3, text.bytesize = 3",
+        "55:9: `JSON::ParserError` can be raised: add `raises JSON::ParserError` to `read`"
+      ],
+      <<~ROUPE
+      module Cache
+        def self.prune(directory :: String, now :: Time) → Integer
+          raises SystemCallError
+          let stamp = File.join(directory, "pruned")
+          if File.file?(stamp) && File.mtime(stamp) > now - 86_400
+            return 0
+          end
+          FileUtils.mkdir_p(directory)
+          FileUtils.touch(stamp)
+          var removed = 0
+          Dir.glob(File.join(directory, "*")).each do |path|
+            if File.mtime(path) < now - 30 * 86_400
+              removed += File.delete(path)
+            end
+          end
+          removed
+        end
+
+        def self.store(path :: String, content :: String) → void
+          raises SystemCallError
+          let partial = "\#{path}.\#{Process.pid}"
+          File.write(partial, content)
+          File.rename(partial, path)
+        end
+
+        def self.digest(paths :: Array⟨String⟩) → String
+          raises SystemCallError
+          let digest = new Digest::SHA256()
+          paths.each { |path| digest << File.binread(path) }
+          let text = new String(capacity: 64, encoding: Encoding::BINARY)
+          text.append_as_bytes("n", paths.size.to_s, ":")
+          "\#{digest.hexdigest} \#{Digest::SHA256.hexdigest(text)}"
+        end
+
+        def self.found(text :: String) → Integer
+          ensures 0 ≤ result ≤ text.bytesize
+          let index = text.byteindex("a")
+          index ? index : 0
+        end
+
+        def self.inside(text :: String) → Integer
+          requires text.bytesize = 3
+          ensures result < text.bytesize
+          let index = text.byteindex("")
+          index ? index : -1
+        end
+
+        def self.after(text :: String, offset :: Integer) → Integer
+          ensures result ≥ offset
+          let index = text.byteindex("a", offset)
+          index ? index : (offset > 0 ? offset : 0)
+        end
+
+        def self.read(text :: String) → unknown
+          JSON.parse(text)
+        end
+
+        def self.kept(text :: String) → String?
+          begin
+            case JSON.parse(text)
+            when Hash
+              JSON.generate({ "at" => Time.now.to_i, "jobs" => Etc.nprocessors })
+            else
+              nil
+            end
+          rescue JSON::ParserError
+            nil
+          end
+        end
+
+        def self.quiet → bool
+          let experimental = Warning[:experimental]
+          Warning[:experimental] = false
+          experimental
+        end
+
+        def self.field(name :: String, parts :: Array⟨String⟩, start :: Integer) → String
+          let path, _, last = name.rpartition(".")
+          let taken = parts.slice(start, 2) || new Array⟨String⟩()
+          path + last + taken.join
+        end
+      end
+      ROUPE
+    )
   end
 
   # `index` and `rindex` give an index of the array, of an element that the block takes, `take_while` the first
