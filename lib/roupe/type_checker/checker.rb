@@ -1240,6 +1240,9 @@ module Roupe
           if members.any? { |member| member.is_a?(Types::Literal) && member.value == literal }
             return Typed.new(type: Types::Literal.new(value: literal), locals: locals, value: simple_value(node, locals))
           end
+          if node.is_a?(AST::StringNode)
+            return check_typed(string_literal(node, locals), expected, node.location, literal: :String)
+          end
         when AST::RactorNode
           return check_typed(ractor_node(node, locals, context, expected), expected, node.location)
         when AST::LambdaNode
@@ -1413,6 +1416,9 @@ module Roupe
         end
         unless changing.is_a?(Types::ClassInstance)
           return ""
+        end
+        if name == :String
+          return ": a literal is frozen, so the place takes a `frozen String` or a `view String`, or `.dup` makes a string that changes"
         end
         noun = name == :Array ? "an array" : "a hash"
         ": a literal is frozen, so write `new #{changing.with(ownership: nil)}()` for #{noun} that changes"
@@ -1845,23 +1851,31 @@ module Roupe
         callback(name, Bound.new(term: typed.value || @verifier.fresh("value", typed.type), type: typed.type), locals, locals, location, context, 0)
       end
 
-      # The string of a literal, with its characters as its text. It is not a new object, as it is frozen in the future.
+      # The string of a literal, with its characters as its text, which the Ruby freezes where it is written: a
+      # `frozen String`, which is not a new object, as Ruby makes it once
       private def string_literal(node, locals)
         string_type = class_type(:String)
         text = @verifier.text_value(node.value)
         written = text ? @verifier.accessor(string_type, :text) : nil
         unless text && written
-          return Typed.new(type: string_type, locals: locals)
+          literal = Typed.new(type: string_type, locals: locals)
+          return freeze_call(node, string_type, nil, literal, node.location, nil) || literal
         end
         name = @values.fresh("string", string_type)
         @values.declare_literal(name)
-        Typed.new(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.name(name)), text)), value: SMT.name(name))
+        literal = Typed.new(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.name(name)), text)), value: SMT.name(name))
+        freeze_call(node, string_type, literal.value, literal, node.location, nil) || literal
       end
 
       # A new string, which a literal without interpolation is not. Its text is the texts of its parts: the characters
       # that are written, the digits of an integer, and the text of a string where all the parts have their values,
       # which is when Ruby reads it.
       private def interpolated_string(node, locals, context)
+        # Literals written next to each other, `"a" "b"`, are one literal
+        if node.parts.all? { |part| part.is_a?(AST::StringNode) }
+          joined = node.parts.map { |part| part.is_a?(AST::StringNode) ? part.value : "" }.join
+          return string_literal(AST::StringNode.new(value: joined, location: node.location), locals)
+        end
         interpolated = parts(node.parts, locals, context)
         string = created(Typed.new(type: class_type(:String), locals: interpolated.locals), "string", nil, nil)
         value = string.value

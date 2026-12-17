@@ -73,10 +73,11 @@ extern
     final pure def kind_of?(klass :: Module) → bool
     final pure def instance_of?(klass :: Module) → bool
     pure def class → Class
-    pure def to_s → String
+    # A string that is new, frozen, or the object itself, which only the methods that override it say
+    pure def to_s → view String
     # Calls `inspect` of the instance variables of an object of a class of the program without its own, which the
     # type checker reads, as `calls` cannot name them
-    pure def inspect → String
+    pure def inspect → view String
     pure def hash → Integer
     pure def eql?(other :: unknown) → bool
     pure def ===(other :: unknown) → bool
@@ -89,8 +90,9 @@ extern
     pure def tap(&blk :: λ(self) → void) → self
   end
   class Module
-    pure def name → String?
-    pure def to_s → String
+    # Frozen of the classes of the core, and what a method that overrides it says of others
+    pure def name → view String?
+    pure def to_s → view String
     # Whether the value is an instance of the module, by which `when` narrows its type
     final pure def ===(other :: unknown) → bool
     pure def <(other :: Module) → bool?
@@ -98,7 +100,7 @@ extern
   class Class < Module
   end
   class NilClass
-    pure def to_s → String
+    pure def to_s → frozen String
     pure def to_a → Array⟨unknown⟩
     pure def inspect → String
     pure def nil? → bool
@@ -106,11 +108,13 @@ extern
     pure def |(other :: unknown) → bool
   end
   class TrueClass
+    pure def to_s → frozen String
     pure def &(other :: unknown) → bool
     pure def |(other :: unknown) → bool
     pure def ^(other :: unknown) → bool
   end
   class FalseClass
+    pure def to_s → frozen String
     pure def &(other :: unknown) → bool
     pure def |(other :: unknown) → bool
     pure def ^(other :: unknown) → bool
@@ -170,9 +174,9 @@ extern
     pure def |(other :: Integer) → Integer
     pure def <<(count :: Integer) → Integer
     pure def >>(count :: Integer) → Integer
-    pure def to_s → String
+    pure def to_s → fresh String
       ensures result.text = self.to_s
-    pure def to_s(base :: Integer) → String
+    pure def to_s(base :: Integer) → fresh String
     pure def to_i → Integer
     pure def to_f → Float
     pure def chr → fresh String
@@ -209,7 +213,7 @@ extern
     pure def <=(other :: Integer | Float) → bool
     pure def >(other :: Integer | Float) → bool
     pure def >=(other :: Integer | Float) → bool
-    pure def to_s → String
+    pure def to_s → fresh String
     pure def to_i → Integer
     pure def to_f → Float
     pure def round → Integer
@@ -248,7 +252,7 @@ extern
     pure def [](start :: Integer, length :: Integer) → fresh String?
     pure def +@ → String
       ensures result.text = text
-    pure def -@ → String
+    pure def -@ → frozen String
       ensures result.text = text
     pure def size → Integer
       ensures result ≥ 0
@@ -304,7 +308,7 @@ extern
     pure def delete_suffix(suffix :: view String) → fresh String
     pure def count(characters :: view String) → Integer
     pure def to_sym → Symbol
-    pure def to_s → String
+    pure def to_s → view String
       ensures result.text = text
     pure def to_i(base = 10 :: Integer) → Integer
     pure def to_f → Float
@@ -314,7 +318,7 @@ extern
     pure def each_char(&blk :: λ(String) → void) → String
   end
   class Symbol
-    pure def to_s → String
+    pure def to_s → frozen String
     pure def to_sym → Symbol
     pure def to_proc → Proc
     pure def <=>(other :: Symbol) → Integer
@@ -893,12 +897,12 @@ extern
     def self.mtime(path :: view String) → Time
       raises SystemCallError
     # The number of the files, which it removes
-    def self.delete(*paths :: Array⟨String⟩) → Integer
+    def self.delete(*paths :: Array⟨view String⟩) → Integer
       raises SystemCallError
     # Moves the file to the other path, where it takes the place of the file that is there
     def self.rename(from :: view String, to :: view String) → Integer
       raises SystemCallError
-    pure def self.join(*parts :: Array⟨String⟩) → fresh String
+    pure def self.join(*parts :: Array⟨view String⟩) → fresh String
     pure def self.dirname(path :: view String) → fresh String
     pure def self.basename(path :: view String) → fresh String
     pure def self.expand_path(path :: view String, base = nil :: view String?) → fresh String
@@ -935,8 +939,8 @@ extern
   # Ruby calls `detailed_message` of an exception that stops the program, which calls `message`, where it prints it
   class Exception
     pure def ==(other :: unknown) → bool
-    def initialize(message = nil :: String?) → void
-    pure def message → String
+    def initialize(message = nil :: view String?) → void
+    pure def message → view String
       calls to_s of self
     pure def full_message → String
       calls detailed_message, message of self

@@ -30,7 +30,7 @@ class LinkerTest < Minitest::Test
       pure def balance → Integer
         ensures result = funds
 
-      def deposit(amount :: Integer, memo: "" :: String) → void
+      def deposit(amount :: Integer, memo: "" :: frozen String) → void
         requires amount > 0
         modifies funds
         ensures  funds′ = funds + amount
@@ -40,11 +40,11 @@ class LinkerTest < Minitest::Test
   IMPLEMENTATION = <<~ROUPE
     class Account
       var @balance :: Integer
-      let @memos :: own Array⟨String⟩
+      let @memos :: own Array⟨frozen String⟩
       model funds = @balance
       def initialize
         @balance = 0
-        @memos = new Array⟨String⟩()
+        @memos = new Array⟨frozen String⟩()
       end
 
       def balance
@@ -87,7 +87,7 @@ class LinkerTest < Minitest::Test
     assert_equal 1, errors.size
     assert_match(/\Asrc\/account\.roupeb:16:4: the postcondition `funds′ = funds \+ amount` of `deposit` does not hold, when /, errors[0])
     implementation = IMPLEMENTATION.sub("    @balance\n", "    \"\"\n")
-    assert_equal "src/account.roupeb:11:4: expected `Integer`, but `String`", check(files(implementation: implementation))[0]
+    assert_equal "src/account.roupeb:11:4: expected `Integer`, but `frozen String`", check(files(implementation: implementation))[0]
   end
 
   # The callers read the specification
@@ -806,7 +806,7 @@ class LinkerTest < Minitest::Test
 
   def test_data_values
     specification = <<~ROUPE
-      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
+      data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: frozen String)
       end
 
       class Account
@@ -815,7 +815,7 @@ class LinkerTest < Minitest::Test
         def initialize → void
           ensures entries′ = []
 
-        def deposit(amount :: Integer, memo :: String) → void
+        def deposit(amount :: Integer, memo :: frozen String) → void
           modifies entries
           ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
 

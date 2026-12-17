@@ -1195,7 +1195,8 @@ module Roupe
         end
       end
 
-      # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type.
+      # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type,
+      # and a string literal is frozen, as an interpolation is not.
       private def constant_type(node, scopes)
         value = node.value
         case value
@@ -1205,8 +1206,11 @@ module Roupe
           Types::ClassInstance.new(name: [:Integer], arguments: [])
         when AST::FloatNode
           Types::ClassInstance.new(name: [:Float], arguments: [])
-        when AST::StringNode, AST::InterpolatedStringNode
-          Types::ClassInstance.new(name: [:String], arguments: [])
+        when AST::StringNode
+          Types::ClassInstance.new(name: [:String], arguments: [], ownership: :frozen)
+        when AST::InterpolatedStringNode
+          written = value.parts.all?(AST::StringNode)
+          Types::ClassInstance.new(name: [:String], arguments: [], ownership: written ? :frozen : nil)
         when AST::SymbolNode
           Types::ClassInstance.new(name: [:Symbol], arguments: [])
         when AST::RegularExpressionNode, AST::InterpolatedRegularExpressionNode

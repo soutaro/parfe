@@ -116,7 +116,7 @@ class CLITest < Minitest::Test
 
       assert_equal 1, status
       assert_equal "1 error\n", stdout
-      assert_equal "src/a.roupeb:3:4: expected `Integer`, but `String`\n", stderr
+      assert_equal "src/a.roupeb:3:4: expected `Integer`, but `frozen String`\n", stderr
     end
   end
 
@@ -141,7 +141,7 @@ class CLITest < Minitest::Test
           end
         end
       ROUPE
-      errors = "src/a.roupeb:3:4: expected `Integer`, but `String`\nsrc/a.roupeb:11:4: expected `Integer`, but `Symbol`\n"
+      errors = "src/a.roupeb:3:4: expected `Integer`, but `frozen String`\nsrc/a.roupeb:11:4: expected `Integer`, but `Symbol`\n"
       [["-j", "1"], ["-j", "2"], ["--jobs", "8"]].each do |options|
         status, stdout, stderr = run_cli("check", *options, ::File.join(dir, "roupe.yml"))
 

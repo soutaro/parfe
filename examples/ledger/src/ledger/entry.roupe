@@ -3,7 +3,7 @@ module Ledger
   type amount = { n :: Integer where n > 0 }
 
   # One line of the history of an account
-  data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+  data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: frozen String)
   end
 
   class Overdraft < StandardError

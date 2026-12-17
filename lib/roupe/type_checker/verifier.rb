@@ -1238,7 +1238,10 @@ module Roupe
         end
         # Of two strings that the block gives, the other is not a value either
         found = value(other, scope, labels)
-        read = accessor(Types::ClassInstance.new(name: [:String], arguments: []), :text)
+        # The text of a frozen string, as one of a literal, is read where it is
+        found_type = found ? found.type : nil
+        string_type = found_type.is_a?(Types::ClassInstance) && found_type.name == [:String] ? found_type : Types::ClassInstance.new(name: [:String], arguments: [])
+        read = accessor(string_type, :text)
         unless found && read
           return nil
         end

@@ -131,7 +131,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_methods_and_variables
-    assert_errors(["10:4: expected `Integer`, but `String`", "14:8: expected `Integer`, but `String`"], <<~ROUPE)
+    assert_errors(["10:4: expected `Integer`, but `frozen String`", "14:8: expected `Integer`, but `frozen String`"], <<~ROUPE)
       class Item
         let @count :: Integer
 
@@ -162,7 +162,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
         class Item
-          let @name :: String
+          let @name :: frozen String
 
           def run → void
             let x = 1
@@ -229,7 +229,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_generics
-    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨String⟩`"], <<~ROUPE)
+    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨frozen String⟩`"], <<~ROUPE)
       class Box⟨T⟩
         let @value :: T
 
@@ -559,7 +559,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "8:2: the constant needs its type: `NAMES = ... :: T`",
         "9:2: the constant needs its type: `LIMIT = ... :: T`",
-        "16:4: expected `String`, but `Regexp`"
+        "16:4: expected `frozen String`, but `Regexp`"
       ],
       <<~ROUPE
         class Lexer
@@ -572,11 +572,11 @@ class TypeCheckerTest < Minitest::Test
           NAMES = ["a"]
           LIMIT = COUNT + 1
 
-          def self.ratio(text :: String) → Float
+          def self.ratio(text :: view String) → Float
             DEBUG || WORD.match?(text) || NAME.match?(text) ? RATIO : COUNT.to_f
           end
 
-          def self.bad → String
+          def self.bad → frozen String
             WORD
           end
         end
@@ -588,11 +588,11 @@ class TypeCheckerTest < Minitest::Test
     # `Base` does not implement `Named`
     assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
       interface Named
-        abstract def name → String
+        abstract def name → frozen String
       end
 
       module Describe
-        def describe → String
+        def describe → frozen String
           "shape"
         end
       end
@@ -611,15 +611,15 @@ class TypeCheckerTest < Minitest::Test
           super(scale) * 2
         end
 
-        def name → String
+        def name → frozen String
           describe
         end
 
-        def self.check → String
+        def self.check → frozen String
           named(new Square()) + named(new Base())
         end
 
-        def self.named(item :: Named) → String
+        def self.named(item :: Named) → frozen String
           item.name
         end
       end
@@ -647,7 +647,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Named
-          def initialize(name :: String) → void
+          def initialize(name :: view String) → void
           end
         end
 
@@ -703,7 +703,7 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Named
-        def initialize(name :: String) → void
+        def initialize(name :: view String) → void
         end
       end
 
@@ -763,7 +763,7 @@ class TypeCheckerTest < Minitest::Test
           scale
         end
 
-        def name → String
+        def name → frozen String
           "base"
         end
 
@@ -779,7 +779,7 @@ class TypeCheckerTest < Minitest::Test
           :square
         end
 
-        override pure def to_s → String
+        override pure def to_s → frozen String
           "square"
         end
       end
@@ -789,7 +789,7 @@ class TypeCheckerTest < Minitest::Test
           scale
         end
 
-        override def name → String
+        override def name → frozen String
           "bad"
         end
 
@@ -825,17 +825,17 @@ class TypeCheckerTest < Minitest::Test
 
   def test_implements
     assert_errors(
-      ["19:2: `Missing` needs `size` of `Named`", "27:2: `name` is not compatible with `Named`: it returns `Integer`, not `String`"],
+      ["19:2: `Missing` needs `size` of `Named`", "27:2: `name` is not compatible with `Named`: it returns `Integer`, not `frozen String`"],
       <<~ROUPE
       interface Named
-        abstract def name → String
+        abstract def name → frozen String
         abstract def size(scale :: Integer) → Integer
       end
 
       class Good
         implements Named
 
-        def name → String
+        def name → frozen String
           "good"
         end
 
@@ -847,7 +847,7 @@ class TypeCheckerTest < Minitest::Test
       class Missing
         implements Named
 
-        def name → String
+        def name → frozen String
           "missing"
         end
       end
@@ -890,17 +890,17 @@ class TypeCheckerTest < Minitest::Test
       end
 
       class Reader
-        pure def parse(text :: String) → Integer
+        pure def parse(text :: view String) → Integer
           raises ParseError
           raise new ParseError("bad") if text.empty?
           text.size
         end
 
-        def undeclared(text :: String) → Integer
+        def undeclared(text :: view String) → Integer
           parse(text)
         end
 
-        def rescued(text :: String) → Integer
+        def rescued(text :: view String) → Integer
           begin
             parse(text)
           rescue ParseError
@@ -908,7 +908,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        def reraise(text :: String) → Integer
+        def reraise(text :: view String) → Integer
           begin
             parse(text)
           rescue ParseError => e
@@ -925,7 +925,7 @@ class TypeCheckerTest < Minitest::Test
           texts.map { |text| parse(text) }
         end
 
-        def first_long(texts :: Array⟨String⟩) → String?
+        def first_long(texts :: Array⟨String⟩) → frozen String?
           texts.each do |text|
             break text if text.size > 3
           end
@@ -1304,7 +1304,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
       class Reader
-        def text(a :: String, b :: String) → Integer
+        def text(a :: view String, b :: view String) → Integer
           begin
             (a + b).size
           rescue EncodingError
@@ -1321,7 +1321,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        def pattern(source :: String) → Regexp?
+        def pattern(source :: view String) → Regexp?
           begin
             new Regexp(source)
           rescue RegexpError, NameError, LocalJumpError, NoMatchingPatternError, FiberError, ThreadError
@@ -1343,13 +1343,13 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        def read(path :: String) → String
+        def read(path :: view String) → String
           raises SystemCallError, IOError
           raise new IOError("empty") if path.empty?
           File.read(path)
         end
 
-        def kept(path :: String) → String
+        def kept(path :: view String) → view String
           begin
             read(path)
           rescue IOError, Errno::ENOENT
@@ -1357,7 +1357,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        def undeclared(path :: String) → String
+        def undeclared(path :: view String) → String
           read(path)
         end
       end
@@ -1610,8 +1610,8 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
       module Shop
-        private data LineItem(name :: String, price :: Integer)
-          def label → String
+        private data LineItem(name :: frozen String, price :: Integer)
+          def label → frozen String
             name
           end
         end
@@ -1720,19 +1720,19 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A method of an object that is private in one of the classes of the receiver is private
-        def self.label(x :: Plain | Hidden) → String
+        def self.label(x :: Plain | Hidden) → frozen String
           x.label
         end
       end
 
       class Plain
-        pure def label → String
+        pure def label → frozen String
           "plain"
         end
       end
 
       class Hidden
-        private pure def label → String
+        private pure def label → frozen String
           "hidden"
         end
       end
@@ -1769,7 +1769,7 @@ class TypeCheckerTest < Minitest::Test
           sum
         end
 
-        def pair → [String, Integer]
+        def pair → [frozen String, Integer]
           ["a", 1]
         end
 
@@ -1919,13 +1919,13 @@ class TypeCheckerTest < Minitest::Test
             @socket = socket
           end
 
-          def send(text :: String) → void
+          def send(text :: view String) → void
             requires @socket ≠ nil
             raises IOError, SystemCallError
             @socket.write(text)
           end
 
-          def send_if_connected(text :: String) → void
+          def send_if_connected(text :: view String) → void
             raises IOError, SystemCallError
             send(text) if connected?
             @socket.write(text) if @socket
@@ -2174,17 +2174,17 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Account
-          var @owner :: String?
-          var @pending :: String?
+          var @owner :: frozen String?
+          var @pending :: frozen String?
 
-          def leak(name :: String) → void
+          def leak(name :: frozen String) → void
             modifies @pending
             raises   Failure ensures @pending′ = nil
             @pending = name
             raise new Failure()
           end
 
-          def guard(name :: String) → void
+          def guard(name :: frozen String) → void
             modifies @pending
             raises   Failure ensures @pending′ = nil
             begin
@@ -2274,7 +2274,7 @@ class TypeCheckerTest < Minitest::Test
             @state == :open
           end
 
-          def add(name :: String) → void
+          def add(name :: view String) → void
             requires @state = :open
           end
 
@@ -2476,9 +2476,9 @@ class TypeCheckerTest < Minitest::Test
           first ? first.with(x: 3) : nil
         end
 
-        pure def words(text :: String) → Array⟨String⟩
+        pure def words(text :: view String) → Array⟨String⟩
           let parts = text.split(",")
-          parts << "end"
+          parts << "end".dup
           parts
         end
       end
@@ -2675,7 +2675,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        data Item(price :: Integer where price ≥ 0, name :: String)
+        data Item(price :: Integer where price ≥ 0, name :: frozen String)
           def double → cents
             price * 2
           end
@@ -2722,7 +2722,7 @@ class TypeCheckerTest < Minitest::Test
         "34:4: `note` changes `@log`, which is not in the `modifies` of `quietly`",
         "38:9: `<<` changes `@log`, which is not in the `modifies` of `forget`",
         "70:7: `<<` changes `xs`, which is not in the `modifies` of `fill_quietly`",
-        "95:9: `<<` changes an object of `String`, which is not in the `modifies` of `frozen`",
+        "95:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
         "100:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
         "105:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
       ],
@@ -2813,13 +2813,13 @@ class TypeCheckerTest < Minitest::Test
             assert table.size ≥ 1
           end
 
-          def build(count :: Integer) → String
+          def build(count :: Integer) → frozen String
             let buffer = "\#{count}:"
             buffer << "x"
             buffer
           end
 
-          def frozen → String
+          def frozen → frozen String
             let text = "abc"
             text << "d"
             text
@@ -3029,7 +3029,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def receiver_only(names :: Array⟨String⟩) → fresh Array⟨String⟩
-            let found = ["first"].dup
+            let found = ["first".dup].dup
             names.each { |name| found << name }
             let text = "\#{found}"
             found
@@ -3391,18 +3391,18 @@ class TypeCheckerTest < Minitest::Test
   def test_frozen_literals
     assert_errors(
       [
-        "5:12: expected `Integer`, but `String`",
-        "17:41: expected `Integer | nil`, but `String`"
+        "5:12: expected `Integer`, but `frozen String`",
+        "17:41: expected `Integer | nil`, but `frozen String`"
       ],
       <<~ROUPE
         class Table
-          PAIRS = { "a" => ["x", "y"] }.freeze :: frozen Hash⟨String, [String, String]⟩
+          PAIRS = { "a" => ["x", "y"] }.freeze :: frozen Hash⟨frozen String, [frozen String, frozen String]⟩
           CLASSES = [String, Integer].freeze :: frozen Array⟨Class⟩
           EMPTY = [].freeze :: frozen Array⟨String⟩
           BAD = [1, "a"].freeze :: frozen Array⟨Integer⟩
           OPEN = [1, 2] :: frozen Array⟨Integer⟩
 
-          def self.pair(key :: String) → [String, String]?
+          def self.pair(key :: frozen String) → [frozen String, frozen String]?
             PAIRS[key]
           end
 
@@ -3645,19 +3645,70 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A string literal is a frozen string, as the words of `%w` and a constant of one are, and its text holds across
+  # calls; a string with interpolation and `dup` of a literal are new
+  def test_string_literals_are_frozen
+    assert_errors(
+      [
+        "6:8: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
+        "7:11: expected `String`, but `frozen String`: a literal is frozen, so the place takes a `frozen String` or a `view String`, or `.dup` makes a string that changes",
+        "7:4: `change` changes an object of `String`, which is not in the `modifies` of `run`",
+        "16:21: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
+        "17:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
+        "18:12: `<<` is not pure, and cannot be called on `frozen String`, which does not change"
+      ],
+      <<~'ROUPE'
+        class Names
+          NAME = "name"
+
+          def run(buffer :: String, n :: Integer) → frozen String
+            modifies buffer
+            "a" << "b"
+            change("c")
+            read("d")
+            let kept = "ef"
+            change(buffer)
+            assert kept.text = "ef" ∧ kept.size = 2
+            let copy = "g".dup
+            copy << "h"
+            let made = "i#{n}"
+            made << "j"
+            %w[k l].fetch(0) << "m"
+            NAME << "n"
+            :o.to_s << "p"
+            "q" "r"
+          end
+
+          def change(text :: String) → void
+            modifies text
+            text << "!"
+          end
+
+          pure def read(text :: view String) → Integer
+            text.size
+          end
+
+          override pure def to_s → frozen String
+            NAME
+          end
+        end
+      ROUPE
+    )
+  end
+
   # A tuple and a record, which the Ruby freezes as literals, take only `pure` methods, and are given as a frozen array
   # and a frozen hash
   def test_tuples_and_records_are_frozen
     assert_errors(
       [
-        "13:13: expected `Array⟨Integer | String⟩`, but `[Integer, String]`",
-        "14:9: `<<` is not pure, and cannot be called on `[Integer, String]`, which does not change",
+        "13:13: expected `Array⟨Integer | frozen String⟩`, but `[Integer, frozen String]`",
+        "14:9: `<<` is not pure, and cannot be called on `[Integer, frozen String]`, which does not change",
         "14:9: `<<` changes an object of `Array`, which is not in the `modifies` of `store`",
-        "17:10: `[]=` is not pure, and cannot be called on `{ a: Integer, b: String }`, which does not change"
+        "17:10: `[]=` is not pure, and cannot be called on `{ a: Integer, b: frozen String }`, which does not change"
       ],
       <<~ROUPE
         class Pairs
-          var @items :: Array⟨Integer | String⟩
+          var @items :: Array⟨Integer | frozen String⟩
 
           def initialize → void
             @items = new Array()
@@ -3665,13 +3716,13 @@ class TypeCheckerTest < Minitest::Test
 
           def store → void
             modifies @items
-            let pair = [1, "a"] :: [Integer, String]
-            let seen = pair :: view Array⟨Integer | String⟩
-            let kept = pair :: frozen Array⟨Integer | String⟩
+            let pair = [1, "a"] :: [Integer, frozen String]
+            let seen = pair :: view Array⟨Integer | frozen String⟩
+            let kept = pair :: frozen Array⟨Integer | frozen String⟩
             @items = pair
             pair << 2
-            let record = { a: 1, b: "x" } :: { a: Integer, b: String }
-            let read = record :: view Hash⟨Symbol, Integer | String⟩
+            let record = { a: 1, b: "x" } :: { a: Integer, b: frozen String }
+            let read = record :: view Hash⟨Symbol, Integer | frozen String⟩
             record[:a] = 2
           end
         end
@@ -3681,22 +3732,22 @@ class TypeCheckerTest < Minitest::Test
 
   # `dup` of a string is a new string, which a literal without interpolation is not
   def test_new_strings
-    assert_errors(["11:31: `<<` changes an object of `String`, which is not in the `modifies` of `shared`"], <<~ROUPE)
+    assert_errors(["11:31: `<<` is not pure, and cannot be called on `frozen String`, which does not change"], <<~ROUPE)
       class Printer
-        def render(parts :: Array⟨String⟩) → String
+        def render(parts :: Array⟨String⟩) → frozen String
           let output = "".dup
           parts.each { |part| output << part }
           output << "."
           output
         end
 
-        def shared(parts :: Array⟨String⟩) → String
+        def shared(parts :: Array⟨String⟩) → frozen String
           let output = ""
           parts.each { |part| output << part }
           output
         end
 
-        def copy(text :: String) → String
+        def copy(text :: view String) → frozen String
           let copied = text.dup
           copied << "!"
           copied
@@ -3816,13 +3867,13 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~ROUPE
         module Named
-          def label → String
+          def label → frozen String
             "named"
           end
         end
 
         interface Shown
-          abstract def show → String
+          abstract def show → frozen String
         end
 
         class Animal
@@ -3832,7 +3883,7 @@ class TypeCheckerTest < Minitest::Test
           mix Named
           implements Shown
 
-          def show → String
+          def show → frozen String
             "dog"
           end
         end
@@ -3865,7 +3916,7 @@ class TypeCheckerTest < Minitest::Test
             0
           end
 
-          def self.label(animal :: Animal) → String
+          def self.label(animal :: Animal) → frozen String
             animal.is_a?(Named) ? animal.label : "animal"
           end
 
@@ -4011,9 +4062,9 @@ class TypeCheckerTest < Minitest::Test
         "89:14: expected `Base | nil`, but `view Sub`",
         "98:11: `setup` is not pure, and cannot be called on `view Base`, which is only read",
         "109:6: cannot prove `inner.count = before`",
-        "123:14: expected `String`, but `unique Sub`",
-        "137:13: expected `String`, but `view Sub`",
-        "145:13: expected `String`, but `frozen Array⟨Integer⟩`",
+        "123:14: expected `frozen String`, but `unique Sub`",
+        "137:13: expected `frozen String`, but `view Sub`",
+        "145:13: expected `frozen String`, but `frozen Array⟨Integer⟩`",
         "161:13: expected `Named | nil`, but `view Named`"
       ],
       <<~ROUPE
@@ -4033,7 +4084,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         module Named
-          pure def name → String
+          pure def name → frozen String
             "named"
           end
         end
@@ -4045,7 +4096,7 @@ class TypeCheckerTest < Minitest::Test
             super()
           end
 
-          pure def label → String
+          pure def label → frozen String
             "sub"
           end
         end
@@ -4084,7 +4135,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Keeper
           var @kept :: Base?
-          var @name :: String
+          var @name :: frozen String
 
           def initialize → void
             @kept = nil
@@ -4130,7 +4181,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # The methods of `Sub` are called on it
-          def label(holder :: Holder) → String
+          def label(holder :: Holder) → frozen String
             let inner = holder.inner
             inner.is_a?(Sub) ? inner.label : "base"
           end
@@ -4143,7 +4194,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          def unique_label(base :: unique Base) → String
+          def unique_label(base :: unique Base) → frozen String
             if base.is_a?(Sub)
               return base.label
             end
@@ -4151,14 +4202,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A test of a superclass holds, and the object is what it was
-          def view_as_another(sub :: view Sub) → String
+          def view_as_another(sub :: view Sub) → frozen String
             if sub.is_a?(Base)
               return sub
             end
             ""
           end
 
-          def frozen_as_another(xs :: frozen Array⟨Integer⟩) → String
+          def frozen_as_another(xs :: frozen Array⟨Integer⟩) → frozen String
             case xs
             when Array
               return xs
@@ -4222,13 +4273,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         interface Shown
-          abstract pure def show → String
+          abstract pure def show → frozen String
         end
 
         data Point(x :: Integer)
           implements Shown
 
-          pure def show → String
+          pure def show → frozen String
             "point"
           end
         end
@@ -4386,14 +4437,14 @@ class TypeCheckerTest < Minitest::Test
         "92:9: the type parameter `N` of `first` is `Leaf`, which is not `Node`",
         "93:9: the type parameter `N` of `first` is `Integer`, which is not `Node`",
         "94:20: expected `Node`, but `Leaf`",
-        "95:9: the type parameter `N` of `either` is `String`, which is not `Node | Leaf`",
+        "95:9: the type parameter `N` of `either` is `frozen String`, which is not `Node | Leaf`",
         "96:9: the type parameter `T` of `max` is `Integer`, which is not `Ordered⟨Integer⟩`"
       ],
       <<~ROUPE
         data Node(location :: Integer)
         end
 
-        data Leaf(location :: Integer, text :: String)
+        data Leaf(location :: Integer, text :: frozen String)
         end
 
         interface Ordered⟨T⟩
@@ -4451,7 +4502,7 @@ class TypeCheckerTest < Minitest::Test
             node
           end
 
-          def self.narrowed⟨N < Node | Leaf⟩(node :: N) → String
+          def self.narrowed⟨N < Node | Leaf⟩(node :: N) → view String
             case node
             when Leaf then node.text
             else node.location.to_s
@@ -4687,7 +4738,7 @@ class TypeCheckerTest < Minitest::Test
         data Node(location :: Integer)
         end
 
-        data Leaf(location :: Integer, text :: String)
+        data Leaf(location :: Integer, text :: frozen String)
         end
 
         class Box⟨T < Node⟩
@@ -4777,15 +4828,15 @@ class TypeCheckerTest < Minitest::Test
       [
         "46:13: expected `view String`, but `String | nil`",
         "58:14: expected `view String`, but `String | nil`",
-        "68:4: expected `String`, but `String | nil`",
+        "68:4: expected `frozen String`, but `String | nil`",
         "72:46: expected `view String`, but `String | nil`",
         "72:55: expected `view String`, but `String | nil`",
-        "77:6: expected `String`, but `String | nil`",
+        "77:6: expected `frozen String`, but `String | nil`",
         "114:13: expected `Integer`, but `Integer | nil`",
         "125:12: expected `view String`, but `String | nil`",
-        "134:6: expected `String`, but `String | nil`",
-        "146:21: expected `String`, but `String | nil`",
-        "159:11: expected `String`, but `String | nil`",
+        "134:6: expected `view String`, but `String | nil`",
+        "146:21: expected `view String`, but `String | nil`",
+        "159:11: expected `frozen String`, but `String | nil`",
         "168:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~ROUPE
@@ -4830,7 +4881,7 @@ class TypeCheckerTest < Minitest::Test
             @names.clear
           end
 
-          def name → String
+          def name → frozen String
             if @names.size == 1
               let name = @names[0]
               clear
@@ -4844,7 +4895,7 @@ class TypeCheckerTest < Minitest::Test
         class Elements
           type some = { xs :: frozen Array⟨String⟩ where xs.size > 0 }
 
-          def self.only(xs :: Array⟨String⟩) → String
+          def self.only(xs :: Array⟨String⟩) → frozen String
             if xs.size == 1
               xs[0] + xs[1]
             else
@@ -4852,18 +4903,18 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          def self.ends(xs :: Array⟨String⟩) → String
+          def self.ends(xs :: Array⟨String⟩) → frozen String
             unless xs.empty?
               return xs.first + xs.last + xs[-1]
             end
             xs.first
           end
 
-          def self.from_last(xs :: Array⟨String⟩) → String
+          def self.from_last(xs :: Array⟨String⟩) → frozen String
             xs.size == 2 ? xs[-2] + xs[xs.size - 1] + xs[-3] + xs[xs.size] : ""
           end
 
-          def self.optional(xs :: Array⟨String?⟩) → String
+          def self.optional(xs :: Array⟨String?⟩) → frozen String
             if xs.size == 1
               xs[0]
             else
@@ -4908,19 +4959,19 @@ class TypeCheckerTest < Minitest::Test
             sum
           end
 
-          def self.changed(xs :: Array⟨String⟩) → String
+          def self.changed(xs :: Array⟨String⟩) → view String
             modifies xs
-            xs << "a"
+            xs << "a".dup
             let first = xs[0]
             xs.pop
             first + xs[0]
           end
 
-          def self.character(text :: String) → String
+          def self.character(text :: view String) → view String
             text.size > 2 ? text[2] : ""
           end
 
-          def self.keyed(names :: Hash⟨Integer, String⟩) → String
+          def self.keyed(names :: Hash⟨Integer, String⟩) → view String
             if names.size == 1
               names[0]
             else
@@ -4928,24 +4979,24 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          def self.at(xs :: Array⟨String⟩, i :: Integer) → String
+          def self.at(xs :: Array⟨String⟩, i :: Integer) → view String
             requires 0 ≤ i < xs.size
             xs[i]
           end
 
-          def self.anywhere(xs :: Array⟨String⟩, i :: Integer) → String
+          def self.anywhere(xs :: Array⟨String⟩, i :: Integer) → view String
             xs.empty? ? "" : xs[i]
           end
 
-          def self.literal(a :: String, b :: String) → String
+          def self.literal(a :: view String, b :: view String) → view String
             [a, b][1]
           end
 
-          def self.refined(xs :: some) → String
+          def self.refined(xs :: some) → view String
             xs[0]
           end
 
-          def self.later(xs :: Array⟨String⟩) → λ() → String
+          def self.later(xs :: Array⟨String⟩) → λ() → frozen String
             if xs.size == 1
               -> { xs[0] }
             else
@@ -5214,16 +5265,16 @@ class TypeCheckerTest < Minitest::Test
     assert_errors([], <<~ROUPE)
       class Cart
         model state :: :open | :ordered
-        model items :: Array⟨String⟩
+        model items :: Array⟨frozen String⟩
         var @state :: :open | :ordered
-        let @items :: own Array⟨String⟩
+        let @items :: own Array⟨frozen String⟩
         model state = @state
         model items = @items
 
         def initialize → void
           ensures state′ = :open
           @state = :open
-          @items = new Array⟨String⟩()
+          @items = new Array⟨frozen String⟩()
         end
 
         pure def open? → bool
@@ -5231,7 +5282,7 @@ class TypeCheckerTest < Minitest::Test
           @state == :open
         end
 
-        def add(item :: String) → void
+        def add(item :: frozen String) → void
           requires state = :open
           ensures  items.size′ = items.size + 1
           @items << item
@@ -5322,7 +5373,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "9:8: the model `count` is already declared",
         "2:8: the model `state` has no instance variable: `model state = @state`",
-        "4:8: the model `count` is `Integer`, and `@count` is `String`",
+        "4:8: the model `count` is `Integer`, and `@count` is `frozen String`",
         "6:8: the model `size` is not declared: `model size :: T`",
         "7:8: `@missing` of the model `rest` is not declared in the class",
         "12:13: `box.weight` is not a model of a parameter"
@@ -5330,7 +5381,7 @@ class TypeCheckerTest < Minitest::Test
       <<~ROUPE
         class Box
           model state :: Symbol
-          let @count :: String
+          let @count :: frozen String
           model count :: Integer
           model count = @count
           model size = @count
@@ -5728,8 +5779,8 @@ class TypeCheckerTest < Minitest::Test
         "15:6: the postcondition `result ≥ 0` of `compare` does not hold, when result = -1",
         "21:17: expected `Integer`, but `Integer | nil`",
         "30:4: the postcondition `result ≥ 0` of `slices` does not hold, when result = -1",
-        "34:17: expected `Integer`, but `String`",
-        "34:4: expected `String`, but `Integer`",
+        "34:17: expected `Integer`, but `frozen String`",
+        "34:4: expected `frozen String`, but `Integer`",
         "42:17: expected `Integer`, but `Float`",
         "42:4: expected `Float`, but `Integer`"
       ],
@@ -5766,7 +5817,7 @@ class TypeCheckerTest < Minitest::Test
           -1
         end
 
-        def self.summed(xs :: Array⟨Integer⟩) → String
+        def self.summed(xs :: Array⟨Integer⟩) → frozen String
           xs.sum { |x| "a" }
         end
 
@@ -5822,8 +5873,8 @@ class TypeCheckerTest < Minitest::Test
       class Defaults
         def fill(names :: Array⟨String⟩) → Integer
           modifies names
-          names[0] ||= "a"
-          names[1] ||= "b"
+          names[0] ||= "a".dup
+          names[1] ||= "b".dup
           names[0].size + names.fetch(1).size
         end
       end
@@ -7023,7 +7074,7 @@ class TypeCheckerTest < Minitest::Test
   def test_default_values_of_parameters
     assert_errors(
       [
-        "5:20: expected `Integer`, but `String`",
+        "5:20: expected `Integer`, but `frozen String`",
         "5:45: expected `String`, but `nil`",
         "8:71: `fourth` is not a method of `Counter`",
         "12:4: expected `unique Array⟨Integer⟩`, but `unique Array⟨Integer⟩ | view Array⟨Integer⟩`",
@@ -7075,7 +7126,7 @@ class TypeCheckerTest < Minitest::Test
             at == 0 ? step : 0
           end
 
-          pure def pad(suffix = "a" :: String) → fresh String
+          pure def pad(suffix = "a" :: view String) → fresh String
             ensures result.text = suffix.text
             suffix.dup
           end
@@ -7118,10 +7169,10 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "20:8: expected `Integer`, but `String`",
-        "22:18: expected `Integer`, but `String`",
-        "25:8: expected `String`, but `Integer`",
+        "22:18: expected `Integer`, but `frozen String`",
+        "25:8: expected `view String`, but `Integer`",
         "26:8: expected `Integer`, but `String`",
-        "27:14: expected `String`, but `Integer`",
+        "27:14: expected `view String`, but `Integer`",
         "30:9: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩`",
         "34:4: `add` takes 2 arguments, but 3 given",
         "35:4: `add` takes 2 arguments, but 1 given",
@@ -7139,10 +7190,10 @@ class TypeCheckerTest < Minitest::Test
             a + b
           end
 
-          def all(first :: String, *rest :: Array⟨Integer⟩) → void
+          def all(first :: view String, *rest :: Array⟨Integer⟩) → void
           end
 
-          def options(name: :: String, count: 0 :: Integer) → void
+          def options(name: :: view String, count: 0 :: Integer) → void
           end
 
           def take(xs :: fresh Array⟨Integer⟩, ys :: fresh Array⟨Integer⟩) → void
@@ -7189,13 +7240,13 @@ class TypeCheckerTest < Minitest::Test
       [
         "24:4: `+` is called on `String | nil`, which can be nil",
         "25:17: expected `String`, but `Integer`",
-        "26:19: expected `Integer`, but `String`",
+        "26:19: expected `Integer`, but `frozen String`",
         "27:4: `+` is called on `Integer | nil`, which can be nil",
-        "28:10: expected `Integer`, but `String`",
+        "28:10: expected `Integer`, but `frozen String`",
         "29:4: `[]=` takes 2 arguments, but 3 given",
         "29:13: expected `String`, but `Integer`",
-        "30:21: expected `Integer`, but `String`",
-        "31:22: expected `Integer`, but `String`",
+        "30:21: expected `Integer`, but `frozen String`",
+        "31:22: expected `Integer`, but `frozen String`",
         "32:4: `missing` is not a method of `Counter`",
         "36:4: `count` is called on `Counter | nil`, which can be nil",
         "37:4: `[]` is called on `Array⟨String⟩ | nil`, which can be nil",
@@ -7204,7 +7255,7 @@ class TypeCheckerTest < Minitest::Test
         "43:4: `count=` modifies `@count` of an object that is not in the `modifies` of `changes`",
         "44:4: `count=` is not pure, and cannot be called on `view Counter`, which is only read",
         "45:4: `[]=` changes `@names`, which is not in the `modifies` of `changes`",
-        "47:4: `[]=` is not pure, and cannot be called on `frozen Array⟨String⟩`, which does not change",
+        "47:4: `[]=` is not pure, and cannot be called on `frozen Array⟨frozen String⟩`, which does not change",
         "51:4: `reads` is `pure`, and cannot call `[]=`, which is not pure",
         "52:4: `reads` is `pure`, and cannot call `[]=`, which is not pure"
       ],
@@ -7249,17 +7300,17 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def changes(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter, read :: view Counter) → void
-            names[0] ||= "y"
+            names[0] ||= "y".dup
             counts[:a] ||= 0
             counter.count += 1
             read.count += 1
-            @names[0] ||= "y"
+            @names[0] ||= "y".dup
             let fixed = ["a"].freeze
             fixed[0] ||= "b"
           end
 
           pure def reads(names :: Array⟨String⟩) → void
-            names[0] ||= "y"
+            names[0] ||= "y".dup
             @items[0] ||= 1
           end
 
@@ -7267,14 +7318,14 @@ class TypeCheckerTest < Minitest::Test
             requires names.size > 0
             modifies names, counts, counter, @names, @total
             names[0] += "y"
-            names[1] ||= "y"
-            @names[0] ||= "y"
+            names[1] ||= "y".dup
+            @names[0] ||= "y".dup
             @items[0] ||= 1
             self.total += 1
-            let made = ["a"].dup
+            let made = ["a".dup].dup
             made[0] += "b"
-            made[1] ||= "c"
-            let size = (names[2] ||= "z").size
+            made[1] ||= "c".dup
+            let size = (names[2] ||= "z".dup).size
             let kept = (counts[:a] ||= 0)
             let changed = (counts[:a] &&= 1) :: Integer?
             let count = (counter.count += 2)
@@ -7288,7 +7339,7 @@ class TypeCheckerTest < Minitest::Test
   def test_symbol_blocks
     assert_errors(
       [
-        "29:29: expected `Integer`, but `String`",
+        "29:29: expected `Integer`, but `frozen String`",
         "30:29: `missing` is not a method of `Symbol`",
         "31:31: `hidden` is private",
         "32:19: `increment` modifies `@count` of an object that is not in the `modifies` of `wrong`",
@@ -8115,7 +8166,7 @@ class TypeCheckerTest < Minitest::Test
         "188:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
       <<~ROUPE
-        data Token(kind :: Symbol, text :: String)
+        data Token(kind :: Symbol, text :: frozen String)
         end
 
         class Sink
@@ -11094,7 +11145,7 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_data_and_sets
     assert_errors(
       [
-        "46:14: `decreases` of a method takes integers, sets, and values of `data`, and `name` is `String`",
+        "46:14: `decreases` of a method takes integers, sets, and values of `data`, and `name` is `view String`",
         "23:4: `decreases name` of `same` does not decrease at the call `same(name)`",
         "28:4: `decreases name` of `made` does not decrease at the call `made(new Name(namespace: name, name: :x))`",
         "42:11: `decreases pair` of `pair` does not decrease at the call `pair(new Pair(left: left, right: left))`",
@@ -11110,7 +11161,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         module Names
-          def self.show(name :: Name?) → String
+          def self.show(name :: Name?) → frozen String
             decreases name
             return "nil" unless name
             let namespace = name.namespace
@@ -11147,7 +11198,7 @@ class TypeCheckerTest < Minitest::Test
             left ? pair(new Pair(left: left, right: left)) : 0
           end
 
-          def self.text(name :: String) → Integer
+          def self.text(name :: view String) → Integer
             decreases name
             text(name)
           end
@@ -11400,7 +11451,7 @@ class TypeCheckerTest < Minitest::Test
   def test_ractor_ports
     assert_errors(
       [
-        "50:14: expected `Integer`, but `String`",
+        "50:14: expected `Integer`, but `frozen String`",
         "49:9: `Ractor::ClosedError` can be raised: add `raises Ractor::ClosedError` to `tell`",
         "50:9: `Ractor::ClosedError` can be raised: add `raises Ractor::ClosedError` to `tell`",
         "54:4: `Ractor::Port#receive` may not end (`diverges`), so `wait`, which calls it, says `diverges` too",
@@ -12085,7 +12136,7 @@ class TypeCheckerTest < Minitest::Test
       <<~'ROUPE'
         data Tree(label :: Symbol, left :: Tree?)
           # `"#{l}"` calls `to_s` of the field, which is smaller
-          override pure def to_s → String
+          override pure def to_s → frozen String
             decreases self
             let l = left
             if l
@@ -12096,7 +12147,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # `inspect` of an array calls `inspect` of its elements
-          override pure def inspect → String
+          override pure def inspect → frozen String
             decreases self
             [left].inspect
           end
@@ -12109,7 +12160,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Box
           # `join` calls `to_s` of the elements
-          override pure def to_s → String
+          override pure def to_s → frozen String
             [self].join(",")
           end
 
@@ -12159,7 +12210,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # An array of arrays joins them
-          override pure def to_s → String
+          override pure def to_s → frozen String
             [[self]].join(",")
           end
         end
@@ -12175,7 +12226,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Fine
           # Integers, symbols, and strings do not call the methods of the program
-          override pure def to_s → String
+          override pure def to_s → frozen String
             [:a, 1].join(",") + "#{:a}#{1}" + format("%s", 1)
           end
         end
@@ -12194,7 +12245,7 @@ class TypeCheckerTest < Minitest::Test
 
           let @n :: Integer
 
-          override pure def to_s → String
+          override pure def to_s → view String
             if @n > 0
               new Writer().show(@n - 1)
             else
@@ -12205,7 +12256,7 @@ class TypeCheckerTest < Minitest::Test
 
         extern
           class Bag
-            pure def joined → String
+            pure def joined → frozen String
               calls to_s of nothing
           end
         end
@@ -12274,14 +12325,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # `inspect` of `Object` calls `inspect` of the instance variables
-          override pure def inspect → String
+          override pure def inspect → view String
             let holder = @holder
             holder ? holder.inspect : "item"
           end
         end
 
         class Named
-          pure def to_str → String
+          pure def to_str → frozen String
             "x"
           end
 
@@ -12300,7 +12351,7 @@ class TypeCheckerTest < Minitest::Test
 
         class Failed < StandardError
           # `inspect` of an exception calls `to_s`
-          override pure def to_s → String
+          override pure def to_s → view String
             inspect
           end
         end
@@ -13988,12 +14039,12 @@ class TypeCheckerTest < Minitest::Test
       <<~ROUPE
         class Registry
           var @count :: Integer
-          let @names :: own Array⟨String⟩
+          let @names :: own Array⟨frozen String⟩
 
           def initialize → void
             ensures @count′ = 0
             @count = 0
-            @names = new Array⟨String⟩()
+            @names = new Array⟨frozen String⟩()
           end
 
           attr_reader :count
@@ -14004,7 +14055,7 @@ class TypeCheckerTest < Minitest::Test
             @count = @count + 1
           end
 
-          def name(name :: String) → void
+          def name(name :: frozen String) → void
             modifies @names
             @names << name
           end
@@ -14904,7 +14955,7 @@ class TypeCheckerTest < Minitest::Test
         var @level :: Integer
         var @high :: Integer
         var @limit :: Integer where @limit ≥ 0
-        var @note :: String
+        var @note :: frozen String
         invariant 0 ≤ @level ≤ @high
 
         def initialize → void
@@ -16619,7 +16670,7 @@ class TypeCheckerTest < Minitest::Test
       ],
       <<~'ROUPE'
         class Greeter
-          pure def hello(name :: String) → String
+          pure def hello(name :: view String) → frozen String
             ensures result.text = "Hello, " + name.text + "!\n  bye\n"
             <<~EOS
               Hello, #{name}!
@@ -16627,7 +16678,7 @@ class TypeCheckerTest < Minitest::Test
             EOS
           end
 
-          pure def raw → String
+          pure def raw → frozen String
             ensures result.text = "\\t \#{x}\n"
             ensures result.size = 8
             <<~'EOS'
@@ -16635,7 +16686,7 @@ class TypeCheckerTest < Minitest::Test
             EOS
           end
 
-          pure def indented → String
+          pure def indented → frozen String
             ensures result.text = "b"
             <<~EOS
               b
@@ -16742,17 +16793,17 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A literal has its characters
-          pure def literal → String
+          pure def literal → frozen String
             ensures result.text = "abc" ∧ result.size = 3
             "abc"
           end
 
-          pure def escaped → String
+          pure def escaped → frozen String
             ensures result.text = "a\"b\\c\n" ∧ result.size = 6
             "a\"b\\c\n"
           end
 
-          pure def empty → String
+          pure def empty → frozen String
             ensures result.empty?
             ""
           end
@@ -16783,7 +16834,7 @@ class TypeCheckerTest < Minitest::Test
             a.dup
           end
 
-          pure def same(a :: String) → String
+          pure def same(a :: String) → view String
             ensures result.text = a.text
             a.to_s
           end
@@ -16793,7 +16844,7 @@ class TypeCheckerTest < Minitest::Test
             +a
           end
 
-          pure def interned(a :: String) → String
+          pure def interned(a :: String) → frozen String
             ensures result.text = a.text
             -a
           end
@@ -16858,7 +16909,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         class Wrong
-          pure def literal → String
+          pure def literal → frozen String
             ensures result.text = "abc"
             "abd"
           end
@@ -16922,7 +16973,7 @@ class TypeCheckerTest < Minitest::Test
           "<#{kind}>"
         end
 
-        pure def nilable(s :: String?) → fresh String
+        pure def nilable(s :: view String?) → fresh String
           ensures s ≠ nil ⇒ result.text = s.text
           "#{s}"
         end
@@ -16934,7 +16985,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # Z3 has the characters to U+2FFFF
-        pure def plane → String
+        pure def plane → frozen String
           ensures result.size = 1
           "\u{10FFFF}"
         end
@@ -16947,12 +16998,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `==` of two strings says nothing of their texts
-        pure def same(a :: String, b :: String) → bool
+        pure def same(a :: view String, b :: view String) → bool
           ensures result ⇒ a.text = b.text
           a == b
         end
 
-        pure def upcase(s :: String) → fresh String
+        pure def upcase(s :: view String) → fresh String
           ensures result.text.size = s.text.size
           s.upcase
         end
@@ -17598,7 +17649,7 @@ class TypeCheckerTest < Minitest::Test
       data Key(id :: Integer)
       end
 
-      data Named(name :: String)
+      data Named(name :: frozen String)
       end
 
       class Tag
@@ -17696,7 +17747,7 @@ class TypeCheckerTest < Minitest::Test
 
         pure def string_literal → Integer?
           ensures result = 1
-          let h = { "a" => 1 } :: frozen Hash⟨String, Integer⟩
+          let h = { "a" => 1 } :: frozen Hash⟨frozen String, Integer⟩
           h["a"]
         end
 
@@ -17937,7 +17988,7 @@ class TypeCheckerTest < Minitest::Test
     errors = check(<<~'ROUPE')
       type amount = { n :: Integer where n > 0 }
 
-      data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
+      data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: frozen String)
       end
 
       measure line(entry :: Entry) → text ≜
@@ -17945,11 +17996,11 @@ class TypeCheckerTest < Minitest::Test
 
       class Account
         let @entries :: own Array⟨Entry⟩
-        let @title :: String
+        let @title :: frozen String
         model entries :: seq⟨Entry⟩
         model entries = @entries
 
-        def initialize(title :: String) → void
+        def initialize(title :: frozen String) → void
           @entries = new Array⟨Entry⟩()
           @title = title
         end
@@ -17981,7 +18032,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The block reads the variables and the instance variables of the method, in the state of the call
-        pure def titled(mark :: String) → fresh Array⟨String⟩
+        pure def titled(mark :: view String) → fresh Array⟨String⟩
           ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -18001,13 +18052,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A string that was there and a literal have their texts too
-        pure def notes → fresh Array⟨String⟩
+        pure def notes → fresh Array⟨frozen String⟩
           ensures [text.text | text ∈ result.elements] = [(if entry.kind = :deposit then entry.memo.text else "none") | entry ∈ entries]
           @entries.map { |entry| entry.kind == :deposit ? entry.memo : "none" }
         end
 
         # A block that gives the strings that are there is a formula, and the strings that a block writes are not they
-        pure def memos → fresh Array⟨String⟩
+        pure def memos → fresh Array⟨frozen String⟩
           ensures result.elements = [entry.memo | entry ∈ entries]
           @entries.map { |entry| entry.memo }
         end
@@ -18055,7 +18106,7 @@ class TypeCheckerTest < Minitest::Test
           @entries.map { |entry| (entry.kind == :deposit ? "+" : "-") + entry.amount.to_s + entry.memo }
         end
 
-        pure def tripled(mark :: String) → fresh Array⟨String⟩
+        pure def tripled(mark :: view String) → fresh Array⟨String⟩
           ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -18064,7 +18115,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def untitled(mark :: String) → fresh Array⟨String⟩
+        pure def untitled(mark :: view String) → fresh Array⟨String⟩
           ensures [text.text | text ∈ result.elements] = [@title.text + mark.text + (entry.amount * 2).to_s | entry ∈ entries]
           @entries.map do |entry|
             let amount = entry.amount
@@ -18073,7 +18124,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        pure def noted → fresh Array⟨String⟩
+        pure def noted → fresh Array⟨frozen String⟩
           ensures [text.text | text ∈ result.elements] = [(if entry.kind = :deposit then entry.memo.text else "none") | entry ∈ entries]
           @entries.map { |entry| entry.kind == :deposit ? "none" : entry.memo }
         end
@@ -18280,7 +18331,7 @@ class TypeCheckerTest < Minitest::Test
 
   def test_blocks_that_give_strings_that_are_not_known
     errors = check(<<~'ROUPE')
-      data Item(name :: String, note :: String?, count :: Integer, kind :: :big | :small)
+      data Item(name :: frozen String, note :: frozen String?, count :: Integer, kind :: :big | :small)
       end
 
       class Journal
@@ -18371,12 +18422,12 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `==` of two strings compares their characters, and `=` of the contracts the objects
-        pure def compared(items :: Array⟨Item⟩, other :: String) → fresh Array⟨String⟩
+        pure def compared(items :: Array⟨Item⟩, other :: view String) → fresh Array⟨frozen String⟩
           ensures ∀ i ∈ 0...items.size. items.elements[i].name ≠ other ⇒ result.elements[i].text = "other"
           items.map { |item| item.name == other ? "same" : "other" }
         end
 
-        pure def counted(items :: Array⟨Item⟩, count :: Integer) → fresh Array⟨String⟩
+        pure def counted(items :: Array⟨Item⟩, count :: Integer) → fresh Array⟨frozen String⟩
           ensures ∀ i ∈ 0...items.size. items.elements[i].count ≠ count ⇒ result.elements[i].text = "other"
           items.map { |item| item.count == count ? "same" : "other" }
         end
@@ -19835,28 +19886,28 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A string with interpolation is new, and a literal is a new string or one that does not change
-        def named(count :: Integer) → String
+        def named(count :: Integer) → frozen String
           ensures result.text = "n" + count.to_s + "!"
           let text = "n#{count}"
           text << "!"
           text
         end
 
-        def named_wrong(count :: Integer) → String
+        def named_wrong(count :: Integer) → frozen String
           ensures result.text = "n" + count.to_s
           let text = "n#{count}"
           text << "!"
           text
         end
 
-        def done(buffer :: String) → String
+        def done(buffer :: String) → frozen String
           modifies buffer
           ensures result.text = "done"
           buffer << "x"
           "done"
         end
 
-        def done_wrong(buffer :: String) → String
+        def done_wrong(buffer :: String) → frozen String
           modifies buffer
           ensures result.text = "x"
           buffer << "x"
@@ -19864,7 +19915,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The string of a literal is not an object that was there before it and that changes
-        def kept(buffer :: String) → String
+        def kept(buffer :: String) → frozen String
           modifies buffer
           ensures result.text = "done"
           let text = "done"
@@ -19873,7 +19924,7 @@ class TypeCheckerTest < Minitest::Test
           text
         end
 
-        def kept_wrong(buffer :: String) → String
+        def kept_wrong(buffer :: String) → frozen String
           modifies buffer
           ensures result.text = "donex"
           let text = "done"
@@ -19884,7 +19935,7 @@ class TypeCheckerTest < Minitest::Test
 
         # It is the object that another name of it changes
         def renamed → void
-          let text = "done"
+          let text = "done".dup
           let same = text
           same << "x"
           assert text.text = "done"
@@ -19921,7 +19972,6 @@ class TypeCheckerTest < Minitest::Test
         "148:4: the postcondition `result.text = \"x\"` of `done_wrong` does not hold",
         "166:4: cannot prove `buffer.text = \"done\"`",
         "167:4: the postcondition `result.text = \"donex\"` of `kept_wrong` does not hold",
-        "174:9: `<<` changes an object of `String`, which is not in the `modifies` of `renamed`",
         "175:4: cannot prove `text.text = \"done\"`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
@@ -22144,13 +22194,13 @@ class TypeCheckerTest < Minitest::Test
       end
 
       module Shown
-        def to_s → String
+        def to_s → frozen String
           "shown"
         end
       end
 
       module Printed
-        pure def to_s → String
+        pure def to_s → frozen String
           "printed"
         end
       end
@@ -22278,7 +22328,7 @@ class TypeCheckerTest < Minitest::Test
         abstract pure def width → Integer
           ensures result ≥ 0
 
-        abstract pure def name → String
+        abstract pure def name → frozen String
 
         overridable def sum(*values :: Integer) → Integer
           0
@@ -22290,7 +22340,7 @@ class TypeCheckerTest < Minitest::Test
         var @size :: Integer where @size ≥ 0
         var @level :: Integer
         let @width :: Integer where @width ≥ 0
-        let @name :: String
+        let @name :: frozen String
         attr_reader :size, :width, :name
         attr_writer :level
 
@@ -22341,7 +22391,7 @@ class TypeCheckerTest < Minitest::Test
         "55:14: `size` of `Wrong` is not compatible with `Base#size`: it does not ensure `result ≥ 0`, which the parent does",
         "55:21: `fixed` of `Wrong` overrides `Base#fixed`, which cannot be overridden",
         "55:29: `width` of `Wrong` is not compatible with `Base#width`: it does not ensure `result ≥ 0`, which the parent does",
-        "55:37: `name` of `Wrong` is not compatible with `Base#name`: it returns `Symbol`, not `String`",
+        "55:37: `name` of `Wrong` is not compatible with `Base#name`: it returns `Symbol`, not `frozen String`",
         "57:14: `depth=` of `Wrong` is not compatible with `Base#depth=`: it modifies `@depth`, which the parent does not",
         "69:15: `level=` is not compatible with `Base#level=`: it requires `value > 0`, which the parent does not",
         "76:15: `sum` is not compatible with `Base#sum`: it requires `values.size > 0`, which the parent does not"
@@ -22453,7 +22503,7 @@ class TypeCheckerTest < Minitest::Test
           0
         end
 
-        override pure def self.zero → String
+        override pure def self.zero → frozen String
           ""
         end
 
@@ -22533,7 +22583,7 @@ class TypeCheckerTest < Minitest::Test
         "87:20: `self.fill` is not compatible with `Base.fill`: the parameters are different",
         "90:20: `self.fresh` overrides no method: remove `override`",
         "97:20: `self.make` is not compatible with `Sub.make`: it does not ensure `result ≥ 1`, which the parent does",
-        "102:25: `self.zero` is not compatible with `Sub.zero`: it returns `String`, not `Integer`",
+        "102:25: `self.zero` is not compatible with `Sub.zero`: it returns `frozen String`, not `Integer`",
         "107:11: `Base.plain` cannot be overridden",
         "120:20: `self.open` is not compatible with `Lib.open`: it does not ensure `result ≥ 0`, which the parent does",
         "125:11: `Lib.close` cannot be overridden",
@@ -22679,30 +22729,30 @@ class TypeCheckerTest < Minitest::Test
           :wrong
         end
 
-        override def self.inspect → String
+        override def self.inspect → frozen String
           "wrong"
         end
       end
 
       class Right
-        override pure def self.name → String
+        override pure def self.name → frozen String
           "right"
         end
 
         # `puts` of `Kernel` is private, which no value of `Class` is called with
-        def self.puts(text :: String) → String
+        def self.puts(text :: view String) → view String
           text
         end
       end
 
       class Below < Right
-        override pure def self.name → String
+        override pure def self.name → frozen String
           "below"
         end
       end
 
       module Named
-        override pure def self.name → String?
+        override pure def self.name → frozen String?
           nil
         end
 
@@ -22721,7 +22771,7 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "2:11: `self.name` overrides `Module#name`: write `override`",
-        "6:20: `self.to_s` is not compatible with `Module#to_s`: it returns `Symbol`, not `String`",
+        "6:20: `self.to_s` is not compatible with `Module#to_s`: it returns `Symbol`, not `view String`",
         "10:20: `self.inspect` is not compatible with `Object#inspect`: it is not `pure`, which the parent is",
         "37:11: `self.<` overrides `Module#<`: write `override`"
       ],

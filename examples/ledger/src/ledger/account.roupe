@@ -13,12 +13,12 @@ module Ledger
 
     pure def size → Integer ≜ entries.size
 
-    def deposit(amount :: amount, memo :: String) → void
+    def deposit(amount :: amount, memo :: frozen String) → void
       modifies entries
       ensures  entries′ = entries + [Entry(:deposit, amount, memo)]
 
     # Takes money out, or raises without changing the account
-    def withdraw(amount :: amount, memo :: String) → void
+    def withdraw(amount :: amount, memo :: frozen String) → void
       modifies entries
       raises   Overdraft when amount > balance
       ensures  entries′ = entries + [Entry(:withdrawal, amount, memo)]

@@ -3,7 +3,7 @@ import RBS::Resolver::{TypeNameResolver, Context, Alias, Resolution}
 
 module Names
   # The name as RBS prints it
-  def self.show(name :: TypeName?) → String
+  def self.show(name :: TypeName?) → view String
     decreases name
     return "nil" unless name
     let namespace = name.namespace

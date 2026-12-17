@@ -140,14 +140,25 @@ module Roupe
       when ::Roupe::AST::LocalVariableDeclarationNode
         erase(node.location.start_pos, node.target.location.start_pos)
         visit(node.value, context)
-      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
-        visit(node.elements, context)
+      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode, ::Roupe::AST::StringNode
+        literal_parts(node, context)
         literal_edges(node).each { |position, text| insert(position, text) }
+      when ::Roupe::AST::InterpolatedStringNode
+        literal_parts(node, context)
+        if literal?(node)
+          literal_edges(node).each { |position, text| insert(position, text) }
+        end
+      when ::Roupe::AST::InterpolatedSymbolNode, ::Roupe::AST::InterpolatedRegularExpressionNode
+        literal_parts(node, context)
       when ::Roupe::AST::CallNode
         receiver = node.receiver
         if literal?(receiver) && node.name == :freeze && node.arguments.empty? && node.block.nil?
-          # `[a, b].freeze` is frozen once
-          visit(receiver.elements, context)
+          # `[a, b].freeze` is frozen once, with the words of `%w[a b]`
+          literal_parts(receiver, context)
+          words = words_freeze(receiver)
+          unless words.empty?
+            insert(receiver.location.end_pos, words)
+          end
         else
           visit(receiver, context)
         end
@@ -347,24 +358,81 @@ module Roupe
       insert(node.location.end_pos, ").freeze")
     end
 
-    # An array or a hash literal, which the Ruby freezes where it is written
+    # An array, a hash, or a string literal, which the Ruby freezes where it is written: a string without interpolation,
+    # and one of literals written next to each other, `"a" "b"`
     private def literal?(node)
-      node.is_a?(::Roupe::AST::ArrayNode) || node.is_a?(::Roupe::AST::HashNode)
+      case node
+      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode, ::Roupe::AST::StringNode
+        true
+      when ::Roupe::AST::InterpolatedStringNode
+        node.parts.all? { |part| part.is_a?(::Roupe::AST::StringNode) }
+      else
+        false
+      end
+    end
+
+    # Visits what a literal has, without the strings that are parts of it: the literal parts of an interpolation, and
+    # the words of `%w[a b]`, which `words_freeze` freezes
+    private def literal_parts(node, context)
+      case node
+      when ::Roupe::AST::ArrayNode
+        words = words?(node)
+        node.elements.each do |element|
+          unless words && element.is_a?(::Roupe::AST::StringNode)
+            visit(element, context)
+          end
+        end
+      when ::Roupe::AST::HashNode
+        visit(node.elements, context)
+      when ::Roupe::AST::InterpolatedStringNode, ::Roupe::AST::InterpolatedSymbolNode, ::Roupe::AST::InterpolatedRegularExpressionNode
+        node.parts.each do |part|
+          unless part.is_a?(::Roupe::AST::StringNode)
+            visit(part, context)
+          end
+        end
+      end
+    end
+
+    # `%w[a b]` and `%W[a b]`, whose words are strings that the Ruby does not freeze
+    private def words?(node)
+      text = node.location.text
+      text.start_with?("%w") || text.start_with?("%W")
+    end
+
+    # What freezes the words of `%w[a b]` that are literals, after it: `%W[a#{b}]` has a word with interpolation, a new
+    # string
+    private def words_freeze(node)
+      unless node.is_a?(::Roupe::AST::ArrayNode) && words?(node)
+        return ""
+      end
+      literals = node.elements.each_index.select { |index| node.elements.fetch(index).is_a?(::Roupe::AST::StringNode) }
+      if literals.empty?
+        ""
+      elsif literals.size == node.elements.size
+        ".each(&:freeze)"
+      else
+        ".each_with_index { |word, index| word.freeze if [#{literals.join(", ")}].include?(index) }"
+      end
     end
 
     # The insertions that freeze the literal: `.freeze` after it, and the brackets of one that has none, as the values
-    # of `a, b = 1, 2` and the keywords of `[a: 1]`
+    # of `a, b = 1, 2` and the keywords of `[a: 1]`. A heredoc is frozen after `<<~EOS`, where its location ends.
     private def literal_edges(node)
-      array = node.is_a?(::Roupe::AST::ArrayNode)
-      first = node.elements[0]
-      if first && first.location.start_pos == node.location.start_pos
-        [[node.location.start_pos, array ? "[" : "{"], [node.location.end_pos, array ? "].freeze" : "}.freeze"]]
+      case node
+      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
+        array = node.is_a?(::Roupe::AST::ArrayNode)
+        first = node.elements[0]
+        if first && first.location.start_pos == node.location.start_pos
+          [[node.location.start_pos, array ? "[" : "{"], [node.location.end_pos, array ? "].freeze" : "}.freeze"]]
+        else
+          [[node.location.end_pos, "#{words_freeze(node)}.freeze"]]
+        end
       else
         [[node.location.end_pos, ".freeze"]]
       end
     end
 
-    # The Ruby of a default value of a field, a literal, whose arrays and hashes are frozen
+    # The Ruby of a default value of a field, a literal, whose arrays, hashes, and strings are frozen
     private def default_text(node)
       edges = []
       collect_literal_edges(node, edges)
@@ -379,9 +447,19 @@ module Roupe
 
     private def collect_literal_edges(node, edges)
       case node
-      when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
+      when ::Roupe::AST::ArrayNode
+        edges.concat(literal_edges(node))
+        words = words?(node)
+        node.elements.each do |element|
+          unless words
+            collect_literal_edges(element, edges)
+          end
+        end
+      when ::Roupe::AST::HashNode
         edges.concat(literal_edges(node))
         node.elements.each { |element| collect_literal_edges(element, edges) }
+      when ::Roupe::AST::StringNode
+        edges.concat(literal_edges(node))
       when ::Roupe::AST::AssocNode
         collect_literal_edges(node.key, edges)
         collect_literal_edges(node.value, edges)

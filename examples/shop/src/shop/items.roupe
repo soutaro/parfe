@@ -3,10 +3,10 @@ module Shop
   type cents = { n :: Integer where n ≥ 0 }
 
   # The items of a cart, which `case` covers
-  data Book(title :: String, price :: cents)
+  data Book(title :: frozen String, price :: cents)
   end
 
-  data Food(name :: String, price :: cents, best_before :: String?)
+  data Food(name :: frozen String, price :: cents, best_before :: frozen String?)
   end
 
   type item = Book | Food
