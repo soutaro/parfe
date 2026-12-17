@@ -5,6 +5,9 @@ module Roupe
     # The lemmas that call each other in their proofs, by `assert φ by L(a)`: a group, of which each call is the
     # hypothesis of an induction, whose `decreases` decreases
     class LemmaCalls
+
+
+
       def initialize(definitions)
         @definitions = definitions
         @groups = nil

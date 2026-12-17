@@ -6,13 +6,16 @@ module Roupe
     # checked by a checker of its own, with no error reported and no value named before it, and by Z3 as when it has
     # just started: what is found of it is what any worker finds of it, whatever the worker has checked before.
     class Worker
-      def initialize(definitions, solver)
+      let @definitions :: Definitions
+      let @solver :: SMT::Solver
+
+      def initialize(definitions :: Definitions, solver :: SMT::Solver) → void
         @definitions = definitions
         @solver = solver
       end
 
       # What the check of the task finds
-      def check(task)
+      def check(task :: Task) → Outcome
         @solver.forget
         let checker = new Checker(@definitions.fresh, @solver)
         checker.check_task(task)
@@ -24,6 +27,9 @@ module Roupe
     # takes a task when it has checked another. A worker sends its messages to the port of the Ractor that checks the
     # tasks, which sends the numbers of the tasks to the port of the worker.
     class Workers
+      let @definitions :: Definitions
+      let @count :: Integer
+
       # The worker of the number has started, and receives the numbers of the tasks at `inbox`
       data Ready(worker :: Integer, inbox :: Ractor::Port⟨Integer?⟩)
       end
@@ -35,20 +41,20 @@ module Roupe
       end
 
       # `definitions` are of the declarations of the program, which are read. `count` is the number of the Ractors.
-      def initialize(definitions, count)
+      def initialize(definitions :: Definitions, count :: Integer) → void
         # The Ractors read the declarations, and report no error to these
         @definitions = Ractor.make_shareable(definitions.fresh)
         @count = count
       end
 
       # The outcomes of the tasks, in their order
-      def check(tasks)
+      def check(tasks :: view Array⟨Task⟩) → fresh Array⟨Outcome⟩
         let results = new Ractor::Port()
         let workers = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
         let waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
-        let inboxes = new Hash()
-        let outcomes = new Hash()
+        let inboxes = new Hash⟨Integer, Ractor::Port⟩()
+        let outcomes = new Hash⟨Integer, Outcome⟩()
         # The workers that have not been sent nil, after which a worker stops Z3 and ends
         var running = workers.size
         while running > 0
@@ -109,7 +115,7 @@ module Roupe
       end
 
       # The Ractors of the workers
-      private def start(tasks, results)
+      private def start(tasks :: view Array⟨Task⟩, results :: Ractor::Port) → fresh Array⟨Ractor⟩
         # Ruby warns once that the Ractors are experimental, which is not about the program that is checked
         let experimental = Warning[:experimental]
         Warning[:experimental] = false
@@ -125,7 +131,7 @@ module Roupe
       end
 
       # Sends the number of a task to the worker, or nil, after which it ends, unless it has ended
-      private def give(inbox, index)
+      private def give(inbox :: Ractor::Port, index :: Integer?) → void
         begin
           inbox.send(index)
         rescue Ractor::ClosedError

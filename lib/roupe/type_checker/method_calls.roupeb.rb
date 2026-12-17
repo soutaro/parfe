@@ -15,6 +15,10 @@ module Roupe
     # are reported when the call is in a group. The body of each method is checked by a checker of its own, which
     # reads its calls, and the groups are of the calls of all of them, which one `MethodCalls` reads from the others.
     class MethodCalls
+
+
+
+
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
       ::Roupe::TypeChecker::MethodCalls::Site = ::Data.define(:caller, :callee, :diagnostics); class ::Roupe::TypeChecker::MethodCalls::Site; def initialize(**fields); fields = { diagnostics: nil, **fields }; super(**fields, diagnostics: fields.fetch(:diagnostics).freeze); end

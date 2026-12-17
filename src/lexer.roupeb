@@ -12,6 +12,14 @@ module Roupe
   #
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
+    let @source :: Source
+    let @scanner :: StringScanner
+    var @frames :: own Array⟨HeredocFrame | InterpolationFrame | LiteralFrame | RubyExprFrame⟩
+    var @comments :: Array⟨Location⟩
+    var @last_type :: Symbol?
+    var @heredoc_line_end :: Integer?
+    var @heredoc_skip :: Integer?
+
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
     data LiteralFrame(
       start_pos :: Integer,
@@ -158,7 +166,7 @@ module Roupe
 
     attr_reader :source, :comments
 
-    def initialize(source)
+    def initialize(source :: Source) → void
       @source = source
       @scanner = new ::StringScanner(source.content)
       @frames = new Array()
@@ -173,7 +181,7 @@ module Roupe
       end
     end
 
-    def next_token(mode)
+    def next_token(mode :: :expr_beg | :expr_end | :spec | :type) → Token
       unless ::Roupe::Lexer::MODES.include?(mode)
         raise new ::ArgumentError("unknown mode: #{mode.inspect}")
       end
@@ -222,14 +230,14 @@ module Roupe
       make_token(ty, start, space)
     end
 
-    def save
+    def save → State
       new ::Roupe::Lexer::State(
         pos: @scanner.pos, frames: @frames.dup, last_type: @last_type, comment_count: @comments.size,
         heredoc_line_end: @heredoc_line_end, heredoc_skip: @heredoc_skip
       )
     end
 
-    def restore(state)
+    def restore(state :: State) → void
       @scanner.pos = state.pos
       @frames = state.frames.dup
       @last_type = state.last_type
@@ -241,16 +249,16 @@ module Roupe
     end
 
     # Whether the source right after the last token matches `pattern`, without reading it
-    def looking_at?(pattern)
+    def looking_at?(pattern :: Regexp) → bool
       @scanner.check(pattern) != nil
     end
 
     # Reads the source matching `pattern` right after the last token, as the `@` of `def -@`
-    def skip(pattern)
+    def skip(pattern :: Regexp) → bool
       !@scanner.skip(pattern).nil?
     end
 
-    private def make_token(ty, start, space)
+    private def make_token(ty :: Symbol, start :: Integer, space :: bool) → Token
       @last_type = ty
       new ::Roupe::Token(
         type: ty,
@@ -260,11 +268,11 @@ module Roupe
       )
     end
 
-    private def location(start_pos, end_pos)
+    private def location(start_pos :: Integer, end_pos :: Integer) → Location
       new ::Roupe::Location(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
-    private def skip_space
+    private def skip_space → bool
       var skipped = false
       let start = @scanner.pos
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
@@ -275,14 +283,14 @@ module Roupe
     end
 
     # The line of a heredoc ends with a line break of its own, after which its body starts
-    private def check_heredoc_line(start, pos)
+    private def check_heredoc_line(start :: Integer, pos :: Integer) → void
       let line_end = @heredoc_line_end
       if line_end && start <= line_end && line_end < pos
         raise new ::Roupe::SyntaxError("the line of a heredoc must end before its body", location(line_end, line_end + 1))
       end
     end
 
-    private def skip_comment
+    private def skip_comment → bool
       let start = @scanner.pos
       unless @scanner.skip(/#[^\n]*/)
         return false
@@ -291,7 +299,7 @@ module Roupe
       true
     end
 
-    private def lex_word(mode)
+    private def lex_word(mode :: :expr_beg | :expr_end | :spec | :type) → Symbol?
       let word = @scanner.scan(mode == :type ? ::Roupe::Lexer::TYPE_WORD : ::Roupe::Lexer::WORD)
       unless word
         return nil
@@ -328,7 +336,7 @@ module Roupe
       word.match?(/\A[A-Z]/) ? :constant : :identifier
     end
 
-    private def lex_variable(start)
+    private def lex_variable(start :: Integer) → Symbol?
       if @scanner.skip(/@[A-Za-z_][A-Za-z0-9_]*/)
         return :ivar
       end
@@ -341,7 +349,7 @@ module Roupe
       nil
     end
 
-    private def lex_number(start)
+    private def lex_number(start :: Integer) → Symbol?
       let ty =
         if @scanner.skip(::Roupe::Lexer::FLOAT)
           :float
@@ -360,7 +368,7 @@ module Roupe
       ty
     end
 
-    private def lex_quote(mode, start, space)
+    private def lex_quote(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer, space :: bool) → Symbol?
       if @scanner.skip(/"/)
         push_literal(start, "\"", true, false, false)
         return :string_begin
@@ -382,7 +390,7 @@ module Roupe
       nil
     end
 
-    private def lex_colon(mode, start)
+    private def lex_colon(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer) → Symbol?
       if mode == :spec && @scanner.skip(/:=/)
         return :"≜"
       end
@@ -413,7 +421,7 @@ module Roupe
       nil
     end
 
-    private def lex_operator(mode, start)
+    private def lex_operator(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer) → Symbol
       let unicode = @scanner.scan(::Roupe::Lexer::UNICODE_SYMBOL)
       if unicode
         return bracket(unicode.to_sym, start)
@@ -442,7 +450,7 @@ module Roupe
     end
 
     # Keeps track of `{ }` inside string interpolation and of `⟦ ⟧`
-    private def bracket(ty, start)
+    private def bracket(ty :: Symbol, start :: Integer) → Symbol
       let frame = @frames.last
 
       case ty
@@ -469,7 +477,7 @@ module Roupe
       ty
     end
 
-    private def lex_percent_start(start)
+    private def lex_percent_start(start :: Integer) → Symbol?
       unless @scanner.scan(::Roupe::Lexer::PERCENT_START)
         return nil
       end
@@ -500,7 +508,7 @@ module Roupe
       end
     end
 
-    private def lex_character
+    private def lex_character → Symbol?
       if @scanner.skip(::Roupe::Lexer::CHARACTER)
         return :character
       end
@@ -510,7 +518,7 @@ module Roupe
       nil
     end
 
-    private def push_literal(start, opener, interpolate, regexp, words)
+    private def push_literal(start :: Integer, opener :: view String, interpolate :: bool, regexp :: bool, words :: bool) → void
       let terminator = ::Roupe::Lexer::PERCENT_PAIRS[opener] || opener
 
       var excluded = "\\\\" + ::Regexp.escape(terminator)
@@ -539,7 +547,7 @@ module Roupe
       )
     end
 
-    private def next_literal_part(frame)
+    private def next_literal_part(frame :: LiteralFrame) → Token?
       let start = @scanner.pos
       let ty = lex_literal_part(frame)
       unless ty
@@ -548,7 +556,7 @@ module Roupe
       make_token(ty, start, false)
     end
 
-    private def lex_literal_part(frame)
+    private def lex_literal_part(frame :: LiteralFrame) → Symbol?
       let start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
         check_heredoc_line(start, @scanner.pos)
@@ -587,7 +595,7 @@ module Roupe
       :string_end
     end
 
-    private def lex_interpolation_begin
+    private def lex_interpolation_begin → Symbol?
       let start = @scanner.pos
       if @scanner.skip(/#\{/)
         @frames.push(new ::Roupe::Lexer::InterpolationFrame(start_pos: start, depth: 0))
@@ -601,7 +609,7 @@ module Roupe
 
     # `<<~EOS`, `<<~'EOS'` without escapes and interpolation, or `<<~"EOS"`. The body is read first, from the line after
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
-    private def lex_heredoc_start(start, space)
+    private def lex_heredoc_start(start :: Integer, space :: bool) → Token?
       if @scanner.check(/<<[~\-]?`/)
         raise new ::Roupe::SyntaxError("command literals are not supported", location(start, start + 3))
       end
@@ -638,7 +646,7 @@ module Roupe
 
     # A run of the characters of a line of the body of a heredoc, with its line break, an interpolation, or the line
     # of the name, which ends the body: its token has the location of the body and of the name
-    private def next_heredoc_part(frame)
+    private def next_heredoc_part(frame :: HeredocFrame) → Token?
       let start = @scanner.pos
       let content = @source.content
       let line_start = start == frame.body_start || content.getbyte(start - 1) == 10
@@ -678,7 +686,7 @@ module Roupe
       make_token(:string_content, start, false)
     end
 
-    private def raise_unterminated(frame)
+    private def raise_unterminated(frame :: InterpolationFrame | LiteralFrame) → void
       let message =
         case frame
         when ::Roupe::Lexer::LiteralFrame
@@ -691,7 +699,7 @@ module Roupe
       raise new ::Roupe::SyntaxError(message, location(frame.start_pos, @scanner.pos))
     end
 
-    private def raise_unexpected_character(start)
+    private def raise_unexpected_character(start :: Integer) → void
       let char = @scanner.check(/./m) || ""
       let confusable = ::Roupe::Lexer::CONFUSABLES[char]
       let message =

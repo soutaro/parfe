@@ -153,6 +153,22 @@ module Roupe
 
     # A class, a module, a data, or an interface, collected from its declarations
     class ClassDefinition
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       def initialize(name, kind)
         @name = name
         @kind = kind
@@ -252,6 +268,21 @@ module Roupe
 
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
     class Definitions
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       # `linkage` has the methods of the implementations for their declarations in the specifications
       def self.build(environment, programs, linkage = ::Roupe::Linker::Linkage.new)
         definitions = ::Roupe::TypeChecker::Definitions.new(environment, linkage)

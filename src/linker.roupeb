@@ -11,6 +11,12 @@ module Roupe
   #
   # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
+    let @specified :: own Hash⟨frozen Array⟨Symbol⟩, Specified⟩
+    let @lemmas :: own Hash⟨Array⟨Symbol⟩, AST::LemmaNode⟩
+    let @proved :: own Hash⟨Array⟨Symbol⟩, bool⟩
+    let @linkage :: Linkage
+    let @diagnostics :: own Array⟨Diagnostic⟩
+
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
     # implementation for its declaration in a specification
     data Result(
@@ -23,14 +29,18 @@ module Roupe
     # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
     # compared by identity.
     class Linkage
-      def initialize
+      let @implementations :: own Hash⟨AST::DefNode | AST::LemmaNode, AST::DefNode | AST::LemmaNode⟩
+      let @linked :: own Hash⟨AST::DefNode | AST::LemmaNode, bool⟩
+      let @declarations :: own Hash⟨AST::DefNode | AST::LemmaNode, AST::DefNode | AST::LemmaNode⟩
+
+      def initialize → void
         @implementations = new Hash().compare_by_identity
         @linked = new Hash().compare_by_identity
         @declarations = new Hash().compare_by_identity
       end
 
       # `written` is the method as the implementation writes it, without the types
-      def link(declaration, implementation, written)
+      def link(declaration :: AST::DefNode | AST::LemmaNode, implementation :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode) → AST::DefNode | AST::LemmaNode | Result
         @implementations[declaration] = implementation
         @linked[implementation] = true
         @declarations[written] = declaration
@@ -40,12 +50,12 @@ module Roupe
       attr_reader :declarations
 
       # The method that implements the declaration of a specification, or nil
-      def implementation(declaration)
+      def implementation(declaration :: AST::DefNode | AST::LemmaNode) → AST::LemmaNode?
         @implementations[declaration]
       end
 
       # Whether the method is of an implementation, with its declaration in a specification
-      def linked?(node)
+      def linked?(node :: AST::DefNode | AST::LemmaNode) → bool
         @linked.key?(node)
       end
     end
@@ -63,11 +73,11 @@ module Roupe
 
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor]
 
-    def self.link(specifications, implementations)
+    def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → unknown
       new Linker().link(specifications, implementations)
     end
 
-    def initialize
+    def initialize → void
       @specified = new Hash()
       # The lemmas of the specifications by their paths, and whether each has a body in an implementation
       @lemmas = new Hash()
@@ -76,7 +86,7 @@ module Roupe
       @diagnostics = new Array()
     end
 
-    def link(specifications, implementations)
+    def link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
       specifications.each { |program| collect(program.statements, []) }
       let linked = implementations.map do |program|
         program.with(statements: implement(program.statements, []))
@@ -99,17 +109,17 @@ module Roupe
       new Result(implementations: linked, linkage: @linkage, diagnostics: @diagnostics)
     end
 
-    private def error(message, location)
+    private def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
       @diagnostics << new Diagnostic(message: message, location: location)
     end
 
-    private def method_name(path, node)
+    private def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
       "#{path.join("::")}#{node.singleton ? "." : "#"}#{node.name}"
     end
 
     # --- The specifications
 
-    private def collect(statements, namespace)
+    private def collect(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩) → void
       statements.body.each do |statement|
         case statement
         when AST::LemmaNode
@@ -150,7 +160,7 @@ module Roupe
 
     # A specification does not read the instance variables, which are of the implementation: it reads the models
 
-    private def check_clause(clause)
+    private def check_clause(clause :: AST::node) → void
       case clause
       when AST::RequiresNode, AST::EnsuresNode
         check_formula(clause.formula)
@@ -170,7 +180,7 @@ module Roupe
       end
     end
 
-    private def check_formula(node)
+    private def check_formula(node :: AST::Spec::node) → void
       case node
       when AST::Spec::InstanceVariable
         error("a specification does not read `#{node.name}`, which is of the implementation: declare a `model`", node.location)
@@ -230,7 +240,7 @@ module Roupe
 
     # --- The implementations
 
-    private def implement(statements, namespace)
+    private def implement(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩) → AST::StatementsNode
       let body = statements.body.filter_map do |statement|
         case statement
         when AST::ClassNode
@@ -265,7 +275,7 @@ module Roupe
       statements.with(body: body)
     end
 
-    private def check_header(node, path)
+    private def check_header(node :: AST::ClassNode | AST::ModuleNode, path :: view Array⟨Symbol⟩) → void
       let location = node.type_parameters_location
       if location
         error("the type parameters of `#{path.join("::")}` are written in its specification", location)
@@ -273,7 +283,7 @@ module Roupe
     end
 
     # The members of a class or a module of an implementation, which has a specification or is internal
-    private def members(statements, path, specified)
+    private def members(statements :: AST::StatementsNode, path :: view Array⟨Symbol⟩, specified :: Specified?) → AST::StatementsNode
       let body = statements.body.filter_map do |statement|
         case statement
         when AST::DefNode
@@ -314,7 +324,7 @@ module Roupe
     end
 
     # The readers and the writers of `attr_reader :name` implement the methods of the specification
-    private def attributes(call, path, specified)
+    private def attributes(call :: AST::node, path :: view Array⟨Symbol⟩, specified :: Specified) → void
       call.arguments.each do |argument|
         unless argument.is_a?(AST::SymbolNode)
           next
@@ -341,7 +351,7 @@ module Roupe
     end
 
     # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
-    private def method(node, path, specified)
+    private def method(node :: AST::DefNode, path :: view Array⟨Symbol⟩, specified :: Specified?) → AST::DefNode?
       if node.trusted
         error("`trusted` is written in a specification, a `.roupe` file", node.name_location)
       end
@@ -420,7 +430,7 @@ module Roupe
 
     # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
     # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
-    private def lemma(node, namespace)
+    private def lemma(node :: AST::LemmaNode, namespace :: view Array⟨Symbol⟩) → AST::LemmaNode?
       let path = namespace + [node.name]
       let declaration = @lemmas[path]
       unless declaration
@@ -458,7 +468,7 @@ module Roupe
 
     # The parameters of the implementation with the types of the specification. The names are the same, because the
     # contract of the specification reads them.
-    private def parameters(node, declaration, name)
+    private def parameters(node :: AST::DefNode, declaration :: AST::DefNode, name :: view String) → AST::ParametersNode?
       let written = node.parameters
       let declared = declaration.parameters
       if written.nil? && declared.nil?
@@ -513,8 +523,8 @@ module Roupe
     end
 
     # The names of the parameters as they are written, as `amount`, `limit = `, `*rest`, `memo:`, `**options`, `&blk`
-    private def names(parameters)
-      let names = new Array()
+    private def names(parameters :: AST::ParametersNode) → fresh Array⟨String⟩
+      let names = new Array⟨String⟩()
       parameters.requireds.each do |parameter|
         names << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.name.to_s : "(…)")
       end
@@ -538,7 +548,7 @@ module Roupe
     end
 
     # A default value is written in both, because the callers read it and Ruby runs it
-    private def check_default(parameter, declared, name)
+    private def check_default(parameter :: AST::OptionalKeywordParameterNode | AST::OptionalParameterNode, declared :: AST::OptionalKeywordParameterNode | AST::OptionalParameterNode, name :: view String) → void
       unless parameter.value.location.text == declared.value.location.text
         error(
           "the default value of `#{parameter.name}` of `#{name}` is `#{declared.value.location.text}` in the specification",

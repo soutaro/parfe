@@ -2,6 +2,10 @@
 
 module Roupe
   class CLI
+
+
+
+
     USAGE = <<~TEXT.freeze
       Usage: roupe <command>
 

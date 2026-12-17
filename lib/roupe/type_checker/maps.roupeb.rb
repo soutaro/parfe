@@ -22,6 +22,9 @@ module Roupe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Maps
+
+
+
       # The name of the element in the term of a function
       VARIABLE = "?.x".freeze
 

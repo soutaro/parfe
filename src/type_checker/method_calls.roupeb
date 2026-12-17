@@ -15,6 +15,10 @@ module Roupe
     # are reported when the call is in a group. The body of each method is checked by a checker of its own, which
     # reads its calls, and the groups are of the calls of all of them, which one `MethodCalls` reads from the others.
     class MethodCalls
+      let @vertices :: own Hash⟨AST::DefNode, Vertex⟩
+      let @calls :: own Hash⟨Integer, Array⟨Vertex⟩⟩
+      let @sites :: own Array⟨Site⟩
+
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
       data Site(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: frozen Array⟨Diagnostic⟩ | nil)
@@ -29,14 +33,14 @@ module Roupe
       data Vertex(name :: Integer, method :: MethodDefinition)
       end
 
-      def initialize
+      def initialize → void
         @vertices = new Hash().compare_by_identity
         @calls = new Hash()
         @sites = new Array()
       end
 
       # The method has a body, whose calls are read
-      def enter(method)
+      def enter(method :: MethodDefinition) → Vertex
         let node = method.node
         var found = @vertices[node]
         unless found
@@ -47,7 +51,7 @@ module Roupe
         found
       end
 
-      def add(caller, callee, diagnostics)
+      def add(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: view Array⟨Diagnostic⟩) → void
         let from = enter(caller)
         let to = enter(callee)
         let callees = @calls.fetch(from.name)
@@ -58,23 +62,23 @@ module Roupe
       end
 
       # The methods and the calls that are read
-      def calls
+      def calls → Calls
         new Calls(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
       end
 
       # Reads the methods and the calls that another has read, after its own
-      def read(calls)
+      def read(calls :: Calls) → view Array⟨Site⟩
         calls.methods.each { |method| enter(method) }
         calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end
 
       # The groups of the methods that call each other, each in the order the methods are read, and the methods that
       # are in no group
-      def groups
+      def groups → view Array⟨Array⟨MethodDefinition | Array⟨unknown⟩⟩⟩
         let state = new MeasureCalls::Tarjan(@calls)
         @vertices.each_value { |vertex| state.visit(vertex) }
-        let grouped = new Array()
-        let alone = new Array()
+        let grouped = new Array⟨Array⟨MethodDefinition⟩⟩()
+        let alone = new Array⟨MethodDefinition⟩()
         state.components.each do |component|
           let first = component.fetch(0)
           if component.size > 1 || @calls.fetch(first.name).include?(first)
@@ -87,7 +91,7 @@ module Roupe
       end
 
       # The calls between the methods of the group
-      def sites(group)
+      def sites(group :: view Array⟨MethodDefinition⟩) → fresh Array⟨Site⟩
         let nodes = new Hash().compare_by_identity
         group.each { |method| nodes[method.node] = true }
         @sites.select { |site| nodes.key?(site.caller.node) && nodes.key?(site.callee.node) }

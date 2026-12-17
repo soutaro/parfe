@@ -15,8 +15,27 @@ module Roupe
   # Keywords are reserved, except as method names (after `.` and `def`) and as the names of keyword arguments,
   # keyword parameters, hash keys, record fields, and `data` fields.
   class Parser
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     # The local variables of a method, a class body, or a block. A block sees the variables of its parent.
     class Scope
+
+
+
       def initialize(parent)
         @parent = parent
         @names = ::Hash.new()
@@ -2857,7 +2876,7 @@ module Roupe
       outer = @in_extern
       @in_extern = true
       begin
-        feature = nil
+        feature = (nil).freeze
         if peek.type == :string_begin
           string = parse_string_literal
           unless string.is_a?(::Roupe::AST::StringNode)
@@ -3619,7 +3638,7 @@ module Roupe
       if peek.type == :modifies || peek.type == :raises
         raise_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`".freeze, peek)
       end
-      body = nil
+      body = (nil).freeze
       unless @specification
         body = parse_proof_statements([:end].freeze)
         expect(:end)

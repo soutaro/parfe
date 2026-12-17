@@ -5,6 +5,12 @@ module Roupe
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
     # implements
     class Subtyping
+
+
+
+
+
+
       def initialize(definitions)
         @definitions = definitions
         # The upper bounds of the type parameters where the checked code is, which `scope` sets

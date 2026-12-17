@@ -13,6 +13,11 @@ module Roupe
   # The files are compiled without type checking, which `roupe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
   class Builder
+
+
+
+
+
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
     ::Roupe::Builder::Unit = ::Data.define(:name, :output, :program); class ::Roupe::Builder::Unit; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, output: fields.fetch(:output).freeze); end
     end

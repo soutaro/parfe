@@ -27,6 +27,9 @@ module Roupe
     # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a sum or a comprehension of the
     # query writes for an element, after this.
     class Recursions
+
+
+
       ROUNDS = 2
 
       # The most definitions of the functions in a query
@@ -160,6 +163,11 @@ module Roupe
       # `Quantifiers#expand` is given one, with the calls that a query has written, `defined`, and the terms that the
       # elements are written for, `origins`, of `Recursions#expand`, which it adds to
       class Unfolding
+
+
+
+
+
         def initialize(recursions, ending, defined, origins)
           @recursions = recursions
           @ending = ending

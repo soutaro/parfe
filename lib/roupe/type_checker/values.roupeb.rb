@@ -15,6 +15,21 @@ module Roupe
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
     # that errors show
     class Values
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       def initialize
         @counter = 0
         @types = ::Hash.new()

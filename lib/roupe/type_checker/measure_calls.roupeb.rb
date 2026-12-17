@@ -9,6 +9,9 @@ module Roupe
     # called with (`Recursions`). A call of a measure of its group is a site: the condition where it is called, of the
     # branches of `if` and of the operands of `∧`, `∨`, and `⇒` on its left, is where `decreases` is proved to decrease.
     class MeasureCalls
+
+
+
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
       # around it, outermost first, and `quantified` is whether a quantifier, a sum, or a comprehension is around it.
@@ -250,6 +253,13 @@ module Roupe
 
       # Tarjan's algorithm for the strongly connected components of the calls, which are by the names of the measures
       class Tarjan
+
+
+
+
+
+
+
         def initialize(calls)
           @calls = calls
           @index = ::Hash.new()

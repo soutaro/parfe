@@ -45,45 +45,45 @@ module Roupe
       began = nil :: Began?
     )
 
-      def self.empty(values)
+      def self.empty(values :: Values) → Locals
         new Locals(variables: {}, heap: {}, facts: [], values: values, receiver: nil, owner: nil, fresh: [])
       end
 
-      def get(name)
+      def get(name :: Symbol) → Local?
         variables[name]
       end
 
-      def declare(name, kind, declared)
+      def declare(name :: Symbol, kind :: :let | :var, declared :: Types::ty) → Locals
         declare_value(name, kind, declared, SMT.name(values.fresh(name.to_s, declared)))
       end
 
       # A variable whose value is the term
-      def declare_value(name, kind, declared, value)
+      def declare_value(name :: Symbol, kind :: :let | :var, declared :: Types::ty, value :: SMT::Name) → Locals
         let local = new Local(kind: kind, declared: declared, current: declared, noescape: false, value: value)
         with(variables: variables.merge({ name => local }))
       end
 
       # A block parameter that does not escape
-      def declare_block(name, declared)
+      def declare_block(name :: :blk, declared :: Types::Function | Types::Union) → Locals
         let local = new Local(kind: :let, declared: declared, current: declared, noescape: true, value: SMT.name(values.fresh(name.to_s, declared)))
         with(variables: variables.merge({ name => local }))
       end
 
       # The variable has `current` until it is assigned again
-      def narrow(name, current)
+      def narrow(name :: Symbol, current :: Types::ty) → Locals
         let local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current) })) : self
       end
 
       # The variable is assigned the value
-      def assign(name, current, value)
+      def assign(name :: Symbol, current :: Types::ty, value :: SMT::term) → Locals
         let local = variables[name]
         local ? with(variables: variables.merge({ name => local.with(current: current, value: value) })) : self
       end
 
       # The variables have their declared types and unknown values again, as after a loop or a block that can assign
       # them
-      def reset(names)
+      def reset(names :: view Array⟨Symbol⟩) → Locals
         let reset_variables = variables.dup
         names.each do |name|
           let local = variables[name]
@@ -95,7 +95,7 @@ module Roupe
       end
 
       # The variables have unknown values, and keep their types
-      def havoc(names)
+      def havoc(names :: view Array⟨Symbol⟩) → Locals
         let havoced = variables.dup
         names.each do |name|
           let local = variables[name]
@@ -107,7 +107,7 @@ module Roupe
       end
 
       # The current version of the field
-      def version(family)
+      def version(family :: view String) → fresh String
         heap[family] || values.base(family)
       end
 
@@ -115,7 +115,7 @@ module Roupe
       # it, a field that the method has changed has the value that it had for an object that was there, and the value
       # that it has where the method leaves for an object that the method created; for another object, which can be
       # either, it is of a version that no fact is of.
-      def read(family, object)
+      def read(family :: view String, object :: SMT::term) → SMT::Apply
         let beginning = began
         let unknown_function = beginning ? beginning.unknown[family] : nil
         let left = beginning ? beginning.left[family] : nil
@@ -129,13 +129,13 @@ module Roupe
       end
 
       # The family of an instance variable of `self`
-      def own_family(name)
+      def own_family(name :: Symbol) → fresh String
         let path = owner
         path ? "#{path.join("::")}#{name}" : nil
       end
 
       # The value of an instance variable of `self`
-      def field(name)
+      def field(name :: Symbol) → SMT::Apply
         let family = own_family(name)
         let object = receiver
         family && object ? read(family, SMT.name(object)) : nil
@@ -143,7 +143,7 @@ module Roupe
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
       # Its values are of the type, with the values of the version before it.
-      def update(family, object, subject)
+      def update(family :: view String, object :: SMT::term?, subject :: Types::ty) → Locals
         let previous = version(family)
         let found = values.version(previous)
         let version_type = found ? Types.union([found.type, subject]) : subject
@@ -158,12 +158,12 @@ module Roupe
 
       # Whether the field is of an instance variable of `self` whose object a local variable took: what the versions
       # of the field that are made meanwhile have for `self` is not an object of the instance variable
-      def lacking?(family)
+      def lacking?(family :: view String) → bool
         taken.any? { |name| own_family(name) == family }
       end
 
       # The instance variable of `self` is assigned the value
-      def assign_field(name, value, subject)
+      def assign_field(name :: Symbol, value :: SMT::term, subject :: Types::ty) → Locals
         let family = own_family(name)
         let object = receiver
         unless family && object
@@ -175,7 +175,7 @@ module Roupe
       end
 
       # The instance variables of `self` have unknown values of their types
-      def havoc_fields(names)
+      def havoc_fields(names :: view Array⟨Symbol⟩) → Locals
         var current = self
         let object = receiver
         names.each do |name|
@@ -189,7 +189,7 @@ module Roupe
       end
 
       # The fields have unknown values for any object
-      def havoc_families(names)
+      def havoc_families(names :: view Array⟨frozen String⟩) → Locals
         var current = self
         names.each do |name|
           let found = values.family(name)
@@ -201,14 +201,14 @@ module Roupe
       end
 
       # The fields have unknown values for any object after the block of the method has run, which `written` says once
-      def call_block(names)
+      def call_block(names :: view Array⟨frozen String⟩) → Locals
         let marker = ["yield", nil]
         havoc_families(names).with(written: written.include?(marker) ? written : written + [marker])
       end
 
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
       # others, which `kept` tells: the receiver and what the types at the call say about the owners of the objects
-      def forget_families(names, kept)
+      def forget_families(names :: view Array⟨frozen String⟩, kept :: view Array⟨SMT::term⟩) → Locals
         var current = self
         names.each do |name|
           let found = values.family(name)
@@ -222,41 +222,41 @@ module Roupe
         current
       end
 
-      def assume(fact)
+      def assume(fact :: SMT::term) → Locals
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
 
-      def created(object)
+      def created(object :: view String) → Locals
         with(fresh: self.fresh + [object])
       end
 
       # Whether the value is of an object that the method created, which it changes without `modifies`
-      def created?(value)
+      def created?(value :: SMT::term) → bool
         value.is_a?(SMT::Name) && self.fresh.include?(value.name)
       end
 
       # A local variable takes the object of the instance variable
-      def take(name)
+      def take(name :: Symbol) → Locals
         taken.include?(name) ? self : with(taken: taken + [name])
       end
 
       # The instance variable is assigned, and has an object again
-      def give_back(name)
+      def give_back(name :: Symbol) → Locals
         taken.include?(name) ? with(taken: taken - [name]) : self
       end
 
       # `initialize` has assigned the instance variable, or has called `super` for `:super`
-      def assigned(name)
+      def assigned(name :: Symbol) → Locals
         unassigned.include?(name) ? with(unassigned: unassigned - [name]) : self
       end
 
       # A method changes the object of the instance variable in place, and has it until it returns
-      def lend(name)
+      def lend(name :: Symbol) → Locals
         lent.include?(name) ? self : with(lent: lent + [name])
       end
 
       # The method that changes the object of the instance variable has returned
-      def return_lent(name)
+      def return_lent(name :: Symbol) → Locals
         lent.include?(name) ? with(lent: lent - [name]) : self
       end
 
@@ -265,12 +265,12 @@ module Roupe
       # branches are the facts before them, and the facts of one branch or the other. The value of an object that each
       # branch created is one that the method created. An instance variable whose object one branch took has no object,
       # and one that one branch did not assign is not assigned.
-      def join(other)
+      def join(other :: Locals) → Locals
         let common = common_facts(other)
         let mine = facts.drop(common)
         let theirs = other.facts.drop(common)
-        let joined = new Hash()
-        let created = new Array()
+        let joined = new Hash⟨Symbol, Local⟩()
+        let created = new Array⟨frozen String⟩()
         variables.each do |name, local|
           let other_local = other.variables[name]
           if other_local
@@ -289,7 +289,7 @@ module Roupe
             joined[name] = local.with(current: joined_type, value: value)
           end
         end
-        let joined_heap = new Hash()
+        let joined_heap = new Hash⟨frozen String, String⟩()
         (heap.keys + other.heap.keys).uniq.each do |family|
           let version = version(family)
           let other_version = other.version(family)
@@ -317,7 +317,7 @@ module Roupe
       end
 
       # The number of the facts that both have from before the branches
-      private def common_facts(other)
+      private def common_facts(other :: Locals) → Integer
         var count = 0
         let limit = [facts.size, other.facts.size].min || 0
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))

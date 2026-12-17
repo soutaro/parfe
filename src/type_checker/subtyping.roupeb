@@ -5,7 +5,13 @@ module Roupe
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
     # implements
     class Subtyping
-      def initialize(definitions)
+      let @definitions :: Definitions
+      let @bounds :: own Hash⟨Symbol, Types::ClassInstance | Types::Union⟩
+      let @ancestors :: own Hash⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
+      let @supertypes :: own Hash⟨Types::ClassInstance, Array⟨Types::ClassInstance⟩⟩
+      let @assumed :: own Array⟨frozen Array⟨Types::ty⟩⟩
+
+      def initialize(definitions :: Definitions) → void
         @definitions = definitions
         # The upper bounds of the type parameters where the checked code is, which `scope` sets
         @bounds = new Hash()
@@ -18,14 +24,14 @@ module Roupe
 
       # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
       # A type parameter is a subtype of what its upper bound is.
-      def scope(class_parameters, method_parameters)
+      def scope(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → fresh Hash⟨unknown, unknown⟩
         @bounds.clear
         bounds(class_parameters, method_parameters).each { |name, bound| @bounds[name] = bound }
       end
 
       # The upper bounds of the type parameters of a class and of a method of it, by their names. A parameter of the
       # method hides the one of the class with the same name.
-      def bounds(class_parameters, method_parameters)
+      def bounds(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → fresh Hash⟨unknown, unknown⟩
         let bounds = new Hash()
         let hidden = method_parameters.map { |parameter| parameter.name }
         class_parameters.each do |parameter|
@@ -45,18 +51,18 @@ module Roupe
       end
 
       # The upper bound of a type parameter in the scope, and nil of one without a bound
-      def upper_bound(variable)
+      def upper_bound(variable :: Types::Variable) → Types::ClassInstance | Types::Union | nil
         @bounds[variable.name]
       end
 
       # The type of the values of `subject` where a type parameter of the scope is its upper bound: a value of `N < Node`
       # is a `Node`
-      def bounded(subject)
+      def bounded(subject :: Types::ty) → Types::ty
         bounded_by(subject, @bounds)
       end
 
       # The same with the upper bounds of `bounds`
-      def bounded_by(subject, bounds)
+      def bounded_by(subject :: Types::ty, bounds :: view Hash⟨unknown, unknown⟩) → Types::ty
         if bounds.empty?
           return subject
         end
@@ -81,17 +87,17 @@ module Roupe
 
       # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
       # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
-      def ancestors(subject)
+      def ancestors(subject :: Types::ClassInstance) → fresh Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, false)
       end
 
       # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
       # but it is an `Object`
-      def supertypes(subject)
+      def supertypes(subject :: Types::ClassInstance) → fresh Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, true)
       end
 
-      private def collect_ancestors(subject, subtyping)
+      private def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool) → fresh Array⟨Types::ClassInstance⟩
         let memo = subtyping ? @supertypes : @ancestors
         let known = memo[subject]
         if known
@@ -102,7 +108,7 @@ module Roupe
           return [subject]
         end
         let mapping = mapping(definition.type_parameters, subject.arguments)
-        let found = new Array()
+        let found = new Array⟨Types::ClassInstance⟩()
         let mixins = definition.mixins.reverse
         mixins.each do |mixin|
           if mixin.kind == :prepend
@@ -128,17 +134,17 @@ module Roupe
       end
 
       # The ancestors of `subject` that are not found yet
-      private def more_ancestors(found, subject, subtyping)
+      private def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool) → fresh Array⟨Types::ClassInstance⟩
         collect_ancestors(subject, subtyping).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
       end
 
-      private def substitute_class(subject, mapping)
+      private def substitute_class(subject :: Types::ClassInstance, mapping :: view Hash⟨unknown, unknown⟩) → Types::ClassInstance
         let substituted = Types.substitute(subject, mapping)
         substituted.is_a?(Types::ClassInstance) ? substituted : subject
       end
 
-      def mapping(parameters, arguments)
-        let mapping = new Hash()
+      def mapping(parameters :: view Array⟨TypeParameter⟩, arguments :: view Array⟨Types::ty⟩) → fresh Hash⟨Symbol, Types::ty⟩
+        let mapping = new Hash⟨Symbol, Types::ty⟩()
         parameters.each_with_index do |parameter, index|
           mapping[parameter.name] = arguments[index] || new Types::Unknown()
         end
@@ -146,7 +152,7 @@ module Roupe
       end
 
       # The class of the values of a literal
-      def literal_class(literal)
+      def literal_class(literal :: Types::Literal) → Types::ClassInstance
         let value = literal.value
         let name =
           case value
@@ -161,11 +167,11 @@ module Roupe
       end
 
       # `bool` is `true | false`
-      def bool_classes
+      def bool_classes → Types::Union
         Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
       end
 
-      def subtype?(sub, sup)
+      def subtype?(sub :: Types::ty, sup :: Types::ty) → bool
         if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
           return true
         end
@@ -197,7 +203,7 @@ module Roupe
       # The subtyping of a type with an alias, which an alias that names itself in its type arguments, as
       # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
       # read, and fails only where a part of them that is not an alias does
-      private def assuming(sub, sup)
+      private def assuming(sub :: Types::ty, sup :: Types::ty) → bool
         let pair = [sub, sup]
         if @assumed.include?(pair)
           return true
@@ -211,7 +217,7 @@ module Roupe
       end
 
       # `sub` is not a union or an alias, and is a subtype of a member of `sup`
-      private def subtype_of_members?(sub, sup)
+      private def subtype_of_members?(sub :: Types::ty, sup :: Types::ty) → bool
         if sup.is_a?(Types::Union)
           sup.types.any? { |member| subtype?(sub, member) }
         else
@@ -220,7 +226,7 @@ module Roupe
       end
 
       # Neither type is a union or an alias
-      private def subtype_of_member?(sub, sup)
+      private def subtype_of_member?(sub :: Types::ty, sup :: Types::ty) → bool
         if sup.is_a?(Types::Bool)
           return subtype?(sub, bool_classes)
         end
@@ -287,7 +293,7 @@ module Roupe
 
       # The objects of `data` and the sequences, the texts, the maps, and the sets of the specifications do not change,
       # and have no owners
-      def immutable?(name)
+      def immutable?(name :: view Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(name)
         definition ? definition.kind == :data || [[:seq], [:text], [:map], [:set]].include?(name) : false
       end
@@ -296,7 +302,7 @@ module Roupe
       # representation or shared, and is not known to be new. An object of the representation of `self` and a shared
       # one are not each other. A place that freezes what it takes takes a new object and one that nothing else
       # changes, which are frozen there.
-      private def ownership_subtype?(given, sup)
+      private def ownership_subtype?(given :: :fresh | :frozen | nil, sup :: :freezing | :unique | :view | nil) → bool
         let sub = given == :freezing ? :frozen : given
         if sup == :freezing
           return sub == :frozen || sole?(sub)
@@ -304,16 +310,16 @@ module Roupe
         sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen) || (sub == :unique && (sup.nil? || sup == :own))
       end
 
-      private def sole?(ownership)
+      private def sole?(ownership :: :fresh | :unique | :view | nil) → bool
         ownership == :fresh || ownership == :unique
       end
 
       # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
-      private def object?(subject)
+      private def object?(subject :: Types::ClassInstance) → bool
         subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
       end
 
-      private def class_subtype?(sub, sup)
+      private def class_subtype?(sub :: Types::ClassInstance, sup :: Types::ClassInstance | Types::Literal) → bool
         case sup
         when Types::ClassInstance
           unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
@@ -345,12 +351,12 @@ module Roupe
 
       # An `Array`, a `Hash`, or a `Set` that is frozen or only read, which keeps no value that it is given, as its
       # `pure` methods only compare what they take: its type arguments are those of `out`
-      def read_only?(subject)
+      def read_only?(subject :: Types::ClassInstance) → bool
         [:frozen, :freezing, :view].include?(subject.ownership) && [[:Array], [:Hash], [:Set]].include?(subject.name)
       end
 
       # The type arguments, compared by the variance of the parameters, or as those of `out` where `read_only`
-      private def arguments_subtype?(name, subs, sups, read_only)
+      private def arguments_subtype?(name :: view Array⟨Symbol⟩, subs :: view Array⟨Types::ty⟩, sups :: view Array⟨Types::ty⟩, read_only :: bool) → bool
         let definition = @definitions.class_definition(name)
         let parameters = definition ? definition.type_parameters : []
         subs.each_with_index.all? do |sub, index|

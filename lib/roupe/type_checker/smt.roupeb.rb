@@ -445,6 +445,11 @@ module Roupe
       # machine, is given to it again after `(reset)`, as at the start. When Z3 cannot start, or stops, the queries
       # after it fail without it.
       class Solver
+
+
+
+
+
         OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n".freeze
 
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second

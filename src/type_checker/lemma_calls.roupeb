@@ -5,13 +5,16 @@ module Roupe
     # The lemmas that call each other in their proofs, by `assert φ by L(a)`: a group, of which each call is the
     # hypothesis of an induction, whose `decreases` decreases
     class LemmaCalls
-      def initialize(definitions)
+      let @definitions :: Definitions
+      var @groups :: Hash⟨frozen Array⟨Symbol⟩, Array⟨LemmaDefinition⟩⟩?
+
+      def initialize(definitions :: Definitions) → void
         @definitions = definitions
         @groups = nil
       end
 
       # The lemmas of the group of the lemma, in the order they are declared, or nil when it does not call itself
-      def group(definition)
+      def group(definition :: LemmaDefinition) → fresh Array⟨LemmaDefinition⟩ | nil
         var groups = @groups
         unless groups
           groups = groups_of_lemmas
@@ -22,9 +25,9 @@ module Roupe
 
       # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
       # names of their lemmas
-      private def groups_of_lemmas
+      private def groups_of_lemmas → fresh Hash⟨frozen Array⟨Symbol⟩, Array⟨LemmaDefinition⟩⟩
         let definitions = @definitions.lemma_definitions
-        let calls = new Hash()
+        let calls = new Hash⟨frozen Array⟨Symbol⟩, Array⟨LemmaDefinition⟩⟩()
         definitions.each do |definition|
           let found = new Array()
           collect(definition.node.body || [], definition, found)
@@ -32,7 +35,7 @@ module Roupe
         end
         let state = new MeasureCalls::Tarjan(calls)
         definitions.each { |definition| state.visit(definition) }
-        let groups = new Hash()
+        let groups = new Hash⟨frozen Array⟨Symbol⟩, Array⟨LemmaDefinition⟩⟩()
         state.components.each do |component|
           let first = component.fetch(0)
           let recursive = component.size > 1 || calls.fetch(first.name).any? { |callee| callee.name == first.name }
@@ -45,7 +48,7 @@ module Roupe
       end
 
       # The lemmas that the statements call
-      private def collect(statements, definition, found)
+      private def collect(statements :: view Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩, definition :: LemmaDefinition, found :: Array⟨LemmaDefinition⟩) → void
         statements.each do |statement|
           case statement
           when AST::AssertNode

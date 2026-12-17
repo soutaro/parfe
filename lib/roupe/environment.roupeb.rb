@@ -11,6 +11,16 @@ module Roupe
   # open it with the bodies of its methods. A class that only `.roupeb` files declare is internal: a specification
   # cannot name it.
   class Environment
+
+
+
+
+
+
+
+
+
+
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`, and `kind` is `:class`, `:module`, `:data`,
     # `:interface`, or `:constant`. `extern` tells whether it is declared in `extern`, whose `feature` is the name to
     # `require` (nil for core). `definition` is false when the declaration only opens the namespace.

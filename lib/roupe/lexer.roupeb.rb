@@ -12,6 +12,14 @@ module Roupe
   #
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
+
+
+
+
+
+
+
+
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
     ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(**fields); super(**fields, opener: fields.fetch(:opener).freeze, terminator: fields.fetch(:terminator).freeze); end
 

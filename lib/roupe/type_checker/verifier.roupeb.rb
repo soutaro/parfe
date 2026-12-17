@@ -117,6 +117,36 @@ module Roupe
     # `(own.at x)` the number of the field, which a query says for the fields of `own T` in it: such a field takes a
     # new object only, so the object of one is not the object of another.
     class Verifier
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       # The most texts of a query that are compared, each with each
       COMPARED_TEXTS = 20
 
@@ -3294,7 +3324,7 @@ module Roupe
         called = ::Roupe::TypeChecker::SpecScope.new(variables: variables, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
         preconditions = ::Array.new()
         postconditions = ::Array.new()
-        numbers = nil
+        numbers = (nil).freeze
         derivation = nil
         node.contract.each do |clause|
           case clause

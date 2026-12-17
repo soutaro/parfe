@@ -249,6 +249,27 @@ module Roupe
 
     # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
     class Checker
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       # The calls in class bodies that declare members, which the definitions have read
       DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant].freeze
 
@@ -8380,7 +8401,7 @@ module Roupe
         if own_receiver && object == ::Roupe::TypeChecker::SMT.name(own_receiver) && footprint.whole
           return nil
         end
-        named = nil
+        named = (nil).freeze
         entry.variables.each do |variable, local|
           if local.value == object
             if footprint.objects.include?(variable)
@@ -8457,7 +8478,7 @@ module Roupe
           end
         end
         # The parameter or the instance variable of `self` that has the object, which `modifies` can name
-        named = nil
+        named = (nil).freeze
         entry.variables.each do |variable, local|
           if named.nil? && local.value == object && local.declared.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
             named = variable.to_s

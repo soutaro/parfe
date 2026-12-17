@@ -13,6 +13,12 @@ module Roupe
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written: what
     # a sum is of a sequence that is not written with its parts, as one that is only known by its elements.
     class Sums
+      let @summands :: own Hash⟨frozen String, Summand⟩
+      let @sequences :: own Hash⟨frozen String, SMT::term⟩
+      let @defined :: own Hash⟨frozen String, bool⟩
+      let @origins :: frozen Array⟨unknown⟩
+      var @count :: Integer
+
       ROUNDS = 3
 
       # The most definitions of the functions of a query
@@ -27,7 +33,7 @@ module Roupe
       data Summand(function :: frozen String, body :: SMT::term)
       end
 
-      def initialize
+      def initialize → void
         # The functions, by their terms
         @summands = new Hash()
         # The sequences that the functions are written for, by their terms
@@ -43,12 +49,12 @@ module Roupe
       attr_reader :origins
 
       # The names of the functions, which are of the sort `(Seq Value)` to the sort `Int`
-      def functions
+      def functions → fresh Array⟨frozen String⟩
         @summands.values.map { |summand| summand.function }
       end
 
       # The assertions without sums, and what their functions are
-      def expand(assertions)
+      def expand(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         unless assertions.any? { |assertion| SMT.summed?(assertion) }
           return assertions
         end
@@ -76,7 +82,7 @@ module Roupe
       end
 
       # The term without sums
-      def replace(subject)
+      def replace(subject :: SMT::term) → SMT::term
         case subject
         when SMT::Sum
           SMT.apply(function_of(subject), [replace(subject.sequence)])
@@ -88,7 +94,7 @@ module Roupe
       end
 
       # The name of the function of the term of the sum
-      private def function_of(sum)
+      private def function_of(sum :: SMT::Sum) → view String
         let body = normalize(sum, 0).body
         let key = body.to_s
         var summand = @summands[key]
@@ -101,7 +107,7 @@ module Roupe
       end
 
       # The term with the variables of its sums named by how deep they are, from `depth`
-      private def normalize(subject, depth)
+      private def normalize(subject :: SMT::term, depth :: Integer) → SMT::term
         case subject
         when SMT::Sum
           let variable = SMT.name("?.#{depth}")
@@ -115,7 +121,7 @@ module Roupe
       end
 
       # What the function is of the sequence, which is written with its elements or its parts
-      private def definition(summand, sequence)
+      private def definition(summand :: Summand, sequence :: SMT::term) → SMT::Apply
         let applied = SMT.apply(summand.function, [sequence])
         unless sequence.is_a?(SMT::Apply)
           return SMT.equality(applied, SMT.number(0))
@@ -127,7 +133,7 @@ module Roupe
       end
 
       # The sequences in the term that are written with their elements or their parts
-      private def collect_sequences(subject)
+      private def collect_sequences(subject :: SMT::term) → void
         unless subject.is_a?(SMT::Apply)
           return
         end

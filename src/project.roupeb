@@ -16,7 +16,7 @@ module Roupe
     # The `extern` declarations of Ruby's core, which every project reads
     CORE = ::File.expand_path("prelude/core.roupe", __dir__).freeze
 
-    def self.load(path)
+    def self.load(path :: view String) → Project?
       let settings = ::YAML.safe_load(::File.read(path))
       unless settings.is_a?(::Hash)
         raise new ::Roupe::Project::Error("#{path}: expected the settings")
@@ -40,7 +40,7 @@ module Roupe
     end
 
     # The path of a file to show, relative to the project
-    def relative(path)
+    def relative(path :: view String) → fresh String
       path.delete_prefix(root + "/")
     end
   end

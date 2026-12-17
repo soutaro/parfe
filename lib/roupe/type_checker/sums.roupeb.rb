@@ -13,6 +13,12 @@ module Roupe
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written: what
     # a sum is of a sequence that is not written with its parts, as one that is only known by its elements.
     class Sums
+
+
+
+
+
+
       ROUNDS = 3
 
       # The most definitions of the functions of a query

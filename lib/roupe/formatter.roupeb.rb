@@ -8,6 +8,10 @@ module Roupe
   # between, and a comment between the elements of a list, as in `[a, # comment`, stays after its element. Another
   # comment inside an expression moves to the end of its statement. One empty line between statements is kept.
   class Formatter
+
+
+
+
     WIDTH = 100
 
     # Precedence: an expression needs parentheses where a higher one is required

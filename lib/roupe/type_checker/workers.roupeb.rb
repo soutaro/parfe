@@ -6,6 +6,9 @@ module Roupe
     # checked by a checker of its own, with no error reported and no value named before it, and by Z3 as when it has
     # just started: what is found of it is what any worker finds of it, whatever the worker has checked before.
     class Worker
+
+
+
       def initialize(definitions, solver)
         @definitions = definitions
         @solver = solver
@@ -24,6 +27,9 @@ module Roupe
     # takes a task when it has checked another. A worker sends its messages to the port of the Ractor that checks the
     # tasks, which sends the numbers of the tasks to the port of the worker.
     class Workers
+
+
+
       # The worker of the number has started, and receives the numbers of the tasks at `inbox`
       ::Roupe::TypeChecker::Workers::Ready = ::Data.define(:worker, :inbox); class ::Roupe::TypeChecker::Workers::Ready
       end

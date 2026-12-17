@@ -86,6 +86,8 @@ module Roupe
 
       # Prints a document, breaking the lines longer than `width`
       class Renderer
+
+
         def initialize(width)
           @width = width
         end

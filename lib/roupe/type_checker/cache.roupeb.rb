@@ -10,6 +10,8 @@ module Roupe
     # A proof that no check has read for `DAYS` days is removed. The errors of the files are not reported: a cache that
     # cannot be read has nothing, and one that cannot be written keeps nothing.
     class Cache
+
+
       # The days that a proof is kept after a check read it last
       DAYS = 30
 

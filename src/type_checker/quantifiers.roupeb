@@ -26,6 +26,20 @@ module Roupe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
+      let @values :: Values
+      let @atoms :: own Hash⟨SMT::Quantifier, frozen String⟩
+      let @sides :: own Hash⟨SMT::Quantifier, Array⟨bool⟩⟩
+      let @universals :: own Array⟨Universal⟩
+      let @used :: own Hash⟨Universal, Hash⟨frozen String, bool⟩⟩
+      var @pending :: Array⟨SMT::term⟩
+      let @indexes :: own Hash⟨frozen String, SMT::Apply⟩
+      let @members :: own Hash⟨frozen String, SMT::Name⟩
+      let @witnesses :: own Hash⟨frozen String, frozen Array⟨SMT::term⟩⟩
+      let @inert :: own Hash⟨frozen String, bool⟩
+      let @origins :: own Array⟨frozen Array⟨String⟩⟩
+      var @count :: Integer
+      var @unfolding :: Recursions::Unfolding?
+
       ROUNDS = 3
 
       # The most instances of the quantifiers of a query
@@ -36,7 +50,7 @@ module Roupe
       data Universal(atom :: SMT::Apply, quantifier :: SMT::Quantifier, holds :: bool)
       end
 
-      def initialize(values)
+      def initialize(values :: Values) → void
         @values = values
         # The names that stand for the quantifiers
         @atoms = new Hash()
@@ -66,12 +80,12 @@ module Roupe
 
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
-      def expand(assertions, unfolding = nil)
+      def expand(assertions :: view Array⟨SMT::term⟩, unfolding = nil :: Recursions::Unfolding) → fresh Array⟨SMT::term⟩
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
           return assertions
         end
         @unfolding = unfolding
-        let written = new Array()
+        let written = new Array⟨SMT::term⟩()
         @pending = assertions.dup
         var round = 0
         var continue = true
@@ -115,7 +129,7 @@ module Roupe
 
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
       # both are, as under `=`.
-      private def replace(subject, side)
+      private def replace(subject :: SMT::term, side :: Integer) → SMT::Apply
         case subject
         when SMT::Quantifier
           atom_of(subject, side)
@@ -142,7 +156,7 @@ module Roupe
       end
 
       # The formula that stands for the quantifier, which is written for the side that reads it
-      private def atom_of(quantifier, side)
+      private def atom_of(quantifier :: SMT::Quantifier, side :: Integer) → SMT::Apply
         var name = @atoms[quantifier]
         unless name
           name = @values.fresh("quantifier", new Types::Bool())
@@ -163,7 +177,7 @@ module Roupe
 
       # What the quantifier says where it holds, or where it does not: for every index, which is written later, or for
       # a new one
-      private def write(atom, quantifier, holds)
+      private def write(atom :: SMT::Apply, quantifier :: SMT::Quantifier, holds :: bool) → fresh Array⟨SMT::term⟩ | nil
         if (quantifier.kind == :forall) == holds
           @universals << new Universal(atom: atom, quantifier: quantifier, holds: holds)
           return
@@ -193,7 +207,7 @@ module Roupe
       end
 
       # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
-      private def add(written)
+      private def add(written :: SMT::Apply) → fresh Array⟨SMT::Apply⟩
         @pending << written
         if @unfolding
           @pending.concat(@unfolding.unfold(written))
@@ -201,7 +215,7 @@ module Roupe
       end
 
       # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
-      private def membership(quantifier)
+      private def membership(quantifier :: SMT::Quantifier) → view Array⟨SMT::term⟩ | nil
         let body = quantifier.body
         unless quantifier.kind == :exists && body.is_a?(SMT::Apply) && body.function == "=" && body.arguments.size == 2
           return nil
@@ -216,7 +230,7 @@ module Roupe
 
       # Whether the element is one of the sequence by what the names say: it is `(seq.nth r k)`, where `k` is the name
       # for where an element of the sequence is in `r`
-      private def found?(sequence, element)
+      private def found?(sequence :: SMT::Apply, element :: SMT::term) → bool
         unless element.is_a?(SMT::Apply) && element.function == "seq.nth" && element.arguments.size == 2
           return false
         end
@@ -229,7 +243,7 @@ module Roupe
       end
 
       # Writes the quantifier for the indexes that it is not written for yet
-      private def instantiate(universal, indexes)
+      private def instantiate(universal :: Universal, indexes :: view Hash⟨frozen String, SMT::term⟩) → void
         let used = @used[universal] || new Hash()
         let guard = universal.holds ? SMT.negation(universal.atom) : universal.atom
         indexes.each do |key, index|
@@ -246,7 +260,7 @@ module Roupe
 
       # That the index is in the range, or the value in the set, and the body for it, or what negates the body where the
       # quantifier does not hold
-      private def instance(quantifier, holds, index)
+      private def instance(quantifier :: SMT::Quantifier, holds :: bool, index :: SMT::term) → view Array⟨SMT::term⟩
         let set = quantifier.set
         let within =
           if set
@@ -259,14 +273,14 @@ module Roupe
       end
 
       # Whether the term has the variable of a quantifier, which `Verifier` names `?0`, `?1`, and so on
-      private def variable?(subject)
-        let names = new Hash()
+      private def variable?(subject :: SMT::term) → bool
+        let names = new Hash⟨frozen String, bool⟩()
         SMT.names(subject, names)
         names.keys.any? { |name| name.start_with?("?") }
       end
 
       # The values in the term that a set or a map is looked up with, or written with, by their terms
-      private def collect_members(subject, found)
+      private def collect_members(subject :: SMT::term, found :: Hash⟨frozen String, SMT::Name⟩) → void
         unless subject.is_a?(SMT::Apply)
           return
         end
@@ -280,7 +294,7 @@ module Roupe
 
       # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are
       # written with
-      private def collect_indexes(subject, found)
+      private def collect_indexes(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
         if subject.is_a?(SMT::Sum)
           collect_indexes(subject.sequence, found)
           collect_indexes(subject.body, found)
@@ -299,7 +313,7 @@ module Roupe
           found["0"] = SMT.number(0)
         when "seq.++"
           var count = 0
-          let lengths = new Array()
+          let lengths = new Array⟨SMT::Apply⟩()
           arguments.each do |argument|
             if argument.is_a?(SMT::Apply) && argument.function == "seq.unit"
               let parts = count == 0 ? lengths.dup : lengths + [SMT.number(count)]

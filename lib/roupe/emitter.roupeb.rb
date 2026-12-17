@@ -8,6 +8,17 @@ module Roupe
   # and constants are written by their absolute paths. An edit keeps the line breaks of what it replaces, so each line of the output is the line
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
+
+
+
+
+
+
+
+
+
+
+
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
     ::Roupe::Emitter::Edit = ::Data.define(:start_pos, :end_pos, :text); class ::Roupe::Emitter::Edit; def initialize(**fields); super(**fields, text: fields.fetch(:text).freeze); end
     end

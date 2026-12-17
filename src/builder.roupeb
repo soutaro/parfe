@@ -13,6 +13,11 @@ module Roupe
   # The files are compiled without type checking, which `roupe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
   class Builder
+    let @io :: unknown
+    let @output :: unknown
+    let @error :: unknown
+    let @project :: Project
+
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
     data Unit(name :: frozen String, output :: frozen String, program :: AST::ProgramNode)
     end
@@ -107,7 +112,7 @@ module Roupe
       ::Roupe::StandardStream.install(::STDOUT, ::STDERR)
     RUBY
 
-    def initialize(project)
+    def initialize(project :: Project) → void
       @project = project
     end
 
@@ -128,10 +133,10 @@ module Roupe
     SPECIFICATION = ".roupe"
     IMPLEMENTATION = ".roupeb"
 
-    def load
-      let diagnostics = new Array()
+    def load → Loaded
+      let diagnostics = new Array⟨Diagnostic⟩()
       let environment = new ::Roupe::Environment()
-      let programs = new Array()
+      let programs = new Array⟨AST::ProgramNode⟩()
       let externs = [::Roupe::Project::CORE] + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
       externs.each do |path|
         let program = parse(path, true, diagnostics)
@@ -140,8 +145,8 @@ module Roupe
           programs << program
         end
       end
-      let units = new Array()
-      let specifications = new Array()
+      let units = new Array⟨Unit⟩()
+      let specifications = new Array⟨AST::ProgramNode⟩()
       files(@project.source, ::Roupe::Builder::SPECIFICATION).each do |path|
         let program = parse(path, true, diagnostics)
         if program
@@ -150,7 +155,7 @@ module Roupe
           units << unit(path, program)
         end
       end
-      let implementations = new Array()
+      let implementations = new Array⟨AST::ProgramNode⟩()
       files(@project.source, ::Roupe::Builder::IMPLEMENTATION).each do |path|
         let program = parse(path, false, diagnostics)
         if program
@@ -169,12 +174,12 @@ module Roupe
       )
     end
 
-    private def unit(path, program)
+    private def unit(path :: view String, program :: AST::ProgramNode) → Unit
       let output = path.delete_prefix(@project.source + "/") + ".rb"
       new ::Roupe::Builder::Unit(name: @project.relative(path), output: output, program: program)
     end
 
-    def build
+    def build → Result
       let loaded = load
       let environment = loaded.environment
       let units = loaded.units
@@ -209,11 +214,11 @@ module Roupe
       new ::Roupe::Builder::Result(files: files + [loader], diagnostics: [])
     end
 
-    private def files(directory, suffix)
+    private def files(directory :: view String, suffix :: view String) → fresh Array⟨String⟩
       ::Dir.glob("**/*#{suffix}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
-    private def parse(path, specification, diagnostics)
+    private def parse(path :: view String, specification :: bool, diagnostics :: Array⟨unknown⟩) → AST::ProgramNode
       let source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8"), name: @project.relative(path))
       ::Roupe::Parser.parse(source, specification: specification).program
     rescue ::Roupe::SyntaxError => error
@@ -228,10 +233,10 @@ module Roupe
     # definition: opening creates the namespace too. A class is created after its superclass and the modules that it
     # mixes in, without their methods, which an object finds when it is called; but the code in the body of a class in
     # an implementation can call the methods that the class has from them, so it needs their implementations too.
-    private def load_order(units, results, environment, diagnostics)
-      let indexes = new Hash()
+    private def load_order(units :: view Array⟨Unit⟩, results :: view Array⟨Emitter::Result⟩, environment :: Environment, diagnostics :: Array⟨Diagnostic⟩) → fresh Array⟨Integer⟩
+      let indexes = new Hash⟨frozen String, Integer⟩()
       units.each_with_index { |unit, index| indexes[unit.name] = index }
-      let ancestors = new Hash()
+      let ancestors = new Hash⟨Array⟨Symbol⟩, Array⟨Array⟨unknown⟩⟩⟩()
       results.each do |compiled|
         compiled.ancestors.each { |pair| (ancestors[pair[0]] ||= new Array()) << pair[1] }
       end
@@ -246,7 +251,7 @@ module Roupe
         (used + created + opened).compact.uniq - [index]
       end
 
-      let order = new Array()
+      let order = new Array⟨Integer⟩()
       let remaining = (0...units.size).to_a
       until remaining.empty?
         let ready = remaining.find { |index| dependencies[index].all? { |dependency| order.include?(dependency) } }
@@ -270,24 +275,24 @@ module Roupe
     end
 
     # The index of the file that defines the class, module, or constant of the program, or nil
-    private def defining(path, environment, indexes)
+    private def defining(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → Integer?
       let declaration = environment.declaration(path)
       declaration && declaration.definition && !declaration.extern ? indexes[declaration.location.source.name] : nil
     end
 
     # The index of the file that creates the constant of the program, or nil
-    private def creating(path, environment, indexes)
+    private def creating(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → Integer?
       let declaration = environment.declaration(path)
       declaration && !declaration.extern ? indexes[declaration.location.source.name] : nil
     end
 
     # The indexes of the file that creates the constant of the program and of the files that implement it
-    private def with_methods(path, environment, indexes)
+    private def with_methods(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → fresh Array⟨Integer⟩
       let created = creating(path, environment, indexes)
       created ? [created] + environment.implementations(path).map { |name| indexes[name] } : []
     end
 
-    private def loader_source(features, outputs)
+    private def loader_source(features :: view Array⟨frozen String⟩, outputs :: view Array⟨frozen String⟩) → fresh String
       let lines = ["# Generated by Roupe: requires the files, each after the ones it needs when it is loaded", "", ::Roupe::Builder::STREAMS.chomp].dup
       unless features.empty?
         lines << ""

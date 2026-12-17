@@ -9,6 +9,9 @@ module Roupe
     # called with (`Recursions`). A call of a measure of its group is a site: the condition where it is called, of the
     # branches of `if` and of the operands of `∧`, `∨`, and `⇒` on its left, is where `decreases` is proved to decrease.
     class MeasureCalls
+      let @definitions :: Definitions
+      var @groups :: Hash⟨frozen Array⟨Symbol⟩, Array⟨MeasureDefinition⟩⟩?
+
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
       # around it, outermost first, and `quantified` is whether a quantifier, a sum, or a comprehension is around it.
@@ -30,13 +33,13 @@ module Roupe
       )
       end
 
-      def initialize(definitions)
+      def initialize(definitions :: Definitions) → void
         @definitions = definitions
         @groups = nil
       end
 
       # The measures of the group of the measure, in the order they are declared, or nil when it does not call itself
-      def group(definition)
+      def group(definition :: MeasureDefinition) → fresh Array⟨MeasureDefinition⟩ | nil
         var groups = @groups
         unless groups
           groups = groups_of_measures
@@ -46,16 +49,16 @@ module Roupe
       end
 
       # The calls in the term of the measure of the measures of its group
-      def sites(definition, group)
-        let names = new Hash()
+      def sites(definition :: MeasureDefinition, group :: view Array⟨MeasureDefinition⟩) → fresh Array⟨Site⟩
+        let names = new Hash⟨frozen Array⟨Symbol⟩, MeasureDefinition⟩()
         group.each { |member| names[member.name] = member }
-        let found = new Array()
+        let found = new Array⟨Site⟩()
         walk_terms(definition, found)
         found.select { |site| names.key?(site.callee.name) }
       end
 
       # The calls of the measures in the terms, which are written in the measure
-      def calls(terms, definition)
+      def calls(terms :: view Array⟨AST::Spec::node⟩, definition :: MeasureDefinition) → fresh Array⟨unknown⟩
         let found = new Array()
         terms.each { |term| walk(term, definition, bound_names(definition), [], [], false, found) }
         found
@@ -63,9 +66,9 @@ module Roupe
 
       # The groups, by the names of their measures: the strongly connected components of the calls, by Tarjan's
       # algorithm, of a measure that calls itself or of more than one measure
-      private def groups_of_measures
+      private def groups_of_measures → fresh Hash⟨frozen Array⟨Symbol⟩, Array⟨MeasureDefinition⟩⟩
         let definitions = @definitions.measure_definitions
-        let calls = new Hash()
+        let calls = new Hash⟨frozen Array⟨Symbol⟩, Array⟨MeasureDefinition⟩⟩()
         definitions.each do |definition|
           let found = new Array()
           walk_terms(definition, found)
@@ -73,7 +76,7 @@ module Roupe
         end
         let state = new Tarjan(calls)
         definitions.each { |definition| state.visit(definition) }
-        let groups = new Hash()
+        let groups = new Hash⟨frozen Array⟨Symbol⟩, Array⟨MeasureDefinition⟩⟩()
         state.components.each do |component|
           let recursive = component.size > 1 || calls.fetch(component.fetch(0).name).any? { |callee| callee.name == component.fetch(0).name }
           if recursive
@@ -84,15 +87,15 @@ module Roupe
         groups
       end
 
-      private def bound_names(definition)
-        let names = new Hash()
+      private def bound_names(definition :: MeasureDefinition) → fresh Hash⟨Symbol, bool⟩
+        let names = new Hash⟨Symbol, bool⟩()
         definition.node.parameters.each { |parameter| names[parameter.name] = true }
         names
       end
 
       # The calls in the term of the measure, or in the rules of a least predicate, whose variables are the names of
       # their conclusions
-      private def walk_terms(definition, found)
+      private def walk_terms(definition :: MeasureDefinition, found :: view Array⟨unknown⟩) → void
         let rules = definition.node.rules
         unless rules
           walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
@@ -108,8 +111,8 @@ module Roupe
 
       # The names of the variables of a rule: those of its conclusion, and those that the equations of its premises
       # give, as `full` of `placed(n) = full`
-      def self.rule_variables(rule)
-        let bound = new Hash()
+      def self.rule_variables(rule :: AST::RuleNode) → fresh Hash⟨Symbol, bool⟩
+        let bound = new Hash⟨Symbol, bool⟩()
         rule.conclusion.arguments.each { |argument| variables(argument, bound) }
         conjuncts(rule.premises).each do |conjunct|
           let equation = binding(conjunct, bound)
@@ -121,7 +124,7 @@ module Roupe
       end
 
       # The formulas that the premises of a rule join with `∧`, in their order
-      def self.conjuncts(node)
+      def self.conjuncts(node :: AST::Spec::Binary | AST::Spec::Call | AST::Spec::Comparison | nil) → fresh Array⟨AST::Spec::Binary | AST::Spec::Call | AST::Spec::Comparison⟩
         if node.is_a?(AST::Spec::Binary) && node.operator == :"∧"
           return conjuncts(node.left) + conjuncts(node.right)
         end
@@ -130,13 +133,13 @@ module Roupe
 
       # The term of an equation of the premises of a rule that names variables that are not `bound` yet, and the term of
       # the other side, whose names are, as `full` and `placed(n)` of `placed(n) = full`, or nil
-      def self.binding(conjunct, bound)
+      def self.binding(conjunct :: AST::Spec::Binary | AST::Spec::Call | AST::Spec::Comparison, bound :: view Hash⟨Symbol, bool⟩) → view Array⟨AST::Spec::Call | AST::Spec::Data | AST::Spec::Variable⟩ | nil
         unless conjunct.is_a?(AST::Spec::Comparison) && conjunct.operators == [:"="]
           return nil
         end
         let left, right = conjunct.operands
-        let left_names = new Hash()
-        let right_names = new Hash()
+        let left_names = new Hash⟨Symbol, bool⟩()
+        let right_names = new Hash⟨Symbol, bool⟩()
         variables(left, left_names)
         variables(right, right_names)
         let left_new = left_names.keys.any? { |name| !bound.key?(name) }
@@ -149,7 +152,7 @@ module Roupe
       end
 
       # The names of the variables in a term of the conclusion of a rule, without the names that are called
-      def self.variables(node, found)
+      def self.variables(node :: AST::Spec::node, found :: Hash⟨Symbol, bool⟩) → bool | view Array⟨AST::Spec::Literal | AST::Spec::Nil | AST::Spec::Variable⟩ | nil
         case node
         when AST::Spec::Variable
           found[node.name] = true
@@ -172,7 +175,7 @@ module Roupe
       end
 
       # The calls of the measures in the node, with the conditions where they are
-      private def walk(node, definition, bound, conditions, lets, quantified, found)
+      private def walk(node :: AST::Spec::node?, definition :: MeasureDefinition, bound :: view Hash⟨Symbol, bool⟩, conditions :: view Array⟨Condition⟩, lets :: view Array⟨unknown⟩, quantified :: bool, found :: Array⟨Site⟩) → void
         case node
         when AST::Spec::Quantifier, AST::Spec::Sum
           let inner = bound.dup
@@ -250,7 +253,14 @@ module Roupe
 
       # Tarjan's algorithm for the strongly connected components of the calls, which are by the names of the measures
       class Tarjan
-        def initialize(calls)
+        let @calls :: Hash⟨Integer | frozen Array⟨Symbol⟩, Array⟨LemmaDefinition | MeasureDefinition | MethodCalls::Vertex⟩⟩
+        let @index :: own Hash⟨Integer | frozen Array⟨Symbol⟩, Integer⟩
+        let @low :: own Hash⟨Integer | frozen Array⟨Symbol⟩, Integer⟩
+        let @stack :: own Array⟨LemmaDefinition | MeasureDefinition | MethodCalls::Vertex⟩
+        let @on_stack :: own Hash⟨Integer | frozen Array⟨Symbol⟩, bool⟩
+        let @components :: own Array⟨Array⟨LemmaDefinition | MeasureDefinition | MethodCalls::Vertex⟩⟩
+
+        def initialize(calls :: view Hash⟨Integer | frozen Array⟨Symbol⟩, Array⟨LemmaDefinition | MeasureDefinition | MethodCalls::Vertex⟩⟩) → void
           @calls = calls
           @index = new Hash()
           @low = new Hash()
@@ -261,7 +271,7 @@ module Roupe
 
         attr_reader :components
 
-        def visit(definition)
+        def visit(definition :: LemmaDefinition | MeasureDefinition | MethodCalls::Vertex) → void
           if @index.key?(definition.name)
             return
           end
@@ -278,7 +288,7 @@ module Roupe
             end
           end
           if @low.fetch(definition.name) == @index.fetch(definition.name)
-            let component = new Array()
+            let component = new Array⟨LemmaDefinition | MeasureDefinition | MethodCalls::Vertex⟩()
             loop do
               let member = @stack.pop
               @on_stack[member.name] = false

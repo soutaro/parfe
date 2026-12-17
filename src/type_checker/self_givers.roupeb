@@ -6,14 +6,16 @@ module Roupe
     # or a result: an object of one of them can be shared while it has an owner. It is read from the bodies of all the
     # methods, once, where the declarations are read.
     class SelfGivers
-      def initialize(definitions)
+      let @definitions :: Definitions
+
+      def initialize(definitions :: Definitions) → void
         @definitions = definitions
       end
 
       # The paths of the classes and the modules whose methods give `self`. The objects of `data` do not change.
-      def classes
+      def classes → fresh Array⟨frozen Array⟨Symbol⟩⟩
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
-        let handing = new Hash()
+        let handing = new Hash⟨Symbol, bool⟩()
         @definitions.class_definitions.each do |definition|
           definition.methods.each do |name, method|
             let nodes = method.overload_nodes || [method.node]
@@ -22,7 +24,7 @@ module Roupe
             end
           end
         end
-        let found = new Array()
+        let found = new Array⟨frozen Array⟨Symbol⟩⟩()
         @definitions.class_definitions.each do |definition|
           if definition.kind != :data && definition.methods.values.any? { |method| method_gives_self?(method, handing) }
             found << definition.name
@@ -32,7 +34,7 @@ module Roupe
       end
 
       # Whether the type `self` is in the types of the syntax
-      private def self_type_in?(value)
+      private def self_type_in?(value :: Symbol | bool | AST::BlockParameterNode | AST::ParametersNode | AST::RequiredParameterNode | AST::RestParameterNode | AST::Types::node | Location | view Array⟨AST::RequiredParameterNode | AST::Types::Name | AST::Types::Unknown | Symbol⟩ | nil) → bool
         case value
         when AST::Types::Self
           true
@@ -47,7 +49,7 @@ module Roupe
         end
       end
 
-      private def method_gives_self?(method, handing)
+      private def method_gives_self?(method :: MethodDefinition, handing :: view Hash⟨Symbol, bool⟩) → bool
         let node = method.node
         let body = node ? node.body : nil
         unless node && body
@@ -61,7 +63,7 @@ module Roupe
       end
 
       # Whether `self` is a value in the code, and not only the receiver of calls
-      private def self_given?(value, handing)
+      private def self_given?(value :: Symbol | bool | AST::node | AST::Types::Name | AST::Spec::Call | AST::Spec::Comparison | AST::Spec::Variable | Integer | Location | view String | view Array⟨AST::node | AST::Types::Name | AST::Spec::Call | AST::Spec::Variable | Symbol⟩ | nil, handing :: view Hash⟨Symbol, bool⟩) → bool
         case value
         when AST::SelfNode
           true

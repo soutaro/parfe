@@ -8,6 +8,17 @@ module Roupe
   # and constants are written by their absolute paths. An edit keeps the line breaks of what it replaces, so each line of the output is the line
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
+    let @environment :: Environment
+    let @content :: String
+    let @freezing :: Freezing
+    let @edits :: own Array⟨Edit⟩
+    let @references :: own Array⟨Array⟨Symbol⟩⟩
+    let @load_references :: own Array⟨Array⟨Symbol⟩⟩
+    let @namespaces :: own Array⟨frozen Array⟨Symbol⟩⟩
+    let @ancestors :: own Array⟨frozen Array⟨Array⟨unknown⟩⟩⟩
+    let @diagnostics :: own Array⟨Diagnostic⟩
+    var @boundaries :: Array⟨Array⟨Array⟨unknown⟩⟩⟩
+
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
     data Edit(start_pos :: Integer, end_pos :: Integer, text :: frozen String)
     end
@@ -33,7 +44,7 @@ module Roupe
       fields :: frozen Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Symbol⟩⟩
     )
       # The declaration of a method with its types: the one of a specification, or the method itself
-      def declaration(node)
+      def declaration(node :: AST::DefNode) → AST::DefNode
         declarations[node] || node
       end
     end
@@ -69,19 +80,19 @@ module Roupe
     }
 
     # `freezing` is of the files of the project, or of the program alone without it
-    def self.emit(environment, program, freezing = nil)
+    def self.emit(environment :: Environment, program :: AST::ProgramNode, freezing = nil :: Freezing?) → unknown
       new ::Roupe::Emitter(environment, program.location.source.content, freezing || ::Roupe::Emitter.freezing([program], nil)).emit(program)
     end
 
     # The places that freeze what they take in the programs, with the declarations of the methods that `linkage` links
-    def self.freezing(programs, linkage)
-      let fields = new Hash()
+    def self.freezing(programs :: view Array⟨AST::ProgramNode⟩, linkage :: Linker::Linkage?) → Freezing
+      let fields = new Hash⟨Array⟨Symbol⟩, Array⟨Symbol⟩⟩()
       programs.each { |program| ::Roupe::Emitter.collect_frozen_fields(program.statements, [], fields) }
       new ::Roupe::Emitter::Freezing(declarations: linkage ? linkage.declarations : new Hash().compare_by_identity, fields: fields)
     end
 
     # The instance variables of `frozen T` of the classes in the statements, by the paths of the classes
-    def self.collect_frozen_fields(statements, namespace, fields)
+    def self.collect_frozen_fields(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩, fields :: Hash⟨Array⟨Symbol⟩, Array⟨Symbol⟩⟩) → void
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::ClassNode
@@ -98,7 +109,7 @@ module Roupe
       end
     end
 
-    def initialize(environment, content, freezing)
+    def initialize(environment :: Environment, content :: view String, freezing :: Freezing) → void
       @environment = environment
       @content = content
       @freezing = freezing
@@ -110,7 +121,7 @@ module Roupe
       @diagnostics = new Array()
     end
 
-    def emit(program)
+    def emit(program :: AST::ProgramNode) → Result
       @boundaries = @environment.exception_boundaries
       let top = new ::Roupe::Environment::Scope(namespace: [], imports: {})
       body(program.statements, new ::Roupe::Emitter::Context(scopes: [top], singleton: false, load_time: true, frozen_fields: []))
@@ -127,7 +138,7 @@ module Roupe
     # --- Nodes
 
     # The statements of a file or a declaration, where `import` adds names for the statements after it
-    private def body(statements, context)
+    private def body(statements :: AST::StatementsNode, context :: Context) → view Array⟨AST::node⟩
       statements.body.each do |statement|
         if statement.is_a?(::Roupe::AST::ImportNode)
           context = import(statement, context)
@@ -136,7 +147,7 @@ module Roupe
       end
     end
 
-    private def visit(node, context)
+    private def visit(node :: Symbol | AST::node | Integer | Location | view Array⟨AST::node⟩ | nil, context :: Context) → void
       case node
       when ::Roupe::AST::ConstantReadNode, ::Roupe::AST::ConstantPathNode
         constant(node, context)
@@ -247,7 +258,7 @@ module Roupe
     # exception where the mark changes, `unchecked` or not, says whether it is checked, as `Psych::Exception` of
     # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
     # know whether the program has loaded the files and the libraries that define it.
-    private def stop_unchecked(node)
+    private def stop_unchecked(node :: AST::BeginNode) → void
       let unchecked, checked = @boundaries
       let stop = ::Roupe::Emitter::STOP
       let marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ")
@@ -266,14 +277,14 @@ module Roupe
 
     # A class where the mark of the exceptions changes, which is not there where the code does not define it: one of
     # the core is defined everywhere
-    private def boundary_class(path)
+    private def boundary_class(path :: view Array⟨Symbol⟩) → fresh String
       let name = absolute(path)
       @environment.core?(path) ? name : "*(defined?(#{name}) ? [#{name}] : [])"
     end
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
-    private def constant(node, context)
-      let names = new Array()
+    private def constant(node :: AST::node, context :: Context) → fresh Array⟨Edit⟩ | nil
+      let names = new Array⟨Symbol⟩()
       var current = node
       while current.is_a?(::Roupe::AST::ConstantPathNode)
         names.unshift(current.name)
@@ -296,7 +307,7 @@ module Roupe
     end
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
-    private def new_instance(node, context)
+    private def new_instance(node :: AST::NewNode, context :: Context) → void
       let ty = node.type
       let replacement =
         case ty
@@ -316,7 +327,7 @@ module Roupe
       visit(node.block, context)
     end
 
-    private def method_definition(node, context)
+    private def method_definition(node :: AST::DefNode, context :: Context) → void
       # An abstract method and a method of `extern` have no body
       if node.body.nil?
         erase_lines(node.location.start_pos, node.location.end_pos)
@@ -360,7 +371,7 @@ module Roupe
     end
 
     # The names of the parameters of `frozen T`, but the rest, which are arrays that the call creates
-    private def frozen_parameters(node)
+    private def frozen_parameters(node :: AST::ParametersNode) → fresh Array⟨Symbol⟩
       let positional = (node.requireds + node.optionals).select do |parameter|
         (parameter.is_a?(::Roupe::AST::RequiredParameterNode) || parameter.is_a?(::Roupe::AST::OptionalParameterNode)) && ::Roupe::AST::Types.frozen?(parameter.type)
       end
@@ -369,7 +380,7 @@ module Roupe
     end
 
     # Freezes the value of the expression, which is not a jump: `(e).freeze`, but a literal, which is frozen
-    private def freeze_value(node)
+    private def freeze_value(node :: AST::node) → void
       if literal?(node)
         return
       end
@@ -379,7 +390,7 @@ module Roupe
 
     # An array, a hash, or a string literal, which the Ruby freezes where it is written: a string without interpolation,
     # and one of literals written next to each other, `"a" "b"`
-    private def literal?(node)
+    private def literal?(node :: AST::node?) → bool
       case node
       when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode, ::Roupe::AST::StringNode
         true
@@ -392,7 +403,7 @@ module Roupe
 
     # Visits what a literal has, without the strings that are parts of it: the literal parts of an interpolation, and
     # the words of `%w[a b]`, which `words_freeze` freezes
-    private def literal_parts(node, context)
+    private def literal_parts(node :: AST::node, context :: Context) → void
       case node
       when ::Roupe::AST::ArrayNode
         let words = words?(node)
@@ -413,14 +424,14 @@ module Roupe
     end
 
     # `%w[a b]` and `%W[a b]`, whose words are strings that the Ruby does not freeze
-    private def words?(node)
+    private def words?(node :: AST::ArrayNode) → bool
       let text = node.location.text
       text.start_with?("%w") || text.start_with?("%W")
     end
 
     # What freezes the words of `%w[a b]` that are literals, after it: `%W[a#{b}]` has a word with interpolation, a new
     # string
-    private def words_freeze(node)
+    private def words_freeze(node :: AST::node) → fresh String
       unless node.is_a?(::Roupe::AST::ArrayNode) && words?(node)
         return ""
       end
@@ -436,7 +447,7 @@ module Roupe
 
     # The insertions that freeze the literal: `.freeze` after it, and the brackets of one that has none, as the values
     # of `a, b = 1, 2` and the keywords of `[a: 1]`. A heredoc is frozen after `<<~EOS`, where its location ends.
-    private def literal_edges(node)
+    private def literal_edges(node :: AST::node) → view Array⟨frozen Array⟨Integer | String⟩⟩
       case node
       when ::Roupe::AST::ArrayNode, ::Roupe::AST::HashNode
         let array = node.is_a?(::Roupe::AST::ArrayNode)
@@ -452,8 +463,8 @@ module Roupe
     end
 
     # The Ruby of a default value of a field, a literal, whose arrays, hashes, and strings are frozen
-    private def default_text(node)
-      let edges = new Array()
+    private def default_text(node :: AST::node) → fresh String
+      let edges = new Array⟨frozen Array⟨Integer | String⟩⟩()
       collect_literal_edges(node, edges)
       var text = node.location.text.b
       let start = node.location.start_pos
@@ -464,7 +475,7 @@ module Roupe
       text.force_encoding(::Encoding::UTF_8)
     end
 
-    private def collect_literal_edges(node, edges)
+    private def collect_literal_edges(node :: AST::node, edges :: Array⟨frozen Array⟨Integer | String⟩⟩) → void
       case node
       when ::Roupe::AST::ArrayNode
         edges.concat(literal_edges(node))
@@ -487,7 +498,7 @@ module Roupe
 
     # Freezes the values that the statements give as their value: of their last statement, of the branches of an `if`
     # or a `case` there, and of the body and the `rescue` clauses of a `begin`. A jump gives none.
-    private def freeze_values(node)
+    private def freeze_values(node :: AST::node) → void
       case node
       when nil, ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::WhileNode,
            ::Roupe::AST::UntilNode, ::Roupe::AST::AssertNode
@@ -517,7 +528,7 @@ module Roupe
     end
 
     # Freezes the values of the `return`s of the method, which its blocks have too, but not its lambdas
-    private def freeze_returns(node)
+    private def freeze_returns(node :: Symbol | bool | AST::node | AST::Types::Name | Integer | Location | view String | view Array⟨AST::node | AST::Types::Name | Symbol⟩ | nil) → void
       case node
       when ::Roupe::AST::ReturnNode
         let value = node.value
@@ -537,7 +548,7 @@ module Roupe
     end
 
     # The type of a parameter is erased from the end of its name or its default value
-    private def visit_parameters(node, context)
+    private def visit_parameters(node :: AST::ParametersNode, context :: Context) → void
       node.requireds.each do |parameter|
         if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
           erase_annotation(parameter.name_location, parameter.type)
@@ -573,7 +584,7 @@ module Roupe
       end
     end
 
-    private def class_definition(node, context)
+    private def class_definition(node :: AST::ClassNode, context :: Context) → view Array⟨AST::node⟩
       if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ")
       end
@@ -590,13 +601,13 @@ module Roupe
       namespace(node.name, node.body, context)
     end
 
-    private def namespace(name, statements, context)
+    private def namespace(name :: Symbol, statements :: AST::StatementsNode, context :: Context) → view Array⟨AST::node⟩
       let path = context.scopes[0].namespace + [name]
       @namespaces << path
       body(statements, inner_context(path, context))
     end
 
-    private def inner_context(path, context)
+    private def inner_context(path :: view Array⟨Symbol⟩, context :: Context) → Context
       let scope = new ::Roupe::Environment::Scope(namespace: path, imports: {})
       new ::Roupe::Emitter::Context(scopes: [scope] + context.scopes, singleton: false, load_time: true, frozen_fields: @freezing.fields[path] || [])
     end
@@ -604,7 +615,7 @@ module Roupe
     # `data Point(x :: Integer, note :: String?)` is `::Point = ::Data.define(:x, :note); class ::Point` in one line,
     # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
-    private def data_definition(node, context)
+    private def data_definition(node :: AST::DataNode, context :: Context) → void
       let path = context.scopes[0].namespace + [node.name]
       let name = absolute(path)
       var header = "#{name} = ::Data.define(#{node.fields.map { |field| ":#{field.name}" }.join(", ")}); class #{name}"
@@ -642,7 +653,7 @@ module Roupe
     end
 
     # An extension with methods reopens the class, and one without them is erased
-    private def extension(node, context)
+    private def extension(node :: AST::ExtensionNode, context :: Context) → void
       unless node.body.body.any? { |statement| statement.is_a?(::Roupe::AST::DefNode) }
         erase_lines(node.location.start_pos, node.location.end_pos)
         return
@@ -660,7 +671,7 @@ module Roupe
     end
 
     # `assert` is erased, unless it is the last statement, whose value is the value of the statements
-    private def statements(node, context)
+    private def statements(node :: AST::StatementsNode, context :: Context) → view Array⟨AST::node⟩
       let last = node.body.size - 1
       node.body.each_with_index do |statement, index|
         if statement.is_a?(::Roupe::AST::AssertNode) && index < last
@@ -672,7 +683,7 @@ module Roupe
     end
 
     # `check! φ` is `raise "check! failed: φ" unless φ` in Ruby
-    private def check(node, context)
+    private def check(node :: AST::CheckNode, context :: Context) → fresh Array⟨Edit⟩ | nil
       let condition = ruby_formula(node.formula, context)
       unless condition
         return
@@ -682,7 +693,7 @@ module Roupe
     end
 
     # The Ruby expression of a formula, or nil after reporting an error
-    private def ruby_formula(node, context)
+    private def ruby_formula(node :: AST::Spec::node, context :: Context) → fresh String | nil
       case node
       when ::Roupe::AST::Spec::Quantifier
         let body = ruby_formula(node.body, context)
@@ -754,7 +765,7 @@ module Roupe
     end
 
     # `0...n` or a set
-    private def ruby_domain(domain, context)
+    private def ruby_domain(domain :: AST::Spec::Range | AST::Spec::Variable, context :: Context) → fresh String
       unless domain.is_a?(::Roupe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -763,7 +774,7 @@ module Roupe
       left && right && "(#{left}#{domain.exclude_end ? "..." : ".."}#{right})"
     end
 
-    private def ruby_call(node, context)
+    private def ruby_call(node :: AST::Spec::Call, context :: Context) → fresh String
       let arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil
@@ -783,7 +794,7 @@ module Roupe
     end
 
     # The Ruby of a node with its edits, which are applied to its text here and not to the whole output
-    private def emitted_text(node, context)
+    private def emitted_text(node :: AST::node, context :: Context) → fresh String
       let count = @edits.size
       visit(node, context)
       let edits = @edits.slice!(count, @edits.size - count) || []
@@ -800,7 +811,7 @@ module Roupe
     end
 
     # `dynamic { ... }` is `begin ... end`
-    private def dynamic(node, context)
+    private def dynamic(node :: AST::DynamicNode, context :: Context) → void
       replace(node.location.start_pos, node.opening_location.end_pos, "begin")
       let closing = node.closing_location
       if closing.text == "}"
@@ -813,7 +824,7 @@ module Roupe
     # The other Ractor has its own standard streams, which the body makes stop the program where a write fails, as
     # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
     # this Ractor, and not the other Ractor only.
-    private def ractor_node(node, context)
+    private def ractor_node(node :: AST::RactorNode, context :: Context) → void
       let list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(")
       replace(list.end_pos - 1, list.end_pos, ")")
@@ -827,9 +838,9 @@ module Roupe
     end
 
     # `import A::B` adds `B` to the innermost scope
-    private def import(node, context)
+    private def import(node :: AST::ImportNode, context :: Context) → Context
       var namespace = node.namespace
-      let names = new Array()
+      let names = new Array⟨Symbol⟩()
       while namespace.is_a?(::Roupe::AST::ConstantPathNode)
         names.unshift(namespace.name)
         namespace = namespace.parent
@@ -859,12 +870,12 @@ module Roupe
 
     # --- Names
 
-    private def resolve_type(ty, context)
+    private def resolve_type(ty :: AST::Types::Name, context :: Context) → fresh Array⟨Symbol⟩ | nil
       resolve(ty.path, ty.absolute, ty.location, context)
     end
 
     # The absolute path of a constant, which is recorded as a reference, or nil after reporting an error
-    private def resolve(names, absolute, location, context)
+    private def resolve(names :: view Array⟨Symbol⟩, absolute :: bool, location :: Location, context :: Context) → fresh Array⟨Symbol⟩ | nil
       let path = @environment.resolve(names, absolute, context.scopes)
       unless path
         error("cannot find `#{absolute ? "::" : ""}#{names.join("::")}`", location)
@@ -882,34 +893,34 @@ module Roupe
       path
     end
 
-    private def absolute(path)
+    private def absolute(path :: view Array⟨Symbol⟩) → fresh String
       "::" + path.join("::")
     end
 
-    private def error(message, location)
+    private def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
       @diagnostics << new ::Roupe::Diagnostic(message: message, location: location)
     end
 
     # --- Edits
 
     # Replaces the bytes, keeping the line breaks in them after the text
-    private def insert(position, text)
+    private def insert(position :: Integer, text :: view String) → void
       @edits << new ::Roupe::Emitter::Edit(start_pos: position, end_pos: position, text: text)
     end
 
-    private def replace(start_pos, end_pos, text)
+    private def replace(start_pos :: Integer, end_pos :: Integer, text :: view String) → fresh Array⟨Edit⟩
       let newlines = @content.byteslice(start_pos, end_pos - start_pos).count("\n")
       @edits << new ::Roupe::Emitter::Edit(start_pos: start_pos, end_pos: end_pos, text: text + "\n" * newlines)
     end
 
-    private def erase(start_pos, end_pos)
+    private def erase(start_pos :: Integer, end_pos :: Integer) → void
       if start_pos < end_pos
         replace(start_pos, end_pos, "")
       end
     end
 
     # Erases the bytes, with the indentation before them and the spaces after them when they are alone in their lines
-    private def erase_lines(start_pos, end_pos)
+    private def erase_lines(start_pos :: Integer, end_pos :: Integer) → void
       var line_start = start_pos
       while line_start > 0 && space?(@content.getbyte(line_start - 1))
         line_start -= 1
@@ -926,32 +937,32 @@ module Roupe
     end
 
     # The lines of the location, which is nil when the source does not have it
-    private def erase_location_lines(location)
+    private def erase_location_lines(location :: Location?) → void
       if location
         erase_lines(location.start_pos, location.end_pos)
       end
     end
 
     # The location, such as `⟨T, U⟩` of type parameters, which is nil when the source does not have it
-    private def erase_location(location)
+    private def erase_location(location :: nil) → void
       if location
         erase(location.start_pos, location.end_pos)
       end
     end
 
     # `:: T` after what `before` is the location of
-    private def erase_annotation(before, ty)
+    private def erase_annotation(before :: Location, ty :: AST::Types::node?) → void
       if ty
         erase(before.end_pos, ty.location.end_pos)
       end
     end
 
     # A space or a tab
-    private def space?(byte)
+    private def space?(byte :: Integer) → bool
       byte == 32 || byte == 9
     end
 
-    private def apply
+    private def apply → fresh String
       let output = +""
       var position = 0
       # An insertion comes before a replacement where it is

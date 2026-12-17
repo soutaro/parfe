@@ -816,7 +816,7 @@ module Roupe
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
     # there, and what it is is not read. A walk of the fields of the nodes that comes to it raises.
     data ElidedNode(location :: Location)
-      def to_h
+      def to_h → void
         raise "the body at #{location} is not read where another is checked"
       end
     end

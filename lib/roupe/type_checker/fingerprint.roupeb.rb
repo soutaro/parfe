@@ -11,6 +11,11 @@ module Roupe
     # With `bodies`, the bodies of the methods and the proofs of the lemmas are written, as of the code of a task.
     # Without it, as of the declarations, one that is not left out is an error of the checker, which stops.
     class Fingerprint
+
+
+
+
+
       def initialize(environment, bodies)
         @environment = environment
         @bodies = bodies

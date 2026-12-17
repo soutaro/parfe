@@ -2,7 +2,7 @@
 
 module Roupe
   data Source(name :: String, content :: String, line_starts :: frozen Array⟨Integer⟩)
-    def self.from_string(content, name:)
+    def self.from_string(content :: view String, name: :: view String) → Source
       let line_starts = [0].dup
       var index = content.byteindex("\n")
       while index
@@ -13,13 +13,13 @@ module Roupe
     end
 
     # The 1-origin line number of the byte offset
-    def line(pos)
+    def line(pos :: Integer) → Integer
       let index = line_starts.bsearch_index { |start| start > pos }
       index || line_starts.size
     end
 
     # The 0-origin column of the byte offset, counted in characters
-    def column(pos)
+    def column(pos :: Integer) → Integer
       let start = line_starts[line(pos) - 1]
       content.byteslice(start, pos - start).length
     end
@@ -31,19 +31,19 @@ module Roupe
 
   # Byte offsets in the source
   data Location(source :: Source, start_pos :: Integer, end_pos :: Integer)
-    def text
+    def text → fresh String
       source.content.byteslice(start_pos, end_pos - start_pos)
     end
 
-    def start_line
+    def start_line → Integer
       source.line(start_pos)
     end
 
-    def start_column
+    def start_column → Integer
       source.column(start_pos)
     end
 
-    def end_line
+    def end_line → Integer
       source.line(end_pos)
     end
 
@@ -51,7 +51,7 @@ module Roupe
       source.column(end_pos)
     end
 
-    def to_s
+    override pure def to_s → fresh String
       "#{source.name}:#{start_line}:#{start_column}"
     end
 

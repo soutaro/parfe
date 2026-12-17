@@ -11,7 +11,12 @@ module Roupe
     # With `bodies`, the bodies of the methods and the proofs of the lemmas are written, as of the code of a task.
     # Without it, as of the declarations, one that is not left out is an error of the checker, which stops.
     class Fingerprint
-      def initialize(environment, bodies)
+      let @environment :: Environment
+      let @bodies :: bool
+      let @text :: own String
+      let @sources :: own Hash⟨Source, bool⟩
+
+      def initialize(environment :: Environment, bodies :: bool) → void
         @environment = environment
         @bodies = bodies
         @text = new String(capacity: 4096, encoding: Encoding::BINARY)
@@ -21,11 +26,11 @@ module Roupe
       end
 
       # The digest of what is written
-      def digest
+      def digest → fresh String
         Digest::SHA256.hexdigest(@text)
       end
 
-      def write(value)
+      def write(value :: Symbol | bool | Environment | Environment::Declaration | Location | Definitions | view String | view Array⟨Symbol | String⟩ | view Hash⟨frozen Array⟨Symbol⟩, Environment::Declaration⟩ | nil) → Fingerprint
         case value
         when nil
           @text << "n"
@@ -72,12 +77,12 @@ module Roupe
         self
       end
 
-      private def write_fields(name, fields)
+      private def write_fields(name :: view String, fields :: view Array⟨bool | Environment | Location | Symbol | frozen Array⟨Symbol⟩ | frozen Hash⟨Array⟨unknown⟩, bool | Types::ClassInstance | Environment::Declaration | ClassDefinition | Array⟨unknown⟩⟩ | nil⟩) → void
         @text.append_as_bytes("d", name.bytesize.to_s, ":", name, fields.size.to_s, ":")
         fields.each { |field| write(field) }
       end
 
-      private def write_source(source)
+      private def write_source(source :: Source) → void
         var known = @sources[source]
         if known.nil?
           known = @environment.implementation_source?(source)
@@ -87,7 +92,7 @@ module Roupe
       end
 
       # The declarations have no body of a method and no proof of a lemma
-      private def check_elided(node)
+      private def check_elided(node :: Environment::Declaration) → void
         if (node.is_a?(AST::DefNode) || node.is_a?(AST::LemmaNode)) && node.body
           unless node.body.is_a?(AST::ElidedNode)
             raise "the body at #{node.location} is in the declarations"

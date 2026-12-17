@@ -7,6 +7,10 @@ module Roupe
   # public methods of the specifications that say nothing of what they return or change; and the code without a
   # specification, at the top of the files.
   class Review
+
+
+
+
     # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
     # nothing, and the clauses of its contract, as they are written

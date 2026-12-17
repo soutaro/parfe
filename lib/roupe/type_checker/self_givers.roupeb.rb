@@ -6,6 +6,8 @@ module Roupe
     # or a result: an object of one of them can be shared while it has an owner. It is read from the bodies of all the
     # methods, once, where the declarations are read.
     class SelfGivers
+
+
       def initialize(definitions)
         @definitions = definitions
       end

@@ -26,13 +26,13 @@ module Roupe
     # With `cache`, a `Cache`, a task that it has as proved is not checked, and a task that is checked with no error is
     # kept in it as proved, with the calls of the methods of the program in its body, which tell the methods that call
     # each other.
-    def self.check(environment, programs, sources, linkage = Linker::Linkage.new, jobs: 1, cache: nil)
+    def self.check(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage = Linker::Linkage.new :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: nil) → view Array⟨Diagnostic⟩
       run(environment, programs, sources, linkage, jobs: jobs, cache: cache).diagnostics
     end
 
     # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
     # that the bodies of the tasks that it has call are not among them.
-    def self.run(environment, programs, sources, linkage, jobs: 1, cache: nil)
+    def self.run(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: Cache?) → Checked
       # The tasks have the syntax trees themselves, in any Ractor
       Ractor.make_shareable(programs)
       Ractor.make_shareable(sources)
@@ -71,7 +71,7 @@ module Roupe
 
     # What is found of the tasks of the numbers `indexes`, in their order: they are checked in `jobs` Ractors at the
     # same time, or by `solver` one after another
-    def self.checked(declared, tasks, indexes, jobs, solver)
+    def self.checked(declared :: Definitions, tasks :: view Array⟨Task⟩, indexes :: view Array⟨Integer⟩, jobs :: Integer, solver :: SMT::Solver) → fresh Array⟨Outcome⟩
       let pending = Ractor.make_shareable(indexes.map { |index| tasks.fetch(index) })
       let count = [jobs, pending.size].min
       if count > 1
@@ -88,7 +88,7 @@ module Roupe
     # checker, with the Ruby that runs it and the Z3 that it runs, the declarations, and the task, with its code. The
     # tasks of a key are proved or not together, so the cache has the proof of one for another, of another run. It is
     # nil when Z3 does not run.
-    def self.task_keys(declared, tasks)
+    def self.task_keys(declared :: Definitions, tasks :: view Array⟨Task⟩) → fresh Array⟨String⟩ | nil
       let solver = SMT::Solver.version
       unless solver
         return nil
@@ -101,7 +101,7 @@ module Roupe
     end
 
     # The digest of the files of the checker, with the declarations of the core, by their names
-    def self.library_digest
+    def self.library_digest → fresh String
       let digest = new Digest::SHA256()
       Dir.glob(File.join("**", "*"), base: LIBRARY).sort.each do |name|
         let path = File.join(LIBRARY, name)
@@ -116,7 +116,7 @@ module Roupe
     # What the cache keeps of a task that is checked with no error, which is all that is found of it but the errors
     # of its calls: the methods and the calls that its check read, the methods by their classes and their names, and
     # whether each call has errors. It is nil of a task with an error, which is not kept.
-    def self.kept(outcome, declared)
+    def self.kept(outcome :: Outcome, declared :: Definitions) → fresh String | nil
       unless outcome.declared.empty? && outcome.reported.empty? && outcome.unavailable.nil?
         return nil
       end
@@ -139,7 +139,7 @@ module Roupe
     # What is found of a task that the cache has as proved, from what `kept` wrote of it: no error, and its calls,
     # without the errors of those that have them, which are nil. It is nil when the cache has nothing of the task, or
     # another text.
-    def self.restored(text, declared)
+    def self.restored(text :: view String | nil, declared :: Definitions) → Outcome?
       unless text
         return nil
       end
@@ -172,7 +172,7 @@ module Roupe
     end
 
     # The method that `kept` wrote as `name`, or nil
-    def self.named_method(declared, name)
+    def self.named_method(declared :: Definitions, name :: Integer | view Array⟨bool | String | Array⟨String⟩⟩) → MethodDefinition?
       unless name.is_a?(Array) && name.size == 3
         return nil
       end
@@ -184,7 +184,7 @@ module Roupe
     end
 
     # The method of the name that the class or the module of the path declares, or nil
-    def self.declared_method(declared, owner, name, singleton)
+    def self.declared_method(declared :: Definitions, owner :: view Array⟨Symbol⟩, name :: Symbol, singleton :: bool) → MethodDefinition?
       let definition = declared.class_definition(owner)
       unless definition
         return nil
@@ -194,7 +194,7 @@ module Roupe
 
     # The numbers of the tasks that are checked for the errors of their calls, which are not read: the cache has their
     # outcomes, without those errors, and the calls are of methods that call each other, of which they are reported
-    def self.unread(outcomes)
+    def self.unread(outcomes :: view Array⟨Outcome⟩) → fresh Array⟨unknown⟩
       let calls = new MethodCalls()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       let grouped, _ = calls.groups
@@ -207,12 +207,12 @@ module Roupe
     end
 
     # What is found of the code around the tasks, with what is found of each task where the files have the task
-    def self.merged(around, tasks, outcomes)
+    def self.merged(around :: Outcome, tasks :: view Array⟨Task⟩, outcomes :: view Array⟨Outcome⟩) → Checked
       let declared = spliced(around.declared, tasks.map { |task| task.declared }, outcomes.map { |outcome| outcome.declared })
       let reported = spliced(around.reported, tasks.map { |task| task.reported }, outcomes.map { |outcome| outcome.reported })
       let called = spliced(around.trusted, tasks.map { |task| task.trusted }, outcomes.map { |outcome| outcome.trusted })
       # A method is trusted once, where it is called first
-      let trusted_methods = new Hash()
+      let trusted_methods = new Hash⟨AST::DefNode, MethodDefinition⟩()
       trusted_methods.compare_by_identity
       called.each { |method| trusted_methods[method.node] = method }
       # Z3 did not run: one error says so, after the others
@@ -224,8 +224,8 @@ module Roupe
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
     # elements of `around` that are before the tasks, which do not decrease
-    def self.spliced(around, places, parts)
-      let merged = new Array()
+    def self.spliced(around :: view Array⟨Diagnostic⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨Diagnostic | MethodDefinition⟩⟩) → fresh Array⟨Diagnostic | MethodDefinition⟩
+      let merged = new Array⟨Diagnostic | MethodDefinition⟩()
       var taken = 0
       places.each_with_index do |place, index|
         merged.concat(around.slice(taken, place - taken) || [])

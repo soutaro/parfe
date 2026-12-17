@@ -27,6 +27,9 @@ module Roupe
     # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a sum or a comprehension of the
     # query writes for an element, after this.
     class Recursions
+      let @groups :: own Hash⟨frozen String, Hash⟨Array⟨unknown⟩, frozen String⟩⟩
+      let @functions :: own Hash⟨frozen String, Function⟩
+
       ROUNDS = 2
 
       # The most definitions of the functions in a query
@@ -75,20 +78,20 @@ module Roupe
       )
       end
 
-      def initialize
+      def initialize → void
         # The names of the functions of each group, by the terms of the group
         @groups = new Hash()
         @functions = new Hash()
       end
 
       # The name of the function of a measure in the calls of a term before it has one
-      def self.placeholder(measure_name)
+      def self.placeholder(measure_name :: view Array⟨Symbol⟩) → fresh String
         "rec?#{measure_name.join("::")}"
       end
 
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
-      def define(templates)
+      def define(templates :: view Array⟨Template⟩) → fresh Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
         let key = templates.map do |template|
           "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || []).join(" ")} #{template.link}"
         end.join("\n")
@@ -97,7 +100,7 @@ module Roupe
           return found
         end
         let number = @groups.size
-        let names = new Hash()
+        let names = new Hash⟨frozen String, frozen String⟩()
         templates.each { |template| names[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}" }
         templates.each do |template|
           let name = names.fetch(Recursions.placeholder(template.measure))
@@ -107,24 +110,24 @@ module Roupe
             link: template.link
           )
         end
-        let named = new Hash()
+        let named = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
         templates.each { |template| named[template.measure] = names.fetch(Recursions.placeholder(template.measure)) }
         @groups[key] = named
         named
       end
 
-      def function(name)
+      def function(name :: view String) → void
         @functions[name]
       end
 
       # What the functions are of the calls of the assertions, and of the calls of what this writes, `ROUNDS` times,
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
       # `ending`
-      def expand(assertions, ending)
+      def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩) → Expanded
         let origins = new Array()
         var written = assertions
         var pending = assertions.map { |assertion| new Pending(term: assertion, numbers: nil) }
-        let defined = new Hash()
+        let defined = new Hash⟨frozen String, bool⟩()
         var round = 0
         until pending.empty?
           let unfolded = new Array()
@@ -160,24 +163,29 @@ module Roupe
       # `Quantifiers#expand` is given one, with the calls that a query has written, `defined`, and the terms that the
       # elements are written for, `origins`, of `Recursions#expand`, which it adds to
       class Unfolding
-        def initialize(recursions, ending, defined, origins)
+        let @recursions :: Recursions
+        let @ending :: Array⟨frozen String⟩
+        let @defined :: Hash⟨frozen String, bool⟩
+        let @origins :: Array⟨unknown⟩
+
+        def initialize(recursions :: Recursions, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩, origins :: view Array⟨unknown⟩) → void
           @recursions = recursions
           @ending = ending
           @defined = defined
           @origins = origins
         end
 
-        def unfold(term)
+        def unfold(term :: SMT::Apply) → unknown
           @recursions.unfold(term, @ending, @defined, @origins)
         end
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
       # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
-      def unfold(term, ending, defined, origins)
-        let calls = new Array()
+      def unfold(term :: SMT::Apply, ending :: view Array⟨unknown⟩, defined :: Hash⟨frozen String, bool⟩, origins :: view Array⟨unknown⟩) → fresh Array⟨SMT::Apply⟩
+        let calls = new Array⟨SMT::Apply⟩()
         collect(term, calls)
-        let written = new Array()
+        let written = new Array⟨SMT::Apply⟩()
         calls.each do |call|
           let key = call.to_s
           if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
@@ -195,13 +203,13 @@ module Roupe
 
       # That the derivation of a height of the call is one of its least predicate, or that a least function has the
       # value of a derivation of a height
-      private def linked(function, call)
+      private def linked(function :: Function, call :: SMT::Apply) → SMT::Apply
         let whole = SMT.apply(function.link, call.arguments.drop(1))
         function.sort == "Bool" ? SMT.implication(call, whole) : SMT.implication(derived(call), SMT.equality(whole, call))
       end
 
       # That a call of a least function has a value
-      private def derived(call)
+      private def derived(call :: SMT::Apply) → SMT::Apply
         SMT.negation(SMT.equality(call, SMT.name("v.nil")))
       end
 
@@ -210,11 +218,11 @@ module Roupe
 
       # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
       # function of the derivations of the same predicate in the assertions, whose arguments can be the same
-      private def taller(assertions)
-        let calls = new Array()
+      private def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::Apply⟩
+        let calls = new Array⟨SMT::Apply⟩()
         assertions.each { |assertion| collect(assertion, calls) }
         let derivations = calls.uniq { |call| call.to_s }.select { |call| @functions.fetch(call.function).link }
-        let facts = new Array()
+        let facts = new Array⟨SMT::Apply⟩()
         derivations.each do |lower|
           derivations.each do |higher|
             if facts.size >= TALLER || lower.equal?(higher) || lower.function != higher.function
@@ -234,7 +242,7 @@ module Roupe
       end
 
       # The integers of `decreases` of the call, which it computes of its arguments, or nil when one is not a number
-      private def numbers(call)
+      private def numbers(call :: SMT::Apply) → fresh Array⟨Integer⟩ | nil
         let found = @functions.fetch(call.function)
         unless found.decreases
           return nil
@@ -251,14 +259,14 @@ module Roupe
       # Whether the numbers are smaller than those of the call whose term has the call: one is smaller than the one of
       # the other that is not negative, after the same ones, as the decreases check of the measures proves of the
       # calls that are made
-      private def smaller?(numbers, before)
+      private def smaller?(numbers :: view Array⟨Integer⟩, before :: view Array⟨Integer⟩) → bool
         numbers.each_index.any? do |index|
           numbers.first(index) == before.first(index) && before.fetch(index) >= 0 && numbers.fetch(index) < before.fetch(index)
         end
       end
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
-      private def definition(call, origins)
+      private def definition(call :: SMT::Apply, origins :: view Array⟨frozen Array⟨String⟩⟩) → SMT::Apply
         let found = @functions.fetch(call.function)
         var body = found.body
         found.parameters.each_with_index do |parameter, index|
@@ -273,7 +281,7 @@ module Roupe
       # What the literal is, as a value that is the same of two literals of the same value and different of two of
       # different values: a number, the characters of a text, a constant, an integer, a text, or a sequence of them,
       # whose parts are written in several ways, and `nil` of another term
-      private def value_of(subject)
+      private def value_of(subject :: SMT::term) → view Array⟨Symbol | frozen String | Array⟨Symbol | Array⟨unknown⟩⟩⟩ | nil
         case subject
         when SMT::Number
           [:number, subject.value]
@@ -300,7 +308,7 @@ module Roupe
 
       # The elements of a sequence that is written with them, of `seq.none`, `seq.unit`, and `seq.++`, and `nil` of
       # another term
-      private def elements(subject)
+      private def elements(subject :: SMT::Apply) → view Array⟨SMT::Name⟩ | nil
         case subject
         when SMT::Name
           subject.name == SMT.empty_sequence.name ? [] : nil
@@ -316,7 +324,7 @@ module Roupe
       end
 
       # The sequence of the elements
-      private def sequence(found)
+      private def sequence(found :: view Array⟨SMT::term⟩) → SMT::Apply
         case found.size
         when 0
           SMT.empty_sequence
@@ -336,7 +344,7 @@ module Roupe
       # of numbers, `=` of literals, `¬`, `∧`, `∨`, the branch of `ite` whose condition is a literal, the size, the
       # elements, the parts, and the joining of sequences that are written with their elements, and the joining, the
       # size, and the digits of texts
-      private def compute(subject)
+      private def compute(subject :: SMT::term) → SMT::term
         unless subject.is_a?(SMT::Apply)
           return subject
         end
@@ -440,7 +448,7 @@ module Roupe
       end
 
       # The calls of the functions in the term, without those of the variables of a quantifier or a sum
-      private def collect(subject, calls)
+      private def collect(subject :: SMT::term, calls :: Array⟨unknown⟩) → void
         case subject
         when SMT::Apply
           subject.arguments.each { |argument| collect(argument, calls) }
@@ -457,14 +465,14 @@ module Roupe
 
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
       # with `?`
-      private def bound?(subject)
-        let found = new Hash()
+      private def bound?(subject :: SMT::Apply) → bool
+        let found = new Hash⟨frozen String, bool⟩()
         SMT.names(subject, found)
         found.keys.any? { |name| name.start_with?("?") }
       end
 
       # The term with the names of the functions for the placeholders
-      private def rename(subject, names)
+      private def rename(subject :: SMT::term, names :: view Hash⟨frozen String, String⟩) → SMT::term
         case subject
         when SMT::Apply
           SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })

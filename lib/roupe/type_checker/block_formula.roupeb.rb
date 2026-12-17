@@ -18,6 +18,11 @@ module Roupe
     # runs, as `check!` does: with `=` of the values whose `==` it is, and without the names of the specifications,
     # which the checker asks of each formula of a block that it reads.
     class BlockFormula
+
+
+
+
+
       # The operators of the formulas for the methods that compare
       COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" }.freeze
 

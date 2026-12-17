@@ -26,6 +26,20 @@ module Roupe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       ROUNDS = 3
 
       # The most instances of the quantifiers of a query

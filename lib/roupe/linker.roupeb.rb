@@ -11,6 +11,12 @@ module Roupe
   #
   # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
+
+
+
+
+
+
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
     # implementation for its declaration in a specification
     ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(**fields); super(**fields, implementations: fields.fetch(:implementations).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
@@ -23,6 +29,10 @@ module Roupe
     # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
     # compared by identity.
     class Linkage
+
+
+
+
       def initialize
         @implementations = ::Hash.new().compare_by_identity
         @linked = ::Hash.new().compare_by_identity
