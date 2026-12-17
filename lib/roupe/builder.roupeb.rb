@@ -15,9 +15,6 @@ module Roupe
   class Builder
 
 
-
-
-
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
     ::Roupe::Builder::Unit = ::Data.define(:name, :output, :program); class ::Roupe::Builder::Unit; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, output: fields.fetch(:output).freeze); end
     end
@@ -134,10 +131,11 @@ module Roupe
     IMPLEMENTATION = ".roupeb".freeze
 
     def load
+
       diagnostics = ::Array.new()
       environment = ::Roupe::Environment.new()
       programs = ::Array.new()
-      externs = [::Roupe::Project::CORE].freeze + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
+      externs = ([::Roupe::Project::CORE].freeze) + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
       externs.each do |path|
         program = parse(path, true, diagnostics)
         if program
@@ -147,7 +145,8 @@ module Roupe
       end
       units = ::Array.new()
       specifications = ::Array.new()
-      files(@project.source, ::Roupe::Builder::SPECIFICATION).each do |path|
+      specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
+      specification_files.each do |path|
         program = parse(path, true, diagnostics)
         if program
           environment.add(program)
@@ -156,7 +155,8 @@ module Roupe
         end
       end
       implementations = ::Array.new()
-      files(@project.source, ::Roupe::Builder::IMPLEMENTATION).each do |path|
+      implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
+      implementation_files.each do |path|
         program = parse(path, false, diagnostics)
         if program
           environment.add_implementation(program)
@@ -169,8 +169,8 @@ module Roupe
       diagnostics.concat(linked.diagnostics)
       sources = specifications + linked.implementations
       ::Roupe::Builder::Loaded.new(
-        environment: environment, programs: programs + sources, sources: sources, linkage: linked.linkage, units: units,
-        diagnostics: diagnostics
+        environment: environment, programs: programs + sources, sources: sources, linkage: linked.linkage, units: units.dup,
+        diagnostics: diagnostics.dup
       )
     end
 
@@ -180,12 +180,13 @@ module Roupe
     end
 
     def build
+
       loaded = load
       environment = loaded.environment
       units = loaded.units
       diagnostics = loaded.diagnostics.dup
       unless diagnostics.empty?
-        return ::Roupe::Builder::Result.new(files: [].freeze, diagnostics: diagnostics)
+        return ::Roupe::Builder::Result.new(files: [].freeze, diagnostics: diagnostics.dup)
       end
 
       freezing = ::Roupe::Emitter.freezing(units.map { |unit| unit.program }, loaded.linkage)
@@ -193,13 +194,13 @@ module Roupe
       results.each { |compiled| diagnostics.concat(compiled.diagnostics) }
       order = load_order(units, results, environment, diagnostics)
       unless diagnostics.empty?
-        return ::Roupe::Builder::Result.new(files: [].freeze, diagnostics: diagnostics)
+        return ::Roupe::Builder::Result.new(files: [].freeze, diagnostics: diagnostics.dup)
       end
 
       files = order.map do |index|
-        path = ::File.join(@project.output, units[index].output)
+        path = ::File.join(@project.output, units.fetch(index).output).freeze
         ::FileUtils.mkdir_p(::File.dirname(path))
-        ::File.write(path, results[index].ruby)
+        ::File.write(path, results.fetch(index).ruby)
         path
       end
       features = results.flat_map do |compiled|
@@ -208,9 +209,9 @@ module Roupe
           declaration && declaration.extern ? declaration.feature : nil
         end
       end
-      loader = ::File.join(@project.output, ::Roupe::Builder::LOADER)
+      loader = ::File.join(@project.output, ::Roupe::Builder::LOADER).freeze
       ::FileUtils.mkdir_p(@project.output)
-      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units[index].output }))
+      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units.fetch(index).output }))
       ::Roupe::Builder::Result.new(files: files + [loader].freeze, diagnostics: [].freeze)
     end
 
@@ -219,10 +220,12 @@ module Roupe
     end
 
     private def parse(path, specification, diagnostics)
+
+
       source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8".freeze), name: @project.relative(path))
       ::Roupe::Parser.parse(source, specification: specification).program
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::Roupe::SyntaxError => error
-      diagnostics << ::Roupe::Diagnostic.new(message: error.message, location: error.location)
+      diagnostics << ::Roupe::Diagnostic.new(message: error.message.dup, location: error.location)
       nil
     end
 
@@ -234,37 +237,61 @@ module Roupe
     # mixes in, without their methods, which an object finds when it is called; but the code in the body of a class in
     # an implementation can call the methods that the class has from them, so it needs their implementations too.
     private def load_order(units, results, environment, diagnostics)
+
       indexes = ::Hash.new()
       units.each_with_index { |unit, index| indexes[unit.name] = index }
       ancestors = ::Hash.new()
       results.each do |compiled|
-        compiled.ancestors.each { |pair| (ancestors[pair[0]] ||= ::Array.new()) << pair[1] }
-      end
-      dependencies = results.each_with_index.map do |compiled, index|
-        used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
-        created = compiled.ancestors.map { |pair| creating(pair[1], environment, indexes) }
-        implementation = units[index].name.end_with?(::Roupe::Builder::IMPLEMENTATION)
-        opened = compiled.namespaces.flat_map do |path|
-          inherited = implementation ? (ancestors[path] || [].freeze).flat_map { |ancestor| with_methods(ancestor, environment, indexes) } : [].freeze
-          [defining(path, environment, indexes)].freeze + inherited
+        compiled.ancestors.each do |pair|
+          created, ancestor = pair
+          ancestors[created] = ((ancestors[created] || ([].freeze)) + [ancestor].freeze).freeze
         end
-        (used + created + opened).compact.uniq - [index].freeze
+      end
+      dependencies = (0...results.size).map do |index|
+        compiled = results.fetch(index)
+        used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
+        created = compiled.ancestors.filter_map do |pair|
+          _created, ancestor = pair
+          creating(ancestor, environment, indexes)
+        end
+        implementation = units.fetch(index).name.end_with?(::Roupe::Builder::IMPLEMENTATION)
+        opened = compiled.namespaces.flat_map do |path|
+          found = ::Array.new()
+          defined = defining(path, environment, indexes)
+          if defined
+            found << defined
+          end
+          if implementation
+            (ancestors[path] || ([].freeze)).each { |ancestor| found.concat(with_methods(ancestor, environment, indexes)) }
+          end
+          found
+        end
+        (used + created + opened).uniq - [index].freeze
       end
 
       order = ::Array.new()
       remaining = (0...units.size).to_a
-      until remaining.empty?
-        ready = remaining.find { |index| dependencies[index].all? { |dependency| order.include?(dependency) } }
+      # Each round takes one unit
+      rounds = units.size
+      while rounds > 0 && !remaining.empty?
+
+        rounds -= 1
+        ready = remaining.find { |index| dependencies.fetch(index).all? { |dependency| order.include?(dependency) } }
         if ready.nil?
-          # Every remaining unit needs another remaining one, so following them reaches a cycle
-          path = [remaining[0]].freeze.dup
-          until path.count(path[-1]) > 1
-            path << (dependencies[path[-1]].find { |dependency| remaining.include?(dependency) } || path[-1])
+          # Every remaining unit needs another remaining one, so following them reaches a cycle, after as many steps
+          # as there are remaining units at most
+          path = [remaining.fetch(0)].freeze.dup
+          steps = remaining.size
+          while steps > 0 && path.count(path.fetch(-1)) <= 1
+
+            steps -= 1
+            last = path.fetch(-1)
+            path << (dependencies.fetch(last).find { |dependency| remaining.include?(dependency) } || last)
           end
-          cycle = path.drop(path.index(path[-1]) || 0)
+          cycle = path.drop(path.index(path.fetch(-1)) || 0)
           diagnostics << ::Roupe::Diagnostic.new(
-            message: "the files need each other when they are loaded: #{cycle.map { |index| units[index].name }.join(" → ".freeze)}",
-            location: units[cycle[0]].program.location
+            message: "the files need each other when they are loaded: #{cycle.map { |index| units.fetch(index).name }.join(" → ".freeze)}",
+            location: units.fetch(cycle.fetch(0)).program.location
           )
           return order
         end
@@ -289,11 +316,11 @@ module Roupe
     # The indexes of the file that creates the constant of the program and of the files that implement it
     private def with_methods(path, environment, indexes)
       created = creating(path, environment, indexes)
-      created ? [created].freeze + environment.implementations(path).map { |name| indexes[name] } : [].freeze
+      created ? [created].freeze + environment.implementations(path).filter_map { |name| indexes[name] } : ::Array.new()
     end
 
     private def loader_source(features, outputs)
-      lines = ["# Generated by Roupe: requires the files, each after the ones it needs when it is loaded".freeze, "".freeze, ::Roupe::Builder::STREAMS.chomp].freeze.dup
+      lines = (["# Generated by Roupe: requires the files, each after the ones it needs when it is loaded".freeze, "".freeze, ::Roupe::Builder::STREAMS.chomp].freeze).dup
       unless features.empty?
         lines << "".freeze
         features.each { |feature| lines << "require #{feature.inspect}" }

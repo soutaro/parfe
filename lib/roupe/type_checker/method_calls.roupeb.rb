@@ -19,6 +19,7 @@ module Roupe
 
 
 
+
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
       ::Roupe::TypeChecker::MethodCalls::Site = ::Data.define(:caller, :callee, :diagnostics); class ::Roupe::TypeChecker::MethodCalls::Site; def initialize(**fields); fields = { diagnostics: nil, **fields }; super(**fields, diagnostics: fields.fetch(:diagnostics).freeze); end
@@ -28,42 +29,51 @@ module Roupe
       ::Roupe::TypeChecker::MethodCalls::Calls = ::Data.define(:methods, :sites); class ::Roupe::TypeChecker::MethodCalls::Calls; def initialize(**fields); super(**fields, methods: fields.fetch(:methods).freeze, sites: fields.fetch(:sites).freeze); end
       end
 
-      # A method as a member of the calls, with its number in the order the methods are read, which `Tarjan` takes as
-      # its name
-      ::Roupe::TypeChecker::MethodCalls::Vertex = ::Data.define(:name, :method); class ::Roupe::TypeChecker::MethodCalls::Vertex
-      end
-
       def initialize
-        @vertices = ::Hash.new().compare_by_identity
-        @calls = ::Hash.new()
+        # The numbers of the methods, in the order they are read, by the keys of their declarations
+        @numbers = ::Hash.new()
+        @methods = ::Array.new()
+        # The numbers of the methods that each method calls
+        @edges = ::Array.new()
         @sites = ::Array.new()
       end
 
-      # The method has a body, whose calls are read
-      def enter(method)
+      # The methods are the same where their declarations are, as a definition and its outline, and its copies in
+      # other Ractors
+      def self.identity(method)
         node = method.node
-        found = @vertices[node]
-        unless found
-          found = ::Roupe::TypeChecker::MethodCalls::Vertex.new(name: @vertices.size, method: method)
-          @vertices[node] = found
-          @calls[found.name] = ::Array.new()
+        unless node
+          raise "a method without a declaration has no calls".freeze
         end
-        found
+        ::Roupe::AST.key(node)
       end
 
-      def add(caller, callee, diagnostics)
+      # The method has a body, whose calls are read: its number
+      def enter(method)
+        identity = ::Roupe::TypeChecker::MethodCalls.identity(method)
+        found = @numbers[identity]
+        if found
+          return found
+        end
+        number = @methods.size
+        @numbers[identity] = number
+        @methods << method
+        @edges << ::Array.new()
+        number
+      end
+
+      def add(caller, callee, diagnostics); diagnostics.freeze
         from = enter(caller)
         to = enter(callee)
-        callees = @calls.fetch(from.name)
-        unless callees.include?(to)
-          callees << to
+        unless @edges.fetch(from).include?(to)
+          @edges.fetch(from) << to
         end
         @sites << ::Roupe::TypeChecker::MethodCalls::Site.new(caller: caller, callee: callee, diagnostics: diagnostics)
       end
 
       # The methods and the calls that are read
       def calls
-        ::Roupe::TypeChecker::MethodCalls::Calls.new(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
+        ::Roupe::TypeChecker::MethodCalls::Calls.new(methods: @methods.dup, sites: @sites.dup)
       end
 
       # Reads the methods and the calls that another has read, after its own
@@ -72,29 +82,30 @@ module Roupe
         calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end
 
-      # The groups of the methods that call each other, each in the order the methods are read, and the methods that
-      # are in no group
+      # The groups of the methods that call each other, each in the order the methods are read, in the order of their
+      # first methods, and the methods that are in no group
       def groups
-        state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(@calls)
-        @vertices.each_value { |vertex| state.visit(vertex) }
+        edges = @edges.map { |callees| callees.dup.freeze }
         grouped = ::Array.new()
         alone = ::Array.new()
-        state.components.each do |component|
+        ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
           first = component.fetch(0)
-          if component.size > 1 || @calls.fetch(first.name).include?(first)
-            grouped << component.sort_by { |vertex| vertex.name }.map { |vertex| vertex.method }
+          if component.size > 1 || edges.fetch(first).include?(first)
+            grouped << component.sort.freeze
           else
-            alone << first.method
+            alone << first
           end
         end
-        [grouped.sort_by { |group| @vertices.fetch(group.fetch(0).node).name }, alone.sort_by { |method| @vertices.fetch(method.node).name }].freeze
+        groups = grouped.sort_by { |group| group.fetch(0) }.map { |group| group.map { |number| @methods.fetch(number) }.freeze }
+        others = alone.sort.map { |number| @methods.fetch(number) }
+        [groups.freeze, others.freeze].freeze
       end
 
       # The calls between the methods of the group
       def sites(group)
-        nodes = ::Hash.new().compare_by_identity
-        group.each { |method| nodes[method.node] = true }
-        @sites.select { |site| nodes.key?(site.caller.node) && nodes.key?(site.callee.node) }
+        members = ::Hash.new()
+        group.each { |method| members[::Roupe::TypeChecker::MethodCalls.identity(method)] = true }
+        @sites.select { |site| members.key?(::Roupe::TypeChecker::MethodCalls.identity(site.caller)) && members.key?(::Roupe::TypeChecker::MethodCalls.identity(site.callee)) }
       end
     end
   end

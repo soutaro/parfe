@@ -40,12 +40,13 @@ module Roupe
 
       # The measures of the group of the measure, in the order they are declared, or nil when it does not call itself
       def group(definition)
+
         groups = @groups
         unless groups
           groups = groups_of_measures
           @groups = groups
         end
-        groups[definition.name]
+        (groups[definition.name]).freeze
       end
 
       # The calls in the term of the measure of the measures of its group
@@ -68,19 +69,18 @@ module Roupe
       # algorithm, of a measure that calls itself or of more than one measure
       private def groups_of_measures
         definitions = @definitions.measure_definitions
-        calls = ::Hash.new()
-        definitions.each do |definition|
+        numbers = ::Hash.new()
+        (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
+        edges = definitions.map do |definition|
           found = ::Array.new()
           walk_terms(definition, found)
-          calls[definition.name] = found.map { |site| site.callee }.uniq
+          found.filter_map { |site| numbers[site.callee.name] }.uniq.freeze
         end
-        state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(calls)
-        definitions.each { |definition| state.visit(definition) }
         groups = ::Hash.new()
-        state.components.each do |component|
-          recursive = component.size > 1 || calls.fetch(component.fetch(0).name).any? { |callee| callee.name == component.fetch(0).name }
-          if recursive
-            ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
+        ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
+          first = component.fetch(0)
+          if component.size > 1 || edges.fetch(first).include?(first)
+            ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
@@ -96,6 +96,7 @@ module Roupe
       # The calls in the term of the measure, or in the rules of a least predicate, whose variables are the names of
       # their conclusions
       private def walk_terms(definition, found)
+
         rules = definition.node.rules
         unless rules
           walk(definition.node.body, definition, bound_names(definition), [].freeze, [].freeze, false, found)
@@ -125,10 +126,15 @@ module Roupe
 
       # The formulas that the premises of a rule join with `∧`, in their order
       def self.conjuncts(node)
+
         if node.is_a?(::Roupe::AST::Spec::Binary) && node.operator == :"∧"
           return conjuncts(node.left) + conjuncts(node.right)
         end
-        node ? [node].freeze : [].freeze
+        found = ::Array.new()
+        if node
+          found << node
+        end
+        found
       end
 
       # The term of an equation of the premises of a rule that names variables that are not `bound` yet, and the term of
@@ -153,6 +159,8 @@ module Roupe
 
       # The names of the variables in a term of the conclusion of a rule, without the names that are called
       def self.variables(node, found)
+
+
         case node
         when ::Roupe::AST::Spec::Variable
           found[node.name] = true
@@ -175,7 +183,9 @@ module Roupe
       end
 
       # The calls of the measures in the node, with the conditions where they are
-      private def walk(node, definition, bound, conditions, lets, quantified, found)
+      private def walk(node, definition, bound, conditions, lets, quantified, found); conditions.freeze; lets.freeze
+
+
         case node
         when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
           inner = bound.dup
@@ -251,7 +261,8 @@ module Roupe
         end
       end
 
-      # Tarjan's algorithm for the strongly connected components of the calls, which are by the names of the measures
+      # Tarjan's algorithm for the strongly connected components of a graph, whose vertices are the integers below the
+      # size of `edges`, and whose edges from a vertex are the vertices of its element
       class Tarjan
 
 
@@ -260,8 +271,20 @@ module Roupe
 
 
 
-        def initialize(calls)
-          @calls = calls
+        # The components, each after those that its vertices reach, with the vertices of each in the order they are left
+        def self.components(edges); edges.freeze
+          state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(edges)
+          vertex = 0
+          while vertex < edges.size
+
+            state.visit(vertex, edges.size)
+            vertex += 1
+          end
+          state.components
+        end
+
+        def initialize(edges); edges.freeze
+          @edges = (edges).freeze
           @index = ::Hash.new()
           @low = ::Hash.new()
           @stack = ::Array.new()
@@ -269,33 +292,53 @@ module Roupe
           @components = ::Array.new()
         end
 
-        attr_reader :components
+        def components
+          @components.dup
+        end
 
-        def visit(definition)
-          if @index.key?(definition.name)
+        # Visits the vertex and those that it reaches. `fuel` is the number of the vertices that are not on the path
+        # of the visits to it: each visit on the path is of a vertex that was not visited, so it is more than 0 where a
+        # visit is of a vertex that was not visited.
+        def visit(vertex, fuel)
+
+          if @index.key?(vertex)
             return
           end
-          @index[definition.name] = @index.size
-          @low[definition.name] = @index.fetch(definition.name)
-          @stack << definition
-          @on_stack[definition.name] = true
-          @calls.fetch(definition.name).each do |callee|
-            if !@index.key?(callee.name)
-              visit(callee)
-              @low[definition.name] = [@low.fetch(definition.name), @low.fetch(callee.name)].freeze.min
-            elsif @on_stack[callee.name]
-              @low[definition.name] = [@low.fetch(definition.name), @index.fetch(callee.name)].freeze.min
+          @index[vertex] = @index.size
+          @low[vertex] = @index.fetch(vertex)
+          @stack << vertex
+          @on_stack[vertex] = true
+          @edges.fetch(vertex).each do |callee|
+            if !@index.key?(callee)
+              if fuel < 1
+                raise "a path of the visits is longer than the vertices".freeze
+              end
+              visit(callee, fuel - 1)
+              low = @low.fetch(callee)
+              if low < @low.fetch(vertex)
+                @low[vertex] = low
+              end
+            elsif @on_stack[callee]
+              index = @index.fetch(callee)
+              if index < @low.fetch(vertex)
+                @low[vertex] = index
+              end
             end
           end
-          if @low.fetch(definition.name) == @index.fetch(definition.name)
+          if @low.fetch(vertex) == @index.fetch(vertex)
             component = ::Array.new()
-            loop do
+            open = true
+            while open
+
               member = @stack.pop
-              @on_stack[member.name] = false
+              if member.nil?
+                raise "the vertex is not on the stack".freeze
+              end
+              @on_stack[member] = false
               component << member
-              break if member.name == definition.name
+              open = member != vertex
             end
-            @components << component
+            @components << component.freeze
           end
         end
       end

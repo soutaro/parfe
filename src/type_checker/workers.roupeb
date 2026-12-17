@@ -81,7 +81,7 @@ module Roupe
 
       # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
       # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
-      def self.work(definitions, tasks, results, number)
+      def self.work(definitions :: Definitions, tasks :: view Array⟨Task⟩, results :: Ractor::Port⟨Ready | Done | Failed⟩, number :: Integer) → void
         let inbox = new Ractor::Port()
         begin
           let solver = new SMT::Solver()
@@ -106,7 +106,7 @@ module Roupe
       end
 
       # Sends that the worker has stopped, unless the Ractor that checks the tasks has ended
-      def self.report(results, failed)
+      def self.report(results :: Ractor::Port⟨Ready | Done | Failed⟩, failed :: Failed) → void
         begin
           results.send(failed)
         rescue Ractor::ClosedError

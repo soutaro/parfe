@@ -20,10 +20,13 @@ module Roupe
     PRELUDE = "prelude".freeze
 
     # The statements at the top of a file that are not code
-    DECLARATIONS = [
-      ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ExtensionNode,
-      ::Roupe::AST::ImportNode, ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode, ::Roupe::AST::ExternNode
-    ].freeze
+    def self.declaration?(node)
+      case node
+      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ExtensionNode, ::Roupe::AST::ImportNode,
+        ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode, ::Roupe::AST::ExternNode then true
+      else false
+      end
+    end
 
     # `checked` is what the type checker gives for the files of `loaded`
     def initialize(project, loaded, checked)
@@ -34,7 +37,7 @@ module Roupe
 
     # The lines of the review
     def lines
-      report = ["Specifications (read these):".freeze].freeze.dup
+      report = (["Specifications (read these):".freeze].freeze).dup
       report.concat(listed(specifications.map { |unit| [unit.name].freeze }))
       report << "".freeze
       report << "Trusted, used by the proofs:".freeze
@@ -54,11 +57,14 @@ module Roupe
     # The rows in columns, or `(none)`
     private def listed(rows)
       if rows.empty?
-        return ["  (none)".freeze].freeze
+        return ["  (none)".freeze.dup].freeze.dup
       end
-      widths = ::Array.new()
+      widths = ::Hash.new()
       rows.each do |row|
-        row.each_with_index { |cell, index| widths[index] = [widths[index] || 0, cell.length].freeze.max }
+        row.each_with_index do |cell, index|
+          width = widths[index] || 0
+          widths[index] = cell.length > width ? cell.length : width
+        end
       end
       rows.map do |row|
         cells = row.each_with_index.map { |cell, index| index == row.size - 1 ? cell : cell.ljust(widths.fetch(index)) }
@@ -78,23 +84,31 @@ module Roupe
     # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
     # but the methods that it inherits run with its objects as `self`, and call it, which is not checked
     private def trusted_methods
-      called = @checked.trusted.map do |method|
+      called = @checked.trusted.filter_map do |method|
         node = method.node
-        ::Roupe::Review::Trusted.new(
-          origin: origin(node.location.source.name), name: method_name(method.owner, node),
-          clauses: [signature(node)].freeze + node.contract.map { |clause| one_line(clause.location.text) }
-        )
+        if node
+          ::Roupe::Review::Trusted.new(
+            origin: origin(node.location.source.name), name: method_name(method.owner, node),
+            clauses: [signature(node).freeze].freeze + node.contract.map { |clause| one_line(clause.location.text).freeze }
+          )
+        end
       end
       declared = ::Array.new()
-      specifications.each do |unit|
-        declared_methods(unit.program.statements, [].freeze, false).each do |path, node|
+      specified = specifications
+      specified.each do |unit|
+        methods = declared_methods(unit.program.statements, [].freeze, false)
+        methods.each do |pair|
+          path, node = pair
           if node.trusted
             declared << ::Roupe::Review::Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked".freeze].freeze)
           end
         end
       end
-      (specifications + implementations).each do |unit|
-        declared_methods(unit.program.statements, [].freeze, false).each do |path, node|
+      units = specified + implementations
+      units.each do |unit|
+        methods = declared_methods(unit.program.statements, [].freeze, false)
+        methods.each do |pair|
+          path, node = pair
           if node.modifier == :redefine
             declared << ::Roupe::Review::Trusted.new(
               origin: unit.name, name: method_name(path, node),
@@ -107,7 +121,7 @@ module Roupe
     end
 
     private def origin(path)
-      path == ::Roupe::Project::CORE ? ::Roupe::Review::PRELUDE : @project.relative(path)
+      path == ::Roupe::Project::CORE ? (::Roupe::Review::PRELUDE).freeze : (@project.relative(path)).freeze
     end
 
     # `Array#last(count)`, `Email.parse(text)`
@@ -140,7 +154,7 @@ module Roupe
       if return_type
         words << "→ #{one_line(return_type.location.text)}"
       end
-      words.empty? ? "def".freeze : words.join(" ".freeze)
+      words.empty? ? "def".freeze.dup : words.join(" ".freeze)
     end
 
     private def one_line(text)
@@ -149,12 +163,13 @@ module Roupe
 
     # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
     # program, unless `extern` is true.
-    private def declared_methods(statements, namespace, external)
+    private def declared_methods(statements, namespace, external); namespace.freeze
+
       found = ::Array.new()
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode
-          found.concat(declared_methods(statement.body, namespace + [statement.name].freeze, external))
+          found.concat(declared_methods(statement.body, (namespace + [statement.name].freeze).freeze, external))
         when ::Roupe::AST::ExternNode
           if external
             found.concat(declared_methods(statement.statements, namespace, external))
@@ -169,15 +184,14 @@ module Roupe
     # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
     # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
     private def thin_methods
-      rows = ::Array.new()
-      specifications.each do |unit|
-        declared_methods(unit.program.statements, [].freeze, false).each do |path, node|
+      specifications.flat_map do |unit|
+        declared_methods(unit.program.statements, [].freeze, false).filter_map do |pair|
+          path, node = pair
           if node.visibility == :public && thin?(node)
-            rows << ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)].freeze
+            ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)].freeze
           end
         end
       end
-      rows
     end
 
     private def thin?(node)
@@ -196,7 +210,7 @@ module Roupe
     # The files with code at the top, which no specification says anything of
     private def unspecified
       implementations.filter_map do |unit|
-        code = unit.program.statements.body.any? { |statement| ::Roupe::Review::DECLARATIONS.none? { |klass| statement.is_a?(klass) } }
+        code = unit.program.statements.body.any? { |statement| !::Roupe::Review.declaration?(statement) }
         code ? [unit.name, "top-level code".freeze].freeze : nil
       end
     end

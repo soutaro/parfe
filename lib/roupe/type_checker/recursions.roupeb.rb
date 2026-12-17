@@ -210,7 +210,7 @@ module Roupe
 
       # That a call of a least function has a value
       private def derived(call)
-        ::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(call, ::Roupe::TypeChecker::SMT.name("v.nil".freeze)))
+        ::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(call, ::Roupe::TypeChecker::SMT.named("v.nil".freeze)))
       end
 
       # The most facts that a derivation of a height is one of a greater height too
@@ -337,7 +337,7 @@ module Roupe
 
       # The digits of the number, as `str.from_int` writes them: none of a negative number
       private def digits(number)
-        number >= 0 ? number.to_s : "".freeze
+        number >= 0 ? number.to_s : "".freeze.dup
       end
 
       # The term with what it computes of the literals: the numbers of the integers, `+`, `-`, `*`, and the comparisons

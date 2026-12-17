@@ -6,6 +6,11 @@ module Roupe
     #
     # `hard` tells whether the document has a hard line break, which breaks every group around it.
     module Doc
+      type doc = Choice | Concat | Group | Heredoc | Line | Nest | Text
+
+      # A document to print, with its indentation and whether its groups break, `:break` or `:flat`
+      type item = [Integer, Symbol, doc]
+
       data Text(text :: frozen String, hard :: bool)
       end
 
@@ -13,7 +18,7 @@ module Roupe
       data Line(kind :: :hard | :soft | :space, hard :: bool)
       end
 
-      data Concat(parts :: frozen Array⟨Choice | Concat | Group | Heredoc | Line | Nest | Text⟩, hard :: bool)
+      data Concat(parts :: frozen Array⟨doc⟩, hard :: bool)
       end
 
       data Nest(indent :: Integer, doc :: Concat, hard :: bool)
@@ -24,7 +29,7 @@ module Roupe
       end
 
       # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
-      data Choice(flat :: Concat, broken :: Concat, hard :: bool)
+      data Choice(flat :: doc, broken :: doc, hard :: bool)
       end
 
       # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
@@ -36,45 +41,45 @@ module Roupe
       )
       end
 
-      def self.text(text :: view String) → Text
-        new ::Roupe::Formatter::Doc::Text(text: text, hard: false)
+      pure def self.text(text :: view String) → Text
+        new ::Roupe::Formatter::Doc::Text(text: -text, hard: false)
       end
 
-      def self.line → Line
+      pure def self.line → Line
         new ::Roupe::Formatter::Doc::Line(kind: :space, hard: false)
       end
 
-      def self.softline → Line
+      pure def self.softline → Line
         new ::Roupe::Formatter::Doc::Line(kind: :soft, hard: false)
       end
 
-      def self.hardline → Line
+      pure def self.hardline → Line
         new ::Roupe::Formatter::Doc::Line(kind: :hard, hard: true)
       end
 
-      def self.concat(parts :: view Array⟨Concat | Group | Line | Nest | Text⟩) → Concat
+      pure def self.concat(parts :: frozen Array⟨doc⟩) → Concat
         new ::Roupe::Formatter::Doc::Concat(parts: parts, hard: parts.any? { |part| part.hard })
       end
 
-      def self.nest(doc :: Concat) → Nest
+      pure def self.nest(doc :: Concat) → Nest
         new ::Roupe::Formatter::Doc::Nest(indent: 2, doc: doc, hard: doc.hard)
       end
 
-      def self.group(doc :: Concat) → Group
+      pure def self.group(doc :: Concat) → Group
         new ::Roupe::Formatter::Doc::Group(doc: doc, hard: doc.hard)
       end
 
-      def self.choice(flat :: Concat, broken :: Concat) → Choice
+      pure def self.choice(flat :: doc, broken :: doc) → Choice
         # When `flat` has a hard line break, `broken` is always taken
         new ::Roupe::Formatter::Doc::Choice(flat: flat, broken: broken, hard: flat.hard && broken.hard)
       end
 
-      def self.heredoc(opening :: view String, identifier :: view String, lines :: view Array⟨String⟩) → Heredoc
-        new ::Roupe::Formatter::Doc::Heredoc(opening: opening, identifier: identifier, lines: lines, hard: false)
+      pure def self.heredoc(opening :: view String, identifier :: view String, lines :: view Array⟨view String⟩) → Heredoc
+        new ::Roupe::Formatter::Doc::Heredoc(opening: -opening, identifier: -identifier, lines: lines.map { |line| -line }, hard: false)
       end
 
-      def self.join(docs :: view Array⟨Concat | Text⟩, separator :: Concat | Line | Text) → Concat
-        let parts = new Array⟨Concat | Line | Text⟩()
+      pure def self.join(docs :: view Array⟨doc⟩, separator :: doc) → Concat
+        let parts = new Array⟨doc⟩()
         docs.each_with_index do |doc, index|
           if index > 0
             parts << separator
@@ -92,18 +97,23 @@ module Roupe
           @width = width
         end
 
-        def render(doc :: Concat) → fresh String
-          let output = +""
+        def render(doc :: doc) → String
+          let output = "".dup
           var column = 0
           # The indentation is written with the next text, so that empty lines have no spaces
-          var pending_indent = nil
+          var pending_indent = nil :: Integer?
           # The indentation of the line, and the heredocs in it, whose bodies follow it
           var line_indent = 0
-          let heredocs = new Array()
-          let stack = [[0, :break, doc]].dup
+          let heredocs = new Array⟨[Integer, Heredoc]⟩()
+          let stack = new Array⟨item⟩()
+          stack.push([0, :break, doc])
 
           until stack.empty?
-            let indent, mode, current = stack.pop
+            let top = stack.pop
+            unless top
+              break
+            end
+            let indent, mode, current = top
             case current
             when ::Roupe::Formatter::Doc::Text, ::Roupe::Formatter::Doc::Heredoc
               if pending_indent
@@ -157,7 +167,8 @@ module Roupe
 
         # The bodies of the heredocs of the line, after it. Ruby removes the indentation of the lines that are not only
         # spaces and tabs, and does not indent a body without them.
-        private def write_heredocs(output :: String, heredocs :: Array⟨unknown⟩) → void
+        private def write_heredocs(output :: String, heredocs :: Array⟨[Integer, Heredoc]⟩) → void
+          modifies output, heredocs
           heredocs.each do |indent, heredoc|
             output << "\n"
             let indented = heredoc.lines.any? { |line| !line.match?(/\A[ \t]*\z/) }
@@ -165,27 +176,34 @@ module Roupe
               if indented && !line.empty?
                 output << " " * (indent + 2)
               end
-              output << line << "\n"
+              output << line
+              output << "\n"
             end
-            output << " " * indent << heredoc.identifier
+            output << " " * indent
+            output << heredoc.identifier
           end
           heredocs.clear
         end
 
         # Whether `item` and what follows it fit in `remaining` columns, up to the next line break
-        private def fits?(item :: view Array⟨Integer | Concat | Symbol⟩, rest :: view Array⟨frozen Array⟨Integer | Choice | Concat | Line | Nest | Text | Symbol⟩⟩, width :: Integer) → bool
+        private def fits?(first :: item, rest :: view Array⟨item⟩, width :: Float | Integer) → bool
           var remaining = width
-          let stack = [item].dup
+          let stack = new Array⟨item⟩()
+          stack.push(first)
           var rest_index = rest.size - 1
           while remaining >= 0
             if stack.empty?
               if rest_index < 0
                 return true
               end
-              stack.push(rest[rest_index])
+              stack.push(rest.fetch(rest_index))
               rest_index -= 1
             end
-            let indent, mode, current = stack.pop
+            let top = stack.pop
+            unless top
+              return true
+            end
+            let indent, mode, current = top
             case current
             when ::Roupe::Formatter::Doc::Text
               remaining -= current.text.length

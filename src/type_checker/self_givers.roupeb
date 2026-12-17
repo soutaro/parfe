@@ -13,7 +13,8 @@ module Roupe
       end
 
       # The paths of the classes and the modules whose methods give `self`. The objects of `data` do not change.
-      def classes → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      pure def classes → fresh Array⟨frozen Array⟨Symbol⟩⟩
+        diverges
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
         let handing = new Hash⟨Symbol, bool⟩()
         @definitions.class_definitions.each do |definition|
@@ -34,7 +35,8 @@ module Roupe
       end
 
       # Whether the type `self` is in the types of the syntax
-      private def self_type_in?(value :: Symbol | bool | AST::BlockParameterNode | AST::ParametersNode | AST::RequiredParameterNode | AST::RestParameterNode | AST::Types::node | Location | view Array⟨AST::RequiredParameterNode | AST::Types::Name | AST::Types::Unknown | Symbol⟩ | nil) → bool
+      private pure def self_type_in?(value :: unknown) → bool
+        diverges
         case value
         when AST::Types::Self
           true
@@ -49,21 +51,23 @@ module Roupe
         end
       end
 
-      private def method_gives_self?(method :: MethodDefinition, handing :: view Hash⟨Symbol, bool⟩) → bool
+      private pure def method_gives_self?(method :: MethodDefinition, handing :: view Hash⟨Symbol, bool⟩) → bool
+        diverges
         let node = method.node
         let body = node ? node.body : nil
         unless node && body
           return false
         end
         # `self` at the end of a method that returns `self` is the receiver, as its caller has it
-        if node.return_type.is_a?(AST::Types::Self) && body.is_a?(AST::StatementsNode) && body.body[-1].is_a?(AST::SelfNode)
+        if node.return_type.is_a?(AST::Types::Self) && body.is_a?(AST::StatementsNode) && body.body.last.is_a?(AST::SelfNode)
           return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing) }
         end
         self_given?(body, handing)
       end
 
       # Whether `self` is a value in the code, and not only the receiver of calls
-      private def self_given?(value :: Symbol | bool | AST::node | AST::Types::Name | AST::Spec::Call | AST::Spec::Comparison | AST::Spec::Variable | Integer | Location | view String | view Array⟨AST::node | AST::Types::Name | AST::Spec::Call | AST::Spec::Variable | Symbol⟩ | nil, handing :: view Hash⟨Symbol, bool⟩) → bool
+      private pure def self_given?(value :: unknown, handing :: view Hash⟨Symbol, bool⟩) → bool
+        diverges
         case value
         when AST::SelfNode
           true
@@ -72,7 +76,10 @@ module Roupe
           if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && handing.key?(value.name)
             return true
           end
-          value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(AST::SelfNode)) && self_given?(field, handing) }
+          value.to_h.to_a.any? do |entry|
+            let name, field = entry
+            !(name == :receiver && receiver.is_a?(AST::SelfNode)) && self_given?(field, handing)
+          end
         when Array
           value.any? { |element| self_given?(element, handing) }
         when Location

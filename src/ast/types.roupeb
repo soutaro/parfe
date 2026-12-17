@@ -33,7 +33,7 @@ module Roupe
       end
 
       # `[A, B]`
-      data Tuple(types :: frozen Array⟨Name | Optional⟩, location :: Location)
+      data Tuple(types :: frozen Array⟨node⟩, location :: Location)
       end
 
       # `{ name: String, age: Integer }`
@@ -41,7 +41,7 @@ module Roupe
       end
 
       # `name: String` in a record type
-      data RecordField(name :: Symbol, type :: Name, location :: Location)
+      data RecordField(name :: Symbol, type :: node, location :: Location)
       end
 
       # `{ n :: Integer where n ≥ 0 }`, the values of `type` of which `formula` holds. `@balance :: Integer where
@@ -49,8 +49,8 @@ module Roupe
       # refinement as their type, whose `name` is the instance variable or the field.
       data Refinement(
         name :: Symbol,
-        type :: Name | Optional,
-        formula :: Spec::Binary | Spec::Comparison,
+        type :: node,
+        formula :: Spec::node,
         location :: Location
       )
       end
@@ -58,7 +58,7 @@ module Roupe
       # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
       data Function(
         parameters :: frozen Array⟨node⟩,
-        self_type :: Name?,
+        self_type :: node?,
         return_type :: node,
         raises :: frozen Array⟨Name⟩,
         location :: Location
@@ -85,16 +85,17 @@ module Roupe
       # Whether `frozen` is written in the type, of a class, of a member of a union, or of the base of a refinement,
       # without its aliases: a parameter, an instance variable, a field, the value of a method, or an annotation of the
       # type freezes what it takes, which the emitter writes and the type checker reads
-      def self.frozen?(ty :: node) → bool
+      pure def self.freezing?(ty :: node?) → bool
+        decreases ty
         case ty
         when ::Roupe::AST::Types::Name
           ty.ownership == :frozen
         when ::Roupe::AST::Types::Optional
-          frozen?(ty.type)
+          freezing?(ty.type)
         when ::Roupe::AST::Types::Union
-          ty.types.any? { |member| frozen?(member) }
+          ty.types.any? { |member| freezing?(member) }
         when ::Roupe::AST::Types::Refinement
-          frozen?(ty.type)
+          freezing?(ty.type)
         else
           false
         end
@@ -102,7 +103,8 @@ module Roupe
 
       # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
       # `data` of such a type takes nil where `new` does not give it
-      def self.nilable?(ty :: node) → bool
+      pure def self.nilable?(ty :: node) → bool
+        diverges
         case ty
         when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
           true

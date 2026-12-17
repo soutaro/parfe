@@ -40,10 +40,10 @@ module Roupe
       var @count :: Integer
       var @unfolding :: Recursions::Unfolding?
 
-      ROUNDS = 3
+      ROUNDS = 3 :: Integer
 
       # The most instances of the quantifiers of a query
-      LIMIT = 1000
+      LIMIT = 1000 :: Integer
 
       # A quantifier that is written for the indexes: `atom` is the formula that stands for it, and `holds` whether it
       # is written where the atom is true, or where it is false
@@ -162,7 +162,7 @@ module Roupe
           name = @values.fresh("quantifier", new Types::Bool())
           @atoms[quantifier] = name
         end
-        let atom = SMT.equality(SMT.name(name), SMT.name("v.true"))
+        let atom = SMT.equality(SMT.named(name), SMT.named("v.true"))
         var sides = @sides[quantifier] || []
         let needed = side == 0 ? [true, false] : [side > 0]
         needed.each do |holds|
@@ -184,7 +184,7 @@ module Roupe
         end
         if quantifier.set
           # A member of the set, whose type the query says of the members of its set
-          let found = SMT.name(@values.fresh("member", new Types::Unknown()))
+          let found = SMT.named(@values.fresh("member", new Types::Unknown()))
           @members[found.to_s] = found
           let within, matter = instance(quantifier, holds, found)
           let guard = holds ? SMT.negation(atom) : atom
@@ -192,7 +192,7 @@ module Roupe
           return
         end
         let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
-        let index = SMT.apply("int.of", [SMT.name(@values.fresh("index", integer))])
+        let index = SMT.apply("int.of", [SMT.named(@values.fresh("index", integer))])
         @indexes[index.to_s] = index
         let member = holds ? membership(quantifier) : nil
         if member

@@ -17,8 +17,9 @@ class ParserTest < Minitest::Test
   def dump(node)
     case node
     when ::Data
+      # The numbers of the declarations are checked apart, in `test_declaration_ids`
       fields = node.to_h.reject do |key, value|
-        key.end_with?("location") || value.nil? || value == [] || value == false || value == :public
+        key.end_with?("location") || key == :id || value.nil? || value == [] || value == false || value == :public
       end
       fields = fields.transform_values { |value| dump(value) }
       name = node.class.name.split("::").last.to_sym
@@ -340,6 +341,25 @@ class ParserTest < Minitest::Test
     assert_equal [:YieldNode, { arguments: [int(1), int(2)] }], statement("yield 1, 2")
     assert_equal call(:add_error, receiver: call(:typing), arguments: [[:YieldNode]]), statement("typing.add_error yield")
     assert_equal [:SuperNode, { arguments: [int(1)] }], statement("super(1)")
+  end
+
+  def test_declaration_ids
+    program = parse(<<~ROUPE).program
+      class A
+        def a → void
+        end
+
+        lemma total(n :: Integer)
+          ensures n = n
+        end
+
+        def self.b → void
+        end
+      end
+    ROUPE
+    body = program.statements.body.first.body.body
+    assert_equal [0, 1, 2], body.map(&:id)
+    assert_equal [["test.roupe", 0], ["test.roupe", 2]], [body.first, body.last].map { |node| Roupe::AST.key(node) }
   end
 
   def test_def

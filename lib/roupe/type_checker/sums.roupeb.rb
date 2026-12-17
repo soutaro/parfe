@@ -40,7 +40,7 @@ module Roupe
         @sequences = ::Hash.new()
         # The functions and the sequences that are written
         @defined = ::Hash.new()
-        @origins = [].freeze
+        @origins = ::Array.new()
         @count = 0
       end
 
@@ -55,27 +55,35 @@ module Roupe
 
       # The assertions without sums, and what their functions are
       def expand(assertions)
+
         unless assertions.any? { |assertion| ::Roupe::TypeChecker::SMT.summed?(assertion) }
-          return assertions
+          return assertions.dup
         end
         written = assertions.map { |assertion| replace(assertion) }
-        pending = written
+        pending = written.dup
         round = 0
-        until pending.empty? || round >= ::Roupe::TypeChecker::Sums::ROUNDS
-          pending.each { |assertion| collect_sequences(assertion) }
-          pending = ::Array.new()
-          @summands.values.each do |summand|
-            @sequences.to_a.each do |key, sequence|
-              defined = "#{summand.function} #{key}"
+        rounds = ::Roupe::TypeChecker::Sums::ROUNDS
+        while !pending.empty? && round < rounds
+
+          terms = pending
+          terms.each { |assertion| collect_sequences(assertion) }
+          found = ::Array.new()
+          summands = @summands.values
+          summands.each do |summand|
+            sequences = @sequences.to_a
+            sequences.each do |entry|
+              key, sequence = entry
+              defined = "#{summand.function} #{key}".freeze
               if @defined.key?(defined) || @count >= ::Roupe::TypeChecker::Sums::LIMIT
                 next
               end
               @defined[defined] = true
               @count += 1
-              pending << replace(definition(summand, sequence))
+              found << replace(definition(summand, sequence))
             end
           end
-          written += pending
+          written.concat(found)
+          pending = found
           round += 1
         end
         written
@@ -83,6 +91,7 @@ module Roupe
 
       # The term without sums
       def replace(subject)
+
         case subject
         when ::Roupe::TypeChecker::SMT::Sum
           ::Roupe::TypeChecker::SMT.apply(function_of(subject), [replace(subject.sequence)].freeze)
@@ -95,24 +104,30 @@ module Roupe
 
       # The name of the function of the term of the sum
       private def function_of(sum)
-        body = normalize(sum, 0).body
-        key = body.to_s
+        normalized = normalize(sum, 0)
+        unless normalized.is_a?(::Roupe::TypeChecker::SMT::Sum)
+          raise "a sum is normalized to a sum".freeze
+        end
+        body = normalized.body
+        key = body.to_s.freeze
         summand = @summands[key]
         unless summand
           summand = ::Roupe::TypeChecker::Sums::Summand.new(function: "sum.#{@summands.size}", body: body)
           @summands[key] = summand
-          @sequences[::Roupe::TypeChecker::SMT.empty_sequence.to_s] = ::Roupe::TypeChecker::SMT.empty_sequence
+          @sequences[::Roupe::TypeChecker::SMT.empty_sequence.to_s.freeze] = ::Roupe::TypeChecker::SMT.empty_sequence
         end
-        summand.function
+        (summand.function).freeze
       end
 
-      # The term with the variables of its sums named by how deep they are, from `depth`
+      # The term with the variables of its sums named by how deep they are, from `depth`: the inner sums are named
+      # first, so that the variable of a sum is not the name of one in its body
       private def normalize(subject, depth)
+
         case subject
         when ::Roupe::TypeChecker::SMT::Sum
-          variable = ::Roupe::TypeChecker::SMT.name("?.#{depth}")
-          body = ::Roupe::TypeChecker::SMT.substitute(subject.body, subject.variable.name, variable, [].freeze)
-          ::Roupe::TypeChecker::SMT::Sum.new(variable: variable, sequence: normalize(subject.sequence, depth), body: normalize(body, depth + 1))
+          variable = ::Roupe::TypeChecker::SMT.named("?.#{depth}")
+          body = ::Roupe::TypeChecker::SMT.substitute(normalize(subject.body, depth + 1), subject.variable.name, variable, ::Array.new())
+          ::Roupe::TypeChecker::SMT::Sum.new(variable: variable, sequence: normalize(subject.sequence, depth), body: body)
         when ::Roupe::TypeChecker::SMT::Apply
           ::Roupe::TypeChecker::SMT.summed?(subject) ? ::Roupe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
         else
@@ -134,11 +149,12 @@ module Roupe
 
       # The sequences in the term that are written with their elements or their parts
       private def collect_sequences(subject)
+
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return
         end
         if subject.function == "seq.unit".freeze || (subject.function == "seq.++".freeze && subject.arguments.size > 1)
-          @sequences[subject.to_s] = subject
+          @sequences[subject.to_s.freeze] = subject
         end
         subject.arguments.each { |argument| collect_sequences(argument) }
       end

@@ -13,13 +13,17 @@ module Roupe
   class Environment
     let @declarations :: own Hash⟨frozen Array⟨Symbol⟩, Declaration⟩
     let @diagnostics :: own Array⟨Diagnostic⟩
-    let @implementations :: own Hash⟨frozen Array⟨Symbol⟩, Array⟨String⟩⟩
+    let @implementations :: own Hash⟨frozen Array⟨Symbol⟩, own Array⟨frozen String⟩⟩
     let @internal :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
-    let @erased :: own Hash⟨Array⟨Symbol⟩, bool⟩
+    let @erased :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
     var @implementation :: bool
     let @implementation_sources :: own Hash⟨frozen String, bool⟩
-    let @superclasses :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨AST::Types::Name | Array⟨unknown⟩⟩⟩
+    let @superclasses :: own Hash⟨frozen Array⟨Symbol⟩, [AST::Types::Name, frozen Array⟨Symbol⟩]⟩
     let @unchecked :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
+
+    # The classes of `StandardError` marked `unchecked` whose superclasses are not, and those that are not whose
+    # superclasses are
+    type boundaries = [frozen Array⟨frozen Array⟨Symbol⟩⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩]
 
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`, and `kind` is `:class`, `:module`, `:data`,
     # `:interface`, or `:constant`. `extern` tells whether it is declared in `extern`, whose `feature` is the name to
@@ -39,11 +43,14 @@ module Roupe
     end
 
     # The statements in a body that nest declarations, and are not members
-    NESTED = [
-      ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
-      ::Roupe::AST::ExtensionNode, ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ImportNode,
-      ::Roupe::AST::ExternNode
-    ]
+    pure def self.nested?(node :: AST::node) → bool
+      case node
+      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
+        ::Roupe::AST::ExtensionNode, ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ConstantWriteNode,
+        ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode then true
+      else false
+      end
+    end
 
     attr_reader :diagnostics
 
@@ -67,12 +74,14 @@ module Roupe
 
     # Adds the declarations of a specification, or of a file of `extern`
     def add(program :: AST::ProgramNode) → void
+      modifies self
       @implementation = false
       collect(program.statements, [], false, nil)
     end
 
     # Adds the declarations of an implementation, after the specifications
     def add_implementation(program :: AST::ProgramNode) → void
+      modifies self
       @implementation = true
       @implementation_sources[program.location.source.name] = true
       collect(program.statements, [], false, nil)
@@ -80,35 +89,35 @@ module Roupe
     end
 
     # The names of the files that implement the class at the absolute path
-    def implementations(path :: view Array⟨Symbol⟩) → fresh Array⟨String⟩
-      @implementations[path] || []
+    pure def implementations(path :: view Array⟨Symbol⟩) → view Array⟨frozen String⟩
+      @implementations[path] || ([] :: frozen Array⟨frozen String⟩)
     end
 
     # Whether only the implementations declare the constant at the absolute path
-    def internal?(path :: view Array⟨Symbol⟩) → bool
+    pure def internal?(path :: view Array⟨Symbol⟩) → bool
       @internal.key?(path)
     end
 
     # Whether the source is of an implementation, which can name what is internal
-    def implementation_source?(source :: Source) → bool
+    pure def implementation_source?(source :: Source) → bool
       @implementation_sources.key?(source.name)
     end
 
     # The declaration at the absolute path, or nil
-    def declaration(path :: view Array⟨Symbol⟩) → Declaration?
+    pure def declaration(path :: view Array⟨Symbol⟩) → Declaration?
       @declarations[path]
     end
 
     # Whether the constant at the absolute path is of the core: declared in `extern` without a feature, as the classes
     # of Ruby that every program has
-    def core?(path :: view Array⟨Symbol⟩) → bool
+    pure def core?(path :: view Array⟨Symbol⟩) → bool
       let declaration = @declarations[path]
       !declaration.nil? && declaration.extern && declaration.feature.nil?
     end
 
     # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
     # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
-    def unchecked?(path :: view Array⟨Symbol⟩) → bool
+    pure def unchecked?(path :: view Array⟨Symbol⟩) → bool
       @unchecked.key?(path)
     end
 
@@ -116,7 +125,7 @@ module Roupe
     # superclasses are not, and those that are not whose superclasses are, as `Psych::Exception` of `RuntimeError`. An
     # exception of a class that no file declares, as `Encoding::CompatibilityError`, is as the nearest of its ancestors
     # that a file declares, and so the nearest of these.
-    def exception_boundaries → view Array⟨Array⟨Array⟨unknown⟩⟩⟩
+    pure def exception_boundaries → boundaries
       let unchecked = new Array⟨frozen Array⟨Symbol⟩⟩()
       let checked = new Array⟨frozen Array⟨Symbol⟩⟩()
       @declarations.each_value do |declaration|
@@ -130,62 +139,71 @@ module Roupe
           end
         end
       end
-      [unchecked.sort, checked.sort]
+      [unchecked.sort.freeze, checked.sort.freeze]
     end
 
     # The classes that are not marked `unchecked` and whose superclasses are, which inherit the class at the path
-    def checked_under(path :: view Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
-      exception_boundaries[1].select { |checked| inherits?(checked, path) }
+    pure def checked_under(path :: view Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      let _unchecked, checked = exception_boundaries
+      checked.select { |name| inherits?(name, path) }
     end
 
     # Whether the class at the path inherits `StandardError`, or is it
-    def standard_error?(path :: view Array⟨Symbol⟩) → bool
+    pure def standard_error?(path :: view Array⟨Symbol⟩) → bool
       inherits?(path, [:StandardError])
     end
 
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
-    def erased?(path :: view Array⟨Symbol⟩) → bool
+    pure def erased?(path :: view Array⟨Symbol⟩) → bool
       @erased.key?(path)
     end
 
     # All that the environment has of the declarations, for a digest of them: not their errors, and not the names of
     # the files of the implementations, as the digest of a location is whether it is of one of them
-    def contents → view Array⟨frozen Hash⟨Array⟨unknown⟩, bool | Declaration | Array⟨unknown⟩⟩⟩
+    pure def contents → frozen Array⟨unknown⟩
       [@declarations, @implementations, @internal, @erased, @superclasses, @unchecked]
     end
 
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first
     # name is looked up in `scopes`, innermost first, unless the path is `absolute`.
-    def resolve(names :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩
-      var path = absolute ? [names[0]] : resolve_name(names[0], scopes)
-      if path.nil? || !@declarations.key?(path)
+    pure def resolve(names :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩?
+      let first = names.fetch(0)
+      let base = absolute ? [first] : resolve_name(first, scopes)
+      if base.nil? || !@declarations[base]
         return nil
       end
-      names.drop(1).each do |name|
-        path = path + [name]
-        unless @declarations.key?(path)
+      let path = base.dup
+      var index = 1
+      while index < names.size
+        decreases names.size - index
+        path << names.fetch(index)
+        unless @declarations[path]
           return nil
         end
+        index += 1
       end
-      path
+      # The loop reads the path as a value, which a later round could have kept: the result is a copy
+      path.dup
     end
 
     # Whether `ancestor` is the class at the path or one of its superclasses
-    def inherits?(path :: view Array⟨Symbol⟩, ancestor :: view Array⟨Symbol⟩) → bool
-      let seen = new Hash⟨Array⟨Symbol⟩, bool⟩()
-      var current = path
-      while current && !seen.key?(current)
+    pure def inherits?(path :: view Array⟨Symbol⟩, ancestor :: view Array⟨Symbol⟩) → bool
+      # A chain of superclasses without a cycle has at most one class more than the classes that have superclasses
+      var rounds = @superclasses.size + 1
+      var current = path :: view Array⟨Symbol⟩?
+      while current && rounds > 0
+        decreases rounds
         if current == ancestor
           return true
         end
-        seen[current] = true
         current = superclass_path(current)
+        rounds -= 1
       end
       false
     end
 
     # The absolute path of the superclass of the class at the path, looked up from the namespaces around it
-    def superclass_path(path :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩ | nil
+    pure def superclass_path(path :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩?
       let written = @superclasses[path]
       unless written
         return nil
@@ -196,28 +214,35 @@ module Roupe
     end
 
     # A name is looked up in each namespace and then in its imports, and the inheritance is not looked at
-    private def resolve_name(name :: Symbol, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩
-      scopes.each do |scope|
+    private pure def resolve_name(name :: Symbol, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩?
+      var index = 0
+      while index < scopes.size
+        decreases scopes.size - index
+        let scope = scopes.fetch(index)
         let path = scope.namespace + [name]
-        if @declarations.key?(path)
+        if @declarations[path]
           return path
         end
         let imported = scope.imports[name]
         if imported
-          return imported
+          return imported.dup
         end
+        index += 1
       end
       nil
     end
 
-    private def collect(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩, external :: bool, feature :: nil) → void
+    private def collect(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, external :: bool, feature :: frozen String?) → void
+      modifies self
+      decreases statements
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::ClassNode
-          let path = namespace + [statement.name]
-          let definition = !statement.superclass.nil? || members?(statement.body)
-          if statement.superclass && !@superclasses.key?(path)
-            @superclasses[path] = [statement.superclass, namespace]
+          let path = (namespace + [statement.name]).freeze
+          let superclass = statement.superclass
+          let definition = !superclass.nil? || members?(statement.body)
+          if superclass && !@superclasses.key?(path)
+            @superclasses[path] = [superclass, namespace]
           end
           declare(path, :class, external, feature, definition, statement.name_location)
           if statement.unchecked
@@ -232,32 +257,31 @@ module Roupe
           end
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::ModuleNode
-          let path = namespace + [statement.name]
+          let path = (namespace + [statement.name]).freeze
           declare(path, :module, external, feature, members?(statement.body), statement.name_location)
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::DataNode
-          let path = namespace + [statement.name]
+          let path = (namespace + [statement.name]).freeze
           declare(path, :data, external, feature, true, statement.name_location)
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::InterfaceNode
-          declare(namespace + [statement.name], :interface, external, feature, true, statement.name_location)
+          declare((namespace + [statement.name]).freeze, :interface, external, feature, true, statement.name_location)
         when ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
-          declare(namespace + [statement.name], :constant, external, feature, true, statement.location)
+          declare((namespace + [statement.name]).freeze, :constant, external, feature, true, statement.location)
         when ::Roupe::AST::ExternNode
           collect(statement.statements, namespace, true, statement.feature)
         when ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
-          @erased[namespace + [statement.name]] = true
+          @erased[(namespace + [statement.name]).freeze] = true
         end
       end
     end
 
-    private def members?(body :: AST::StatementsNode) → bool
-      body.body.any? do |statement|
-        ::Roupe::Environment::NESTED.none? { |klass| statement.is_a?(klass) }
-      end
+    private pure def members?(body :: AST::StatementsNode) → bool
+      body.body.any? { |statement| !::Roupe::Environment.nested?(statement) }
     end
 
-    private def declare(path :: view Array⟨Symbol⟩, kind :: :class | :constant | :interface | :module, external :: bool, feature :: nil, definition :: bool, location :: Location) → Declaration
+    private def declare(path :: frozen Array⟨Symbol⟩, kind :: :class | :constant | :data | :interface | :module, external :: bool, feature :: frozen String?, definition :: bool, location :: Location) → void
+      modifies self
       let declaration = new ::Roupe::Environment::Declaration(
         path: path, kind: kind, extern: external, feature: feature, definition: definition, location: location
       )
@@ -269,9 +293,12 @@ module Roupe
           @diagnostics << new ::Roupe::Diagnostic(message: "`#{name}` is of `extern`, which has no implementation", location: location)
         elsif kind == :class && (existing.kind == :class || existing.kind == :data) || kind == :module && existing.kind == :module
           if definition
-            let files = (@implementations[path] ||= new Array())
-            unless files.include?(location.source.name)
-              files << location.source.name
+            let file = location.source.name
+            let files = @implementations[path]
+            if files.nil?
+              @implementations[path] = [file].dup
+            elsif !files.include?(file)
+              files << file
             end
           end
         else

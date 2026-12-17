@@ -343,6 +343,10 @@ module Roupe
         @classes.values
       end
 
+      def class_count
+        @classes.size
+      end
+
       def class_definition(name)
         @classes[name]
       end
@@ -398,7 +402,7 @@ module Roupe
         [::Roupe::Environment::Scope.new(namespace: [].freeze, imports: {}.freeze)].freeze
       end
 
-      def error(message, location)
+      def error(message, location); message.freeze
         @diagnostics << ::Roupe::Diagnostic.new(message: message, location: location)
       end
 

@@ -126,7 +126,7 @@ module Roupe
       let @checked :: own Hash⟨frozen String, bool⟩
       let @gives :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
       let @ancestors :: own Hash⟨frozen Array⟨Symbol⟩, Array⟨Array⟨unknown⟩⟩⟩
-      let @measure_calls :: MeasureCalls
+      let @measure_calls :: own MeasureCalls
       let @recursions :: Recursions
       let @recursing :: own Array⟨Recursing⟩
       var @ending :: Array⟨frozen String⟩
@@ -148,16 +148,16 @@ module Roupe
       var @x :: unknown
 
       # The most texts of a query that are compared, each with each
-      COMPARED_TEXTS = 20
+      COMPARED_TEXTS = 20 :: Integer
 
       # What an error says after its message, before the values of a counterexample
-      VALUES_MARK = ", when "
+      VALUES_MARK = ", when " :: frozen String
 
       # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      OBSERVED = [[:Array], [:Hash], [:String], [:Set]]
+      OBSERVED = [[:Array], [:Hash], [:String], [:Set]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
 
       # The functions of the sets and of the maps, which a query defines with the arrays
-      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"]
+      SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"] :: frozen Array⟨frozen String⟩
 
       def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: view Array⟨unknown⟩, solver :: SMT::Solver) → void
         @definitions = definitions
@@ -222,26 +222,26 @@ module Roupe
       # which one error says, where the first of them is
       attr_reader :unavailable
 
-      private def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
+      private def error(message :: frozen String, location :: Location) → void
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # --- Values
 
       def nil_value → SMT::Name
-        SMT.name("v.nil")
+        SMT.named("v.nil")
       end
 
       def true_value → SMT::Name
-        SMT.name("v.true")
+        SMT.named("v.true")
       end
 
       def false_value → SMT::Name
-        SMT.name("v.false")
+        SMT.named("v.false")
       end
 
       def symbol_value(symbol :: Symbol) → SMT::Name
-        SMT.name("v.:#{symbol}")
+        SMT.named("v.:#{symbol}")
       end
 
       def integer_value(number :: Integer) → SMT::Apply
@@ -259,7 +259,7 @@ module Roupe
 
       # A new value of the type
       def fresh(label :: view String, subject :: Types::ty) → SMT::Name
-        SMT.name(@values.fresh(label, subject))
+        SMT.named(@values.fresh(label, subject))
       end
 
       # The fact that the value has the type
@@ -325,7 +325,7 @@ module Roupe
           return
         end
         @checked[key] = true
-        let term = refinement_formula(refinement, SMT.name("value"))
+        let term = refinement_formula(refinement, SMT.named("value"))
         unless term
           return
         end
@@ -1440,7 +1440,7 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        let variable = SMT.name("?#{@binding}")
+        let variable = SMT.named("?#{@binding}")
         @binding += 1
         let bound = new Bound(term: variable, type: elements)
         let body = value(node.body, scope.with(variables: scope.variables.merge({ binder.name => bound })), new Hash())
@@ -1912,7 +1912,7 @@ module Roupe
         end
         @ghost_reads += 1
         let elements = SMT.sequence_of(sequence.term)
-        let variable = SMT.name("?#{@binding}")
+        let variable = SMT.named("?#{@binding}")
         let term = new SMT::Quantifier(
           kind: :exists, variable: variable, low: SMT.number(0), high: SMT.apply("seq.len", [elements]),
           body: SMT.equality(SMT.apply("seq.nth", [elements, variable]), element.term)
@@ -1933,7 +1933,7 @@ module Roupe
           @given = given
           return formula(node.body, scope, new Hash())
         end
-        let variable = SMT.name("?#{@binding}")
+        let variable = SMT.named("?#{@binding}")
         let domain = binder.domain
         if domain.is_a?(AST::Spec::Range)
           let low = number(domain.left, scope, labels)
@@ -2016,7 +2016,7 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        let variable = SMT.name("?#{@binding}")
+        let variable = SMT.named("?#{@binding}")
         @binding += 1
         let bound = new Bound(term: variable, type: elements)
         let body = summation(node, binders.drop(1), scope.with(variables: scope.variables.merge({ binder.name => bound })), new Hash())
@@ -2177,7 +2177,7 @@ module Roupe
         definition.node.parameters.each_with_index do |parameter, index|
           let parameter_name = "?r.#{index}"
           parameters << parameter_name
-          variables[parameter.name] = new Bound(term: SMT.name(parameter_name), type: @definitions.resolve(parameter.type, context))
+          variables[parameter.name] = new Bound(term: SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
         let found = measure_term(definition, variables, state)
         unless found
@@ -3124,7 +3124,7 @@ module Roupe
         if templates.any? { |template| template.nil? }
           return nil
         end
-        let height = SMT.name("?r.k")
+        let height = SMT.named("?r.k")
         let smaller = SMT.integer(SMT.apply("-", [SMT.number_of(height), SMT.number(1)]))
         let prefixed = templates.map do |template|
           let derived = prefix_calls(template.body, group, smaller)
@@ -3619,7 +3619,7 @@ module Roupe
         path
       end
 
-      private def unsupported(node)
+      private def unsupported(node :: AST::Spec::node) → nil
         error("`#{node.location.text}` is not supported in contracts yet", node.location)
         nil
       end
@@ -3733,7 +3733,7 @@ module Roupe
         constant.start_with?("v.:") ? constant.delete_prefix("v.:").to_sym.inspect : constant.delete_prefix("v.")
       end
 
-      private def constant_type(constant)
+      private pure def constant_type(constant :: view String) → Types::ty
         case constant
         when "v.nil" then new Types::Nil()
         when "v.true" then new Types::Literal(value: true)
@@ -3792,7 +3792,7 @@ module Roupe
         # What a field was where the method began is said only of a field that is read so
         let read = assertions.reject { |assertion| unread?(assertion, applied) }
         let known = known_objects(read, named.keys, making)
-        var terms = new Hash().compare_by_identity
+        var terms = new Hash⟨Integer, SMT::term⟩()
         let expanded_assertions = read.map { |assertion| expand(assertion, objects, known, making, terms) }
         let state_applications = new Array⟨SMT::Apply⟩()
         expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
@@ -3809,7 +3809,7 @@ module Roupe
         let variables = found.keys.select { |name| !@values.type_of(name).nil? }
         let type_facts = variables.filter_map do |name|
           let declared = @values.type_of(name)
-          declared ? type_fact(SMT.name(name), declared) : nil
+          declared ? type_fact(SMT.named(name), declared) : nil
         end
         applications.uniq.each do |application|
           let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
@@ -3975,13 +3975,13 @@ module Roupe
         end
         variables.each { |name| commands << "(declare-const #{SMT.quote(name)} Value)" }
         terms = new Array()
-        variables.each { |name| terms << SMT.name(name) }
+        variables.each { |name| terms << SMT.named(name) }
         applications.uniq.each { |application| terms << application }
         integers.uniq.each { |integer| terms << integer }
         # The texts that are written have names, which the terms are written with
         let text_names = new Hash⟨frozen String, SMT::Name⟩()
-        let texts_written = new Hash().compare_by_identity
-        let classes_written = new Hash().compare_by_identity
+        let texts_written = new Hash⟨Integer, SMT::term⟩()
+        let classes_written = new Hash⟨Integer, SMT::term⟩()
         let asserted = (class_facts(paths, constants, terms, intervals) + all).map do |assertion|
           "(assert #{SMT.shared_text(numbered_classes(name_texts(assertion, text_names, texts_written), intervals, classes_written))})"
         end
@@ -3990,7 +3990,7 @@ module Roupe
         # The characters of those that are texts
         let characters = written ? shown.flat_map { |term| [SMT.text_of(term), instance_of([:text], term)] } : []
         let asked = shown + numbers + characters
-        let asked_texts = asked.map { |term| numbered_classes(name_texts(term, text_names), intervals).to_s }
+        let asked_texts = asked.map { |term| numbered_classes(name_texts(term, text_names, new Hash⟨Integer, SMT::term⟩()), intervals, new Hash⟨Integer, SMT::term⟩()).to_s }
         text_names.each_value do |name|
           commands << "(declare-const #{name} Value)"
           commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
@@ -4069,20 +4069,21 @@ module Roupe
       end
 
       # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
-      # `written` has the terms that are written so, by the terms, which are the same objects in many places of a query,
-      # and a term without them is itself
-      private def numbered_classes(subject :: SMT::term, intervals :: view Hash⟨frozen String, frozen Array⟨Integer⟩⟩, written = new Hash().compare_by_identity :: view Hash⟨SMT::Apply, SMT::Apply⟩) → SMT::term
+      # `written` has the terms that are written so, by the `object_id` of the terms, which are the same objects in many
+      # places of a query, and a term without them is itself
+      private def numbered_classes(subject :: SMT::term, intervals :: view Hash⟨frozen String, frozen Array⟨Integer⟩⟩, written :: Hash⟨Integer, SMT::term⟩) → SMT::term
+        modifies written
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = written[subject]
+        let found = written[subject.object_id]
         if found
           return found
         end
         let arguments = subject.arguments.map { |argument| numbered_classes(argument, intervals, written) }
         let interval = subject.function.start_with?("is ") ? intervals[subject.function.delete_prefix("is ")] : nil
         let value = arguments[0]
-        written[subject] =
+        written[subject.object_id] =
           if interval && value
             let first, last = interval
             let number = SMT.apply("class.of", [value])
@@ -4165,7 +4166,7 @@ module Roupe
           return []
         end
         let making = variables.any? { |name| @values.initializing?(name) }
-        let candidates = variables.select { |name| allocated?(@values.type_of(name)) }.map { |name| SMT.name(name) }
+        let candidates = variables.select { |name| allocated?(@values.type_of(name)) }.map { |name| SMT.named(name) }
         applications.each do |application|
           let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
           # The states of the objects of `extern` are not objects
@@ -4180,7 +4181,7 @@ module Roupe
           candidates.each_with_index do |candidate, index|
             let before = ages.fetch(index)
             if stamp && before && before < stamp
-              facts << SMT.negation(SMT.equality(SMT.name(name), candidate))
+              facts << SMT.negation(SMT.equality(SMT.named(name), candidate))
             end
           end
         end
@@ -4338,15 +4339,16 @@ module Roupe
       # The term with a name for each text `(v.text t)` whose characters are written: Z3 does not decide a query where
       # a function of the values is of characters as those of `n.to_s`, and it decides the one where a name has them.
       # `named` has the names by the characters, and a name is the text of its characters, as any value of `text` is.
-      private def name_texts(subject :: SMT::term, named :: view Hash⟨frozen String, SMT::Name⟩, written = new Hash().compare_by_identity :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+      private def name_texts(subject :: SMT::term, named :: view Hash⟨frozen String, SMT::Name⟩, written :: Hash⟨Integer, SMT::term⟩) → SMT::term
+        modifies written
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = written[subject]
+        let found = written[subject.object_id]
         if found
           return found
         end
-        written[subject] = name_text(subject, named, written)
+        written[subject.object_id] = name_text(subject, named, written)
       end
 
       private def name_text(subject :: SMT::Apply, named :: Hash⟨frozen String, SMT::Name⟩, written :: view Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
@@ -4359,7 +4361,7 @@ module Roupe
         var name = named[key]
         unless name
           # A name of a value has no space
-          name = SMT.name("text #{named.size}")
+          name = SMT.named("text #{named.size}")
           named[key] = name
         end
         name
@@ -4414,7 +4416,7 @@ module Roupe
         names.each_key do |name|
           let declared = @values.type_of(name)
           if declared
-            facts.concat(whole_facts(SMT.name(name), declared, nil, fields, state))
+            facts.concat(whole_facts(SMT.named(name), declared, nil, fields, state))
           end
         end
         applications.uniq.each do |application|
@@ -4482,7 +4484,7 @@ module Roupe
           end
         end
         let values = applications.dup
-        variables.each { |name| values << SMT.name(name) }
+        variables.each { |name| values << SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:seq], value), SMT.equality(value, SMT.sequence(SMT.apply("seq.of", [value]))))
         end
@@ -4501,7 +4503,7 @@ module Roupe
           end
         end
         let values = applications.dup
-        variables.each { |name| values << SMT.name(name) }
+        variables.each { |name| values << SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:map], value), SMT.equality(value, SMT.map(SMT.apply("map.of", [value]))))
         end
@@ -4520,7 +4522,7 @@ module Roupe
           end
         end
         let values = applications.dup
-        variables.each { |name| values << SMT.name(name) }
+        variables.each { |name| values << SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:set], value), SMT.equality(value, SMT.set(SMT.apply("set.of", [value]))))
         end
@@ -4548,7 +4550,7 @@ module Roupe
           end
         end
         let values = applications.dup
-        variables.each { |name| values << SMT.name(name) }
+        variables.each { |name| values << SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:text], value), SMT.equality(value, SMT.text(SMT.apply("text.of", [value]))))
         end
@@ -4566,7 +4568,7 @@ module Roupe
           end
         end
         let values = applications.dup
-        variables.each { |name| values << SMT.name(name) }
+        variables.each { |name| values << SMT.named(name) }
         values.each do |value|
           facts << SMT.implication(instance_of([:Integer], value), SMT.equality(value, SMT.integer(SMT.apply("int.of", [value]))))
         end
@@ -4614,7 +4616,7 @@ module Roupe
         names.each do |name|
           # The names of the values, which the versions of `=frame` are not
           unless @values.type_of(name).nil?
-            values << SMT.name(name)
+            values << SMT.named(name)
           end
         end
         let candidates = values.uniq
@@ -4638,18 +4640,20 @@ module Roupe
       # `=frame`, `=same`, `=kept`, and `=old` for the objects. `making` is whether the facts are of `initialize`.
       # `expanded` has the terms that are written so, by the terms, which are the same objects in many places of a
       # query, and a term without them is itself.
-      private def expand(subject :: SMT::term, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: nil, making :: bool, expanded = {}.compare_by_identity :: Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+      private def expand(subject :: SMT::term, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: nil, making :: bool, expanded :: Hash⟨Integer, SMT::term⟩) → SMT::term
+        modifies expanded
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        let found = expanded[subject]
+        let found = expanded[subject.object_id]
         if found
           return found
         end
-        expanded[subject] = expand_term(subject, objects, known, making, expanded)
+        expanded[subject.object_id] = expand_term(subject, objects, known, making, expanded)
       end
 
-      private def expand_term(subject :: SMT::Apply, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: nil, making :: bool, expanded :: view Hash⟨SMT::Apply, SMT::term⟩) → SMT::term
+      private def expand_term(subject :: SMT::Apply, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: nil, making :: bool, expanded :: Hash⟨Integer, SMT::term⟩) → SMT::term
+        modifies expanded
         let arguments = subject.arguments
         let first = arguments[0]
         let second = arguments[1]
@@ -4873,7 +4877,7 @@ module Roupe
           end
         end
         let self_name = locals.receiver
-        let scope = SMT.apply(inside ? "=inside" : "=outside", self_name ? [SMT.name(self_name)] : [])
+        let scope = SMT.apply(inside ? "=inside" : "=outside", self_name ? [SMT.named(self_name)] : [])
         [receiver, scope, SMT.apply("=unowned", unowned), SMT.apply("=owned", owned)]
       end
 
@@ -4992,14 +4996,14 @@ module Roupe
           let interval = intervals[exact]
           if interval
             let first, _last = interval
-            facts << SMT.equality(SMT.apply("class.of", [SMT.name(constant)]), SMT.number(first))
+            facts << SMT.equality(SMT.apply("class.of", [SMT.named(constant)]), SMT.number(first))
           end
         end
         let modules = paths.reject { |path| intervals.key?(path.join("::")) }
         modules.each do |path|
           let module_type = new Types::ClassInstance(name: path, arguments: [])
           constants.each do |constant|
-            let fact = instance_of(path, SMT.name(constant))
+            let fact = instance_of(path, SMT.named(constant))
             facts << (@subtyping.subtype?(constant_type(constant), module_type) ? fact : SMT.negation(fact))
           end
           paths.each do |sub|

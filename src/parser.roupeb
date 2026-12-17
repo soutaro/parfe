@@ -17,10 +17,10 @@ module Roupe
   class Parser
     let @source :: Source
     let @specification :: bool
-    let @lexer :: Lexer
-    var @mode :: :expr_beg | :expr_end | :spec | :type
+    let @lexer :: own Lexer
+    var @mode :: Lexer::mode
     var @token :: Token?
-    var @token_mode :: :expr_beg | :expr_end | :spec | :type | nil
+    var @token_mode :: Lexer::mode?
     var @token_state :: Lexer::State?
     var @previous :: Token?
     var @command_arg :: bool
@@ -28,28 +28,37 @@ module Roupe
     var @in_extern :: bool
     var @declaration_body :: bool
     var @in_ruby_expression :: bool
-    var @heredoc_refusal :: String?
-    var @scope :: Scope
+    var @heredoc_refusal :: frozen String?
+    let @scopes :: own Array⟨own Scope⟩
+    var @declarations :: Integer
 
-    # The local variables of a method, a class body, or a block. A block sees the variables of its parent.
+    # The arguments of a call, and its block argument or block
+    type call_arguments = [frozen Array⟨AST::node⟩, AST::BlockArgumentNode | AST::BlockNode | nil]
+
+    # A part of a string, a symbol, or a word with interpolation
+    type string_part = AST::EmbeddedStatementsNode | AST::StringNode
+
+    # The local variables of a method, a class body, or a block. A block sees the variables of the scopes around it,
+    # and the others are isolated.
     class Scope
-      let @parent :: Scope?
+      let @isolated :: bool
       let @names :: own Hash⟨Symbol, bool⟩
 
-      def initialize(parent :: Scope?) → void
-        @parent = parent
+      def initialize(isolated :: bool) → void
+        @isolated = isolated
         @names = new Hash()
       end
 
-      def declare(name :: Symbol) → bool
+      def declare(name :: Symbol) → void
         @names[name] = true
       end
 
-      def include?(name :: Symbol) → bool
-        if @names.key?(name)
-          return true
-        end
-        @parent ? @parent.include?(name) : false
+      pure def include?(name :: Symbol) → bool
+        @names.key?(name)
+      end
+
+      pure def isolated? → bool
+        @isolated
       end
     end
 
@@ -57,25 +66,25 @@ module Roupe
     OPERAND_END = [
       :identifier, :constant, :ivar, :integer, :float, :string_end, :regexp_end, :symbol, :character, :")", :"]",
       :"}", :"⟩", :end, :self, :nil, :true, :false
-    ]
+    ] :: frozen Array⟨Symbol⟩
 
     # After these tokens comes a name, which may look like an operator
-    BEFORE_NAME = [:def, :".", :"&.", :"::", :class]
+    BEFORE_NAME = [:def, :".", :"&.", :"::", :class] :: frozen Array⟨Symbol⟩
 
     # A space and one of these after a method name starts an argument: `foo -1`, `foo [1]`, `foo /x/`, `foo *args`
-    COMMAND_ARGUMENT = /[ \t]+(?:[\-+\/%?\[~*](?![ \t\r\n=])|!(?![ \t\r\n=~])|&(?![ \t\r\n=&.])|::[A-Za-z_]|<<[~\-]?[A-Za-z_"'`])/
+    COMMAND_ARGUMENT = /[ \t]+(?:[\-+\/%?\[~*](?![ \t\r\n=])|!(?![ \t\r\n=~])|&(?![ \t\r\n=&.])|::[A-Za-z_]|<<[~\-]?[A-Za-z_"'`])/ :: Regexp
 
     # Tokens that start an argument of a call without parentheses, after a space
     ARGUMENT_START = [
       :identifier, :constant, :ivar, :integer, :float, :string_begin, :heredoc_begin, :symbol, :symbol_begin,
       :regexp_begin, :words_begin, :symbols_begin, :character, :label, :"(", :"->", :nil, :true, :false, :self, :new, :ractor, :yield
-    ]
+    ] :: frozen Array⟨Symbol⟩
 
     # Tokens that cannot start an expression: what follows `return` when it has no value
     EXPRESSION_END = [
       :newline, :";", :eof, :")", :"]", :"}", :end, :if, :unless, :while, :until, :rescue, :then, :do, :else,
       :elsif, :when, :ensure, :and, :or, :",", :interpolation_end, :"=>", :annotation
-    ]
+    ] :: frozen Array⟨Symbol⟩
 
     BINARY_PRECEDENCE = {
       :"||" => 1,
@@ -87,38 +96,38 @@ module Roupe
       :"<<" => 7, :">>" => 7,
       :"+" => 8, :"-" => 8,
       :"*" => 9, :"/" => 9, :"%" => 9
-    }
+    } :: frozen Hash⟨Symbol, Integer⟩
 
     # Above `|`, for the default values of block parameters: `|a = 1|`
-    BITAND_PRECEDENCE = 6
+    BITAND_PRECEDENCE = 6 :: Integer
 
     ASSIGNMENT_OPERATORS = {
       :"=" => nil, :"+=" => :+, :"-=" => :-, :"*=" => :*, :"/=" => :/, :"%=" => :%, :"**=" => :**,
       :"&&=" => :"&&", :"||=" => :"||", :"&=" => :&, :"|=" => :|, :"^=" => :^, :"<<=" => :<<, :">>=" => :>>
-    }
+    } :: frozen Hash⟨Symbol, Symbol?⟩
 
     OPERATOR_METHOD_NAMES = [
       :"+", :"-", :"*", :"/", :"%", :"**", :"==", :"!=", :"<", :"<=", :">", :">=", :"<=>", :"===", :"=~", :"!~",
       :"!", :"~", :"<<", :">>", :"&", :"|", :"^"
-    ]
+    ] :: frozen Array⟨Symbol⟩
 
     # The types of the specifications, which are named in lower case, as `bool`
-    SPEC_TYPES = ["seq", "text", "map", "set"]
+    SPEC_TYPES = ["seq", "text", "map", "set"] :: frozen Array⟨frozen String⟩
 
     # What a default value of a field of a `data` can be
-    FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
+    FIELD_DEFAULT = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them" :: frozen String
 
     # How `expect` describes the tokens that are not symbols
-    TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" }
+    TOKEN_DESCRIPTIONS = { identifier: "a name", constant: "a constant name", label: "a label", integer: "an integer" } :: frozen Hash⟨Symbol, frozen String⟩
 
     # The clauses in the lines after the signature of a method
-    METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases, :diverges]
+    METHOD_CLAUSES = [:requires, :ensures, :modifies, :raises, :decreases, :diverges] :: frozen Array⟨Symbol⟩
 
     # The keywords of specifications that are not supported yet
-    SPECIFICATION_KEYWORDS = [:predicate, :opaque, :axiom, :ghost, :proof, :where]
+    SPECIFICATION_KEYWORDS = [:predicate, :opaque, :axiom, :ghost, :proof, :where] :: frozen Array⟨Symbol⟩
 
     # The clauses of a lemma
-    LEMMA_CLAUSES = [:requires, :ensures, :decreases]
+    LEMMA_CLAUSES = [:requires, :ensures, :decreases] :: frozen Array⟨Symbol⟩
 
     UNSUPPORTED_KEYWORDS = {
       alias: "`alias` is not supported",
@@ -127,31 +136,36 @@ module Roupe
       for: "`for` is not supported; use `each`",
       retry: "`retry` is not supported",
       redo: "`redo` is not supported"
-    }
+    } :: frozen Hash⟨Symbol, frozen String⟩
 
-    UNSUPPORTED_NAMES = [:__FILE__, :__LINE__, :__ENCODING__]
+    UNSUPPORTED_NAMES = [:__FILE__, :__LINE__, :__ENCODING__] :: frozen Array⟨Symbol⟩
 
     ESCAPES = {
       "n" => "\n", "t" => "\t", "s" => " ", "r" => "\r", "0" => "\0", "e" => "\e", "a" => "\a", "b" => "\b",
       "f" => "\f", "v" => "\v"
-    }
+    } :: frozen Hash⟨frozen String, frozen String⟩
 
     # The statements of a specification, which is a `.roupe` file: the declarations, with the methods without bodies
-    SPECIFICATION_STATEMENTS = [
-      ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
-      ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
-      ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
-      ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode,
-      ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
-    ]
+    pure def self.specification_statement?(node :: AST::node) → bool
+      case node
+      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
+        ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
+        ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::InvariantNode,
+        ::Roupe::AST::ConstraintNode, ::Roupe::AST::ModelNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode,
+        ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode then true
+      else false
+      end
+    end
 
     # A `specification` is a `.roupe` file, which has the declarations and no code: its methods have no bodies, which
     # are in the `.roupeb` files
-    def self.parse(source :: Source, specification: false :: bool) → unknown
+    def self.parse(source :: Source, specification: false :: bool) → ParseResult
+      raises SyntaxError
       new ::Roupe::Parser(source, specification: specification).parse
     end
 
     def initialize(source :: Source, specification: false :: bool) → void
+      raises SyntaxError
       @source = source
       @specification = specification
       @lexer = new ::Roupe::Lexer(source)
@@ -171,18 +185,33 @@ module Roupe
       @in_ruby_expression = false
       # Why a heredoc is not where the parser is, or nil
       @heredoc_refusal = nil
-      @scope = new ::Roupe::Parser::Scope(nil)
+      @scopes = new Array()
+      @scopes << new ::Roupe::Parser::Scope(true)
+      # The methods and the lemmas that are read, whose number is the `id` of the next one
+      @declarations = 0
+    end
+
+    # The `id` of the next method or lemma of the file
+    private def declaration_id → Integer
+      modifies @declarations
+      let id = @declarations
+      @declarations += 1
+      id
     end
 
     def parse → ParseResult
+      raises SyntaxError
+      modifies self
       let statements = parse_statements([:eof], true)
       let program = new ::Roupe::AST::ProgramNode(statements: statements, location: location(0, @source.content.bytesize))
-      new ::Roupe::ParseResult(program: program, comments: @lexer.comments)
+      new ::Roupe::ParseResult(program: program, comments: @lexer.comments.dup)
     end
 
     # --- Tokens
 
     private def peek → Token
+      raises SyntaxError
+      modifies self
       var token = @token
       unless token
         @token_state = @lexer.save
@@ -193,7 +222,9 @@ module Roupe
       token
     end
 
-    private def advance(mode = nil :: :expr_end | :spec | :type | nil) → Token
+    private def advance(mode = nil :: Lexer::mode?) → Token
+      raises SyntaxError
+      modifies self
       let token = peek
       @previous = token
       @token = nil
@@ -202,7 +233,7 @@ module Roupe
       token
     end
 
-    private def mode_after(token :: Token) → Symbol
+    private def mode_after(token :: Token) → Lexer::mode
       if ::Roupe::Parser::BEFORE_NAME.include?(token.type) || ::Roupe::Parser::OPERAND_END.include?(token.type)
         :expr_end
       else
@@ -211,16 +242,20 @@ module Roupe
     end
 
     # Reads the next token in `mode`, reading it again if it has been read in another mode
-    private def switch_mode(mode :: :expr_beg | :expr_end | :spec | :type) → void
-      if @token && @token_mode != mode
-        @lexer.restore(@token_state)
+    private def switch_mode(mode :: Lexer::mode) → void
+      modifies self
+      let state = @token_state
+      if @token && @token_mode != mode && state
+        @lexer.restore(state)
         @token = nil
       end
       @mode = mode
     end
 
     # The token after the next one, read in `mode`
-    private def peek_second(mode :: :expr_beg | :expr_end | :spec | :type) → Token
+    private def peek_second(mode :: Lexer::mode) → Token
+      raises SyntaxError
+      modifies self
       peek
       let state = @lexer.save
       let token = @lexer.next_token(mode)
@@ -236,33 +271,50 @@ module Roupe
       @lexer.looking_at?(pattern)
     end
 
-    private def accept(ty :: Symbol, mode = nil :: :expr_end | :spec | :type | nil) → Token?
+    private def accept(ty :: Symbol, mode = nil :: Lexer::mode?) → Token?
+      raises SyntaxError
+      modifies self
       if peek.type == ty
         advance(mode)
       end
     end
 
-    private def expect(ty :: Symbol, mode = nil :: :expr_end | :type | nil) → Token
+    private def expect(ty :: Symbol, mode = nil :: Lexer::mode?) → Token
+      raises SyntaxError
+      modifies self
       unless peek.type == ty
-        raise_expected(::Roupe::Parser::TOKEN_DESCRIPTIONS[ty] || "`#{ty}`")
+        raise expected(::Roupe::Parser::TOKEN_DESCRIPTIONS[ty] || "`#{ty}`")
       end
       advance(mode)
     end
 
     private def skip_newlines → void
+      raises SyntaxError
+      modifies self
       while peek.type == :newline
         advance
       end
     end
 
     private def skip_separators → void
+      raises SyntaxError
+      modifies self
       while separator?(peek)
         advance
       end
     end
 
-    private def separator?(token :: Token) → bool
-      token && (token.type == :newline || token.type == :";")
+    private def separator?(token :: Token?) → bool
+      !token.nil? && (token.type == :newline || token.type == :";")
+    end
+
+    # The last token read, which the syntax after a token reads
+    private def previous → Token
+      let token = @previous
+      unless token
+        raise "no token has been read"
+      end
+      token
     end
 
     private def location(start_pos :: Integer, end_pos :: Integer) → Location
@@ -271,10 +323,11 @@ module Roupe
 
     # From `start_pos` to the end of the last token
     private def location_from(start_pos :: Integer) → Location
-      location(start_pos, @previous ? @previous.location.end_pos : start_pos)
+      let token = @previous
+      location(start_pos, token ? token.location.end_pos : start_pos)
     end
 
-    private def describe(token :: Token) → fresh String
+    private def describe(token :: Token) → view String
       case token.type
       when :newline
         "newline"
@@ -285,30 +338,57 @@ module Roupe
       end
     end
 
-    private def raise_error(message :: view String, token :: AST::node | Token) → void
-      raise new ::Roupe::SyntaxError(message, token.location)
+    private def syntax_error(message :: view String, token :: AST::node | Token) → SyntaxError
+      new ::Roupe::SyntaxError(message, token.location)
     end
 
-    private def raise_expected(expected :: view String) → void
-      raise_error("expected #{expected}, but found #{describe(peek)}", peek)
+    private def expected(wanted :: view String) → SyntaxError
+      raises SyntaxError
+      modifies self
+      syntax_error("expected #{wanted}, but found #{describe(peek)}", peek)
     end
 
-    private def raise_unexpected → void
-      raise_error("unexpected #{describe(peek)}", peek)
+    private def unexpected → SyntaxError
+      raises SyntaxError
+      modifies self
+      syntax_error("unexpected #{describe(peek)}", peek)
     end
 
-    private def with_scope(scope :: Scope) → AST::node | AST::Spec::Let | AST::Spec::Quantifier | AST::Spec::Sum
-      let outer = @scope
-      @scope = scope
+    private def with_scope⟨T⟩(isolated :: bool, &blk :: λ() → T) → T
+      modifies self
+      @scopes << new ::Roupe::Parser::Scope(isolated)
       begin
         yield
       ensure
-        @scope = outer
+        @scopes.pop
       end
     end
 
+    private def declare(name :: Symbol) → void
+      modifies self
+      @scopes.fetch(-1).declare(name)
+    end
+
+    # Whether the name is a local variable of the innermost scope or of the scopes that it sees
+    private pure def declared?(name :: Symbol) → bool
+      var index = @scopes.size - 1
+      while index >= 0
+        decreases index
+        let scope = @scopes.fetch(index)
+        if scope.include?(name)
+          return true
+        end
+        if scope.isolated?
+          return false
+        end
+        index -= 1
+      end
+      false
+    end
+
     # Calls the block where `do` belongs to the innermost call
-    private def allowing_do_block → AST::StatementsNode | view Array⟨Array⟨AST::node⟩?⟩ | nil
+    private def allowing_do_block⟨T⟩(&blk :: λ() → T) → T
+      modifies self
       let outer = @no_do_block
       @no_do_block = false
       begin
@@ -318,7 +398,8 @@ module Roupe
       end
     end
 
-    private def forbidding_do_block → AST::node | view Array⟨Array⟨AST::node⟩?⟩
+    private def forbidding_do_block⟨T⟩(&blk :: λ() → T) → T
+      modifies self
       let outer = @no_do_block
       @no_do_block = true
       begin
@@ -332,13 +413,15 @@ module Roupe
 
     # `declarations` are the statements of a file or of the body of a class, which a specification has no code in
     private def parse_statements(terminators :: view Array⟨Symbol⟩, declarations = false :: bool) → AST::StatementsNode
+      raises SyntaxError
+      modifies self
       skip_separators
       let start = peek.location.start_pos
       let body = new Array⟨AST::node⟩()
       until terminators.include?(peek.type)
         if peek.type == :eof
           let closing = terminators.last == :interpolation_end ? :"}" : terminators.last
-          raise_expected("`#{closing}`")
+          raise expected("`#{closing}`")
         end
         let statement = parse_statement
         if declarations && @specification && !@in_extern
@@ -347,7 +430,7 @@ module Roupe
         body << statement
         # A method without body has read the newlines after it
         unless terminators.include?(peek.type) || separator?(peek) || separator?(@previous)
-          raise_unexpected
+          raise unexpected
         end
         skip_separators
       end
@@ -356,6 +439,7 @@ module Roupe
     end
 
     private def check_specification_statement(statement :: AST::node) → void
+      raises SyntaxError
       case statement
       when ::Roupe::AST::InstanceVariableDeclarationNode
         raise new ::Roupe::SyntaxError("an instance variable is declared in the implementation, the `.roupeb` file", statement.location)
@@ -366,7 +450,7 @@ module Roupe
           raise new ::Roupe::SyntaxError("a private method is declared in the implementation, the `.roupeb` file", statement.location)
         end
       else
-        unless ::Roupe::Parser::SPECIFICATION_STATEMENTS.any? { |klass| statement.is_a?(klass) }
+        unless ::Roupe::Parser.specification_statement?(statement)
           raise new ::Roupe::SyntaxError("a specification has no code: write it in the implementation, the `.roupeb` file", statement.location)
         end
       end
@@ -374,6 +458,8 @@ module Roupe
 
     # The body of a method or a `do` block, which may have `rescue`, `else`, and `ensure`
     private def parse_body → AST::BeginNode | AST::StatementsNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let statements = parse_statements([:rescue, :else, :ensure, :end])
       if peek.type == :end
@@ -383,6 +469,8 @@ module Roupe
     end
 
     private def parse_begin_clauses(statements :: AST::StatementsNode, start :: Integer) → AST::BeginNode
+      raises SyntaxError
+      modifies self
       let rescue_clauses = new Array⟨AST::RescueNode⟩()
       while peek.type == :rescue
         rescue_clauses << parse_rescue_clause
@@ -390,7 +478,7 @@ module Roupe
       var else_clause = nil :: AST::ElseNode?
       if peek.type == :else
         if rescue_clauses.empty?
-          raise_error("`else` without `rescue`", peek)
+          raise syntax_error("`else` without `rescue`", peek)
         end
         else_clause = parse_else([:ensure, :end])
       end
@@ -411,6 +499,8 @@ module Roupe
 
     # `else` and the statements until one of `terminators`
     private def parse_else(terminators :: view Array⟨Symbol⟩) → AST::ElseNode
+      raises SyntaxError
+      modifies self
       let keyword = advance
       let statements = parse_statements(terminators)
       new ::Roupe::AST::ElseNode(statements: statements, location: clause_location(keyword, statements))
@@ -422,6 +512,8 @@ module Roupe
     end
 
     private def parse_rescue_clause → AST::RescueNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       expect(:rescue)
       let exceptions = new Array⟨AST::node⟩()
@@ -441,7 +533,7 @@ module Roupe
       if accept(:"=>")
         let token = expect(:identifier)
         let name = token.value.to_sym
-        @scope.declare(name)
+        declare(name)
         reference = new ::Roupe::AST::LocalVariableTargetNode(name: name, location: token.location)
       end
       parse_then
@@ -453,28 +545,32 @@ module Roupe
 
     # `then`, a newline, or `;` after a condition
     private def parse_then → void
+      raises SyntaxError
+      modifies self
       unless accept(:then) || peek.type == :newline || peek.type == :";"
-        raise_expected("`then` or a newline")
+        raise expected("`then` or a newline")
       end
       skip_separators
     end
 
     private def parse_statement → AST::node
+      raises SyntaxError
+      modifies self
       if peek.type == :invariant
         unless @declaration_body
-          raise_error("`invariant` must be in a class body or after the condition of `while`", peek)
+          raise syntax_error("`invariant` must be in a class body or after the condition of `while`", peek)
         end
         return parse_invariant
       end
       if peek.type == :constraint
         unless @declaration_body
-          raise_error("`constraint` must be in a class body", peek)
+          raise syntax_error("`constraint` must be in a class body", peek)
         end
         return parse_constraint
       end
       if peek.type == :model
         unless @declaration_body
-          raise_error("`model` must be in a class body", peek)
+          raise syntax_error("`model` must be in a class body", peek)
         end
         return parse_model
       end
@@ -504,6 +600,8 @@ module Roupe
 
     # A statement, and the `if`, `while`, and `rescue` after it
     private def parse_statement_with_modifiers → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var node = parse_statement_body
 
@@ -521,7 +619,7 @@ module Roupe
               new ::Roupe::AST::UnlessNode(predicate: condition, statements: statements, else_clause: nil, location: location_from(start))
             else
               if node.is_a?(::Roupe::AST::BeginNode)
-                raise_error("`begin ... end #{keyword.type}` is not supported", keyword)
+                raise syntax_error("`begin ... end #{keyword.type}` is not supported", keyword)
               end
               if keyword.type == :while
                 new ::Roupe::AST::WhileNode(predicate: condition, contract: [], contract_location: nil, statements: statements, location: location_from(start))
@@ -542,6 +640,8 @@ module Roupe
     end
 
     private def parse_statement_body → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
 
       case peek.type
@@ -549,11 +649,13 @@ module Roupe
         return parse_declaration
       when :"*"
         return parse_multi_write([], start)
-      when :assert, :check!
-        return parse_assertion
+      when :assert
+        return parse_assert
+      when :check!
+        return parse_check
       end
       if by_statement?
-        raise_bare_by
+        raise bare_by
       end
 
       var node = parse_expression
@@ -582,13 +684,15 @@ module Roupe
 
     # `let x = 1`, `var a, b = pair`, `let @id :: Integer`
     private def parse_declaration → AST::InstanceVariableDeclarationNode | AST::LocalVariableDeclarationNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
-      let kind = advance.type
+      let kind = (advance.type == :var ? :var : :let) :: :let | :var
 
       if peek.type == :ivar
         let name = advance.value.to_sym
         unless peek.type == :annotation
-          raise_expected("`::` and the type of the instance variable")
+          raise expected("`::` and the type of the instance variable")
         end
         advance(:type)
         var ty = parse_type
@@ -600,13 +704,14 @@ module Roupe
       end
 
       unless peek.type == :identifier || peek.type == :"*" || peek.type == :"("
-        raise_expected("a name")
+        raise expected("a name")
       end
       let target_start = peek.location.start_pos
-      let lefts, rest, rights = parse_targets(new Array(), false)
+      let lefts, rest, rights = parse_targets([] :: frozen Array⟨AST::target⟩, false)
+      let first = lefts.first
       let target =
-        if rest.nil? && rights.empty? && lefts.size == 1 && lefts[0].is_a?(::Roupe::AST::LocalVariableTargetNode)
-          lefts[0]
+        if rest.nil? && rights.empty? && lefts.size == 1 && first.is_a?(::Roupe::AST::LocalVariableTargetNode)
+          first
         else
           new ::Roupe::AST::MultiTargetNode(lefts: lefts, rest: rest, rights: rights, location: location_from(target_start))
         end
@@ -618,7 +723,9 @@ module Roupe
     end
 
     # `a, b = pair`, `first, *rest = list`. `lefts` are the targets already read.
-    private def parse_multi_write(lefts :: view Array⟨AST::LocalVariableTargetNode⟩, start :: Integer) → AST::MultiWriteNode?
+    private def parse_multi_write(lefts :: view Array⟨AST::target⟩, start :: Integer) → AST::MultiWriteNode
+      raises SyntaxError
+      modifies self
       unless lefts.empty?
         expect(:",")
       end
@@ -632,57 +739,71 @@ module Roupe
     end
 
     # The targets of a multiple assignment until `=` or `)`. With `parameters`, the targets are block parameters.
-    private def parse_targets(lefts :: view Array⟨AST::LocalVariableTargetNode⟩, parameters :: bool) → view Array⟨AST::LocalVariableTargetNode | Array⟨AST::LocalVariableTargetNode | AST::RequiredParameterNode⟩ | nil⟩
-      var rest = nil :: AST::LocalVariableTargetNode?
-      let rights = new Array⟨AST::LocalVariableTargetNode⟩()
+    private def parse_targets(read :: view Array⟨AST::target⟩, parameters :: bool) → [frozen Array⟨AST::target⟩, AST::LocalVariableTargetNode | AST::RequiredParameterNode | nil, frozen Array⟨AST::target⟩]
+      raises SyntaxError
+      modifies self
+      let lefts = read.dup
+      var rest = nil :: AST::LocalVariableTargetNode | AST::RequiredParameterNode | nil
+      let rights = new Array⟨AST::target⟩()
       unless lefts.empty?
         # `a,` was read
         if peek.type == :"=" || peek.type == :")"
-          raise_error("an implicit rest (`a, = x`) is not supported", peek)
+          raise syntax_error("an implicit rest (`a, = x`) is not supported", peek)
         end
       end
 
       while true
         if peek.type == :"*"
           if rest
-            raise_error("only one `*` is allowed", peek)
+            raise syntax_error("only one `*` is allowed", peek)
           end
           advance
           if peek.type == :"=" || peek.type == :"," || peek.type == :")" || peek.type == :"|"
-            raise_error("an anonymous `*` is not supported; name the variable", @previous)
+            raise syntax_error("an anonymous `*` is not supported; name the variable", previous)
           end
           rest = target_variable(parameters)
         elsif peek.type == :"("
           let start = peek.location.start_pos
           advance
-          let nested_lefts, nested_rest, nested_rights = parse_targets(new Array(), parameters)
+          let nested_lefts, nested_rest, nested_rights = parse_targets([] :: frozen Array⟨AST::target⟩, parameters)
           expect(:")")
           let nested = new ::Roupe::AST::MultiTargetNode(lefts: nested_lefts, rest: nested_rest, rights: nested_rights, location: location_from(start))
-          (rest ? rights : lefts) << nested
+          if rest
+            rights << nested
+          else
+            lefts << nested
+          end
         else
-          (rest ? rights : lefts) << target_variable(parameters)
+          let variable = target_variable(parameters)
+          if rest
+            rights << variable
+          else
+            lefts << variable
+          end
         end
 
         unless accept(:",")
           break
         end
         if peek.type == :"=" || peek.type == :")" || peek.type == :"|"
-          raise_error("an implicit rest (`a, = x`) is not supported", peek)
+          raise syntax_error("an implicit rest (`a, = x`) is not supported", peek)
         end
       end
 
-      [lefts, rest, rights]
+      [lefts.freeze, rest, rights.freeze]
     end
 
     private def target_variable(parameters :: bool) → AST::LocalVariableTargetNode | AST::RequiredParameterNode
+      raises SyntaxError
+      modifies self
       let token = peek
       unless token.type == :identifier
-        raise_error("only local variables can be assigned in a multiple assignment", token)
+        raise syntax_error("only local variables can be assigned in a multiple assignment", token)
       end
       advance
       let name = token.value.to_sym
       if parameters
-        @scope.declare(name)
+        declare(name)
         new ::Roupe::AST::RequiredParameterNode(name: name, name_location: token.location, type: nil, location: token.location)
       else
         new ::Roupe::AST::LocalVariableTargetNode(name: name, location: token.location)
@@ -690,18 +811,21 @@ module Roupe
     end
 
     # The first target of a multiple assignment, read as an expression
-    private def local_target(node :: AST::node) → AST::LocalVariableTargetNode?
+    private def local_target(node :: AST::node) → AST::LocalVariableTargetNode
+      raises SyntaxError
+      modifies self
       let name = variable_name(node)
       unless name
-        raise_error("only local variables can be assigned in a multiple assignment", peek)
+        raise syntax_error("only local variables can be assigned in a multiple assignment", peek)
       end
       new ::Roupe::AST::LocalVariableTargetNode(name: name, location: node.location)
     end
 
-    private def declare_targets(node :: AST::LocalVariableTargetNode | AST::MultiTargetNode | AST::MultiWriteNode) → void
+    private def declare_targets(node :: AST::target | AST::MultiWriteNode) → void
+      modifies self
       case node
       when ::Roupe::AST::LocalVariableTargetNode
-        @scope.declare(node.name)
+        declare(node.name)
       when ::Roupe::AST::MultiTargetNode, ::Roupe::AST::MultiWriteNode
         node.lefts.each { |target| declare_targets(target) }
         if node.rest
@@ -713,6 +837,8 @@ module Roupe
 
     # The right side of `=`, which may be a list: `a, b = 1, 2`
     private def parse_multiple_values → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let value = parse_assignment_value
       unless peek.type == :","
@@ -730,6 +856,8 @@ module Roupe
 
     # `a and b`, `not a`
     private def parse_expression → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_not
       while peek.type == :and || peek.type == :or
@@ -747,6 +875,8 @@ module Roupe
     end
 
     private def parse_not → AST::node
+      raises SyntaxError
+      modifies self
       unless peek.type == :not
         return parse_arg
       end
@@ -758,6 +888,8 @@ module Roupe
 
     # An expression with assignments: `x = 1`, `x += 1`, `a.b = c`
     private def parse_arg → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let left = parse_ternary
       unless ::Roupe::Parser::ASSIGNMENT_OPERATORS.key?(peek.type)
@@ -771,6 +903,8 @@ module Roupe
 
     # The right side of an assignment: `x = y :: T`, `x = y rescue z`
     private def parse_assignment_value → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var value = parse_argument_value
       if peek.type == :rescue
@@ -783,6 +917,8 @@ module Roupe
 
     # An expression with a type annotation: `x :: T`
     private def parse_argument_value → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let value = parse_arg
       unless peek.type == :annotation
@@ -795,13 +931,15 @@ module Roupe
     end
 
     private def build_assignment(target :: AST::node, operator_token :: Token, value :: AST::node, start :: Integer) → AST::node
+      raises SyntaxError
+      modifies self
       let operator = ::Roupe::Parser::ASSIGNMENT_OPERATORS[operator_token.type]
       let name = variable_name(target)
       let loc = location(start, value.location.end_pos)
 
       unless operator
         if name
-          @scope.declare(name)
+          declare(name)
           return new ::Roupe::AST::LocalVariableWriteNode(name: name, value: value, location: loc)
         end
         case target
@@ -817,27 +955,28 @@ module Roupe
             return target.with(name: :[]=, arguments: target.arguments + [value], location: loc)
           end
         end
-        raise_error("cannot assign to this expression", operator_token)
+        raise syntax_error("cannot assign to this expression", operator_token)
       end
 
       let target_node =
         if name
-          @scope.declare(name)
+          declare(name)
           new ::Roupe::AST::LocalVariableTargetNode(name: name, location: target.location)
         else
           case target
           when ::Roupe::AST::InstanceVariableReadNode
             new ::Roupe::AST::InstanceVariableTargetNode(name: target.name, location: target.location)
           when ::Roupe::AST::CallNode
-            if attribute?(target)
-              new ::Roupe::AST::CallTargetNode(receiver: target.receiver, name: target.name, safe_navigation: target.safe_navigation, location: target.location)
-            elsif index?(target)
-              new ::Roupe::AST::IndexTargetNode(receiver: target.receiver, arguments: target.arguments, location: target.location)
+            let receiver = target.receiver
+            if receiver && attribute?(target)
+              new ::Roupe::AST::CallTargetNode(receiver: receiver, name: target.name, safe_navigation: target.safe_navigation, location: target.location)
+            elsif receiver && index?(target)
+              new ::Roupe::AST::IndexTargetNode(receiver: receiver, arguments: target.arguments, location: target.location)
             end
           end
         end
       unless target_node
-        raise_error("cannot assign to this expression", operator_token)
+        raise syntax_error("cannot assign to this expression", operator_token)
       end
       new ::Roupe::AST::OperatorWriteNode(target: target_node, operator: operator, value: value, location: loc)
     end
@@ -856,18 +995,20 @@ module Roupe
     end
 
     # `a.b` without arguments
-    private def attribute?(node :: AST::node) → bool
-      node.receiver && node.arguments.empty? && node.block.nil? && node.location.end_pos == node.name_location.end_pos &&
+    private def attribute?(node :: AST::CallNode) → bool
+      !node.receiver.nil? && node.arguments.empty? && node.block.nil? && node.location.end_pos == node.name_location.end_pos &&
         node.name.match?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
     end
 
     # `a[i]`
-    private def index?(node :: AST::node) → bool
-      node.receiver && node.name == :[] && node.block.nil?
+    private def index?(node :: AST::CallNode) → bool
+      !node.receiver.nil? && node.name == :[] && node.block.nil?
     end
 
     # `c ? a : b`
     private def parse_ternary → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let condition = parse_range
       unless peek.type == :"?"
@@ -890,6 +1031,8 @@ module Roupe
     end
 
     private def parse_range → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let left = parse_binary(1)
       unless peek.type == :".." || peek.type == :"..."
@@ -901,6 +1044,8 @@ module Roupe
     end
 
     private def parse_binary(min_precedence :: Integer) → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_unary_minus
       while true
@@ -933,6 +1078,8 @@ module Roupe
 
     # `-x` binds less tightly than `**`: `-x ** 2` is `-(x ** 2)`, and so is `-2 ** 2`
     private def parse_unary_minus → AST::node
+      raises SyntaxError
+      modifies self
       unless peek.type == :"-"
         return parse_pow
       end
@@ -957,6 +1104,8 @@ module Roupe
     end
 
     private def parse_pow → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let base = parse_unary
       unless peek.type == :"**"
@@ -969,6 +1118,8 @@ module Roupe
     end
 
     private def parse_unary → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       case peek.type
       when :"!", :"~", :"+"
@@ -983,7 +1134,7 @@ module Roupe
       end
     end
 
-    private def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: view Array⟨AST::node⟩, start :: Integer) → AST::node
+    private def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: frozen Array⟨AST::node⟩, start :: Integer) → AST::node
       new ::Roupe::AST::CallNode(
         receiver: receiver,
         name: name,
@@ -999,6 +1150,8 @@ module Roupe
 
     # `.foo`, `&.foo`, `::Foo`, `[i]` after an expression
     private def parse_postfix(operand :: AST::node, start :: Integer) → AST::node
+      raises SyntaxError
+      modifies self
       var node = operand
       while true
         case peek.type
@@ -1022,7 +1175,7 @@ module Roupe
           let name_location = advance.location
           let arguments, block = allowing_do_block { parse_arguments(:"]") }
           if block
-            raise_error("a block cannot be passed to `[]`", @previous)
+            raise syntax_error("a block cannot be passed to `[]`", previous)
           end
           node = new ::Roupe::AST::CallNode(
             receiver: node,
@@ -1056,6 +1209,8 @@ module Roupe
 
     # The method name and the rest of a call after `.`
     private def parse_method_call(receiver :: AST::node, safe_navigation :: bool, start :: Integer) → AST::node
+      raises SyntaxError
+      modifies self
       let token = peek
       if token.type == :"["
         # `a.[](i)`
@@ -1065,7 +1220,7 @@ module Roupe
         return parse_call_rest(receiver, :[], name_location, safe_navigation, start)
       end
       unless token.type == :identifier || token.type == :constant || ::Roupe::Lexer::KEYWORDS.include?(token.value)
-        raise_expected("a method name")
+        raise expected("a method name")
       end
       advance(:expr_end)
       check_command_argument
@@ -1074,6 +1229,7 @@ module Roupe
 
     # After a method name: a space and `-1` or `[1]` is an argument
     private def check_command_argument → void
+      modifies self
       if looking_at?(::Roupe::Parser::COMMAND_ARGUMENT)
         switch_mode(:expr_beg)
         @command_arg = true
@@ -1082,17 +1238,19 @@ module Roupe
 
     # Type arguments, arguments, and a block after a method name
     private def parse_call_rest(receiver :: AST::node?, name :: Symbol, name_location :: Location, safe_navigation :: bool, start :: Integer) → AST::node
-      var type_arguments = [] :: frozen Array⟨AST::Types::Name⟩
+      raises SyntaxError
+      modifies self
+      var type_arguments = [] :: frozen Array⟨AST::Types::node⟩
       var type_arguments_location = nil :: Location?
       if peek.type == :"⟨" && !peek.space_before
         let type_arguments_start = peek.location.start_pos
-        type_arguments = parse_type_arguments
+        type_arguments = parse_type_arguments.freeze
         type_arguments_location = location_from(type_arguments_start)
         switch_mode(:expr_end)
       end
 
       var arguments = [] :: frozen Array⟨AST::node⟩
-      var block = nil :: AST::BlockNode?
+      var block = nil :: AST::BlockArgumentNode | AST::BlockNode | nil
       if peek.type == :"(" && !peek.space_before
         advance
         arguments, block = allowing_do_block { parse_arguments(:")") }
@@ -1118,12 +1276,16 @@ module Roupe
     end
 
     private def command_argument_start? → bool
+      raises SyntaxError
+      modifies self
       let token = peek
       @command_arg || (token.space_before && ::Roupe::Parser::ARGUMENT_START.include?(token.type))
     end
 
     # The arguments of a call without parentheses: `puts x, y`. `do` after them belongs to the call.
-    private def parse_command_arguments → view Array⟨Array⟨AST::node⟩?⟩
+    private def parse_command_arguments → call_arguments
+      raises SyntaxError
+      modifies self
       var arguments, block = forbidding_do_block { parse_argument_list(nil) }
       if block.nil? && peek.type == :do && !@no_do_block
         block = parse_block
@@ -1132,7 +1294,9 @@ module Roupe
     end
 
     # The arguments until `closing`, after the opening `(` or `[`
-    private def parse_arguments(closing :: Symbol) → view Array⟨Array⟨AST::node⟩?⟩
+    private def parse_arguments(closing :: Symbol) → call_arguments
+      raises SyntaxError
+      modifies self
       skip_newlines
       let arguments = parse_argument_list(closing)
       skip_newlines
@@ -1141,15 +1305,16 @@ module Roupe
     end
 
     # Positional arguments, then keyword arguments, then a block argument. `closing` is nil without parentheses.
-    private def parse_argument_list(closing :: Symbol?) → view Array⟨Array⟨AST::node⟩?⟩
+    private def parse_argument_list(closing :: Symbol?) → call_arguments
+      raises SyntaxError
+      modifies self
       let arguments = new Array⟨AST::node⟩()
-      let keywords = new Array⟨AST::AssocNode⟩()
-      var keywords_start = nil :: Integer?
-      var block = nil
+      let keywords = new Array⟨AST::AssocNode | AST::AssocSplatNode⟩()
+      var block = nil :: AST::BlockArgumentNode?
 
       until closing && peek.type == closing
         if block
-          raise_error("the block argument must be the last argument", peek)
+          raise syntax_error("the block argument must be the last argument", peek)
         end
 
         let start = peek.location.start_pos
@@ -1158,33 +1323,29 @@ module Roupe
           advance
           arguments << new ::Roupe::AST::SplatNode(expression: parse_arg, location: location_from(start))
         when :"**"
-          keywords_start ||= start
           advance
           keywords << new ::Roupe::AST::AssocSplatNode(value: parse_arg, location: location_from(start))
         when :"&"
           advance
           if peek.type == :"," || peek.type == closing
-            raise_error("an anonymous block argument is not supported", @previous)
+            raise syntax_error("an anonymous block argument is not supported", previous)
           end
           block = new ::Roupe::AST::BlockArgumentNode(expression: parse_arg, location: location_from(start))
         when :"..."
-          raise_error("argument forwarding (`...`) is not supported", peek)
+          raise syntax_error("argument forwarding (`...`) is not supported", peek)
         when :label
-          keywords_start ||= start
           keywords << parse_label_assoc(!closing.nil?)
         else
           let value = parse_argument_value
           if string_label?(value)
-            keywords_start ||= start
-            keywords << parse_string_label_assoc(value, start)
+              keywords << parse_string_label_assoc(value, start)
           elsif peek.type == :"=>"
-            keywords_start ||= start
-            advance
+              advance
             skip_newlines
             keywords << new ::Roupe::AST::AssocNode(key: value, value: parse_argument_value, location: location_from(start))
           else
             unless keywords.empty?
-              raise_error("positional arguments must come before keyword arguments", @previous)
+              raise syntax_error("positional arguments must come before keyword arguments", previous)
             end
             arguments << value
           end
@@ -1197,13 +1358,16 @@ module Roupe
       end
 
       unless keywords.empty?
-        arguments << new ::Roupe::AST::KeywordHashNode(elements: keywords, location: location(keywords_start, keywords.last.location.end_pos))
+        let keywords_location = location(keywords.fetch(0).location.start_pos, keywords.fetch(-1).location.end_pos)
+        arguments << new ::Roupe::AST::KeywordHashNode(elements: keywords, location: keywords_location)
       end
-      [arguments, block]
+      [arguments.freeze, block]
     end
 
     # `a: 1`, and `a:` that stands for `a: a`. In brackets, the value may be on the next line.
     private def parse_label_assoc(in_brackets :: bool) → AST::AssocNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = advance
       let name = token.value.chomp(":").to_sym
@@ -1218,11 +1382,11 @@ module Roupe
           peek.type == :"," || ::Roupe::Parser::EXPRESSION_END.include?(peek.type)
         end
       if shorthand && ::Roupe::Lexer::KEYWORDS.include?(name.to_s)
-        raise_error("`#{name}:` cannot stand for `#{name}: #{name}` because `#{name}` is a keyword", token)
+        raise syntax_error("`#{name}:` cannot stand for `#{name}: #{name}` because `#{name}` is a keyword", token)
       end
       let value =
         if shorthand
-          if @scope.include?(name)
+          if declared?(name)
             new ::Roupe::AST::LocalVariableReadNode(name: name, location: token.location)
           else
             new ::Roupe::AST::CallNode(
@@ -1239,24 +1403,33 @@ module Roupe
 
     # `"a": 1`
     private def string_label?(node :: AST::node) → bool
+      raises SyntaxError
+      modifies self
       (node.is_a?(::Roupe::AST::StringNode) || node.is_a?(::Roupe::AST::InterpolatedStringNode)) &&
         peek.type == :":" && !peek.space_before
     end
 
     private def parse_string_label_assoc(string :: AST::node, start :: Integer) → AST::AssocNode
+      raises SyntaxError
+      modifies self
       advance
       skip_newlines
       let key =
-        if string.is_a?(::Roupe::AST::StringNode)
+        case string
+        when ::Roupe::AST::StringNode
           new ::Roupe::AST::SymbolNode(value: string.value.to_sym, location: string.location)
-        else
+        when ::Roupe::AST::InterpolatedStringNode
           new ::Roupe::AST::InterpolatedSymbolNode(parts: string.parts, location: string.location)
+        else
+          raise "a string label is a string"
         end
       new ::Roupe::AST::AssocNode(key: key, value: parse_argument_value, location: location_from(start))
     end
 
     # `{ |x| ... }` or `do |x| ... end` after a call
     private def parse_block → AST::BlockNode?
+      raises SyntaxError
+      modifies self
       if peek.type == :"{"
         parse_brace_block
       elsif peek.type == :do && !@no_do_block
@@ -1265,9 +1438,11 @@ module Roupe
     end
 
     private def parse_brace_block → AST::BlockNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
+      with_scope(false) do
         let parameters = parse_block_parameters
         let body = allowing_do_block { parse_statements([:"}"]) }
         expect(:"}")
@@ -1276,9 +1451,11 @@ module Roupe
     end
 
     private def parse_do_block → AST::BlockNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
+      with_scope(false) do
         let parameters = parse_block_parameters
         let body = allowing_do_block { parse_body }
         expect(:end)
@@ -1287,6 +1464,8 @@ module Roupe
     end
 
     private def parse_block_parameters → AST::ParametersNode?
+      raises SyntaxError
+      modifies self
       skip_newlines
       if peek.type == :"||"
         advance
@@ -1303,6 +1482,8 @@ module Roupe
     # --- Primary expressions
 
     private def parse_primary → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = peek
 
@@ -1385,19 +1566,19 @@ module Roupe
       when :dynamic then parse_dynamic
       when :ractor then parse_ractor
       when :let, :var
-        raise_error("`#{token.value}` must start a statement", token)
+        raise syntax_error("`#{token.value}` must start a statement", token)
       when :not
-        raise_error("`not` must start an expression; use `!`", token)
+        raise syntax_error("`not` must start an expression; use `!`", token)
       else
         let message = ::Roupe::Parser::UNSUPPORTED_KEYWORDS[token.type]
         if message
-          raise_error(message, token)
+          raise syntax_error(message, token)
         end
         if ::Roupe::Parser::METHOD_CLAUSES.include?(token.type)
-          raise_error("`#{token.value}` must be in the lines after the signature of a method", token)
+          raise syntax_error("`#{token.value}` must be in the lines after the signature of a method", token)
         end
         if ::Roupe::Parser::SPECIFICATION_KEYWORDS.include?(token.type)
-          raise_error("`#{token.value}` is not supported yet", token)
+          raise syntax_error("`#{token.value}` is not supported yet", token)
         end
         if token.type == :result
           # `result` in `⟦ ⟧` is the value of the method, which no variable can be named
@@ -1405,9 +1586,9 @@ module Roupe
             advance
             return new ::Roupe::AST::LocalVariableReadNode(name: :result, location: token.location)
           end
-          raise_error("`result` is only in specifications", token)
+          raise syntax_error("`result` is only in specifications", token)
         end
-        raise_unexpected
+        raise unexpected
       end
     end
 
@@ -1426,13 +1607,15 @@ module Roupe
 
     # A local variable, or a method call without receiver
     private def parse_identifier → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = advance
       let name = token.value.to_sym
       if ::Roupe::Parser::UNSUPPORTED_NAMES.include?(name)
-        raise_error("`#{name}` is not supported", token)
+        raise syntax_error("`#{name}` is not supported", token)
       end
-      if @scope.include?(name) && !looking_at?(/\(/)
+      if declared?(name) && !looking_at?(/\(/)
         return new ::Roupe::AST::LocalVariableReadNode(name: name, location: token.location)
       end
       check_command_argument
@@ -1441,6 +1624,8 @@ module Roupe
 
     # `Foo`, and `Integer("1")` that calls a method
     private def parse_constant → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = advance
       if looking_at?(/\(/)
@@ -1450,6 +1635,8 @@ module Roupe
     end
 
     private def parse_parentheses → AST::ParenthesesNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let body = allowing_do_block { parse_statements([:")"]) }
@@ -1458,13 +1645,15 @@ module Roupe
     end
 
     private def parse_array → AST::ArrayNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      var elements, block = allowing_do_block { parse_arguments(:"]") }
+      let arguments, block = allowing_do_block { parse_arguments(:"]") }
       if block
-        raise_error("a block argument is not allowed in an array", @previous)
+        raise syntax_error("a block argument is not allowed in an array", previous)
       end
-      elements = elements.map do |element|
+      let elements = arguments.map do |element|
         if element.is_a?(::Roupe::AST::KeywordHashNode)
           new ::Roupe::AST::HashNode(elements: element.elements, location: element.location)
         else
@@ -1475,6 +1664,8 @@ module Roupe
     end
 
     private def parse_hash → AST::HashNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let elements = new Array⟨AST::AssocNode | AST::AssocSplatNode⟩()
@@ -1511,10 +1702,12 @@ module Roupe
 
     # `->(x :: Integer) { x + 1 }`
     private def parse_lambda → AST::LambdaNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
-        var parameters = nil
+      with_scope(false) do
+        var parameters = nil :: AST::ParametersNode?
         if peek.type == :"("
           let parameters_start = peek.location.start_pos
           advance
@@ -1530,7 +1723,7 @@ module Roupe
             expect(:end)
             statements
           else
-            raise_expected("`{` or `do`")
+            raise expected("`{` or `do`")
           end
         new ::Roupe::AST::LambdaNode(parameters: parameters, body: body, location: location_from(start))
       end
@@ -1539,6 +1732,8 @@ module Roupe
     # --- Literals
 
     private def parse_string → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var node = parse_string_literal
       # `"a" "b"`
@@ -1550,11 +1745,13 @@ module Roupe
       node
     end
 
-    private def string_parts(node :: AST::node) → view Array⟨AST::node⟩
+    private def string_parts(node :: AST::InterpolatedStringNode | AST::StringNode) → view Array⟨AST::node⟩
       node.is_a?(::Roupe::AST::InterpolatedStringNode) ? node.parts : [node]
     end
 
-    private def parse_string_literal → AST::node
+    private def parse_string_literal → AST::InterpolatedStringNode | AST::StringNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let opening = advance
       let parts = parse_literal_parts(opening)
@@ -1570,14 +1767,16 @@ module Roupe
     # `<<~EOS`, whose body comes after the line. The common indentation of the lines of the body is removed, as Ruby
     # does: a line of spaces and tabs only does not count, and a tab is up to the next column of a multiple of 8. The
     # location of the node is of `<<~EOS`, which the location of the expression around it ends with.
-    private def parse_heredoc → AST::node?
+    private def parse_heredoc → AST::node
+      raises SyntaxError
+      modifies self
       let refusal = @heredoc_refusal
       if refusal
-        raise_error(refusal, peek)
+        raise syntax_error(refusal, peek)
       end
       let opening = advance
       let interpolating = !opening.value.include?("'")
-      let items = new Array⟨AST::EmbeddedStatementsNode | Token⟩()
+      let items = new Array⟨string_part | Token⟩()
       while peek.type != :string_end
         let token = peek
         case token.type
@@ -1587,13 +1786,13 @@ module Roupe
         when :interpolation_begin
           items << parse_literal_part(opening, false)
         else
-          raise_unexpected
+          raise unexpected
         end
       end
       let closing = advance
       let body_start = closing.location.start_pos
       let content = @source.content
-      let line_start = ->(pos) { pos == body_start || content.getbyte(pos - 1) == 10 }
+      let line_start = ->(pos :: Integer) { pos == body_start || content.getbyte(pos - 1) == 10 }
       let widths = items.filter_map do |item|
         let start = item.location.start_pos
         if !line_start.call(start)
@@ -1607,8 +1806,8 @@ module Roupe
       let width = widths.min || 0
       var parts = items.map do |item|
         if item.is_a?(::Roupe::Token)
-          let text = line_start.call(item.location.start_pos) ? dedent(item.value, width) : item.value
-          let value = interpolating ? unescape(text, true, "", false) : text
+          let text = (line_start.call(item.location.start_pos) ? dedent(item.value, width) : item.value) :: view String
+          let value = (interpolating ? unescape(text, true, "", false) : text.dup) :: fresh String
           new ::Roupe::AST::StringNode(value: value, location: item.location)
         else
           item
@@ -1659,10 +1858,12 @@ module Roupe
         end
         index += 1
       end
-      line[index..] || ""
+      line[index..] || "".dup
     end
 
     private def parse_symbol_literal → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let opening = advance
       let parts = parse_literal_parts(opening)
@@ -1676,15 +1877,17 @@ module Roupe
     end
 
     private def parse_regexp → AST::InterpolatedRegularExpressionNode | AST::RegularExpressionNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let opening = advance
-      var parts = new Array⟨AST::node⟩()
+      let read = new Array⟨string_part⟩()
       while peek.type != :regexp_end
-        parts << parse_literal_part(opening, false)
+        read << parse_literal_part(opening, false)
       end
       let closing = advance
-      let options = closing.value[1..] || ""
-      parts = merge_string_parts(parts)
+      let options = closing.value[1..] || "".dup
+      let parts = merge_string_parts(read)
       if parts.empty?
         new ::Roupe::AST::RegularExpressionNode(source: "", options: options, location: location_from(start))
       elsif parts.size == 1 && parts[0].is_a?(::Roupe::AST::StringNode)
@@ -1696,30 +1899,31 @@ module Roupe
 
     # `%w[a b]`, `%i[a b]`
     private def parse_words → AST::ArrayNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let opening = advance
       let symbols = opening.type == :symbols_begin
       let elements = new Array⟨AST::node⟩()
-      var word = new Array()
-      var word_start = nil :: Integer?
+      let word = new Array⟨string_part⟩()
       while true
         if peek.type == :words_separator || peek.type == :string_end
           unless word.empty?
-            elements << word_node(merge_string_parts(word), symbols, location_from(word_start))
-            word = new Array()
+            let word_start = word.fetch(0).location.start_pos
+            elements << word_node(merge_string_parts(word.dup), symbols, location_from(word_start))
+            word.clear
           end
           if advance.type == :string_end
             break
           end
         else
-          word_start = peek.location.start_pos if word.empty?
           word << parse_literal_part(opening, true)
         end
       end
       new ::Roupe::AST::ArrayNode(elements: elements, location: location_from(start))
     end
 
-    private def word_node(parts :: view Array⟨AST::node⟩, symbols :: bool, loc :: Location) → AST::node
+    private def word_node(parts :: frozen Array⟨string_part⟩, symbols :: bool, loc :: Location) → AST::node
       if parts.size == 1 && parts[0].is_a?(::Roupe::AST::StringNode)
         if symbols
           new ::Roupe::AST::SymbolNode(value: parts[0].value.to_sym, location: loc)
@@ -1734,8 +1938,10 @@ module Roupe
     end
 
     # The parts until `:string_end`, which is consumed
-    private def parse_literal_parts(opening :: Token) → fresh Array⟨AST::node⟩
-      let parts = new Array⟨AST::node⟩()
+    private def parse_literal_parts(opening :: Token) → fresh Array⟨string_part⟩
+      raises SyntaxError
+      modifies self
+      let parts = new Array⟨string_part⟩()
       while peek.type != :string_end
         parts << parse_literal_part(opening, true)
       end
@@ -1744,7 +1950,9 @@ module Roupe
     end
 
     # A `:string_content` or an interpolation
-    private def parse_literal_part(opening :: Token, unescaped :: bool) → AST::node
+    private def parse_literal_part(opening :: Token, unescaped :: bool) → string_part
+      raises SyntaxError
+      modifies self
       let token = peek
       case token.type
       when :string_content
@@ -1764,7 +1972,7 @@ module Roupe
         expect(:interpolation_end)
         new ::Roupe::AST::EmbeddedStatementsNode(statements: statements.body.empty? ? nil : statements, location: location_from(start))
       else
-        raise_unexpected
+        raise unexpected
       end
     end
 
@@ -1775,8 +1983,8 @@ module Roupe
     end
 
     # Joins the adjacent `StringNode`s
-    private def merge_string_parts(parts :: view Array⟨AST::node⟩) → fresh Array⟨AST::node⟩
-      let merged = new Array⟨AST::node⟩()
+    private def merge_string_parts(parts :: frozen Array⟨string_part⟩) → fresh Array⟨string_part⟩
+      let merged = new Array⟨string_part⟩()
       parts.each do |part|
         let last = merged.last
         if last.is_a?(::Roupe::AST::StringNode) && part.is_a?(::Roupe::AST::StringNode)
@@ -1795,7 +2003,7 @@ module Roupe
     # its delimiter, and before a space in `%w`. `delimiter` is the opening one.
     private def unescape(text :: view String, interpolating :: bool, delimiter :: view String, words :: bool) → fresh String
       unless text.include?("\\")
-        return text
+        return text.dup
       end
 
       let scanner = new ::StringScanner(text)
@@ -1806,17 +2014,18 @@ module Roupe
           unescaped << plain.b
         elsif !interpolating
           let escaped = scanner.scan(/\\./m)
-          let char = escaped ? escaped[1] : "\\"
+          let char = (escaped && escaped[1]) || "\\"
           if escaped.nil?
             scanner.skip(/\\/)
           end
           if char == "\\" || char == delimiter || char == ::Roupe::Lexer::PERCENT_PAIRS[delimiter] || (words && char == " ")
             unescaped << char.b
           else
-            unescaped << "\\".b << char.b
+            unescaped << "\\".b
+            unescaped << char.b
           end
         elsif scanner.scan(/\\u\{([0-9a-fA-F ]+)\}/)
-          (scanner[1] || "").split.each { |hex| unescaped << hex.hex.chr(::Encoding::UTF_8).b }
+          unescaped << (scanner[1] || "").split.map { |hex| hex.hex.chr(::Encoding::UTF_8).b }.join
         elsif scanner.scan(/\\u(\h{4})/)
           unescaped << (scanner[1] || "").hex.chr(::Encoding::UTF_8).b
         elsif scanner.scan(/\\x(\h{1,2})/)
@@ -1832,11 +2041,14 @@ module Roupe
         end
       end
       unescaped.force_encoding(::Encoding::UTF_8)
+      unescaped
     end
 
     # --- Control flow
 
     private def parse_if → AST::IfNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let node = parse_if_rest(start)
@@ -1846,6 +2058,8 @@ module Roupe
 
     # After `if` or `elsif`
     private def parse_if_rest(start :: Integer) → AST::IfNode
+      raises SyntaxError
+      modifies self
       let condition = parse_expression
       parse_then
       let statements = parse_statements([:elsif, :else, :end])
@@ -1862,6 +2076,8 @@ module Roupe
     end
 
     private def parse_unless → AST::UnlessNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let condition = parse_expression
@@ -1876,12 +2092,14 @@ module Roupe
     end
 
     private def parse_while → AST::UntilNode | AST::WhileNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let keyword = advance
       let condition = forbidding_do_block { parse_expression }
       unless accept(:do)
         unless peek.type == :newline || peek.type == :";"
-          raise_expected("`do` or a newline")
+          raise expected("`do` or a newline")
         end
       end
       skip_separators
@@ -1906,7 +2124,9 @@ module Roupe
       end
     end
 
-    private def parse_case → AST::CaseNode?
+    private def parse_case → AST::CaseNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let condition = (peek.type == :newline || peek.type == :";") ? nil : parse_expression
@@ -1933,10 +2153,10 @@ module Roupe
         conditions << new ::Roupe::AST::WhenNode(conditions: values, statements: statements, location: location_from(when_start))
       end
       if peek.type == :in
-        raise_error("pattern matching is not supported", peek)
+        raise syntax_error("pattern matching is not supported", peek)
       end
       if conditions.empty?
-        raise_expected("`when`")
+        raise expected("`when`")
       end
       var else_clause = nil :: AST::ElseNode?
       if peek.type == :else
@@ -1947,6 +2167,8 @@ module Roupe
     end
 
     private def parse_begin → AST::BeginNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let statements = parse_statements([:rescue, :else, :ensure, :end])
@@ -1957,11 +2179,13 @@ module Roupe
 
     # `return`, `break`, `next`
     private def parse_jump → AST::BreakNode | AST::NextNode | AST::ReturnNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let keyword = advance
       let value = ::Roupe::Parser::EXPRESSION_END.include?(peek.type) ? nil : parse_argument_value
       if peek.type == :","
-        raise_error("`#{keyword.value}` with more than one value is not supported; use an array", peek)
+        raise syntax_error("`#{keyword.value}` with more than one value is not supported; use an array", peek)
       end
       case keyword.type
       when :return
@@ -1974,25 +2198,28 @@ module Roupe
     end
 
     private def parse_yield → AST::YieldNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       check_command_argument
-      let arguments, block =
-        if peek.type == :"(" && !peek.space_before
-          advance
-          allowing_do_block { parse_arguments(:")") }
-        elsif command_argument_start?
-          forbidding_do_block { parse_argument_list(nil) }
-        else
-          [[], nil]
-        end
+      var arguments = [] :: frozen Array⟨AST::node⟩
+      var block = nil :: AST::BlockArgumentNode | AST::BlockNode | nil
+      if peek.type == :"(" && !peek.space_before
+        advance
+        arguments, block = allowing_do_block { parse_arguments(:")") }
+      elsif command_argument_start?
+        arguments, block = forbidding_do_block { parse_argument_list(nil) }
+      end
       if block
-        raise_error("a block argument cannot be passed to `yield`", @previous)
+        raise syntax_error("a block argument cannot be passed to `yield`", previous)
       end
       new ::Roupe::AST::YieldNode(arguments: arguments, location: location_from(start))
     end
 
-    private def parse_super → AST::SuperNode?
+    private def parse_super → AST::SuperNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let keyword = advance(:expr_end)
       check_command_argument
@@ -2003,7 +2230,7 @@ module Roupe
         elsif command_argument_start?
           parse_command_arguments
         else
-          raise_error("`super` without arguments is not supported; pass the arguments explicitly", keyword)
+          raise syntax_error("`super` without arguments is not supported; pass the arguments explicitly", keyword)
         end
       let block = given.nil? ? parse_block : given
       new ::Roupe::AST::SuperNode(arguments: arguments, block: block, location: location_from(start))
@@ -2011,6 +2238,8 @@ module Roupe
 
     # `new Point(x: 1)`, `new Hash⟨String, Integer⟩`, `new self(...)`
     private def parse_new → AST::NewNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:type)
       let ty =
@@ -2022,7 +2251,7 @@ module Roupe
         end
       switch_mode(:expr_end)
       var arguments = [] :: frozen Array⟨AST::node⟩
-      var block = nil
+      var block = nil :: AST::BlockArgumentNode | AST::BlockNode | nil
       if peek.type == :"(" && !peek.space_before
         advance
         arguments, block = allowing_do_block { parse_arguments(:")") }
@@ -2035,6 +2264,8 @@ module Roupe
 
     # `dynamic { ... }`
     private def parse_dynamic → AST::DynamicNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let opening = peek
@@ -2042,7 +2273,7 @@ module Roupe
         case opening.type
         when :"{" then :"}"
         when :do then :end
-        else raise_expected("`{`")
+        else raise expected("`{`")
         end
       advance
       let statements = allowing_do_block { parse_statements([closing_type]) }
@@ -2053,10 +2284,12 @@ module Roupe
     end
 
     # `ractor [n, xs] { ... }`, whose body sees the variables that it lists, as `ractor [] { ... }` sees none
-    private def parse_ractor → AST::RactorNode?
+    private def parse_ractor → AST::RactorNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      let variables = new Array⟨AST::node⟩()
+      let variables = new Array⟨AST::LocalVariableReadNode⟩()
       let list_start = expect(:"[").location.start_pos
       skip_newlines
       until peek.type == :"]"
@@ -2077,15 +2310,16 @@ module Roupe
         elsif opening.type == :do && !@no_do_block
           :end
         else
-          raise_expected("`{`")
+          raise expected("`{`")
         end
       advance
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
-        variables.each { |variable| @scope.declare(variable.name) }
+      let listed = variables.freeze
+      with_scope(false) do
+        listed.each { |variable| declare(variable.name) }
         let body = allowing_do_block { closing_type == :end ? parse_body : parse_statements([:"}"]) }
         let closing = expect(closing_type)
         new ::Roupe::AST::RactorNode(
-          variables: variables, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
+          variables: listed, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
           location: location_from(start)
         )
       end
@@ -2094,10 +2328,12 @@ module Roupe
     # --- Declarations
 
     # `def`, and the declarations after `private` and the method modifiers
-    private def parse_modified_declaration → AST::DefNode
+    private def parse_modified_declaration → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
-      var visibility = :public
-      var modifier = nil :: :abstract | :overridable | nil
+      var visibility = :public :: :private | :protected | :public
+      var modifier = nil :: :abstract | :overridable | :override | :redefine | nil
       var marked_final = false
       var marked_pure = false
       var marked_trusted = false
@@ -2107,14 +2343,20 @@ module Roupe
         case token.type
         when :private, :protected
           unless visibility == :public
-            raise_error("the visibility is already given", token)
+            raise syntax_error("the visibility is already given", token)
           end
-          visibility = token.type
+          visibility = token.type == :private ? :private : :protected
         when :overridable, :abstract, :override, :redefine
           if modifier
-            raise_error("`#{modifier}` is already given", token)
+            raise syntax_error("`#{modifier}` is already given", token)
           end
-          modifier = token.type
+          modifier =
+            case token.type
+            when :overridable then :overridable
+            when :abstract then :abstract
+            when :override then :override
+            else :redefine
+            end
         when :final
           marked_final = true
         when :pure
@@ -2128,17 +2370,17 @@ module Roupe
       end
 
       if marked_trusted && !marked_pure
-        raise_error("`trusted` is for `pure`: write `trusted pure def`", peek)
+        raise syntax_error("`trusted` is for `pure`: write `trusted pure def`", peek)
       end
       if peek.type == :def
         return parse_def(start, visibility, modifier, marked_final, marked_pure, marked_trusted)
       end
 
       if modifier || marked_final || marked_pure
-        raise_expected("`def`")
+        raise expected("`def`")
       end
       if visibility == :public
-        raise_unexpected
+        raise unexpected
       end
 
       case peek.type
@@ -2148,11 +2390,13 @@ module Roupe
       when :data then parse_data(start, visibility)
       when :type then parse_type_alias(start, visibility)
       else
-        raise_error("`#{visibility}` must be followed by a declaration, such as `#{visibility} def`", peek)
+        raise syntax_error("`#{visibility}` must be followed by a declaration, such as `#{visibility} def`", peek)
       end
     end
 
-    private def parse_def(start :: Integer, visibility :: :private | :public, modifier :: :abstract | :overridable | nil, marked_final :: bool, marked_pure :: bool, marked_trusted :: bool) → AST::DefNode
+    private def parse_def(start :: Integer, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_pure :: bool, marked_trusted :: bool) → AST::DefNode
+      raises SyntaxError
+      modifies self
       expect(:def, :expr_end)
 
       var singleton = false
@@ -2161,24 +2405,24 @@ module Roupe
         expect(:".", :expr_end)
         singleton = true
       elsif (peek.type == :identifier || peek.type == :constant) && peek_second(:expr_end).type == :"."
-        raise_error("only `def self.name` can define a singleton method", peek)
+        raise syntax_error("only `def self.name` can define a singleton method", peek)
       end
 
       let name_token = peek
       let name = parse_def_name
-      let name_location = location(name_token.location.start_pos, @previous.location.end_pos)
+      let name_location = location(name_token.location.start_pos, previous.location.end_pos)
 
-      with_scope(new ::Roupe::Parser::Scope(nil)) do
+      with_scope(true) do
         switch_mode(:type)
-        var type_parameters = []
-        var type_parameters_location = nil
+        var type_parameters = [] :: frozen Array⟨AST::TypeParameterNode⟩
+        var type_parameters_location = nil :: Location?
         if peek.type == :"⟨"
           let type_parameters_start = peek.location.start_pos
-          type_parameters = parse_type_parameters
+          type_parameters = parse_type_parameters.freeze
           type_parameters_location = location_from(type_parameters_start)
         end
 
-        var parameters = nil
+        var parameters = nil :: AST::ParametersNode?
         if peek.type == :"("
           let parameters_start = peek.location.start_pos
           advance
@@ -2186,31 +2430,31 @@ module Roupe
           switch_mode(:type)
         end
 
-        var return_type = nil
+        var return_type = nil :: AST::Types::node?
         if accept(:"→", :type)
           return_type = parse_type
         end
 
         # `pure def balance → Integer ≜ signed_sum(entries)`
-        var formula = nil
+        var formula = nil :: AST::Spec::node?
         if peek.type == :"≜"
           if @in_extern
-            raise_error("a method of `extern` has no body, and a method with a formula has one, which returns it", peek)
+            raise syntax_error("a method of `extern` has no body, and a method with a formula has one, which returns it", peek)
           end
           advance(:spec)
           skip_spec_newlines
           formula = parse_formula
         end
 
-        let contract = new Array()
-        var contract_location = nil
-        var body = nil
+        let contract = new Array⟨AST::node⟩()
+        var contract_location = nil :: Location?
+        var body = nil :: AST::StatementsNode | AST::BeginNode | nil
         # A method without body ends at its signature or its last clause, before the newlines after them
-        var signature_end = @previous.location.end_pos
+        var signature_end = previous.location.end_pos
         if peek.type == :"="
           # `def foo = expr`
           if @specification && !@in_extern
-            raise_error("a method of a specification has no body: write it in the implementation, the `.roupeb` file", peek)
+            raise syntax_error("a method of a specification has no body: write it in the implementation, the `.roupeb` file", peek)
           end
           advance(:expr_beg)
           skip_newlines
@@ -2220,9 +2464,9 @@ module Roupe
           switch_mode(:expr_beg)
           unless peek.type == :newline || peek.type == :";"
             if parameters.nil? && (peek.type == :identifier || peek.type == :label || peek.type == :"*" || peek.type == :"&")
-              raise_error("write the parameters in parentheses", peek)
+              raise syntax_error("write the parameters in parentheses", peek)
             end
-            raise_expected("a newline after the method signature")
+            raise expected("a newline after the method signature")
           end
           skip_separators
           let contract_start = peek.location.start_pos
@@ -2239,6 +2483,7 @@ module Roupe
         end
 
         new ::Roupe::AST::DefNode(
+          id: declaration_id,
           name: name,
           name_location: name_location,
           singleton: singleton,
@@ -2262,11 +2507,13 @@ module Roupe
 
     # `foo`, `foo?`, `foo=`, `class`, `==`, `[]`, `[]=`
     private def parse_def_name → Symbol
+      raises SyntaxError
+      modifies self
       let token = peek
       if token.type == :"["
         advance(:expr_end)
         unless peek.type == :"]" && !peek.space_before
-          raise_expected("`]`")
+          raise expected("`]`")
         end
         advance(:expr_end)
         if looking_at?(/=\(/)
@@ -2287,7 +2534,7 @@ module Roupe
       end
 
       unless token.type == :identifier || token.type == :constant || ::Roupe::Lexer::KEYWORDS.include?(token.value)
-        raise_expected("a method name")
+        raise expected("a method name")
       end
       advance(:expr_end)
       if looking_at?(/=\(/)
@@ -2299,7 +2546,9 @@ module Roupe
 
     # The parameters until `closing` after the opening `(` or `|`
     private def parse_parameters(closing :: Symbol, start :: Integer) → AST::ParametersNode
-      let requireds = new Array⟨AST::RequiredParameterNode⟩()
+      raises SyntaxError
+      modifies self
+      let requireds = new Array⟨AST::MultiTargetNode | AST::RequiredParameterNode⟩()
       let optionals = new Array⟨AST::OptionalParameterNode⟩()
       var rest = nil :: AST::RestParameterNode?
       let keywords = new Array⟨AST::OptionalKeywordParameterNode | AST::RequiredKeywordParameterNode⟩()
@@ -2309,7 +2558,7 @@ module Roupe
       skip_newlines
       until peek.type == closing
         if block
-          raise_error("the block parameter must be the last parameter", peek)
+          raise syntax_error("the block parameter must be the last parameter", peek)
         end
 
         let parameter_start = peek.location.start_pos
@@ -2326,7 +2575,7 @@ module Roupe
         when :"**"
           let operator = advance
           if peek.type == :nil
-            raise_error("`**nil` is not supported", peek)
+            raise syntax_error("`**nil` is not supported", peek)
           end
           let name_token = peek
           let name = parameter_name
@@ -2346,7 +2595,7 @@ module Roupe
         when :label
           advance
           let name = token.value.chomp(":").to_sym
-          @scope.declare(name)
+          declare(name)
           if peek.type == :"," || peek.type == closing || peek.type == :annotation || peek.type == :newline
             keywords << new ::Roupe::AST::RequiredKeywordParameterNode(
               name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
@@ -2360,14 +2609,14 @@ module Roupe
           end
         when :"("
           unless closing == :"|"
-            raise_error("destructuring parameters are only for blocks", token)
+            raise syntax_error("destructuring parameters are only for blocks", token)
           end
           advance
-          let lefts, nested_rest, rights = parse_targets(new Array(), true)
+          let lefts, nested_rest, rights = parse_targets([] :: frozen Array⟨AST::target⟩, true)
           expect(:")")
           requireds << new ::Roupe::AST::MultiTargetNode(lefts: lefts, rest: nested_rest, rights: rights, location: location_from(parameter_start))
         when :"..."
-          raise_error("argument forwarding (`...`) is not supported", token)
+          raise syntax_error("argument forwarding (`...`) is not supported", token)
         else
           let name = parameter_name
           if accept(:"=")
@@ -2378,7 +2627,7 @@ module Roupe
             )
           else
             unless optionals.empty? && rest.nil? && keywords.empty?
-              raise_error("required parameters after optional ones are not supported", token)
+              raise syntax_error("required parameters after optional ones are not supported", token)
             end
             requireds << new ::Roupe::AST::RequiredParameterNode(
               name: name, name_location: token.location, type: parse_refined_parameter_type(name, closing), location: location_from(parameter_start)
@@ -2392,7 +2641,7 @@ module Roupe
         end
         skip_newlines
         if peek.type == closing && closing == :"|"
-          raise_error("a trailing comma in block parameters is not supported; write `|a, _|`", peek)
+          raise syntax_error("a trailing comma in block parameters is not supported; write `|a, _|`", peek)
         end
       end
       skip_newlines
@@ -2410,21 +2659,25 @@ module Roupe
     end
 
     private def parameter_name → Symbol
+      raises SyntaxError
+      modifies self
       let token = peek
       unless token.type == :identifier
         if token.type == :"," || token.type == :")" || token.type == :"|"
-          raise_error("anonymous parameters are not supported", token)
+          raise syntax_error("anonymous parameters are not supported", token)
         end
-        raise_expected("a parameter name")
+        raise expected("a parameter name")
       end
       advance
       let name = token.value.to_sym
-      @scope.declare(name)
+      declare(name)
       name
     end
 
     # `:: T` after a parameter
     private def parse_parameter_type(closing :: Symbol) → AST::Types::node?
+      raises SyntaxError
+      modifies self
       unless peek.type == :annotation
         return nil
       end
@@ -2437,6 +2690,8 @@ module Roupe
     # `:: T where φ` after the parameter `name` of a method or a lambda, a refinement whose formula is about the
     # parameter
     private def parse_refined_parameter_type(name :: Symbol, closing :: Symbol) → AST::Types::node?
+      raises SyntaxError
+      modifies self
       let ty = parse_parameter_type(closing)
       if ty && closing != :"|" && peek.type == :where
         return parse_where(name, ty)
@@ -2445,6 +2700,8 @@ module Roupe
     end
 
     private def parse_default_value(closing :: Symbol) → AST::node
+      raises SyntaxError
+      modifies self
       skip_newlines
       refusing_heredocs("a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant") do
         closing == :"|" ? parse_binary(::Roupe::Parser::BITAND_PRECEDENCE) : parse_arg
@@ -2452,7 +2709,8 @@ module Roupe
     end
 
     # Where the code is erased, which would leave the body of a heredoc
-    private def refusing_heredocs(message :: view String) → AST::node
+    private def refusing_heredocs(message :: frozen String, &blk :: λ() → AST::node) → AST::node
+      modifies self
       let outer = @heredoc_refusal
       @heredoc_refusal = message
       begin
@@ -2462,25 +2720,28 @@ module Roupe
       end
     end
 
-    private def parse_class(start :: Integer, visibility :: :public) → AST::ClassNode
+    private def parse_class(start :: Integer, visibility :: :private | :protected | :public) → AST::ClassNode
+      raises SyntaxError
+      modifies self
       expect(:class, :expr_end)
       if peek.type == :"<<"
-        raise_error("`class << self` is not supported; use `def self.name`", peek)
+        raise syntax_error("`class << self` is not supported; use `def self.name`", peek)
       end
       # A type of the specifications, as `seq⟨T⟩`, which `extern` declares, is named in lower case
       let name_token = @in_extern && peek.type == :identifier && SPEC_TYPES.include?(peek.value) ? advance(:expr_end) : expect(:constant)
       if looking_at?(/::/)
-        raise_error("`class A::B` is not supported; nest the declarations", name_token)
+        raise syntax_error("`class A::B` is not supported; nest the declarations", name_token)
       end
       let type_parameters, type_parameters_location = parse_declaration_type_parameters
 
       var superclass = nil :: AST::Types::Name?
       if peek.type == :"<"
         advance(:type)
-        superclass = parse_type
-        unless superclass.is_a?(::Roupe::AST::Types::Name) && peek.type != :"."
-          raise_error("the superclass must be a class name, such as `Base` or `Box⟨Integer⟩`; use `data` instead of `Struct.new`", peek)
+        let parsed = parse_type
+        unless parsed.is_a?(::Roupe::AST::Types::Name) && peek.type != :"."
+          raise syntax_error("the superclass must be a class name, such as `Base` or `Box⟨Integer⟩`; use `data` instead of `Struct.new`", peek)
         end
+        superclass = parsed
         switch_mode(:expr_end)
       end
 
@@ -2498,11 +2759,13 @@ module Roupe
       )
     end
 
-    private def parse_module(start :: Integer, visibility :: :public) → AST::ModuleNode
+    private def parse_module(start :: Integer, visibility :: :private | :protected | :public) → AST::ModuleNode
+      raises SyntaxError
+      modifies self
       expect(:module, :expr_end)
       let name_token = expect(:constant)
       if looking_at?(/::/)
-        raise_error("`module A::B` is not supported; nest the declarations", name_token)
+        raise syntax_error("`module A::B` is not supported; nest the declarations", name_token)
       end
       let type_parameters, type_parameters_location = parse_declaration_type_parameters
       let body = parse_declaration_body
@@ -2517,7 +2780,9 @@ module Roupe
       )
     end
 
-    private def parse_interface(start :: Integer, visibility :: :public) → AST::InterfaceNode
+    private def parse_interface(start :: Integer, visibility :: :private | :protected | :public) → AST::InterfaceNode
+      raises SyntaxError
+      modifies self
       expect(:interface, :expr_end)
       let name_token = expect(:constant)
       let type_parameters, type_parameters_location = parse_declaration_type_parameters
@@ -2535,6 +2800,8 @@ module Roupe
 
     # `extension Array⟨T⟩ where T < Comparable⟨T⟩`
     private def parse_extension → AST::ExtensionNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:type)
       let ty = parse_type_name
@@ -2544,7 +2811,7 @@ module Roupe
           let constraint_start = peek.location.start_pos
           let name = expect(:constant, :type)
           unless peek.type == :"⟨" && peek.value == "<"
-            raise_expected("`<`")
+            raise expected("`<`")
           end
           advance(:type)
           let bound = parse_type
@@ -2561,7 +2828,8 @@ module Roupe
 
     # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
     # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
-    private def check_field_default(node :: AST::node) → bool?
+    private def check_field_default(node :: AST::node) → bool
+      raises SyntaxError
       let literal =
         case node
         when ::Roupe::AST::NilNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode, ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode,
@@ -2577,13 +2845,15 @@ module Roupe
           false
         end
       unless literal
-        raise_error(::Roupe::Parser::FIELD_DEFAULT, node)
+        raise syntax_error(::Roupe::Parser::FIELD_DEFAULT, node)
       end
       true
     end
 
     # `data Point(x :: Integer, y :: Integer) ... end`
-    private def parse_data(start :: Integer, visibility :: :private | :public) → AST::DataNode?
+    private def parse_data(start :: Integer, visibility :: :private | :protected | :public) → AST::DataNode
+      raises SyntaxError
+      modifies self
       expect(:data, :expr_end)
       let name_token = expect(:constant)
       let type_parameters, type_parameters_location = parse_declaration_type_parameters
@@ -2591,21 +2861,21 @@ module Roupe
 
       let fields = new Array⟨AST::DataFieldNode⟩()
       unless peek.type == :"(" && !peek.space_before
-        raise_expected("`(` and the fields")
+        raise expected("`(` and the fields")
       end
       let fields_start = peek.location.start_pos
       advance
       skip_newlines
       until peek.type == :")"
         let field_start = peek.location.start_pos
-        var field_visibility = :public
+        var field_visibility = :public :: :private | :protected | :public
         if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
-          field_visibility = advance.type
+          field_visibility = advance.type == :private ? :private : :protected
         end
         # A field name may be a keyword, because it is the name of a keyword argument and a method
         let field_name = peek
         unless field_name.type == :identifier || (::Roupe::Lexer::KEYWORDS.include?(field_name.value) && field_name.value.match?(/\A[a-z_]/))
-          raise_expected("a field name")
+          raise expected("a field name")
         end
         advance(:expr_end)
         var value = nil :: AST::node?
@@ -2615,7 +2885,7 @@ module Roupe
           check_field_default(value)
         end
         unless peek.type == :annotation
-          raise_expected("`::` and the type of the field")
+          raise expected("`::` and the type of the field")
         end
         advance(:type)
         var ty = parse_type
@@ -2635,12 +2905,12 @@ module Roupe
       expect(:")")
       let fields_location = location_from(fields_start)
 
-      var new_visibility = :public
+      var new_visibility = :public :: :private | :public
       var new_visibility_location = nil :: Location?
-      let body = with_scope(new ::Roupe::Parser::Scope(nil)) do
+      let body = with_scope(true) do
         skip_separators
         let body_start = peek.location.start_pos
-        let statements = new Array()
+        let statements = new Array⟨AST::node⟩()
         let outer = @declaration_body
         @declaration_body = true
         until peek.type == :end
@@ -2659,12 +2929,12 @@ module Roupe
           end
           # A method without body has read the newlines after it
           unless peek.type == :end || separator?(peek) || separator?(@previous)
-            raise_unexpected
+            raise unexpected
           end
           skip_separators
         end
         @declaration_body = outer
-        let end_pos = statements.empty? ? body_start : statements.last.location.end_pos
+        let end_pos = statements.empty? ? body_start : statements.fetch(-1).location.end_pos
         new ::Roupe::AST::StatementsNode(body: statements, location: location(body_start, end_pos))
       end
       expect(:end)
@@ -2685,10 +2955,12 @@ module Roupe
     end
 
     # `type cents = Integer`
-    private def parse_type_alias(start :: Integer, visibility :: :private | :public) → AST::TypeAliasNode?
+    private def parse_type_alias(start :: Integer, visibility :: :private | :protected | :public) → AST::TypeAliasNode
+      raises SyntaxError
+      modifies self
       expect(:type, :expr_end)
       if peek.type == :constant
-        raise_error("the name of a type alias must start with a lowercase letter: `type #{peek.value.downcase} = ...`", peek)
+        raise syntax_error("the name of a type alias must start with a lowercase letter: `type #{peek.value.downcase} = ...`", peek)
       end
       let name_token = expect(:identifier)
       let type_parameters, type_parameters_location = parse_declaration_type_parameters
@@ -2714,7 +2986,9 @@ module Roupe
     #   Circle
     #   | Rect
     # ```
-    private def parse_alias_type → AST::Types::node?
+    private def parse_alias_type → AST::Types::node
+      raises SyntaxError
+      modifies self
       skip_type_newlines
       let start = peek.location.start_pos
       let types = [parse_optional_type(true)].dup
@@ -2737,6 +3011,8 @@ module Roupe
     end
 
     private def skip_type_newlines → void
+      raises SyntaxError
+      modifies self
       while peek.type == :newline
         advance(:type)
       end
@@ -2744,6 +3020,8 @@ module Roupe
 
     # Whether the token after the newlines is `|`
     private def bar_after_newlines? → bool
+      raises SyntaxError
+      modifies self
       peek
       let state = @lexer.save
       var token = @lexer.next_token(:type)
@@ -2755,21 +3033,25 @@ module Roupe
     end
 
     # `⟨T⟩` or `<T>` right after the name of a declaration, and the location of the brackets
-    private def parse_declaration_type_parameters → view Array⟨Location | Array⟨AST::TypeParameterNode⟩ | nil⟩
+    private def parse_declaration_type_parameters → [frozen Array⟨AST::TypeParameterNode⟩, Location?]
+      raises SyntaxError
+      modifies self
       if looking_at?(/[<⟨]/)
         switch_mode(:type)
         let start = peek.location.start_pos
-        let parameters = parse_type_parameters
+        let parameters = parse_type_parameters.freeze
         let location = location_from(start)
         switch_mode(:expr_end)
         [parameters, location]
       else
-        [[], nil]
+        [[] :: frozen Array⟨AST::TypeParameterNode⟩, nil]
       end
     end
 
     private def parse_declaration_body → AST::StatementsNode
-      with_scope(new ::Roupe::Parser::Scope(nil)) do
+      raises SyntaxError
+      modifies self
+      with_scope(true) do
         let outer = @declaration_body
         @declaration_body = true
         begin
@@ -2783,10 +3065,12 @@ module Roupe
     end
 
     # `import A::B`, `import A::{B, C}`, `import A::B as X`
-    private def parse_import → AST::ImportNode?
+    private def parse_import → AST::ImportNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      var namespace = nil :: AST::node?
+      var namespace = nil :: AST::ConstantPathNode | AST::ConstantReadNode | nil
       let names = new Array⟨AST::ImportedNameNode⟩()
       let path_start = peek.location.start_pos
       while true
@@ -2817,7 +3101,7 @@ module Roupe
           end
         else
           unless namespace
-            raise_error("`import` needs a namespace: `import A::B`", token)
+            raise syntax_error("`import` needs a namespace: `import A::B`", token)
           end
           names << parse_imported_name_rest(token)
           break
@@ -2828,10 +3112,14 @@ module Roupe
 
     # `Cart`, `Cart as Basket`, and `cents` or `signed as amount_of` of a type alias or a measure
     private def parse_imported_name → AST::ImportedNameNode
+      raises SyntaxError
+      modifies self
       parse_imported_name_rest(peek.type == :identifier ? advance : expect(:constant))
     end
 
     private def parse_imported_name_rest(token :: Token) → AST::ImportedNameNode
+      raises SyntaxError
+      modifies self
       var alias_name = nil :: Symbol?
       if accept(:as)
         alias_name = expect(token.type).value.to_sym
@@ -2841,6 +3129,8 @@ module Roupe
 
     # `implements Each⟨T⟩`
     private def parse_implements → AST::ImplementsNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:type)
       let ty = parse_type_name
@@ -2850,16 +3140,18 @@ module Roupe
 
     # `mix M`, `mix append: M`, `mix prepend: M`
     private def parse_mix → AST::MixNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
-      var kind = :mix
+      var kind = :mix :: :append | :mix | :prepend
       if peek.type == :label
         kind =
           case peek.value
           when "append:" then :append
           when "prepend:" then :prepend
           else
-            raise_expected("`append:` or `prepend:`")
+            raise expected("`append:` or `prepend:`")
           end
         advance
       end
@@ -2871,6 +3163,8 @@ module Roupe
 
     # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`
     private def parse_extern → AST::ExternNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance
       let outer = @in_extern
@@ -2880,7 +3174,7 @@ module Roupe
         if peek.type == :string_begin
           let string = parse_string_literal
           unless string.is_a?(::Roupe::AST::StringNode)
-            raise_error("the feature name must be a plain string", @previous)
+            raise syntax_error("the feature name must be a plain string", previous)
           end
           feature = string.value
         end
@@ -2902,6 +3196,8 @@ module Roupe
     # Parses a type in the `:type` mode. Without `union`, `|` ends the type, as in block parameters. `∖` takes the
     # members of a union away from the type before it, `ty ∖ Union | Bottom` the members of `Union | Bottom`.
     private def parse_type(union = true :: bool) → AST::Types::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var ty = parse_union_type(union)
       while accept(:"∖", :type)
@@ -2912,6 +3208,8 @@ module Roupe
     end
 
     private def parse_union_type(union :: bool) → AST::Types::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let ty = parse_optional_type(union)
       unless union && peek.type == :"|"
@@ -2925,6 +3223,8 @@ module Roupe
     end
 
     private def parse_optional_type(union :: bool) → AST::Types::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var ty = parse_primary_type(union)
       while accept(:"?", :type)
@@ -2934,6 +3234,8 @@ module Roupe
     end
 
     private def parse_primary_type(union :: bool) → AST::Types::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = peek
       case token.type
@@ -2943,7 +3245,17 @@ module Roupe
         # `own Counter`, `view ClassDefinition`, `fresh Definitions`, `unique Buffer`, `frozen Array⟨Symbol⟩`
         advance(:type)
         let name = parse_type_name
-        name.with(ownership: token.type, location: location_from(start))
+        let ownership =
+          (
+            case token.type
+            when :own then :own
+            when :view then :view
+            when :fresh then :fresh
+            when :unique then :unique
+            else :frozen
+            end
+          ) :: :fresh | :frozen | :own | :unique | :view
+        name.with(ownership: ownership, location: location_from(start))
       when :void
         advance(:type)
         new ::Roupe::AST::Types::Void(location: token.location)
@@ -2979,7 +3291,7 @@ module Roupe
         let string = parse_string_literal
         switch_mode(:type)
         unless string.is_a?(::Roupe::AST::StringNode)
-          raise_error("a string literal type cannot have interpolation", @previous)
+          raise syntax_error("a string literal type cannot have interpolation", previous)
         end
         new ::Roupe::AST::Types::Literal(value: string.value, location: string.location)
       when :"("
@@ -2990,7 +3302,7 @@ module Roupe
         ty.with(location: location_from(start))
       when :"["
         advance(:type)
-        let types = new Array⟨AST::Types::Name⟩()
+        let types = new Array⟨AST::Types::node⟩()
         until peek.type == :"]"
           types << parse_type
           unless accept(:",", :type)
@@ -3004,19 +3316,21 @@ module Roupe
       when :"λ"
         parse_function_type(union)
       else
-        raise_expected("a type")
+        raise expected("a type")
       end
     end
 
     # `Integer`, `::Shop::Order`, `Array⟨T⟩`, `cents`
     private def parse_type_name → AST::Types::Name
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let absolute = !accept(:"::", :type).nil?
       let path = new Array⟨Symbol⟩()
       while true
         let token = peek
         unless token.type == :constant || token.type == :identifier
-          raise_expected("a type name")
+          raise expected("a type name")
         end
         advance(:type)
         path << token.value.to_sym
@@ -3025,12 +3339,14 @@ module Roupe
         end
         advance(:type)
       end
-      let arguments = peek.type == :"⟨" ? parse_type_arguments : []
+      let arguments = peek.type == :"⟨" ? parse_type_arguments : [] :: frozen Array⟨AST::Types::node⟩
       new ::Roupe::AST::Types::Name(path: path, absolute: absolute, arguments: arguments, ownership: nil, location: location_from(start))
     end
 
     # `⟨Integer, String⟩` after a type name or a method name
     private def parse_type_arguments → fresh Array⟨AST::Types::node⟩
+      raises SyntaxError
+      modifies self
       advance(:type)
       let arguments = new Array⟨AST::Types::node⟩()
       until peek.type == :"⟩"
@@ -3045,11 +3361,13 @@ module Roupe
 
     # `⟨out T, U < Comparable⟨U⟩⟩` in the `:type` mode
     private def parse_type_parameters → fresh Array⟨AST::TypeParameterNode⟩
+      raises SyntaxError
+      modifies self
       advance(:type)
       let parameters = new Array⟨AST::TypeParameterNode⟩()
       until peek.type == :"⟩"
         let start = peek.location.start_pos
-        var variance = nil :: :out | nil
+        var variance = nil :: :in | :out | nil
         if peek.type == :in
           advance(:type)
           variance = :in
@@ -3058,7 +3376,7 @@ module Roupe
           variance = :out
         end
         let name = expect(:constant, :type)
-        var upper_bound = nil
+        var upper_bound = nil :: AST::Types::node?
         # `<` is read as `⟨` in types
         if peek.type == :"⟨" && peek.value == "<"
           advance(:type)
@@ -3074,7 +3392,9 @@ module Roupe
     end
 
     # `{ name: String, age: Integer }`, and `{ n :: Integer where n ≥ 0 }`
-    private def parse_record_type → AST::Types::Record | AST::Types::Refinement | nil
+    private def parse_record_type → AST::Types::Record | AST::Types::Refinement
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:type)
       if peek.type == :identifier
@@ -3095,15 +3415,17 @@ module Roupe
     end
 
     # `{ n :: Integer where n ≥ 0 }` after `{`, whose formula is about the value `n`
-    private def parse_refinement_type(start :: Integer) → AST::Types::Refinement?
+    private def parse_refinement_type(start :: Integer) → AST::Types::Refinement
+      raises SyntaxError
+      modifies self
       let name = advance(:type)
       unless peek.type == :annotation
-        raise_expected("`::` and the type of the value")
+        raise expected("`::` and the type of the value")
       end
       advance(:type)
       let ty = parse_type
       unless peek.type == :where
-        raise_expected("`where` and the condition of the value")
+        raise expected("`where` and the condition of the value")
       end
       advance(:spec)
       let formula = parse_formula
@@ -3112,7 +3434,9 @@ module Roupe
     end
 
     # `Integer where @balance ≥ 0` of an instance variable or a field `name`, at `where`
-    private def parse_where(name :: Symbol, ty :: AST::Types::Name | AST::Types::Optional) → AST::Types::Refinement
+    private def parse_where(name :: Symbol, ty :: AST::Types::node) → AST::Types::Refinement
+      raises SyntaxError
+      modifies self
       advance(:spec)
       let formula = parse_formula
       switch_mode(:expr_end)
@@ -3121,10 +3445,12 @@ module Roupe
 
     # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
     private def parse_function_type(union :: bool) → AST::Types::Function
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:type)
       expect(:"(", :type)
-      let parameters = new Array⟨AST::Types::Name | AST::Types::Self | AST::Types::Tuple⟩()
+      let parameters = new Array⟨AST::Types::node⟩()
       until peek.type == :")"
         parameters << parse_type
         unless accept(:",", :type)
@@ -3133,11 +3459,11 @@ module Roupe
       end
       expect(:")", :type)
 
-      var self_type = nil :: AST::Types::Name?
+      var self_type = nil :: AST::Types::node?
       if accept(:"[", :type)
         let label = expect(:label, :type)
         unless label.value == "self:"
-          raise_error("expected `self:`", label)
+          raise syntax_error("expected `self:`", label)
         end
         self_type = parse_type
         expect(:"]", :type)
@@ -3161,17 +3487,32 @@ module Roupe
 
     # `A, B` after `raises`
     private def parse_type_list → fresh Array⟨AST::Types::Name⟩
-      let types = [parse_type].dup
+      raises SyntaxError
+      modifies self
+      let types = [parse_raised_type].dup
       while accept(:",", :type)
-        types << parse_type
+        types << parse_raised_type
       end
       types
+    end
+
+    # A class of exceptions after `raises`
+    private def parse_raised_type → AST::Types::Name
+      raises SyntaxError
+      modifies self
+      let ty = parse_type
+      unless ty.is_a?(::Roupe::AST::Types::Name)
+        raise new ::Roupe::SyntaxError("`raises` takes the names of classes of exceptions", ty.location)
+      end
+      ty
     end
 
     # --- Contracts
 
     # A clause in the lines after the signature of a method
     private def parse_method_clause → AST::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       case peek.type
       when :requires
@@ -3191,8 +3532,8 @@ module Roupe
       when :raises
         advance(:type)
         let types = parse_type_list
-        var formula = nil :: AST::Spec::Comparison?
-        var condition = nil :: AST::Spec::Binary | AST::Spec::Comparison | nil
+        var formula = nil :: AST::Spec::node?
+        var condition = nil :: AST::Spec::node?
         if peek.type == :ensures
           advance(:spec)
           formula = parse_formula
@@ -3200,7 +3541,7 @@ module Roupe
           advance(:spec)
           condition = parse_formula
           if peek.type == :ensures
-            raise_error("a method changes nothing where it raises by `raises … when`: write what it changes as `raises … ensures`", peek)
+            raise syntax_error("a method changes nothing where it raises by `raises … when`: write what it changes as `raises … ensures`", peek)
           end
         end
         new ::Roupe::AST::RaisesNode(types: types, formula: formula, condition: condition, location: location_from(start))
@@ -3223,6 +3564,8 @@ module Roupe
     # Whether the next clause is `blk keeps self`, whose first word is the name of the block parameter: `keeps` is a
     # name elsewhere
     private def keeps_clause? → bool
+      raises SyntaxError
+      modifies self
       if peek.type != :identifier
         return false
       end
@@ -3233,6 +3576,8 @@ module Roupe
     # Whether the next clause is `blk takes elements`, whose first word is the name of the block parameter: `takes` is a
     # name elsewhere
     private def takes_clause? → bool
+      raises SyntaxError
+      modifies self
       if peek.type != :identifier
         return false
       end
@@ -3241,6 +3586,8 @@ module Roupe
 
     # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
     private def calls_clause? → bool
+      raises SyntaxError
+      modifies self
       if peek.type != :identifier || peek.value != "calls"
         return false
       end
@@ -3249,6 +3596,8 @@ module Roupe
 
     # `calls hash, eql? of key`: the methods that a method of `extern` calls of the values of the term
     private def parse_calls_clause → AST::CallsNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let names = [parse_def_name].dup
@@ -3256,11 +3605,11 @@ module Roupe
         names << parse_def_name
       end
       unless peek.type == :identifier && peek.value == "of"
-        raise_expected("`of`")
+        raise expected("`of`")
       end
       advance(:spec)
-      var target = nil :: AST::Spec::Call | AST::Spec::Self | AST::Spec::Variable | nil
-      var ty = nil :: AST::Types::Name | AST::Types::Optional | nil
+      var target = nil :: AST::Spec::node?
+      var ty = nil :: AST::Types::node?
       if peek.type == :constant || peek.type == :"::"
         # `calls succ of T`: the values of a type
         switch_mode(:type)
@@ -3269,7 +3618,7 @@ module Roupe
       else
         target = parse_term
       end
-      var having = nil :: :to_ary | :to_hash | :to_str | nil
+      var having = nil :: Symbol?
       if peek.type == :identifier && peek.value == "with"
         # `calls == of other with to_str`: only of the objects of the classes with the method
         advance(:expr_end)
@@ -3280,6 +3629,8 @@ module Roupe
 
     # `blk keeps self, xs`: the objects that the block of the method does not change
     private def parse_keeps_clause → AST::KeepsNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let block = advance(:spec)
       advance(:spec)
@@ -3293,6 +3644,8 @@ module Roupe
 
     # `blk takes elements, object`: what the block of a method of `extern` is given, by its parameters
     private def parse_takes_clause → AST::TakesNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let block = advance(:spec)
       advance(:spec)
@@ -3305,6 +3658,8 @@ module Roupe
     end
 
     private def parse_keeps_target → AST::Spec::Self | AST::Spec::Variable
+      raises SyntaxError
+      modifies self
       let token = peek
       case token.type
       when :self
@@ -3314,12 +3669,14 @@ module Roupe
         advance(:spec)
         new ::Roupe::AST::Spec::Variable(name: token.value.to_sym, location: token.location)
       else
-        raise_expected("`self` or a parameter that the block keeps")
+        raise expected("`self` or a parameter that the block keeps")
       end
     end
 
     # `invariant φ` and `decreases e` after the condition of `while`
     private def parse_loop_clause → AST::DecreasesNode | AST::InvariantNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       if peek.type == :invariant
         advance(:spec)
@@ -3331,6 +3688,8 @@ module Roupe
 
     # The terms after `decreases`, which are compared in order
     private def parse_decreases_terms → fresh Array⟨AST::Spec::node⟩
+      raises SyntaxError
+      modifies self
       advance(:spec)
       let terms = [parse_term].dup
       while accept(:",", :spec)
@@ -3342,15 +3701,19 @@ module Roupe
 
     # A clause is alone in its lines
     private def end_clause → void
+      raises SyntaxError
+      modifies self
       switch_mode(:expr_beg)
       unless separator?(peek) || peek.type == :eof
-        raise_expected("a newline after the clause")
+        raise expected("a newline after the clause")
       end
       skip_separators
     end
 
     # `@balance`, `from.@balance`, `xs`, `state` and `cart.state` of a model, or `self`
     private def parse_modifies_target → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = peek
       case token.type
@@ -3388,13 +3751,15 @@ module Roupe
         let name = advance(:spec)
         new ::Roupe::AST::Spec::InstanceVariable(receiver: variable, name: name.value.to_sym, location: location_from(start))
       else
-        raise_expected("an instance variable, a name, or `self`")
+        raise expected("an instance variable, a name, or `self`")
       end
     end
 
     # `invariant φ` in a class body
     # `model state :: :open | :ordered` and `model state = @state`
     private def parse_model → AST::ModelNode | AST::ModelValueNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let name = expect(:identifier, :expr_end)
@@ -3405,11 +3770,11 @@ module Roupe
         return new ::Roupe::AST::ModelNode(name: name.value.to_sym, name_location: name.location, type: ty, location: location_from(start))
       end
       unless peek.type == :"="
-        raise_expected("`::` and the type of the model, or `=` and its instance variable")
+        raise expected("`::` and the type of the model, or `=` and its instance variable")
       end
       advance(:expr_beg)
       unless peek.type == :ivar
-        raise_expected("the instance variable whose value the model is")
+        raise expected("the instance variable whose value the model is")
       end
       let variable = advance(:expr_end)
       new ::Roupe::AST::ModelValueNode(
@@ -3419,18 +3784,20 @@ module Roupe
     end
 
     # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`
-    private def parse_measure → AST::MeasureNode?
+    private def parse_measure → AST::MeasureNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let name = expect(:identifier, :expr_end)
       let parameters = parse_measure_parameters(:type)
       unless peek.type == :"→"
-        raise_expected("`→` and the type of the measure")
+        raise expected("`→` and the type of the measure")
       end
       advance(:type)
       let return_type = parse_type
       unless peek.type == :"≜"
-        raise_expected("`≜` and the term of the measure")
+        raise expected("`≜` and the term of the measure")
       end
       advance(:spec)
       skip_spec_newlines
@@ -3449,7 +3816,9 @@ module Roupe
     end
 
     # The parameters of a measure, `(entry :: Entry)`, or none, and the token after them, which is read in `mode`
-    private def parse_measure_parameters(mode :: :expr_beg | :type) → fresh Array⟨AST::MeasureParameterNode⟩
+    private def parse_measure_parameters(mode :: Lexer::mode) → fresh Array⟨AST::MeasureParameterNode⟩
+      raises SyntaxError
+      modifies self
       let parameters = new Array⟨AST::MeasureParameterNode⟩()
       unless peek.type == :"("
         switch_mode(mode)
@@ -3460,7 +3829,7 @@ module Roupe
         let parameter_start = peek.location.start_pos
         let parameter = expect(:identifier, :expr_end)
         unless peek.type == :annotation
-          raise_expected("`::` and the type of the parameter")
+          raise expected("`::` and the type of the parameter")
         end
         advance(:type)
         var ty = parse_type
@@ -3482,6 +3851,8 @@ module Roupe
     # Whether the statement is `unchecked class`, a class of exceptions that are not checked: `unchecked` is a name
     # elsewhere
     private def unchecked_class? → bool
+      raises SyntaxError
+      modifies self
       let token = peek
       unless token.type == :identifier && token.value == "unchecked"
         return false
@@ -3492,7 +3863,9 @@ module Roupe
 
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name
     # elsewhere
-    private def least_definition → fresh String | nil
+    private def least_definition → String?
+      raises SyntaxError
+      modifies self
       let token = peek
       unless token.type == :identifier && token.value == "least"
         return nil
@@ -3505,7 +3878,9 @@ module Roupe
     # `least predicate means(n :: Symbol, t :: Symbol)`, and its rules in the lines after it, as
     # `| n ∈ declared ⟹ means(n, n)`, or `least function means(n :: Symbol) → Symbol?` with rules that give its value,
     # as `| n ∈ declared ⟹ means(n) = n`
-    private def parse_least(kind :: view String) → AST::MeasureNode?
+    private def parse_least(kind :: view String) → AST::MeasureNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let keyword = advance(:expr_end)
@@ -3514,13 +3889,13 @@ module Roupe
       let parameters = parse_measure_parameters(function ? :type : :expr_beg)
       if function
         unless peek.type == :"→"
-          raise_expected("`→` and the type of the least function, as `#{name.value}(…) → Symbol?`")
+          raise expected("`→` and the type of the least function, as `#{name.value}(…) → Symbol?`")
         end
         advance(:type)
         let return_type = parse_type
       else
         if peek.type == :"→"
-          raise_error("a least predicate is a formula, of `bool`, without `→` and a type", peek)
+          raise syntax_error("a least predicate is a formula, of `bool`, without `→` and a type", peek)
         end
         let return_type = new ::Roupe::AST::Types::Bool(location: keyword.location)
       end
@@ -3530,7 +3905,7 @@ module Roupe
       end
       if rules.empty?
         let example = function ? "`| premises ⟹ #{name.value}(…) = value`" : "`| premises ⟹ #{name.value}(…)`"
-        raise_error("a least #{kind} has its rules in the lines after it, each after `|`, as #{example}", peek)
+        raise syntax_error("a least #{kind} has its rules in the lines after it, each after `|`, as #{example}", peek)
       end
       switch_mode(:expr_end)
       new ::Roupe::AST::MeasureNode(
@@ -3541,13 +3916,15 @@ module Roupe
 
     # A rule of a least predicate, `| premises ⟹ means(n, t)`, or of a least function, `| premises ⟹ means(n) = t`
     private def parse_rule(name :: Symbol, function :: bool) → AST::RuleNode
+      raises SyntaxError
+      modifies self
       skip_newlines
       let rule_start = peek.location.start_pos
       advance(:spec)
       skip_spec_newlines
       let first = parse_formula
       var premises = nil :: AST::Spec::node?
-      var conclusion = first
+      var conclusion = first :: AST::Spec::node?
       if peek.type == :"⟹"
         advance(:spec)
         skip_spec_newlines
@@ -3578,18 +3955,28 @@ module Roupe
 
     # Whether the next line, after the comments, is a rule of a least predicate, which begins with `|`
     private def least_rule? → bool
+      raises SyntaxError
+      modifies self
       switch_mode(:expr_beg)
       peek
-      @lexer.restore(@token_state)
+      let state = @token_state
+      if state
+        @lexer.restore(state)
+      end
       @token = nil
       looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*\|(?!\|)/)
     end
 
     # Whether the line after the term of a measure is `decreases`
     private def measure_decreases? → bool
+      raises SyntaxError
+      modifies self
       switch_mode(:expr_beg)
       peek
-      @lexer.restore(@token_state)
+      let state = @token_state
+      if state
+        @lexer.restore(state)
+      end
       @token = nil
       looking_at?(/[ \t]*(?:#[^\n]*)?\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*decreases\b/)
     end
@@ -3597,6 +3984,8 @@ module Roupe
     # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)` and the clauses in the lines after it, and in an
     # implementation the statements of its proof before `end`
     private def parse_lemma → AST::LemmaNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let name = expect(:identifier, :expr_end)
@@ -3606,14 +3995,12 @@ module Roupe
         until peek.type == :")"
           let parameter_start = peek.location.start_pos
           let parameter = expect(:identifier, :expr_end)
-          var ty = nil :: AST::Types::Name | AST::Types::Optional | AST::Types::Refinement | nil
+          var ty = nil :: AST::Types::node?
           if peek.type == :annotation
             advance(:type)
-            ty = parse_type
+            let parsed = parse_type
             switch_mode(:expr_end)
-            if peek.type == :where
-              ty = parse_where(parameter.value.to_sym, ty)
-            end
+            ty = peek.type == :where ? parse_where(parameter.value.to_sym, parsed) : parsed
           end
           parameters << new ::Roupe::AST::LemmaParameterNode(name: parameter.value.to_sym, type: ty, location: location_from(parameter_start))
           unless accept(:",", :expr_end)
@@ -3625,42 +4012,44 @@ module Roupe
         switch_mode(:expr_beg)
       end
       unless separator?(peek) || peek.type == :eof
-        raise_expected("a newline after the lemma")
+        raise expected("a newline after the lemma")
       end
-      var end_pos = @previous.location.end_pos
+      var end_pos = previous.location.end_pos
       skip_separators
-      let contract = new Array⟨AST::DecreasesNode | AST::EnsuresNode | AST::RequiresNode⟩()
+      let contract = new Array⟨AST::node⟩()
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
         contract << parse_method_clause
-        end_pos = @previous.location.end_pos
+        end_pos = previous.location.end_pos
         end_clause
       end
       if peek.type == :modifies || peek.type == :raises
-        raise_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`", peek)
+        raise syntax_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`", peek)
       end
       var body = nil :: frozen Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩ | nil
       unless @specification
-        body = parse_proof_statements([:end])
+        body = parse_proof_statements([:end]).freeze
         expect(:end)
-        end_pos = @previous.location.end_pos
+        end_pos = previous.location.end_pos
       end
       new ::Roupe::AST::LemmaNode(
-        name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
+        id: declaration_id, name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
         location: location(start, end_pos)
       )
     end
 
     # The statements of the proof of a lemma: `assert`, with `by` or without, `let`, and `if`
     private def parse_proof_statements(terminators :: view Array⟨Symbol⟩) → fresh Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩
+      raises SyntaxError
+      modifies self
       skip_separators
       let body = new Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩()
       until terminators.include?(peek.type)
         if peek.type == :eof
-          raise_expected("`end`")
+          raise expected("`end`")
         end
         body << parse_proof_statement
         unless terminators.include?(peek.type) || separator?(peek) || peek.type == :eof
-          raise_unexpected
+          raise unexpected
         end
         skip_separators
       end
@@ -3668,8 +4057,10 @@ module Roupe
     end
 
     private def parse_proof_statement → AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode
+      raises SyntaxError
+      modifies self
       if peek.type == :assert
-        return parse_assertion
+        return parse_assert
       end
       if peek.type == :let
         return parse_proof_let
@@ -3681,13 +4072,15 @@ module Roupe
         return node.with(location: location_from(start))
       end
       if by_statement?
-        raise_bare_by
+        raise bare_by
       end
-      raise_error("the proof of a lemma is written with `assert`, `let`, and `if`", peek)
+      raise syntax_error("the proof of a lemma is written with `assert`, `let`, and `if`", peek)
     end
 
     # `let full = placed(d, a, n)`, a name of a term for the statements after it
     private def parse_proof_let → AST::ProofLetNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_end)
       let name = expect(:identifier, :spec)
@@ -3700,6 +4093,8 @@ module Roupe
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
     private def parse_proof_branches → AST::ProofIfNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:spec)
       let condition = parse_formula
@@ -3710,13 +4105,15 @@ module Roupe
       if peek.type == :elsif
         else_body = [parse_proof_branches]
       elsif accept(:else)
-        else_body = parse_proof_statements([:end])
+        else_body = parse_proof_statements([:end]).freeze
       end
       new ::Roupe::AST::ProofIfNode(condition: condition, then_body: then_body, else_body: else_body, location: location_from(start))
     end
 
     # Whether the next token is `by` and a call, as `by total_append(s, t)`
     private def by_statement? → bool
+      raises SyntaxError
+      modifies self
       let token = peek
       unless token.type == :identifier && token.value == "by"
         return false
@@ -3728,17 +4125,23 @@ module Roupe
 
     # Whether the lines after the next token, a newline, begin with `by` and a call
     private def by_after_newlines? → bool
+      raises SyntaxError
+      modifies self
       let after = (@source.content.byteslice(peek.location.end_pos, 256) || "").scrub("")
       after.match?(/\A\s*by[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
     end
 
     # `by total_append(s, t)` without `assert`, which says nothing of what the lemma shows here
-    private def raise_bare_by → void
-      raise_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`", peek)
+    private def bare_by → SyntaxError
+      raises SyntaxError
+      modifies self
+      syntax_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`", peek)
     end
 
     # The call of `by total_append(s, t)` after the formula of `assert`
     private def parse_lemma_use → AST::Spec::Call
+      raises SyntaxError
+      modifies self
       advance(:spec)
       let call = parse_formula
       unless call.is_a?(::Roupe::AST::Spec::Call) && call.receiver.nil?
@@ -3748,6 +4151,8 @@ module Roupe
     end
 
     private def parse_invariant → AST::InvariantNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:spec)
       let formula = parse_formula
@@ -3757,6 +4162,8 @@ module Roupe
 
     # `constraint entries ⊑ entries′`
     private def parse_constraint → AST::ConstraintNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:spec)
       let formula = parse_formula
@@ -3764,28 +4171,37 @@ module Roupe
       new ::Roupe::AST::ConstraintNode(formula: formula, location: location_from(start))
     end
 
-    # `assert φ`, `assert φ by total_append(s, t)`, and `check! φ`
-    private def parse_assertion → AST::AssertNode | AST::CheckNode
+    # `assert φ`, and `assert φ by total_append(s, t)`
+    private def parse_assert → AST::AssertNode
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
-      let keyword = advance(:spec)
+      advance(:spec)
       let formula = parse_formula
       var lemma_use = nil :: AST::Spec::Call?
       # `by` can begin the next line of a long `assert`
-      if keyword.type == :assert && peek.type == :newline && by_after_newlines?
+      if peek.type == :newline && by_after_newlines?
         skip_spec_newlines
       end
       if by_statement?
-        unless keyword.type == :assert
-          raise_error("`check!` runs its formula, and a lemma is used by `assert`", peek)
-        end
         lemma_use = parse_lemma_use
       end
       switch_mode(:expr_end)
-      if keyword.type == :assert
-        new ::Roupe::AST::AssertNode(formula: formula, lemma: lemma_use, location: location_from(start))
-      else
-        new ::Roupe::AST::CheckNode(formula: formula, location: location_from(start))
+      new ::Roupe::AST::AssertNode(formula: formula, lemma: lemma_use, location: location_from(start))
+    end
+
+    # `check! φ`
+    private def parse_check → AST::CheckNode
+      raises SyntaxError
+      modifies self
+      let start = peek.location.start_pos
+      advance(:spec)
+      let formula = parse_formula
+      if by_statement?
+        raise syntax_error("`check!` runs its formula, and a lemma is used by `assert`", peek)
       end
+      switch_mode(:expr_end)
+      new ::Roupe::AST::CheckNode(formula: formula, location: location_from(start))
     end
 
     # --- Specifications
@@ -3794,6 +4210,8 @@ module Roupe
     # parentheses.
 
     private def skip_spec_newlines → void
+      raises SyntaxError
+      modifies self
       while peek.type == :newline
         advance(:spec)
       end
@@ -3801,6 +4219,8 @@ module Roupe
 
     # The operator, with the newlines after it
     private def advance_operator → Token
+      raises SyntaxError
+      modifies self
       let token = advance(:spec)
       skip_spec_newlines
       token
@@ -3808,6 +4228,8 @@ module Roupe
 
     # `φ ⇔ ψ`, which does not chain
     private def parse_formula → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let left = parse_implies
       unless peek.type == :"⇔"
@@ -3816,13 +4238,15 @@ module Roupe
       advance_operator
       let right = parse_implies
       if peek.type == :"⇔"
-        raise_error("`⇔` does not chain; add parentheses", peek)
+        raise syntax_error("`⇔` does not chain; add parentheses", peek)
       end
       new ::Roupe::AST::Spec::Binary(operator: :"⇔", left: left, right: right, location: location_from(start))
     end
 
     # `φ ⇒ ψ`, which is right associative
     private def parse_implies → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let left = parse_disjunction
       unless peek.type == :"⇒"
@@ -3834,6 +4258,8 @@ module Roupe
     end
 
     private def parse_disjunction → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_conjunction
       while peek.type == :"∨"
@@ -3845,6 +4271,8 @@ module Roupe
     end
 
     private def parse_conjunction → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_negation
       while peek.type == :"∧"
@@ -3856,6 +4284,8 @@ module Roupe
     end
 
     private def parse_negation → AST::Spec::node
+      raises SyntaxError
+      modifies self
       unless peek.type == :"¬"
         return parse_atom
       end
@@ -3867,6 +4297,8 @@ module Roupe
 
     # A comparison, which chains, `is`, `∈`, `∉`, `⊆`, `⊑`, or a term
     private def parse_atom → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let left = parse_term
       case peek.type
@@ -3894,6 +4326,8 @@ module Roupe
 
     # `a + b`, `a - b`, `s ∪ t`
     private def parse_term → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_product
       while peek.type == :+ || peek.type == :- || peek.type == :"∪"
@@ -3906,6 +4340,8 @@ module Roupe
 
     # `a * b`, `a / b`, `a % b`, `s ∩ t`
     private def parse_product → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var left = parse_spec_unary
       while [:*, :/, :%, :"∩"].include?(peek.type)
@@ -3917,6 +4353,8 @@ module Roupe
     end
 
     private def parse_spec_unary → AST::Spec::node
+      raises SyntaxError
+      modifies self
       unless peek.type == :-
         return parse_spec_postfix
       end
@@ -3928,6 +4366,8 @@ module Roupe
 
     # `xs.size`, `o.paid?`, `xs[i]`, and `@balance′`. `.` followed by a space ends the binders of a quantifier.
     private def parse_spec_postfix → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       var node = parse_spec_primary
       while true
@@ -3935,10 +4375,10 @@ module Roupe
           advance(:spec)
           let name = peek
           unless name.type == :identifier || name.type == :constant || (::Roupe::Lexer::KEYWORDS.include?(name.value) && name.value.match?(/\A[a-z]/))
-            raise_expected("a method name")
+            raise expected("a method name")
           end
           advance(:spec)
-          let arguments = looking_at?(/\(/) ? parse_spec_arguments : []
+          let arguments = looking_at?(/\(/) ? parse_spec_arguments : [] :: frozen Array⟨AST::Spec::node⟩
           node = new ::Roupe::AST::Spec::Call(
             receiver: node, name: name.value.to_sym, name_location: name.location, arguments: arguments, location: location_from(start)
           )
@@ -3963,12 +4403,16 @@ module Roupe
 
     # Whether `.` is followed by a space, which ends the binders of a quantifier, and not a method name
     private def binder_end? → bool
+      raises SyntaxError
+      modifies self
       let following = peek_second(:spec)
       following.space_before || following.type == :newline || following.type == :eof
     end
 
     # `(a, b)` right after the name of a method, a measure, or a predicate
     private def parse_spec_arguments → fresh Array⟨AST::Spec::node⟩
+      raises SyntaxError
+      modifies self
       advance_operator
       let arguments = new Array⟨AST::Spec::node⟩()
       until peek.type == :")"
@@ -3984,6 +4428,8 @@ module Roupe
     end
 
     private def parse_spec_primary → AST::Spec::node
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       let token = peek
       case token.type
@@ -4005,7 +4451,7 @@ module Roupe
         let ty = parse_type_name
         switch_mode(:spec)
         unless peek.type == :"(" && !peek.space_before
-          raise_error("a constant in a formula is a `data` with its fields, as `#{ty.location.text}(…)`", token)
+          raise syntax_error("a constant in a formula is a `data` with its fields, as `#{ty.location.text}(…)`", token)
         end
         let arguments = parse_spec_arguments
         new ::Roupe::AST::Spec::Data(type: ty, arguments: arguments, location: location_from(start))
@@ -4013,7 +4459,7 @@ module Roupe
         advance(:spec)
         new ::Roupe::AST::Spec::Literal(value: Integer(token.value), location: token.location)
       when :float
-        raise_error("floating-point numbers are not supported in specifications", token)
+        raise syntax_error("floating-point numbers are not supported in specifications", token)
       when :symbol
         advance(:spec)
         new ::Roupe::AST::Spec::Literal(value: token.value.delete_prefix(":").to_sym, location: token.location)
@@ -4060,12 +4506,14 @@ module Roupe
       when :"⟦"
         parse_ruby_expression
       else
-        raise_expected("a formula")
+        raise expected("a formula")
       end
     end
 
     # `[a, b]` and `[]`, the sequence of the values, and `[t | x ∈ s]`, the sequence of `t` for the elements of `s`
     private def parse_spec_sequence → AST::Spec::Comprehension | AST::Spec::Sequence
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance_operator
       let elements = new Array⟨AST::Spec::node⟩()
@@ -4087,6 +4535,8 @@ module Roupe
 
     # `{k => v, l => w}` and `{}`, the map of the keys to the values, and `{a, b}`, the set of the elements
     private def parse_spec_map → AST::Spec::Map | AST::Spec::Set
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance_operator
       let entries = new Array⟨AST::Spec::MapEntry⟩()
@@ -4098,7 +4548,7 @@ module Roupe
           return parse_spec_set(key, start)
         end
         unless peek.type == :"=>"
-          raise_expected("`=>` and the value of the key")
+          raise expected("`=>` and the value of the key")
         end
         advance_operator
         let value = parse_term
@@ -4114,8 +4564,11 @@ module Roupe
     end
 
     # `{a, b}` after its first element
-    private def parse_spec_set(first :: AST::Spec::Variable, start :: Integer) → AST::Spec::Set
-      let elements = [first].dup
+    private def parse_spec_set(first :: AST::Spec::node, start :: Integer) → AST::Spec::Set
+      raises SyntaxError
+      modifies self
+      let elements = new Array⟨AST::Spec::node⟩()
+      elements << first
       while accept(:",", :spec)
         skip_spec_newlines
         elements << parse_term
@@ -4126,13 +4579,15 @@ module Roupe
     end
 
     # `| x ∈ s]` after the term of a comprehension, which reads `x`
-    private def parse_comprehension(body :: AST::Spec::node, start :: Integer) → AST::Spec::Comprehension?
+    private def parse_comprehension(body :: AST::Spec::node, start :: Integer) → AST::Spec::Comprehension
+      raises SyntaxError
+      modifies self
       advance(:spec)
       skip_spec_newlines
       let binder_start = peek.location.start_pos
       let name = expect(:identifier, :spec)
       unless peek.type == :"∈" || peek.type == :in
-        raise_expected("`∈`")
+        raise expected("`∈`")
       end
       advance(:spec)
       let domain = parse_term
@@ -4146,9 +4601,11 @@ module Roupe
 
     # `∀ i ∈ 0...n, j ∈ 0...m. φ`. The formula after `.` extends as far as it can.
     private def parse_quantifier → AST::Spec::Quantifier
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
-      let kind = advance(:spec).type == :"∀" ? :forall : :exists
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
+      let kind = (advance(:spec).type == :"∀" ? :forall : :exists) :: :exists | :forall
+      with_scope(false) do
         let binders = parse_binders
         let body = parse_formula
         new ::Roupe::AST::Spec::Quantifier(kind: kind, binders: binders, body: body, location: location_from(start))
@@ -4156,10 +4613,12 @@ module Roupe
     end
 
     # `Σ x ∈ s. t` and `Σ x ∈ s, y ∈ t. u`. The term after `.` extends as far as it can.
-    private def parse_sum → AST::Spec::Sum?
+    private def parse_sum → AST::Spec::Sum
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:spec)
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
+      with_scope(false) do
         let binders = parse_binders
         let body = parse_formula
         new ::Roupe::AST::Spec::Sum(binders: binders, body: body, location: location_from(start))
@@ -4168,12 +4627,14 @@ module Roupe
 
     # `i ∈ 0...n, x ∈ s. `, whose names are declared in the scope
     private def parse_binders → fresh Array⟨AST::Spec::Binder⟩
+      raises SyntaxError
+      modifies self
       let binders = new Array⟨AST::Spec::Binder⟩()
       while true
         let start = peek.location.start_pos
         let name = expect(:identifier, :spec)
         unless peek.type == :"∈" || peek.type == :in
-          raise_expected("`∈`")
+          raise expected("`∈`")
         end
         advance(:spec)
         let domain_start = peek.location.start_pos
@@ -4183,14 +4644,14 @@ module Roupe
           let right = parse_term
           domain = new ::Roupe::AST::Spec::Range(left: domain, right: right, exclude_end: operator.type == :"...", location: location_from(domain_start))
         end
-        @scope.declare(name.value.to_sym)
+        declare(name.value.to_sym)
         binders << new ::Roupe::AST::Spec::Binder(name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(start))
         unless accept(:",", :spec)
           break
         end
       end
       unless peek.type == :"." && binder_end?
-        raise_expected("`.` and a space after the binders")
+        raise expected("`.` and a space after the binders")
       end
       advance_operator
       binders
@@ -4198,6 +4659,8 @@ module Roupe
 
     # `if φ then a else b`. The branch after `else` extends as far as it can.
     private def parse_spec_if → AST::Spec::If
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance_operator
       let condition = parse_formula
@@ -4214,6 +4677,8 @@ module Roupe
 
     # `let x = e in φ`. The formula after `in` extends as far as it can.
     private def parse_spec_let → AST::Spec::Let
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:spec)
       let name = expect(:identifier, :spec)
@@ -4223,15 +4688,17 @@ module Roupe
       skip_spec_newlines
       expect(:in, :spec)
       skip_spec_newlines
-      with_scope(new ::Roupe::Parser::Scope(@scope)) do
-        @scope.declare(name.value.to_sym)
+      with_scope(false) do
+        declare(name.value.to_sym)
         let body = parse_formula
         new ::Roupe::AST::Spec::Let(name: name.value.to_sym, name_location: name.location, value: value, body: body, location: location_from(start))
       end
     end
 
     # `⟦price <= limit⟧`, whose content is a Ruby expression. `result` in it is the value of the method.
-    private def parse_ruby_expression → AST::Spec::RubyExpression?
+    private def parse_ruby_expression → AST::Spec::RubyExpression
+      raises SyntaxError
+      modifies self
       let start = peek.location.start_pos
       advance(:expr_beg)
       let outer = @in_ruby_expression

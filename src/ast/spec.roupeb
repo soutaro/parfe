@@ -24,7 +24,7 @@ module Roupe
       end
 
       # `0...xs.size` in a binder
-      data Range(left :: Literal, right :: Call | Literal | Variable, exclude_end :: bool, location :: Location)
+      data Range(left :: node, right :: node, exclude_end :: bool, location :: Location)
       end
 
       # `a ⇔ b`, `a ⇒ b`, `a ∨ b`, `a ∧ b`, `a + b`, `s ∪ t`, `x ∈ s`, `s ⊆ t`. `operator` is the Unicode symbol:
@@ -42,7 +42,7 @@ module Roupe
       end
 
       # `s is Circle`. `type` is a `Types::Name`.
-      data Is(subject :: Call | Variable, type :: Types::Name, location :: Location)
+      data Is(subject :: node, type :: Types::Name, location :: Location)
       end
 
       # `if φ then a else b`
@@ -53,8 +53,8 @@ module Roupe
       data Let(
         name :: Symbol,
         name_location :: Location,
-        value :: Binary | Variable,
-        body :: Comparison,
+        value :: node,
+        body :: node,
         location :: Location
       )
       end

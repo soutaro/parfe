@@ -258,7 +258,7 @@ module Roupe
       end
 
       # All that the class has, for a digest of the declarations
-      def contents → view Array⟨bool | Types::ClassInstance | Symbol | frozen Array⟨Mixin | TypeParameter | Symbol⟩ | frozen Hash⟨Symbol, MethodDefinition | Model⟩ | nil⟩
+      pure def contents → frozen Array⟨unknown⟩
         [
           @name, @kind, @type_parameters, @superclass, @mixins, @implements, @methods, @singleton_methods, @instance_variables,
           @redefines, @private_new, @invariants, @constraints, @models, @fields
@@ -343,11 +343,15 @@ module Roupe
         @classes.values
       end
 
+      pure def class_count → Integer
+        @classes.size
+      end
+
       def class_definition(name :: view Array⟨Symbol⟩) → ClassDefinition
         @classes[name]
       end
 
-      def alias_definition(name)
+      pure def alias_definition(name :: view Array⟨Symbol⟩) → AliasDefinition?
         @aliases[name]
       end
 
@@ -398,7 +402,7 @@ module Roupe
         [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
-      def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
+      def error(message :: frozen String, location :: Location) → void
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
@@ -456,7 +460,7 @@ module Roupe
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
       # aliases, and the ancestors of the classes that the differences read
-      def contents → view Array⟨Environment | frozen Array⟨Array⟨unknown⟩⟩ | frozen Hash⟨Array⟨unknown⟩, Types::ClassInstance | ClassDefinition | LemmaDefinition | MeasureDefinition⟩⟩
+      pure def contents → frozen Array⟨unknown⟩
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
 
@@ -546,7 +550,7 @@ module Roupe
       end
 
       # The names of `A::B` and whether it starts with `::`
-      def constant_names(node :: AST::node) → view Array⟨bool | Array⟨Symbol⟩⟩
+      def constant_names(node :: AST::ConstantPathNode | AST::ConstantReadNode) → view Array⟨bool | Array⟨Symbol⟩⟩
         let names = new Array⟨Symbol⟩()
         var current = node
         while current.is_a?(AST::ConstantPathNode)
@@ -711,7 +715,7 @@ module Roupe
         define_members(definition, node.body, inner)
       end
 
-      private def define_extension(node, scopes)
+      private def define_extension(node :: AST::ExtensionNode, scopes :: view Array⟨Environment::Scope⟩) → void
         let names = node.type.path
         let path = @environment.resolve(names, node.type.absolute, scopes)
         let definition = path ? @classes[path] : nil
@@ -1032,7 +1036,7 @@ module Roupe
       end
 
       # `attr_reader :name` reads `@name`
-      private def define_attributes(definition :: ClassDefinition, call :: AST::node) → void
+      private def define_attributes(definition :: ClassDefinition, call :: AST::CallNode) → void
         call.arguments.each do |argument|
           unless argument.is_a?(AST::SymbolNode)
             error("the arguments of `#{call.name}` are symbols", argument.location)
@@ -1071,7 +1075,7 @@ module Roupe
       end
 
       # A reader or a writer that a specification declares has the type of its declaration
-      private def check_declared_attribute(definition :: ClassDefinition, attribute :: MethodDefinition, argument :: AST::node) → void
+      private def check_declared_attribute(definition :: ClassDefinition, attribute :: MethodDefinition, argument :: AST::SymbolNode) → void
         let declared = definition.methods[attribute.name]
         let node = declared ? declared.node : nil
         if declared && node && node.body.nil? && declared.overloads != attribute.overloads
@@ -1259,7 +1263,7 @@ module Roupe
       end
 
       # `T` of `**opts :: Hash⟨Symbol, T⟩`
-      private def value_type(hash)
+      private pure def value_type(hash :: Types::ty) → Types::ty
         if hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && hash.arguments.size == 2
           hash.arguments.fetch(1)
         else
@@ -1295,7 +1299,7 @@ module Roupe
         end
       end
 
-      def nilable?(subject)
+      def nilable?(subject :: Types::ty) → bool
         case subject
         when Types::Nil
           true

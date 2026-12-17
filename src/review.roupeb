@@ -17,13 +17,16 @@ module Roupe
     data Trusted(origin :: frozen String, name :: frozen String, clauses :: frozen Array⟨frozen String⟩)
     end
 
-    PRELUDE = "prelude"
+    PRELUDE = "prelude" :: frozen String
 
     # The statements at the top of a file that are not code
-    DECLARATIONS = [
-      AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
-      AST::ImportNode, AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode
-    ]
+    pure def self.declaration?(node :: AST::node) → bool
+      case node
+      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode, AST::ImportNode,
+        AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode then true
+      else false
+      end
+    end
 
     # `checked` is what the type checker gives for the files of `loaded`
     def initialize(project :: Project, loaded :: Builder::Loaded, checked :: TypeChecker::Checked) → void
@@ -33,8 +36,8 @@ module Roupe
     end
 
     # The lines of the review
-    def lines → fresh Array⟨String⟩
-      let report = ["Specifications (read these):"].dup
+    pure def lines → fresh Array⟨view String⟩
+      let report = (["Specifications (read these):"] :: frozen Array⟨view String⟩).dup
       report.concat(listed(specifications.map { |unit| [unit.name] }))
       report << ""
       report << "Trusted, used by the proofs:"
@@ -52,13 +55,16 @@ module Roupe
     end
 
     # The rows in columns, or `(none)`
-    private def listed(rows :: view Array⟨frozen Array⟨String⟩⟩) → fresh Array⟨String⟩
+    private pure def listed(rows :: view Array⟨frozen Array⟨view String⟩⟩) → fresh Array⟨String⟩
       if rows.empty?
-        return ["  (none)"]
+        return ["  (none)".dup].dup
       end
-      let widths = new Array⟨Integer⟩()
+      let widths = new Hash⟨Integer, Integer⟩()
       rows.each do |row|
-        row.each_with_index { |cell, index| widths[index] = [widths[index] || 0, cell.length].max }
+        row.each_with_index do |cell, index|
+          let width = widths[index] || 0
+          widths[index] = cell.length > width ? cell.length : width
+        end
       end
       rows.map do |row|
         let cells = row.each_with_index.map { |cell, index| index == row.size - 1 ? cell : cell.ljust(widths.fetch(index)) }
@@ -66,35 +72,43 @@ module Roupe
       end
     end
 
-    private def specifications → fresh Array⟨Builder::Unit⟩
+    private pure def specifications → fresh Array⟨Builder::Unit⟩
       @loaded.units.select { |unit| unit.name.end_with?(Builder::SPECIFICATION) }
     end
 
-    private def implementations → fresh Array⟨Builder::Unit⟩
+    private pure def implementations → fresh Array⟨Builder::Unit⟩
       @loaded.units.select { |unit| unit.name.end_with?(Builder::IMPLEMENTATION) }
     end
 
     # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, and the `redefine`
     # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
     # but the methods that it inherits run with its objects as `self`, and call it, which is not checked
-    private def trusted_methods → fresh Array⟨Trusted⟩
-      let called = @checked.trusted.map do |method|
+    private pure def trusted_methods → fresh Array⟨Trusted⟩
+      let called = @checked.trusted.filter_map do |method|
         let node = method.node
-        new Trusted(
-          origin: origin(node.location.source.name), name: method_name(method.owner, node),
-          clauses: [signature(node)] + node.contract.map { |clause| one_line(clause.location.text) }
-        )
+        if node
+          new Trusted(
+            origin: origin(node.location.source.name), name: method_name(method.owner, node),
+            clauses: [signature(node).freeze] + node.contract.map { |clause| one_line(clause.location.text).freeze }
+          )
+        end
       end
       let declared = new Array⟨Trusted⟩()
-      specifications.each do |unit|
-        declared_methods(unit.program.statements, [], false).each do |path, node|
+      let specified = specifications
+      specified.each do |unit|
+        let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
+        methods.each do |pair|
+          let path, node = pair
           if node.trusted
             declared << new Trusted(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked"])
           end
         end
       end
-      (specifications + implementations).each do |unit|
-        declared_methods(unit.program.statements, [], false).each do |path, node|
+      let units = specified + implementations
+      units.each do |unit|
+        let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
+        methods.each do |pair|
+          let path, node = pair
           if node.modifier == :redefine
             declared << new Trusted(
               origin: unit.name, name: method_name(path, node),
@@ -106,14 +120,14 @@ module Roupe
       declared + called.sort_by { |method| [method.origin == PRELUDE ? 1 : 0, method.origin, method.name] }
     end
 
-    private def origin(path :: view String) → fresh String
+    private pure def origin(path :: view String) → frozen String
       path == Project::CORE ? PRELUDE : @project.relative(path)
     end
 
     # `Array#last(count)`, `Email.parse(text)`
-    private def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
+    private pure def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
       let parameters = node.parameters
-      let names = new Array⟨String⟩()
+      let names = new Array⟨view String⟩()
       if parameters
         names.concat(parameters.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name.to_s : nil })
         names.concat(parameters.optionals.map { |parameter| parameter.name.to_s })
@@ -131,30 +145,31 @@ module Roupe
     end
 
     # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
-    private def signature(node :: AST::DefNode) → fresh String
+    private pure def signature(node :: AST::DefNode) → fresh String
       let return_type = node.return_type
-      let words = new Array⟨String⟩()
+      let words = new Array⟨view String⟩()
       if node.pure
         words << "pure"
       end
       if return_type
         words << "→ #{one_line(return_type.location.text)}"
       end
-      words.empty? ? "def" : words.join(" ")
+      words.empty? ? "def".dup : words.join(" ")
     end
 
-    private def one_line(text :: view String) → fresh String
+    private pure def one_line(text :: view String) → fresh String
       text.split.join(" ")
     end
 
     # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
     # program, unless `extern` is true.
-    private def declared_methods(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩, external :: bool) → fresh Array⟨frozen Array⟨AST::DefNode | Array⟨unknown⟩⟩⟩
-      let found = new Array⟨frozen Array⟨AST::DefNode | Array⟨unknown⟩⟩⟩()
+    private pure def declared_methods(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, external :: bool) → fresh Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩
+      decreases statements
+      let found = new Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩()
       statements.body.each do |statement|
         case statement
         when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
-          found.concat(declared_methods(statement.body, namespace + [statement.name], external))
+          found.concat(declared_methods(statement.body, (namespace + [statement.name]).freeze, external))
         when AST::ExternNode
           if external
             found.concat(declared_methods(statement.statements, namespace, external))
@@ -168,19 +183,18 @@ module Roupe
 
     # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
     # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
-    private def thin_methods → fresh Array⟨frozen Array⟨String⟩⟩
-      let rows = new Array⟨frozen Array⟨String⟩⟩()
-      specifications.each do |unit|
-        declared_methods(unit.program.statements, [], false).each do |path, node|
+    private pure def thin_methods → fresh Array⟨frozen Array⟨String⟩⟩
+      specifications.flat_map do |unit|
+        declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false).filter_map do |pair|
+          let path, node = pair
           if node.visibility == :public && thin?(node)
-            rows << ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)]
+            ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)]
           end
         end
       end
-      rows
     end
 
-    private def thin?(node :: AST::DefNode) → bool
+    private pure def thin?(node :: AST::DefNode) → bool
       if node.formula
         return false
       end
@@ -194,9 +208,9 @@ module Roupe
     end
 
     # The files with code at the top, which no specification says anything of
-    private def unspecified → fresh Array⟨frozen Array⟨frozen String⟩⟩
+    private pure def unspecified → fresh Array⟨frozen Array⟨frozen String⟩⟩
       implementations.filter_map do |unit|
-        let code = unit.program.statements.body.any? { |statement| DECLARATIONS.none? { |klass| statement.is_a?(klass) } }
+        let code = unit.program.statements.body.any? { |statement| !Review.declaration?(statement) }
         code ? [unit.name, "top-level code"] : nil
       end
     end

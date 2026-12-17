@@ -203,7 +203,7 @@ module Roupe
       # The subtyping of a type with an alias, which an alias that names itself in its type arguments, as
       # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
       # read, and fails only where a part of them that is not an alias does
-      private def assuming(sub, sup)
+      private def assuming(sub, sup, &blk)
         pair = [sub, sup].freeze
         if @assumed.include?(pair)
           return true
@@ -378,10 +378,14 @@ module Roupe
       end
 
       # The class and its superclasses
-      private def singleton_ancestors(name)
+      private def singleton_ancestors(name); name.freeze
         names = ::Array.new()
-        current = name
-        while current
+        current = (name).freeze
+        # Each class once, and `Object` and `BasicObject`, which a program may not declare
+        rounds = @definitions.class_count + 2
+        while current && rounds > 0
+
+          rounds -= 1
           names << current
           definition = @definitions.class_definition(current)
           superclass = definition ? definition.superclass : nil

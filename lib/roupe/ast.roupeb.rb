@@ -12,6 +12,12 @@ module Roupe
   # The tree keeps the meaning but not the layout, such as parentheses of calls or `do ... end` versus `{ }`;
   # the formatter decides how to print it. Names are Symbols. Types are in `Roupe::AST::Types`.
   module AST
+    # The key of a method or a lemma in a table: the name of its file and its `id`. A node that `with` makes of it has
+    # its key too, as the method of an implementation that the linker gives the types of its declaration.
+    def self.key(node)
+      [node.location.source.name, node.id].freeze
+    end
+
     # A node of the syntax tree
 
 
@@ -30,6 +36,9 @@ module Roupe
 
 
 
+
+
+    # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
 
 
     # The whole file
@@ -176,7 +185,8 @@ module Roupe
     # --- Assignments
 
     # `a, b = pair`, `first, *rest = list`, `cond, *whens, last = list`. Only local variables are assigned:
-    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`.
+    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`,
+    # of the types of the targets of block parameters, which the parser reads with them.
     ::Roupe::AST::MultiWriteNode = ::Data.define(:lefts, :rest, :rights, :value, :location); class ::Roupe::AST::MultiWriteNode; def initialize(**fields); fields = { rest: nil, **fields }; super(**fields, lefts: fields.fetch(:lefts).freeze, rights: fields.fetch(:rights).freeze); end
 
 
@@ -274,7 +284,7 @@ module Roupe
     end
 
     # `(a)`, `(a; b)`
-    ::Roupe::AST::ParenthesesNode = ::Data.define(:body, :location); class ::Roupe::AST::ParenthesesNode
+    ::Roupe::AST::ParenthesesNode = ::Data.define(:body, :location); class ::Roupe::AST::ParenthesesNode; def initialize(**fields) = super(body: nil, **fields)
     end
 
     # --- Control flow
@@ -297,7 +307,7 @@ module Roupe
     end
 
     # `case x when A then ... else ... end`
-    ::Roupe::AST::CaseNode = ::Data.define(:predicate, :conditions, :else_clause, :location); class ::Roupe::AST::CaseNode; def initialize(**fields); fields = { else_clause: nil, **fields }; super(**fields, conditions: fields.fetch(:conditions).freeze); end
+    ::Roupe::AST::CaseNode = ::Data.define(:predicate, :conditions, :else_clause, :location); class ::Roupe::AST::CaseNode; def initialize(**fields); fields = { predicate: nil, else_clause: nil, **fields }; super(**fields, conditions: fields.fetch(:conditions).freeze); end
 
 
 
@@ -508,7 +518,10 @@ module Roupe
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
-    ::Roupe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Roupe::AST::DefNode; def initialize(**fields); fields = { modifier: nil, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract_location: nil, body: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, contract: fields.fetch(:contract).freeze); end
+    # - `id` is the number of the method among the methods and the lemmas of its file, in their order, which tells it
+    #   from the others where they are the keys of a table (`AST.key`)
+    ::Roupe::AST::DefNode = ::Data.define(:id, :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Roupe::AST::DefNode; def initialize(**fields); fields = { modifier: nil, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract_location: nil, body: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, contract: fields.fetch(:contract).freeze); end
+
 
 
 
@@ -761,8 +774,9 @@ module Roupe
     # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
     # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
-    # none.
-    ::Roupe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location); class ::Roupe::AST::LemmaNode; def initialize(**fields); fields = { body: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, contract: fields.fetch(:contract).freeze, body: fields.fetch(:body).freeze); end
+    # none. `id` is its number among the methods and the lemmas of its file, as of a `DefNode`.
+    ::Roupe::AST::LemmaNode = ::Data.define(:id, :name, :name_location, :parameters, :contract, :body, :location); class ::Roupe::AST::LemmaNode; def initialize(**fields); fields = { body: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, contract: fields.fetch(:contract).freeze, body: fields.fetch(:body).freeze); end
+
 
 
 

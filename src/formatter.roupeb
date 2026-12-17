@@ -8,26 +8,26 @@ module Roupe
   # between, and a comment between the elements of a list, as in `[a, # comment`, stays after its element. Another
   # comment inside an expression moves to the end of its statement. One empty line between statements is kept.
   class Formatter
-    let @comments :: Array⟨Location⟩
+    let @comments :: frozen Array⟨Location⟩
     var @next_comment :: Integer
     var @brace_only :: Integer
 
-    WIDTH = 100
+    WIDTH = 100 :: Integer
 
     # Precedence: an expression needs parentheses where a higher one is required
-    STATEMENT = 0
-    RESCUE = 1
-    ANNOTATION = 2
-    ASSIGNMENT = 3
-    TERNARY = 4
-    RANGE = 5
-    OR = 6
-    AND = 7
-    BITAND = 11
-    UNARY_MINUS = 15
-    POWER = 16
-    UNARY = 17
-    PRIMARY = 18
+    STATEMENT = 0 :: Integer
+    RESCUE = 1 :: Integer
+    ANNOTATION = 2 :: Integer
+    ASSIGNMENT = 3 :: Integer
+    TERNARY = 4 :: Integer
+    RANGE = 5 :: Integer
+    OR = 6 :: Integer
+    AND = 7 :: Integer
+    BITAND = 11 :: Integer
+    UNARY_MINUS = 15 :: Integer
+    POWER = 16 :: Integer
+    UNARY = 17 :: Integer
+    PRIMARY = 18 :: Integer
 
     BINARY_PRECEDENCE = {
       :"==" => 8, :"!=" => 8, :"=~" => 8, :"!~" => 8, :"===" => 8, :"<=>" => 8,
@@ -38,55 +38,61 @@ module Roupe
       :"+" => 13, :"-" => 13,
       :"*" => 14, :"/" => 14, :"%" => 14,
       :** => 16
-    }
+    } :: frozen Hash⟨Symbol, Integer⟩
 
-    UNARY_OPERATORS = { :-@ => "-", :+@ => "+", :! => "!", :~ => "~" }
+    UNARY_OPERATORS = { :-@ => "-", :+@ => "+", :! => "!", :~ => "~" } :: frozen Hash⟨Symbol, frozen String⟩
 
     # Precedence in specifications. A quantifier, `if`, and `let` extend as far as they can.
-    SPEC_QUANTIFIER = 0
-    SPEC_IFF = 1
-    SPEC_IMPLIES = 2
-    SPEC_OR = 3
-    SPEC_AND = 4
-    SPEC_NOT = 5
-    SPEC_COMPARISON = 6
-    SPEC_SUM = 7
-    SPEC_PRODUCT = 8
-    SPEC_NEGATE = 9
-    SPEC_POSTFIX = 10
+    SPEC_QUANTIFIER = 0 :: Integer
+    SPEC_IFF = 1 :: Integer
+    SPEC_IMPLIES = 2 :: Integer
+    SPEC_OR = 3 :: Integer
+    SPEC_AND = 4 :: Integer
+    SPEC_NOT = 5 :: Integer
+    SPEC_COMPARISON = 6 :: Integer
+    SPEC_SUM = 7 :: Integer
+    SPEC_PRODUCT = 8 :: Integer
+    SPEC_NEGATE = 9 :: Integer
+    SPEC_POSTFIX = 10 :: Integer
 
     SPEC_ARITHMETIC = {
       :+ => 7, :- => 7, :"∪" => 7,
       :* => 8, :/ => 8, :% => 8, :"∩" => 8
-    }
+    } :: frozen Hash⟨Symbol, Integer⟩
 
     # A symbol that the lexer reads without quotes
-    PLAIN_SYMBOL = /\A(?:#{::Roupe::Lexer::SYMBOL.source}|#{::Roupe::Lexer::OPERATOR_SYMBOL.source})\z/
+    PLAIN_SYMBOL = /\A(?:#{::Roupe::Lexer::SYMBOL.source}|#{::Roupe::Lexer::OPERATOR_SYMBOL.source})\z/ :: Regexp
 
     # The calls without parentheses at the start of a statement: `puts x`, `attr_reader :name`
     COMMAND_METHODS = [
       :puts, :print, :p, :pp, :warn, :raise, :require, :require_relative, :attr_reader, :attr_writer,
       :attr_accessor, :extend, :private_constant
-    ]
+    ] :: frozen Array⟨Symbol⟩
 
     # Statements that can be the body of a modifier: `x if c`
-    MODIFIER_BODIES = [
-      ::Roupe::AST::CallNode, ::Roupe::AST::YieldNode, ::Roupe::AST::SuperNode, ::Roupe::AST::ReturnNode,
-      ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::LocalVariableWriteNode,
-      ::Roupe::AST::InstanceVariableWriteNode, ::Roupe::AST::OperatorWriteNode, ::Roupe::AST::NewNode,
-      ::Roupe::AST::AssertNode, ::Roupe::AST::CheckNode
-    ]
+    pure def self.modifier_body?(node :: AST::node) → bool
+      case node
+      when ::Roupe::AST::CallNode, ::Roupe::AST::YieldNode, ::Roupe::AST::SuperNode, ::Roupe::AST::ReturnNode,
+        ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::LocalVariableWriteNode,
+        ::Roupe::AST::InstanceVariableWriteNode, ::Roupe::AST::OperatorWriteNode, ::Roupe::AST::NewNode,
+        ::Roupe::AST::AssertNode, ::Roupe::AST::CheckNode then true
+      else false
+      end
+    end
 
     # Expressions that cannot be the first argument of a call without parentheses
-    COMMAND_UNSAFE = [
-      ::Roupe::AST::HashNode, ::Roupe::AST::IfNode, ::Roupe::AST::UnlessNode, ::Roupe::AST::WhileNode,
-      ::Roupe::AST::UntilNode, ::Roupe::AST::CaseNode, ::Roupe::AST::BeginNode, ::Roupe::AST::SuperNode,
-      ::Roupe::AST::ParenthesesNode, ::Roupe::AST::DefNode, ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode,
-      ::Roupe::AST::NextNode, ::Roupe::AST::MultiWriteNode, ::Roupe::AST::DynamicNode
-    ]
+    pure def self.command_unsafe?(node :: AST::node) → bool
+      case node
+      when ::Roupe::AST::HashNode, ::Roupe::AST::IfNode, ::Roupe::AST::UnlessNode, ::Roupe::AST::WhileNode,
+        ::Roupe::AST::UntilNode, ::Roupe::AST::CaseNode, ::Roupe::AST::BeginNode, ::Roupe::AST::SuperNode,
+        ::Roupe::AST::ParenthesesNode, ::Roupe::AST::DefNode, ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode,
+        ::Roupe::AST::NextNode, ::Roupe::AST::MultiWriteNode, ::Roupe::AST::DynamicNode then true
+      else false
+      end
+    end
 
-    def self.format(parsed :: ParseResult) → unknown
-      new ::Roupe::Formatter(parsed.comments).format(parsed.program)
+    def self.format(parsed :: ParseResult) → view String
+      new ::Roupe::Formatter(parsed.comments).layout(parsed.program)
     end
 
     def initialize(comments :: view Array⟨Location⟩) → void
@@ -96,7 +102,9 @@ module Roupe
       @brace_only = 0
     end
 
-    def format(program :: AST::ProgramNode) → fresh String
+    def layout(program :: AST::ProgramNode) → view String
+      modifies self
+      diverges
       let doc = statements_doc(program.statements, program.location.end_pos)
       let output = new ::Roupe::Formatter::Doc::Renderer(::Roupe::Formatter::WIDTH).render(doc)
       output.empty? ? "" : output + "\n"
@@ -104,48 +112,53 @@ module Roupe
 
     # --- Documents
 
-    private def text(string :: view String) → Doc::Text
+    private pure def text(string :: view String) → Doc::doc
       ::Roupe::Formatter::Doc.text(string)
     end
 
-    private def concat(*parts :: Array⟨Doc::Concat | Doc::Group | Doc::Line | Doc::Nest | Doc::Text | String⟩) → Doc::Concat
+    private pure def concat(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      concatenated(parts)
+    end
+
+    # The parts one after another, with the strings as texts
+    private pure def concatenated(parts :: view Array⟨Doc::doc | view String⟩) → Doc::Concat
       ::Roupe::Formatter::Doc.concat(parts.map { |part| part.is_a?(::String) ? text(part) : part })
     end
 
-    private def line → Doc::Line
+    private pure def line → Doc::doc
       ::Roupe::Formatter::Doc.line
     end
 
-    private def softline → Doc::Line
+    private pure def softline → Doc::doc
       ::Roupe::Formatter::Doc.softline
     end
 
-    private def hardline → Doc::Line
+    private pure def hardline → Doc::doc
       ::Roupe::Formatter::Doc.hardline
     end
 
-    private def nest(*parts :: Array⟨Doc::Concat | Doc::Group | Doc::Line | Doc::Nest | Doc::Text | frozen String⟩) → Doc::Nest
-      ::Roupe::Formatter::Doc.nest(concat(*parts))
+    private pure def nest(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      ::Roupe::Formatter::Doc.nest(concatenated(parts))
     end
 
-    private def group(*parts :: Array⟨Doc::Concat | Doc::Group | Doc::Line | Doc::Nest | Doc::Text | frozen String⟩) → Doc::Group
-      ::Roupe::Formatter::Doc.group(concat(*parts))
+    private pure def group(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      ::Roupe::Formatter::Doc.group(concatenated(parts))
     end
 
-    private def choice(flat :: Doc::Concat, broken :: Doc::Concat) → Doc::Choice
+    private pure def choice(flat :: Doc::doc, broken :: Doc::doc) → Doc::doc
       ::Roupe::Formatter::Doc.choice(flat, broken)
     end
 
-    private def join(docs :: view Array⟨Doc::Concat | Doc::Text⟩, separator :: Doc::Concat | Doc::Line | view String) → Doc::Concat
+    private pure def join(docs :: view Array⟨Doc::doc⟩, separator :: Doc::doc | view String) → Doc::doc
       ::Roupe::Formatter::Doc.join(docs, separator.is_a?(::String) ? text(separator) : separator)
     end
 
-    private def empty?(doc :: Doc::Concat) → bool
+    private pure def empty?(doc :: Doc::doc) → bool
       doc.is_a?(::Roupe::Formatter::Doc::Concat) && doc.parts.empty?
     end
 
     # `(a, b)` that breaks into one element per line
-    private def list(opening :: view String, docs :: view Array⟨Doc::Concat | Doc::Text⟩, closing :: view String) → Doc::Group | Doc::Text
+    private pure def list(opening :: view String, docs :: view Array⟨Doc::doc⟩, closing :: view String) → Doc::doc
       if docs.empty?
         return text(opening + closing)
       end
@@ -153,7 +166,8 @@ module Roupe
     end
 
     # `(a, b)` of the nodes, which breaks into one element per line, with the comments between them
-    private def node_list(opening :: view String, nodes :: view Array⟨AST::node⟩, closing :: view String, limit :: Integer) → Doc::Group | Doc::Text
+    private def node_list(opening :: view String, nodes :: frozen Array⟨AST::node⟩, closing :: view String, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      modifies self
       if nodes.empty?
         return text(opening + closing)
       end
@@ -162,9 +176,10 @@ module Roupe
 
     # The nodes separated by `,` and a line. The comment at the end of the line of an element stays after it, and the
     # other comments before `limit` are on their own lines.
-    private def elements_doc(nodes :: view Array⟨AST::node⟩, limit :: Integer) → Doc::Concat
-      let parts = new Array⟨Doc::Concat | Doc::Heredoc | Doc::Line | Doc::Text⟩()
-      var leading = comments_before(nodes[0].location.start_pos)
+    private def elements_doc(nodes :: frozen Array⟨AST::node⟩, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      modifies self
+      let parts = new Array⟨Doc::doc⟩()
+      var leading = comments_before(nodes.fetch(0).location.start_pos)
       nodes.each_with_index do |node, index|
         leading.each do |comment|
           parts << comment_doc(comment)
@@ -176,10 +191,11 @@ module Roupe
         if following
           parts << text(",")
         end
-        if !comments.empty? && comments[0].start_line == node.location.end_line
+        let first_comment = comments.first
+        if first_comment && first_comment.start_line == node.location.end_line
           parts << text(" ")
-          parts << comment_doc(comments[0])
-          comments = comments.drop(1)
+          parts << comment_doc(first_comment)
+          comments = comments.drop(1).freeze
         end
         if following
           parts << line
@@ -193,35 +209,46 @@ module Roupe
       concat(*parts)
     end
 
-    private def parenthesize(doc :: Doc::Concat | Doc::Group, precedence :: Integer, min :: Integer) → Doc::Concat | Doc::Group
+    private pure def parenthesize(doc :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
       precedence < min ? concat("(", doc, ")") : doc
     end
 
     # --- Comments
 
-    private def next_comment → Location?
+    private pure def next_comment → Location?
       @comments[@next_comment]
     end
 
     # A comment ends its line: it breaks every group around it, but its width does not break the code before it
-    private def comment_doc(comment :: Location) → Doc::Text
+    private pure def comment_doc(comment :: Location) → Doc::doc
       new ::Roupe::Formatter::Doc::Text(text: comment.text, hard: true)
     end
 
-    private def comments_before(pos :: Integer) → fresh Array⟨Location⟩
+    private def comments_before(pos :: Integer) → frozen Array⟨Location⟩
+      modifies self
       let comments = new Array⟨Location⟩()
-      while next_comment && next_comment.start_pos < pos
-        comments << next_comment
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < pos
+          break
+        end
+        comments << comment
         @next_comment += 1
       end
       comments
     end
 
     # Adds the comments before `pos` to `items`, and returns the last line of what has been added
-    private def take_comments_before(items :: Array⟨frozen Array⟨bool | Doc::Concat⟩⟩, pos :: Integer, line :: Integer?) → Integer?
+    private def take_comments_before(items :: Array⟨[Doc::doc, bool]⟩, pos :: Integer, line :: Integer?) → Integer?
+      modifies self, items
       var last_line = line
-      while next_comment && next_comment.start_pos < pos
-        let comment = next_comment
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < pos
+          break
+        end
         @next_comment += 1
         items << [comment_doc(comment), !last_line.nil? && comment.start_line > last_line + 1]
         last_line = comment.end_line
@@ -230,11 +257,16 @@ module Roupe
     end
 
     # Appends the comments inside the statement, and the ones after it on its last line before `limit`
-    private def with_trailing_comments(doc :: Doc::Choice | Doc::Concat | Doc::Group | Doc::Text, location :: Location, limit :: Integer) → view Array⟨Integer | Doc::Concat⟩
+    private def with_trailing_comments(doc :: Doc::doc, location :: Location, limit :: Integer) → [Doc::doc, Integer]
+      modifies self
       let parts = [doc].dup
       var last_line = location.end_line
-      while next_comment && (next_comment.start_pos < location.end_pos || (next_comment.start_line == location.end_line && next_comment.start_pos < limit))
-        let comment = next_comment
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < location.end_pos || (comment.start_line == location.end_line && comment.start_pos < limit)
+          break
+        end
         @next_comment += 1
         if parts.size == 1
           parts << text(" ")
@@ -242,7 +274,9 @@ module Roupe
           parts << hardline
         end
         parts << comment_doc(comment)
-        last_line = [last_line, comment.end_line].max
+        if comment.end_line > last_line
+          last_line = comment.end_line
+        end
       end
       [concat(*parts), last_line]
     end
@@ -250,12 +284,16 @@ module Roupe
     # --- Statements
 
     # The statements one per line, with the comments before `limit`
-    private def statements_doc(statements :: AST::StatementsNode, limit :: Integer) → Doc::Concat
+    private def statements_doc(statements :: AST::StatementsNode, limit :: Integer) → Doc::doc
+      modifies self
+      diverges
       lines_doc(statements.body, limit) { |statement| statement_doc(statement) }
     end
 
     # The clauses of a contract and the statements after them
-    private def contract_and_statements_doc(contract :: view Array⟨AST::node⟩, statements :: AST::StatementsNode, limit :: Integer) → Doc::Concat
+    private def contract_and_statements_doc(contract :: view Array⟨AST::node⟩, statements :: AST::StatementsNode, limit :: Integer) → Doc::doc
+      modifies self
+      diverges
       let width = clause_width(contract)
       lines_doc(contract + statements.body, limit) do |node|
         clause?(node) ? clause_doc(node, width) : statement_doc(node)
@@ -263,8 +301,10 @@ module Roupe
     end
 
     # The nodes one per line, with the comments before `limit`
-    private def lines_doc(nodes :: view Array⟨AST::node⟩, limit :: Integer) → Doc::Concat
-      let items = new Array⟨frozen Array⟨bool | Doc::Concat | Doc::Text⟩⟩()
+    private def lines_doc(nodes :: frozen Array⟨AST::node⟩, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      modifies self
+      diverges
+      let items = new Array⟨[Doc::doc, bool]⟩()
       var last_line = nil :: Integer?
       nodes.each do |node|
         last_line = take_comments_before(items, node.location.start_pos, last_line)
@@ -275,7 +315,7 @@ module Roupe
       end
       take_comments_before(items, limit, last_line)
 
-      let parts = new Array⟨Doc::Concat | Doc::Line | Doc::Text⟩()
+      let parts = new Array⟨Doc::doc⟩()
       items.each_with_index do |(doc, blank), index|
         if index > 0
           parts << hardline
@@ -289,7 +329,8 @@ module Roupe
     end
 
     # The last line of the bodies of the heredocs in the node, which come after the line where the node ends
-    private def heredoc_end_line(node :: Symbol | bool | AST::node | Location | view Array⟨AST::node⟩ | nil) → void
+    private pure def heredoc_end_line(node :: unknown) → Integer?
+      diverges
       case node
       when ::Roupe::AST::StringNode, ::Roupe::AST::InterpolatedStringNode
         let body = node.heredoc_location
@@ -299,12 +340,13 @@ module Roupe
       when ::Roupe::Location
         nil
       when ::Data
-        node.to_h.each_value.filter_map { |value| heredoc_end_line(value) }.max
+        node.to_h.values.filter_map { |value| heredoc_end_line(value) }.max
       end
     end
 
     # A comment at the end of the line where a construct starts, before its body: `class Foo # comment`
-    private def header_comment(start_line :: Integer, limit :: Integer) → Doc::Concat
+    private def header_comment(start_line :: Integer, limit :: Integer) → Doc::doc
+      modifies self
       let comment = next_comment
       unless comment && comment.start_line == start_line && comment.start_pos < limit
         return concat
@@ -313,19 +355,21 @@ module Roupe
       concat(" ", comment_doc(comment))
     end
 
-    private def first_position(statements :: AST::StatementsNode, fallback :: Integer) → Integer
+    private pure def first_position(statements :: AST::StatementsNode, fallback :: Integer) → Integer
       let first = statements.body[0]
       first ? first.location.start_pos : fallback
     end
 
     # A declaration with its body and `end`
-    private def declaration_body(header :: Doc::Concat | Doc::Text, statements :: AST::StatementsNode, node :: AST::node) → Doc::Concat
+    private def declaration_body(header :: Doc::doc, statements :: AST::StatementsNode, node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       let comment = header_comment(node.location.start_line, first_position(statements, node.location.end_pos))
       body_with_end(concat(header, comment), statements_doc(statements, node.location.end_pos))
     end
 
     # `header`, the indented body, and `end`
-    private def body_with_end(header :: Doc::Concat, body :: Doc::Concat) → Doc::Concat
+    private pure def body_with_end(header :: Doc::doc, body :: Doc::doc) → Doc::doc
       if empty?(body)
         concat(header, hardline, "end")
       else
@@ -333,7 +377,9 @@ module Roupe
       end
     end
 
-    private def statement_doc(node :: AST::node) → Doc::Choice | Doc::Concat | Doc::Group | Doc::Text
+    private def statement_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::CallNode
         command_call?(node) ? command_doc(node.name.to_s, node.arguments, node.location.end_pos) : expression(node, ::Roupe::Formatter::STATEMENT)
@@ -373,19 +419,23 @@ module Roupe
     #
     # When the condition assigns a local variable, the form stays as written: the body of a modifier comes before the
     # condition in the source, so moving it changes whether a name in the body is the variable or a method call.
-    private def modifier_doc(keyword :: view String, condition_node :: AST::node, statements :: AST::StatementsNode, location :: Location) → Doc::Choice | Doc::Concat
+    private def modifier_doc(keyword :: view String, condition_node :: AST::node, statements :: AST::StatementsNode, location :: Location, &blk :: λ() → Doc::doc) → Doc::doc
+      modifies self
+      diverges
       let body = statements.body
-      unless body.size == 1 && ::Roupe::Formatter::MODIFIER_BODIES.any? { |klass| body[0].is_a?(klass) } && !comment_before?(location.end_pos)
+      let first = body.first
+      unless body.size == 1 && first && ::Roupe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
         return yield
       end
-      let flat = concat(statement_doc(body[0]), " #{keyword} ", condition(condition_node))
+      let flat = concat(statement_doc(first), " #{keyword} ", condition(condition_node))
       if assigns_local?(condition_node)
         return statements.location.start_pos < condition_node.location.start_pos ? flat : yield
       end
       choice(flat, yield)
     end
 
-    private def assigns_local?(value :: Symbol | bool | AST::node | Integer | Location | view Array⟨AST::node⟩ | nil) → bool
+    private pure def assigns_local?(value :: unknown) → bool
+      diverges
       case value
       when ::Roupe::AST::LocalVariableWriteNode, ::Roupe::AST::MultiWriteNode
         true
@@ -396,30 +446,35 @@ module Roupe
       when ::Roupe::Location
         false
       when ::Data
-        value.to_h.each_value.any? { |element| assigns_local?(element) }
+        value.to_h.values.any? { |element| assigns_local?(element) }
       else
         false
       end
     end
 
-    private def comment_before?(pos :: Integer) → bool
-      !next_comment.nil? && next_comment.start_pos < pos
+    private pure def comment_before?(pos :: Integer) → bool
+      let comment = next_comment
+      !comment.nil? && comment.start_pos < pos
     end
 
     # A call without parentheses at the start of a statement: `puts x`, `attr_reader :name`
-    private def command_call?(node :: AST::node) → bool
+    private pure def command_call?(node :: AST::CallNode) → bool
+      diverges
       node.receiver.nil? && !node.arguments.empty? && node.block.nil? && node.type_arguments.empty? &&
         ::Roupe::Formatter::COMMAND_METHODS.include?(node.name) && command_argument_safe?(node.arguments[0]) &&
         !contains_block?(node.arguments)
     end
 
-    private def command_doc(name :: view String, arguments :: view Array⟨AST::node⟩, limit :: Integer) → Doc::Group
+    private def command_doc(name :: view String, arguments :: view Array⟨AST::node⟩, limit :: Integer) → Doc::doc
+      modifies self
+      diverges
       group(name, " ", nest(elements_doc(argument_nodes(arguments), limit) { |node| element_doc(node) }))
     end
 
     # Whether the expression can start an argument after a space
-    private def command_argument_safe?(node :: AST::node) → bool
-      if ::Roupe::Formatter::COMMAND_UNSAFE.any? { |klass| node.is_a?(klass) }
+    private pure def command_argument_safe?(node :: AST::node) → bool
+      diverges
+      if ::Roupe::Formatter.command_unsafe?(node)
         return false
       end
       case node
@@ -439,7 +494,8 @@ module Roupe
     end
 
     # Whether a block is in the nodes, which would need `{ }` if the call has no parentheses
-    private def contains_block?(value :: Symbol | bool | AST::node | AST::Types::Name | Integer | Location | view String | view Array⟨AST::node | Symbol⟩ | nil) → bool
+    private pure def contains_block?(value :: unknown) → bool
+      diverges
       case value
       when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
         true
@@ -448,7 +504,7 @@ module Roupe
       when ::Roupe::Location
         false
       when ::Data
-        value.to_h.each_value.any? { |element| contains_block?(element) }
+        value.to_h.values.any? { |element| contains_block?(element) }
       else
         false
       end
@@ -457,11 +513,15 @@ module Roupe
     # --- Expressions
 
     # The condition of `if`, `while`, and modifiers
-    private def condition(node :: AST::node) → Doc::Concat | Doc::Text
+    private def condition(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       expression(node, ::Roupe::Formatter::ASSIGNMENT)
     end
 
-    private def argument_doc(node :: AST::node) → Doc::Concat | Doc::Heredoc | Doc::Text
+    private def argument_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::KeywordHashNode
         join(node.elements.map { |element| assoc_doc(element) }, ", ")
@@ -475,16 +535,20 @@ module Roupe
     end
 
     # The arguments in `( )`, with the comments before `limit`
-    private def arguments_doc(arguments :: view Array⟨AST::node⟩, limit :: Integer) → Doc::Group
+    private def arguments_doc(arguments :: view Array⟨AST::node⟩, limit :: Integer) → Doc::doc
+      modifies self
+      diverges
       node_list("(", argument_nodes(arguments), ")", limit) { |node| element_doc(node) }
     end
 
     # The arguments, with the elements of a keyword hash as arguments, so that each of them can have its own line
-    private def argument_nodes(arguments :: view Array⟨AST::node⟩) → fresh Array⟨AST::node⟩
+    private pure def argument_nodes(arguments :: view Array⟨AST::node⟩) → fresh Array⟨AST::node⟩
       arguments.flat_map { |argument| argument.is_a?(::Roupe::AST::KeywordHashNode) ? argument.elements : [argument] }
     end
 
-    private def element_doc(node :: AST::node) → Doc::Concat | Doc::Heredoc | Doc::Text
+    private def element_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::AssocNode, ::Roupe::AST::AssocSplatNode
         assoc_doc(node)
@@ -494,11 +558,14 @@ module Roupe
     end
 
     # The end of the arguments: the block is not for them
-    private def arguments_limit(node :: AST::node) → Integer
-      node.block.is_a?(::Roupe::AST::BlockNode) ? node.block.location.start_pos : node.location.end_pos
+    private pure def arguments_limit(node :: AST::CallNode | AST::NewNode | AST::SuperNode) → Integer
+      let block = node.block
+      block.is_a?(::Roupe::AST::BlockNode) ? block.location.start_pos : node.location.end_pos
     end
 
-    private def expression(node :: AST::node, min :: Integer) → Doc::Concat | Doc::Group | Doc::Text
+    private def expression(node :: AST::node, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode
         text(node.location.text)
@@ -552,11 +619,12 @@ module Roupe
         let doc = concat(targets_doc(node.lefts, node.rest, node.rights), " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
         parenthesize(doc, ::Roupe::Formatter::STATEMENT, min)
       when ::Roupe::AST::LocalVariableDeclarationNode
+        let target_node = node.target
         let target =
-          if node.target.is_a?(::Roupe::AST::MultiTargetNode)
-            targets_doc(node.target.lefts, node.target.rest, node.target.rights)
+          if target_node.is_a?(::Roupe::AST::MultiTargetNode)
+            targets_doc(target_node.lefts, target_node.rest, target_node.rights)
           else
-            target_doc(node.target)
+            target_doc(target_node)
           end
         concat("#{node.kind} ", target, " = ", expression(node.value, ::Roupe::Formatter::RESCUE))
       when ::Roupe::AST::InstanceVariableDeclarationNode
@@ -571,18 +639,28 @@ module Roupe
         if rules
           let listed = parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")")
           let header =
-            if rules.first.value
+            if rules.fetch(0).value
               concat("least function #{node.name}", listed, " → ", type_doc(node.return_type, false))
             else
               concat("least predicate #{node.name}", listed)
             end
-          return concat(header, nest(hardline, lines_doc(rules, node.location.end_pos) { |rule| rule_doc(rule) }))
+          let rules_doc = lines_doc(rules, node.location.end_pos) do |rule|
+            unless rule.is_a?(::Roupe::AST::RuleNode)
+              raise "a rule of a least predicate or function is a RuleNode"
+            end
+            rule_doc(rule)
+          end
+          return concat(header, nest(hardline, rules_doc))
         end
         let header = concat(
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
         )
-        var measure_doc = group(header, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        let body = node.body
+        unless body
+          raise "a measure without rules has a body"
+        end
+        var measure_doc = group(header, nest(line, spec_doc(body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
         let decreasing = node.decreases
         if decreasing
           measure_doc = concat(measure_doc, nest(hardline, clause_doc(decreasing, 0)))
@@ -661,7 +739,9 @@ module Roupe
       end
     end
 
-    private def interpolated_part(part :: AST::node) → Doc::Concat | Doc::Text
+    private def interpolated_part(part :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case part
       when ::Roupe::AST::StringNode
         text(part.value.inspect[1..-2] || "")
@@ -676,10 +756,13 @@ module Roupe
 
     # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the lines of the body. A line that would be read
     # as indentation or as the end of the body starts with an escape.
-    private def heredoc_doc(opening :: view String, parts :: view Array⟨AST::node⟩) → Doc::Heredoc
-      let identifier = opening[/[A-Za-z_][A-Za-z0-9_]*/] || ""
+    private def heredoc_doc(opening :: view String, parts :: view Array⟨AST::node⟩) → Doc::doc
+      modifies self
+      diverges
+      let found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
+      let identifier = (found && found[0]) || ""
       let raw = opening.include?("'")
-      let body = +""
+      let body = "".dup
       parts.each do |part|
         case part
         when ::Roupe::AST::StringNode
@@ -706,14 +789,16 @@ module Roupe
     end
 
     # The characters of a line of a heredoc, with the escapes of a string, but `"`
-    private def heredoc_escape(value :: view String) → fresh String
+    private pure def heredoc_escape(value :: view String) → fresh String
       value.split("\n", -1).map do |segment|
         (segment.inspect[1..-2] || "").gsub(/\\(.)/m) { |escape| escape == "\\\"" ? "\"" : escape }
       end.join("\n")
     end
 
     # `/source/options`, or `%r{source}options` when the source has `/`
-    private def regexp_doc(parts :: view Array⟨AST::node⟩, options :: view String) → Doc::Concat
+    private def regexp_doc(parts :: view Array⟨AST::node⟩, options :: view String) → Doc::doc
+      modifies self
+      diverges
       let slash = parts.any? { |part| part.is_a?(::Roupe::AST::StringNode) && part.value.match?(%r{(?<!\\)/}) }
       let opening, closing = slash ? ["%r{", "}"] : ["/", "/"]
       let body = parts.map do |part|
@@ -727,7 +812,9 @@ module Roupe
     end
 
     # `a: 1`, `"a b": 1`, `"a" => 1`, `**h`
-    private def assoc_doc(node :: AST::AssocNode) → Doc::Concat
+    private def assoc_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::AssocSplatNode
         concat("**", expression(node.value, ::Roupe::Formatter::ASSIGNMENT))
@@ -752,17 +839,23 @@ module Roupe
       end
     end
 
-    private def assignment(target :: Doc::Concat | Doc::Text, operator :: view String, value :: AST::node, min :: Integer) → Doc::Concat
+    private def assignment(target :: Doc::doc, operator :: view String, value :: AST::node, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       let doc = concat(target, " #{operator} ", expression(value, ::Roupe::Formatter::RESCUE))
       parenthesize(doc, ::Roupe::Formatter::ASSIGNMENT, min)
     end
 
-    private def binary(left :: AST::node, operator :: view String, right :: AST::node, precedence :: Integer, min :: Integer) → Doc::Concat
+    private def binary(left :: AST::node, operator :: view String, right :: AST::node, precedence :: Integer, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       let doc = concat(expression(left, precedence), " #{operator} ", expression(right, precedence + 1))
       parenthesize(doc, precedence, min)
     end
 
-    private def target_doc(node :: AST::IndexTargetNode | AST::InstanceVariableTargetNode | AST::LocalVariableTargetNode) → Doc::Concat | Doc::Text
+    private def target_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::LocalVariableTargetNode, ::Roupe::AST::InstanceVariableTargetNode, ::Roupe::AST::RequiredParameterNode
         text(node.name.to_s)
@@ -777,7 +870,9 @@ module Roupe
       end
     end
 
-    private def targets_doc(lefts :: view Array⟨AST::LocalVariableTargetNode⟩, rest :: AST::LocalVariableTargetNode?, rights :: view Array⟨AST::LocalVariableTargetNode⟩) → Doc::Concat
+    private def targets_doc(lefts :: view Array⟨AST::target⟩, rest :: AST::LocalVariableTargetNode | AST::RequiredParameterNode | nil, rights :: view Array⟨AST::target⟩) → Doc::doc
+      modifies self
+      diverges
       let docs = lefts.map { |target| target_doc(target) }
       if rest
         docs << concat("*", target_doc(rest))
@@ -786,7 +881,9 @@ module Roupe
       join(docs, ", ")
     end
 
-    private def call_doc(node :: AST::node, min :: Integer) → Doc::Concat
+    private def call_doc(node :: AST::CallNode, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       let receiver = node.receiver
       let name = node.name
       let arguments = node.arguments
@@ -818,7 +915,7 @@ module Roupe
       end
 
       if receiver && plain && name == :[]= && arguments.size >= 2
-        let index = arguments[0..-2] || []
+        let index = arguments.first(arguments.size - 1)
         let target = concat(expression(receiver, ::Roupe::Formatter::PRIMARY), "[", join(index.map { |argument| argument_doc(argument) }, ", "), "]")
         return assignment(target, "=", arguments[-1], min)
       end
@@ -828,7 +925,7 @@ module Roupe
         return assignment(target, "=", arguments[0], min)
       end
 
-      let parts = new Array⟨Doc::Choice | Doc::Concat | Doc::Group | Doc::Text⟩()
+      let parts = new Array⟨Doc::doc⟩()
       if receiver
         parts << expression(receiver, ::Roupe::Formatter::PRIMARY)
         parts << text(node.safe_navigation ? "&." : ".")
@@ -852,12 +949,17 @@ module Roupe
       concat(*parts)
     end
 
-    private def super_arguments_doc(node)
-      let arguments = node.block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [node.block] : node.arguments
+    private def super_arguments_doc(node :: AST::SuperNode) → Doc::doc
+      modifies self
+      diverges
+      let block = node.block
+      let arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [block] : node.arguments
       arguments.empty? ? text("()") : arguments_doc(arguments, arguments_limit(node))
     end
 
-    private def new_doc(node :: AST::NewNode) → Doc::Concat
+    private def new_doc(node :: AST::NewNode) → Doc::doc
+      modifies self
+      diverges
       let parts = [text("new "), type_doc(node.type, false)].dup
       let block = node.block
       let arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [block] : node.arguments
@@ -870,13 +972,17 @@ module Roupe
       concat(*parts)
     end
 
-    private def block_doc(block :: AST::BlockNode) → Doc::Choice | Doc::Concat | Doc::Text
+    private def block_doc(block :: AST::BlockNode) → Doc::doc
+      modifies self
+      diverges
       let parameters = block.parameters ? concat(" |", parameters_doc(block.parameters, :block), "|") : concat
       block_body_doc(block.body, block.location, true, parameters)
     end
 
     # ` { body }` when it fits, and ` do ... end` otherwise. Without `do_allowed`, the body is always in `{ }`.
-    private def block_body_doc(body :: AST::StatementsNode, location :: Location, do_allowed :: bool, parameters :: Doc::Concat) → Doc::Choice | Doc::Concat | Doc::Text
+    private def block_body_doc(body :: AST::BeginNode | AST::StatementsNode, location :: Location, do_allowed :: bool, parameters :: Doc::doc) → Doc::doc
+      modifies self
+      diverges
       let limit = location.end_pos
       if body.is_a?(::Roupe::AST::BeginNode)
         return body_with_clauses(concat(" do", parameters), [], body, limit, location.start_line)
@@ -899,7 +1005,9 @@ module Roupe
       choice(concat(" {", parameters, " ", statements, " }"), broken)
     end
 
-    private def if_expression(node :: AST::IfNode, min :: Integer) → Doc::Choice
+    private def if_expression(node :: AST::IfNode, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       let subsequent = node.subsequent
       if min <= ::Roupe::Formatter::TERNARY && subsequent.is_a?(::Roupe::AST::ElseNode) &&
           node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
@@ -915,11 +1023,15 @@ module Roupe
       if_doc(node)
     end
 
-    private def if_doc(node :: AST::IfNode) → Doc::Concat
-      let first_limit = node.subsequent ? node.subsequent.location.start_pos : node.location.end_pos
+    private def if_doc(node :: AST::IfNode) → Doc::doc
+      modifies self
+      diverges
+      let first_subsequent = node.subsequent
+      let first_limit = first_subsequent ? first_subsequent.location.start_pos : node.location.end_pos
       let parts = [concat("if ", condition(node.predicate), header_comment(node.location.start_line, first_position(node.statements, first_limit)))].dup
       var current = node
       while true
+        decreases current
         let subsequent = current.subsequent
         let limit = subsequent ? subsequent.location.start_pos : node.location.end_pos
         append_body(parts, current.statements, limit)
@@ -942,7 +1054,9 @@ module Roupe
       concat(*parts)
     end
 
-    private def append_body(parts :: Array⟨Doc::Choice | Doc::Concat | Doc::Line | Doc::Nest⟩, statements :: AST::StatementsNode, limit :: Integer) → void
+    private def append_body(parts :: Array⟨Doc::doc⟩, statements :: AST::StatementsNode, limit :: Integer) → void
+      modifies self, parts
+      diverges
       let body = statements_doc(statements, limit)
       unless empty?(body)
         parts << nest(hardline, body)
@@ -950,13 +1064,17 @@ module Roupe
     end
 
     # `else` or `ensure` on a new line, with the comment after it and the body
-    private def append_clause(parts :: Array⟨Doc::Choice | Doc::Concat | Doc::Line | Doc::Nest⟩, keyword :: view String, clause :: AST::ElseNode | AST::EnsureNode, limit :: Integer) → void
+    private def append_clause(parts :: Array⟨Doc::doc⟩, keyword :: view String, clause :: AST::ElseNode | AST::EnsureNode, limit :: Integer) → void
+      modifies self, parts
+      diverges
       parts << hardline
       parts << concat(keyword, header_comment(clause.location.start_line, first_position(clause.statements, limit)))
       append_body(parts, clause.statements, limit)
     end
 
-    private def unless_doc(node :: AST::UnlessNode) → Doc::Concat
+    private def unless_doc(node :: AST::UnlessNode) → Doc::doc
+      modifies self
+      diverges
       let else_clause = node.else_clause
       let first_limit = else_clause ? else_clause.location.start_pos : node.location.end_pos
       let parts = [concat("unless ", condition(node.predicate), header_comment(node.location.start_line, first_position(node.statements, first_limit)))].dup
@@ -969,7 +1087,9 @@ module Roupe
       concat(*parts)
     end
 
-    private def loop_doc(keyword :: view String, node :: AST::UntilNode | AST::WhileNode) → Doc::Concat
+    private def loop_doc(keyword :: view String, node :: AST::UntilNode | AST::WhileNode) → Doc::doc
+      modifies self
+      diverges
       @brace_only += 1
       let condition_doc = condition(node.predicate)
       @brace_only -= 1
@@ -979,10 +1099,13 @@ module Roupe
       body_with_end(concat(keyword, " ", condition_doc, comment), contract_and_statements_doc(node.contract, node.statements, node.location.end_pos))
     end
 
-    private def case_doc(node :: AST::CaseNode) → Doc::Concat
+    private def case_doc(node :: AST::CaseNode) → Doc::doc
+      modifies self
+      diverges
       let first = node.conditions[0]
       var comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
-      let parts = [concat(node.predicate ? concat("case ", condition(node.predicate)) : text("case"), comment)].dup
+      let subject = node.predicate
+      let parts = [concat(subject ? concat("case ", condition(subject)) : text("case"), comment)].dup
       node.conditions.each_with_index do |clause, index|
         let following = node.conditions[index + 1] || node.else_clause
         let limit = following ? following.location.start_pos : node.location.end_pos
@@ -1008,7 +1131,9 @@ module Roupe
 
     # `header`, the body with `rescue`, `else`, and `ensure`, and `end`. The clauses of `contract` come before the
     # statements.
-    private def body_with_clauses(header :: Doc::Group | Doc::Text, contract :: view Array⟨AST::RequiresNode⟩, node :: AST::BeginNode, limit :: Integer, start_line :: Integer) → Doc::Concat
+    private def body_with_clauses(header :: Doc::doc, contract :: view Array⟨AST::node⟩, node :: AST::BeginNode, limit :: Integer, start_line :: Integer) → Doc::doc
+      modifies self
+      diverges
       let first_clause = node.rescue_clauses[0]
       let statements_limit =
         if first_clause
@@ -1056,7 +1181,9 @@ module Roupe
 
     # --- Declarations
 
-    private def declaration_doc(node :: AST::node) → Doc::Concat | Doc::Group
+    private def declaration_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::DefNode
         def_doc(node)
@@ -1124,14 +1251,14 @@ module Roupe
 
     # --- Contracts
 
-    private def clause?(node :: AST::node) → bool
+    private pure def clause?(node :: AST::node) → bool
       node.is_a?(::Roupe::AST::RequiresNode) || node.is_a?(::Roupe::AST::EnsuresNode) || node.is_a?(::Roupe::AST::ModifiesNode) ||
         node.is_a?(::Roupe::AST::RaisesNode) || node.is_a?(::Roupe::AST::DecreasesNode) || node.is_a?(::Roupe::AST::DivergesNode) ||
         node.is_a?(::Roupe::AST::KeepsNode) || node.is_a?(::Roupe::AST::TakesNode) || node.is_a?(::Roupe::AST::CallsNode) ||
         node.is_a?(::Roupe::AST::InvariantNode)
     end
 
-    private def clause_keyword(node :: AST::node) → view String
+    private pure def clause_keyword(node :: AST::node) → view String
       case node
       when ::Roupe::AST::RequiresNode then "requires"
       when ::Roupe::AST::EnsuresNode then "ensures"
@@ -1146,14 +1273,16 @@ module Roupe
     # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
     # `blk keeps self` and `blk takes elements` begin with the name of the block, and `calls to_s of elements` with a
     # name, and they are not padded.
-    private def clause_width(contract :: view Array⟨AST::node⟩) → Integer
+    private pure def clause_width(contract :: view Array⟨AST::node⟩) → Integer
       let padded = contract.reject do |clause|
         clause.is_a?(::Roupe::AST::KeepsNode) || clause.is_a?(::Roupe::AST::TakesNode) || clause.is_a?(::Roupe::AST::CallsNode)
       end
       padded.map { |clause| clause_keyword(clause).size }.max || 0
     end
 
-    private def clause_doc(node :: AST::node, width :: Integer) → Doc::Concat | Doc::Text
+    private def clause_doc(node :: AST::node, width :: Integer) → Doc::doc
+      modifies self
+      diverges
       # `diverges` is a clause of one word
       if node.is_a?(::Roupe::AST::DivergesNode)
         return text("diverges")
@@ -1165,7 +1294,16 @@ module Roupe
         return concat("#{node.block} takes ", join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_QUANTIFIER) }, ", "))
       end
       if node.is_a?(::Roupe::AST::CallsNode)
-        let target = node.type ? type_doc(node.type, false) : spec_doc(node.target, ::Roupe::Formatter::SPEC_QUANTIFIER)
+        let ty = node.type
+        let target_node = node.target
+        let target =
+          if ty
+            type_doc(ty, false)
+          elsif target_node
+            spec_doc(target_node, ::Roupe::Formatter::SPEC_QUANTIFIER)
+          else
+            raise "`calls` is of a type or of a term"
+          end
         let having = node.having ? text(" with #{node.having}") : text("")
         return concat("calls #{node.names.join(", ")} of ", target, having)
       end
@@ -1186,15 +1324,19 @@ module Roupe
         else
           concat(keyword, types)
         end
-      else
+      when ::Roupe::AST::DecreasesNode
         concat(keyword, join(node.terms.map { |term| spec_doc(term, ::Roupe::Formatter::SPEC_QUANTIFIER) }, ", "))
+      else
+        raise new ::ArgumentError("unexpected clause: #{node.class}")
       end
     end
 
     # --- Specifications
 
     # A formula or a term, with parentheses where its precedence is lower than `min`
-    private def spec_doc(node :: AST::Spec::node, min :: Integer) → Doc::Concat | Doc::Group | Doc::Text
+    private def spec_doc(node :: AST::Spec::node, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       case node
       when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
         let binders = node.binders.map do |binder|
@@ -1233,10 +1375,10 @@ module Roupe
           parenthesize(concat("¬", spec_doc(operand, operand_min)), ::Roupe::Formatter::SPEC_NOT, min)
         end
       when ::Roupe::AST::Spec::Comparison
-        let parts = [spec_doc(node.operands[0], ::Roupe::Formatter::SPEC_SUM)].dup
+        let parts = [spec_doc(node.operands.fetch(0), ::Roupe::Formatter::SPEC_SUM)].dup
         node.operators.each_with_index do |operator, index|
           parts << text(" #{operator} ")
-          parts << spec_doc(node.operands[index + 1], ::Roupe::Formatter::SPEC_SUM)
+          parts << spec_doc(node.operands.fetch(index + 1), ::Roupe::Formatter::SPEC_SUM)
         end
         parenthesize(concat(*parts), ::Roupe::Formatter::SPEC_COMPARISON, min)
       when ::Roupe::AST::Spec::Is
@@ -1293,7 +1435,9 @@ module Roupe
     end
 
     # `0...xs.size` or a set
-    private def spec_domain_doc(domain :: AST::Spec::node) → Doc::Concat | Doc::Text
+    private def spec_domain_doc(domain :: AST::Spec::node) → Doc::doc
+      modifies self
+      diverges
       if domain.is_a?(::Roupe::AST::Spec::Range)
         let operator = domain.exclude_end ? "..." : ".."
         concat(spec_doc(domain.left, ::Roupe::Formatter::SPEC_SUM), operator, spec_doc(domain.right, ::Roupe::Formatter::SPEC_SUM))
@@ -1303,7 +1447,9 @@ module Roupe
     end
 
     # The logical operators break the line after them, and the operands of `∧` and `∨` are in one list
-    private def spec_binary_doc(node :: AST::Spec::Binary, min :: Integer) → Doc::Concat | Doc::Group
+    private def spec_binary_doc(node :: AST::Spec::Binary, min :: Integer) → Doc::doc
+      modifies self
+      diverges
       let operator = node.operator
       let arithmetic = ::Roupe::Formatter::SPEC_ARITHMETIC[operator]
       if arithmetic
@@ -1320,9 +1466,10 @@ module Roupe
         parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IFF, min)
       when :"⇒"
         # `a ⇒ b ⇒ c` is `a ⇒ (b ⇒ c)`
-        let operands = new Array⟨Doc::Concat | Doc::Group | Doc::Text⟩()
-        var current = node
+        let operands = new Array⟨Doc::doc⟩()
+        var current = node :: AST::Spec::node
         while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == :"⇒"
+          decreases current
           operands << spec_doc(current.left, ::Roupe::Formatter::SPEC_OR)
           current = current.right
         end
@@ -1330,9 +1477,10 @@ module Roupe
         parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IMPLIES, min)
       else
         let precedence = operator == :"∧" ? ::Roupe::Formatter::SPEC_AND : ::Roupe::Formatter::SPEC_OR
-        let operands = new Array⟨Doc::Concat | Doc::Group | Doc::Text⟩()
-        var current = node
+        let operands = new Array⟨Doc::doc⟩()
+        var current = node :: AST::Spec::node
         while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == operator
+          decreases current
           operands.unshift(spec_doc(current.right, precedence + 1))
           current = current.left
         end
@@ -1342,11 +1490,13 @@ module Roupe
     end
 
     # The operands after the first are indented when they break
-    private def logical_doc(operands :: view Array⟨Doc::Concat | Doc::Group | Doc::Text⟩, operator :: Symbol) → Doc::Group
-      group(operands[0], nest(*operands.drop(1).map { |operand| concat(" #{operator}", line, operand) }))
+    private pure def logical_doc(operands :: view Array⟨Doc::doc⟩, operator :: Symbol) → Doc::doc
+      group(operands.fetch(0), nest(*operands.drop(1).map { |operand| concat(" #{operator}", line, operand) }))
     end
 
-    private def spec_call_doc(node :: AST::Spec::Call) → Doc::Concat
+    private def spec_call_doc(node :: AST::Spec::Call) → Doc::doc
+      modifies self
+      diverges
       let arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
       let receiver = node.receiver
       if receiver.nil?
@@ -1354,16 +1504,18 @@ module Roupe
       end
       let receiver_doc = spec_doc(receiver, ::Roupe::Formatter::SPEC_POSTFIX)
       if node.name == :[]
-        return concat(receiver_doc, "[", arguments[0], "]")
+        return concat(receiver_doc, "[", arguments.fetch(0), "]")
       end
       arguments.empty? ? concat(receiver_doc, ".", node.name.to_s) : concat(receiver_doc, ".", node.name.to_s, list("(", arguments, ")"))
     end
 
-    private def visibility_doc(visibility :: :private | :public) → Doc::Text
+    private pure def visibility_doc(visibility :: :private | :protected | :public) → Doc::doc
       visibility == :public ? text("") : text("#{visibility} ")
     end
 
-    private def def_doc(node :: AST::DefNode) → Doc::Concat | Doc::Group
+    private def def_doc(node :: AST::DefNode) → Doc::doc
+      modifies self
+      diverges
       let header = [visibility_doc(node.visibility)].dup
       if node.modifier
         header << text("#{node.modifier} ")
@@ -1384,9 +1536,10 @@ module Roupe
       if parameters && !parameters_empty?(parameters)
         header << parameters_doc(parameters, :def)
       end
-      if node.return_type
+      let return_type = node.return_type
+      if return_type
         header << text(" → ")
-        header << type_doc(node.return_type, false)
+        header << type_doc(return_type, false)
       end
       var header_doc = group(*header)
       let formula = node.formula
@@ -1395,8 +1548,8 @@ module Roupe
         header_doc = group(header_doc, " ≜", nest(nest(line, spec_doc(formula, ::Roupe::Formatter::SPEC_QUANTIFIER))))
       end
       # The parameters can break into lines, and a comment after the header is on its last line
-      let header_end = formula || node.return_type || node.parameters
-      let header_line = header_end ? header_end.location.end_line : node.location.start_line
+      let header_end = formula ? formula.location : return_type ? return_type.location : parameters ? parameters.location : nil
+      let header_line = header_end ? header_end.end_line : node.location.start_line
 
       let contract = node.contract
       let first = contract[0]
@@ -1411,15 +1564,19 @@ module Roupe
         concat(header_doc, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
       when ::Roupe::AST::BeginNode
         body_with_clauses(header_doc, contract, body, node.location.end_pos, header_line)
-      else
+      when ::Roupe::AST::StatementsNode
         let first_pos = first ? first.location.start_pos : first_position(body, node.location.end_pos)
         header_doc = concat(header_doc, header_comment(header_line, first_pos))
         body_with_end(header_doc, contract_and_statements_doc(contract, body, node.location.end_pos))
+      else
+        raise "the body of a method that is not read is not printed"
       end
     end
 
     # A lemma with its clauses, and with its proof and `end` in an implementation
-    private def lemma_doc(node :: AST::LemmaNode) → Doc::Concat
+    private def lemma_doc(node :: AST::LemmaNode) → Doc::doc
+      modifies self
+      diverges
       let parameters = node.parameters.map do |parameter|
         let ty = parameter.type
         ty ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, ty)) : text(parameter.name.to_s)
@@ -1434,6 +1591,9 @@ module Roupe
         end
         return concat(header, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
       end
+      unless body.is_a?(::Array)
+        raise "the proof of a lemma that is not read is not printed"
+      end
       let inner = lines_doc(contract + body, node.location.end_pos) do |member|
         clause?(member) ? clause_doc(member, width) : proof_doc(member)
       end
@@ -1442,7 +1602,9 @@ module Roupe
 
     # `| premises ⟹ means(n, t)` of a least predicate, and `| premises ⟹ means(n) = t` of a least function, which
     # breaks its lines after the operators of the premises
-    private def rule_doc(node :: AST::RuleNode) → Doc::Concat | Doc::Group
+    private def rule_doc(node :: AST::RuleNode) → Doc::doc
+      modifies self
+      diverges
       var conclusion = spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_QUANTIFIER)
       let value = node.value
       if value
@@ -1456,7 +1618,9 @@ module Roupe
     end
 
     # A statement of the proof of a lemma
-    private def proof_doc(node :: AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode) → Doc::Concat | Doc::Group
+    private def proof_doc(node :: AST::node) → Doc::doc
+      modifies self
+      diverges
       if node.is_a?(::Roupe::AST::ProofIfNode)
         return concat(proof_branches_doc(node, "if"), hardline, "end")
       end
@@ -1467,7 +1631,9 @@ module Roupe
     end
 
     # `if φ` or `elsif φ` with the statements of its case, and those of the other cases, before `end`
-    private def proof_branches_doc(node :: AST::ProofIfNode, keyword :: view String) → Doc::Concat
+    private def proof_branches_doc(node :: AST::ProofIfNode, keyword :: view String) → Doc::doc
+      modifies self
+      diverges
       let else_body = node.else_body
       let then_limit = else_body.empty? ? node.location.end_pos : else_body[0].location.start_pos
       let first_then = node.then_body[0]
@@ -1489,23 +1655,30 @@ module Roupe
       concat(*parts)
     end
 
-    private def parameters_empty?(node :: AST::ParametersNode) → bool
+    private pure def parameters_empty?(node :: AST::ParametersNode) → bool
       node.requireds.empty? && node.optionals.empty? && node.rest.nil? && node.keywords.empty? &&
         node.keyword_rest.nil? && node.block.nil?
     end
 
     # The parameters of `kind` (`:def`, `:lambda`, or `:block`)
-    private def parameters_doc(node :: AST::ParametersNode, kind :: :block | :def | :lambda) → Doc::Concat | Doc::Group
-      let parameters = node.requireds + node.optionals
-      if node.rest
-        parameters << node.rest
+    private def parameters_doc(node :: AST::ParametersNode, kind :: :block | :def | :lambda) → Doc::doc
+      modifies self
+      diverges
+      let parameters = new Array⟨AST::node⟩()
+      parameters.concat(node.requireds)
+      parameters.concat(node.optionals)
+      let rest = node.rest
+      if rest
+        parameters << rest
       end
       parameters.concat(node.keywords)
-      if node.keyword_rest
-        parameters << node.keyword_rest
+      let keyword_rest = node.keyword_rest
+      if keyword_rest
+        parameters << keyword_rest
       end
-      if node.block
-        parameters << node.block
+      let block = node.block
+      if block
+        parameters << block
       end
 
       if kind == :block
@@ -1515,7 +1688,9 @@ module Roupe
       end
     end
 
-    private def parameter_doc(parameter :: AST::node, block :: bool) → Doc::Concat
+    private def parameter_doc(parameter :: AST::node, block :: bool) → Doc::doc
+      modifies self
+      diverges
       case parameter
       when ::Roupe::AST::MultiTargetNode
         target_doc(parameter)
@@ -1539,34 +1714,48 @@ module Roupe
       end
     end
 
-    private def parameter_type_doc(ty :: AST::Types::node?, block :: bool) → Doc::Concat | Doc::Text
+    private def parameter_type_doc(ty :: AST::Types::node?, block :: bool) → Doc::doc
+      modifies self
+      diverges
       ty ? concat(" :: ", type_doc(ty, block)) : text("")
     end
 
     # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
-    private def refined_parameter_type_doc(name :: Symbol, ty :: AST::Types::node?, block :: bool) → Doc::Concat | Doc::Text
+    private def refined_parameter_type_doc(name :: Symbol, ty :: AST::Types::node?, block :: bool) → Doc::doc
+      modifies self
+      diverges
       ty && !block ? concat(" :: ", declared_type_doc(name, ty)) : parameter_type_doc(ty, block)
     end
 
     # A default value of a block parameter must not have `|`
-    private def default_value_doc(value :: AST::node, block :: bool) → Doc::Group | Doc::Text
+    private def default_value_doc(value :: AST::node, block :: bool) → Doc::doc
+      modifies self
+      diverges
       expression(value, block ? ::Roupe::Formatter::BITAND : ::Roupe::Formatter::ASSIGNMENT)
     end
 
-    private def data_doc(node :: AST::DataNode) → Doc::Concat
+    private def data_doc(node :: AST::DataNode) → Doc::doc
+      modifies self
+      diverges
       let fields = node_list("(", node.fields, ")", node.fields_location.end_pos) do |field|
-        let value = field.value ? concat(" = ", default_value_doc(field.value, false)) : text("")
+        unless field.is_a?(::Roupe::AST::DataFieldNode)
+          raise "a field of data is a DataFieldNode"
+        end
+        let default = field.value
+        let value = default ? concat(" = ", default_value_doc(default, false)) : text("")
         concat(visibility_doc(field.visibility), field.name.to_s, value, " :: ", declared_type_doc(field.name, field.type))
       end
       var header = concat(visibility_doc(node.visibility), "data ", node.name.to_s, type_parameters_doc(node.type_parameters), fields)
       header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))
       let statements = statements_doc(node.body, node.location.end_pos)
-      let prefix = node.new_visibility == :private ? [text("private new")] : []
+      let prefix = node.new_visibility == :private ? [text("private new")] : [] :: frozen Array⟨Doc::doc⟩
       let inner = empty?(statements) ? prefix : prefix + [statements]
       body_with_end(header, inner.empty? ? concat : join(inner, hardline))
     end
 
-    private def type_parameters_doc(parameters :: view Array⟨AST::TypeParameterNode⟩) → Doc::Concat | Doc::Text
+    private def type_parameters_doc(parameters :: view Array⟨AST::TypeParameterNode⟩) → Doc::doc
+      modifies self
+      diverges
       if parameters.empty?
         return text("")
       end
@@ -1581,7 +1770,9 @@ module Roupe
     # --- Types
 
     # A function, a union, or a difference in a union needs parentheses
-    private def union_member_docs(union :: AST::Types::Union) → fresh Array⟨Doc::Concat | Doc::Text⟩
+    private def union_member_docs(union :: AST::Types::Union) → fresh Array⟨Doc::doc⟩
+      modifies self
+      diverges
       union.types.map do |member|
         let doc = type_doc(member, false)
         member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) || member.is_a?(::Roupe::AST::Types::Difference) ? concat("(", doc, ")") : doc
@@ -1589,7 +1780,9 @@ module Roupe
     end
 
     # A union and a function in a difference are in parentheses, and so is a difference that is taken away
-    private def difference_operand_doc(ty :: AST::Types::node, removed :: bool) → Doc::Concat | Doc::Text
+    private def difference_operand_doc(ty :: AST::Types::node, removed :: bool) → Doc::doc
+      modifies self
+      diverges
       let doc = type_doc(ty, false)
       let grouped = ty.is_a?(::Roupe::AST::Types::Union) || ty.is_a?(::Roupe::AST::Types::Function) ||
                 (removed && ty.is_a?(::Roupe::AST::Types::Difference))
@@ -1597,7 +1790,9 @@ module Roupe
     end
 
     # The type of an instance variable or a field `name`, whose refinement is `T where φ`
-    private def declared_type_doc(name :: Symbol, ty :: AST::Types::Name | AST::Types::Optional | AST::Types::Refinement) → Doc::Concat
+    private def declared_type_doc(name :: Symbol, ty :: AST::Types::node) → Doc::doc
+      modifies self
+      diverges
       if ty.is_a?(::Roupe::AST::Types::Refinement) && ty.name == name
         return concat(type_doc(ty.type, false), " where ", spec_doc(ty.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       end
@@ -1605,7 +1800,9 @@ module Roupe
     end
 
     # With `no_union`, a union needs parentheses, as in block parameters
-    private def type_doc(ty :: AST::Types::node, no_union :: bool) → Doc::Concat | Doc::Text
+    private def type_doc(ty :: AST::Types::node, no_union :: bool) → Doc::doc
+      modifies self
+      diverges
       case ty
       when ::Roupe::AST::Types::Name
         let arguments = ty.arguments.empty? ? text("") : concat("⟨", join(ty.arguments.map { |argument| type_doc(argument, false) }, ", "), "⟩")

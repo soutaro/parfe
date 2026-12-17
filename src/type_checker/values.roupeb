@@ -259,7 +259,7 @@ module Roupe
         @types[name]
       end
 
-      def label(name)
+      pure def label(name :: view String) → String?
         @labels[name]
       end
     end

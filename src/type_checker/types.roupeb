@@ -57,13 +57,13 @@ module Roupe
       end
 
       # The name of the aliases of differences, which no alias of a program has
-      DIFFERENCE = [:"∖"].freeze
+      DIFFERENCE = [:"∖"].freeze :: frozen Array⟨Symbol⟩
 
-      def self.difference(ty :: ty, removed :: ty) → Alias
+      pure def self.difference(ty :: ty, removed :: ty) → Alias
         new Alias(name: DIFFERENCE, arguments: [ty, removed])
       end
 
-      def self.difference?(subject :: ClassInstance | Literal) → bool
+      pure def self.difference?(subject :: ty) → bool
         subject.is_a?(Alias) && subject.name == DIFFERENCE
       end
 
@@ -80,9 +80,9 @@ module Roupe
         end
       end
 
-      data Record(fields :: frozen Hash⟨Symbol, ClassInstance⟩)
+      data Record(fields :: frozen Hash⟨Symbol, ty⟩)
         override pure def to_s → fresh String
-          "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ")} }"
+          "{ #{fields.to_a.map { |entry| "#{entry.fetch(0)}: #{entry.fetch(1)}" }.join(", ")} }"
         end
       end
 
@@ -116,7 +116,7 @@ module Roupe
 
       # `:paid`, `"a"`, `1`, `true`
       data Literal(value :: Symbol | Integer | bool)
-        override pure def to_s → fresh String
+        override pure def to_s → view String
           value.inspect
         end
       end
@@ -125,39 +125,39 @@ module Roupe
       # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
       data Variable(name :: Symbol, ownership = nil :: :view | nil)
 
-        override pure def to_s → fresh String
+        override pure def to_s → view String
           ownership ? "#{ownership} #{name}" : name.to_s
         end
       end
 
       data Nil()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "nil"
         end
       end
 
       data Bool()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "bool"
         end
       end
 
       data Void()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "void"
         end
       end
 
       # The top type, whose values must be narrowed before they are used
       data Unknown()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "unknown"
         end
       end
 
       # The type of the expressions that do not return, as `return` and `raise`
       data Bottom()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "bottom"
         end
       end
@@ -165,37 +165,37 @@ module Roupe
       # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
       # does not cause more
       data Invalid()
-        override pure def to_s → fresh String
+        override pure def to_s → frozen String
           "unknown"
         end
       end
 
       # The type of the receiver
       data SelfType()
-        def to_s
+        override pure def to_s → frozen String
           "self"
         end
       end
 
       # The instance of the class of the receiver
       data InstanceType()
-        def to_s
+        override pure def to_s → frozen String
           "instance"
         end
       end
 
       # Written without the leading `::`, as in the source
-      def self.name_with_arguments(name :: view Array⟨Symbol⟩, arguments :: view Array⟨ty⟩) → fresh String
+      pure def self.name_with_arguments(name :: view Array⟨Symbol⟩, arguments :: view Array⟨ty⟩) → fresh String
         let path = name.join("::")
         arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
       end
 
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
-      def self.union(types :: view Array⟨ty⟩) → ty
+      pure def self.union(types :: view Array⟨ty⟩) → ty
         let members = new Array⟨ty⟩()
         # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
         let large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
-        let seen = new Hash()
+        let seen = new Hash⟨ty, bool⟩()
         types.each do |each_type|
           let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
           flattened.each do |member|
@@ -219,22 +219,41 @@ module Roupe
         when 1
           members.fetch(0)
         else
-          new Union(types: members)
+          new Union(types: members.dup)
         end
       end
 
-      def self.optional(subject :: ty) → Union
+      # The class instance that a type of one is after a change of its parts, as a substitution
+      pure def self.instance(subject :: ty) → ClassInstance
+        unless subject.is_a?(ClassInstance)
+          raise "#{subject} is not of a class"
+        end
+        subject
+      end
+
+      # The base of a refinement after a change of its parts, which is of classes
+      pure def self.base(subject :: ty) → ClassInstance | Union
+        case subject
+        when ClassInstance, Union
+          subject
+        else
+          raise "#{subject} is not the base of a refinement"
+        end
+      end
+
+      pure def self.optional(subject :: ty) → ty
         union([subject, new Nil()])
       end
 
       # Replaces the type variables
-      def self.substitute(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩) → ty
+      pure def self.substitute(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩) → ty
+        diverges
         if mapping.empty?
           return subject
         end
         case subject
         when Variable
-          let argument = mapping.fetch(subject.name, nil)
+          let argument = mapping[subject.name]
           if argument.nil?
             subject
           else
@@ -251,18 +270,16 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| substitute(member, mapping) })
         when Record
-          let fields = new Hash()
-          subject.fields.each { |name, field| fields[name] = substitute(field, mapping) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.transform_values { |field| substitute(field, mapping) })
         when Refinement
-          subject.with(base: substitute(subject.base, mapping))
+          subject.with(base: base(substitute(subject.base, mapping)))
         when Function
           let binding = subject.self_type
           subject.with(
             parameters: subject.parameters.map { |parameter| substitute(parameter, mapping) },
             self_type: binding ? substitute(binding, mapping) : nil,
             return_type: substitute(subject.return_type, mapping),
-            raises: subject.raises.map { |exception| substitute(exception, mapping) }
+            raises: subject.raises.map { |exception| instance(substitute(exception, mapping)) }
           )
         else
           subject
@@ -271,14 +288,15 @@ module Roupe
 
       # `view T` of the type of `T`: the objects of the classes are views, whatever they are of, as only read, and a
       # type parameter is `view T` too. A type alias is not looked into, as `frozen` is not.
-      def self.viewed(subject :: ty) → ty
+      pure def self.viewed(subject :: ty) → ty
+        decreases subject
         case subject
         when ClassInstance, Variable
           subject.with(ownership: :view)
         when Union
           union(subject.types.map { |member| viewed(member) })
         when Refinement
-          subject.with(base: viewed(subject.base))
+          subject.with(base: base(viewed(subject.base)))
         else
           subject
         end
@@ -288,24 +306,27 @@ module Roupe
       # representation of the receiver takes a new object. `read` is what it sees of a result.
       # The place of a type that is written `frozen T`, as a member of a union or the base of a refinement, which
       # freezes what it takes. A type alias is not looked into, as Ruby freezes where `frozen` is written.
-      def self.freezing(subject :: ty) → ty
+      pure def self.freezing(subject :: ty) → ty
+        decreases subject
         case subject
         when ClassInstance
           subject.ownership == :frozen ? subject.with(ownership: :freezing) : subject
         when Union
           union(subject.types.map { |member| freezing(member) })
         when Refinement
-          subject.with(base: freezing(subject.base))
+          subject.with(base: base(freezing(subject.base)))
         else
           subject
         end
       end
 
-      def self.adapt(subject :: ty, from :: :own, to :: :unique) → ty
+      pure def self.adapt(subject :: ty, from :: :own, to :: :unique) → ty
+        diverges
         case subject
         when ClassInstance
           let arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
-          subject.with(arguments: arguments, ownership: subject.ownership == from ? to : subject.ownership)
+          let ownership = (subject.ownership == from ? to : subject.ownership) :: :freezing | :fresh | :frozen | :own | :unique | :view | nil
+          subject.with(arguments: arguments, ownership: ownership)
         when Interface
           subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
         when Alias
@@ -315,11 +336,9 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| adapt(member, from, to) })
         when Record
-          let fields = new Hash()
-          subject.fields.each { |name, field| fields[name] = adapt(field, from, to) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.transform_values { |field| adapt(field, from, to) })
         when Refinement
-          subject.with(base: adapt(subject.base, from, to))
+          subject.with(base: base(adapt(subject.base, from, to)))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
@@ -333,11 +352,12 @@ module Roupe
       # The type as one that only reads the representation sees it: an object of the representation is a view. So is
       # a shared object with one in a type argument, as `Array⟨own T⟩`: it would take a view as an element, which
       # the object that has it reads as one of its own.
-      def self.read(subject :: ty) → ty
+      pure def self.read(subject :: ty) → ty
+        diverges
         case subject
         when ClassInstance
           let arguments = subject.arguments.map { |argument| read(argument) }
-          var ownership = subject.ownership
+          var ownership = subject.ownership :: :freezing | :fresh | :frozen | :own | :unique | :view | nil
           if ownership == :own || (ownership.nil? && arguments != subject.arguments)
             ownership = :view
           end
@@ -351,11 +371,9 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| read(member) })
         when Record
-          let fields = new Hash()
-          subject.fields.each { |name, field| fields[name] = read(field) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.transform_values { |field| read(field) })
         when Refinement
-          subject.with(base: read(subject.base))
+          subject.with(base: base(read(subject.base)))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| read(parameter) },
@@ -369,14 +387,15 @@ module Roupe
       # Replaces the type variables in the type arguments of a type that is read, where an object of the
       # representation is in an object that does not have it: `Array⟨T⟩` of `own T` is `Array⟨view T⟩`, and an object
       # whose type arguments change so is a view, unless it is new. `kept` are the variables whose objects are new.
-      def self.substitute_read(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩, kept :: view Array⟨unknown⟩) → ty
+      pure def self.substitute_read(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩, kept :: view Array⟨unknown⟩) → ty
+        diverges
         case subject
         when Variable
           let argument = substitute(subject, mapping)
           kept.include?(subject.name) ? argument : read(argument)
         when ClassInstance
           let arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
-          var ownership = subject.ownership
+          var ownership = subject.ownership :: :freezing | :fresh | :frozen | :own | :unique | :view | nil
           if (ownership.nil? || ownership == :own) && arguments != subject.arguments.map { |argument| substitute(argument, mapping) }
             ownership = :view
           end
@@ -390,18 +409,16 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
         when Record
-          let fields = new Hash()
-          subject.fields.each { |name, field| fields[name] = substitute_read(field, mapping, kept) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.transform_values { |field| substitute_read(field, mapping, kept) })
         when Refinement
-          subject.with(base: substitute_read(subject.base, mapping, kept))
+          subject.with(base: base(substitute_read(subject.base, mapping, kept)))
         when Function
           let binding = subject.self_type
           subject.with(
             parameters: subject.parameters.map { |parameter| substitute_read(parameter, mapping, kept) },
             self_type: binding ? substitute_read(binding, mapping, kept) : nil,
             return_type: substitute_read(subject.return_type, mapping, kept),
-            raises: subject.raises.map { |exception| substitute_read(exception, mapping, kept) }
+            raises: subject.raises.map { |exception| instance(substitute_read(exception, mapping, kept)) }
           )
         else
           subject
@@ -409,7 +426,8 @@ module Roupe
       end
 
       # Replaces `self` and `instance` with the types of the receiver
-      def self.bind_self(subject :: ty, receiver :: ty, instance_type :: ClassInstance | Literal) → ty
+      pure def self.bind_self(subject :: ty, receiver :: ty, instance_type :: ClassInstance | Literal) → ty
+        decreases subject
         case subject
         when SelfType
           receiver
@@ -426,7 +444,7 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
         when Refinement
-          subject.with(base: bind_self(subject.base, receiver, instance_type))
+          subject.with(base: base(bind_self(subject.base, receiver, instance_type)))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
@@ -438,12 +456,13 @@ module Roupe
       end
 
       # The names of the classes, the interfaces, and the aliases in the type
-      def self.names(subject :: ty) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      pure def self.names(subject :: ty) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+        diverges
         case subject
         when ClassInstance, Interface, Alias
           [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
         when ClassSingleton
-          [subject.name]
+          [subject.name].dup
         when Union, Tuple
           subject.types.flat_map { |member| names(member) }
         when Record
@@ -453,15 +472,16 @@ module Roupe
         when Function
           subject.parameters.flat_map { |parameter| names(parameter) } + names(subject.return_type)
         else
-          []
+          new Array⟨frozen Array⟨Symbol⟩⟩()
         end
       end
 
       # The type variables in the type
-      def self.variables(subject :: ty) → fresh Array⟨Symbol⟩
+      pure def self.variables(subject :: ty) → fresh Array⟨Symbol⟩
+        diverges
         case subject
         when Variable
-          [subject.name]
+          [subject.name].dup
         when ClassInstance, Interface, Alias
           subject.arguments.flat_map { |argument| variables(argument) }
         when Union, Tuple
@@ -473,7 +493,7 @@ module Roupe
         when Function
           subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
         else
-          []
+          new Array⟨Symbol⟩()
         end
       end
     end

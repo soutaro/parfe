@@ -18,21 +18,21 @@ module Roupe
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       data Name(name :: frozen String)
         override pure def to_s → fresh String
-          SMT.quote(name)
+          SMT.text_of_term(self)
         end
       end
 
       # `(f a b)`
       data Apply(function :: frozen String, arguments :: frozen Array⟨term⟩)
         override pure def to_s → fresh String
-          SMT.write(self, +"")
+          SMT.text_of_term(self)
         end
       end
 
       # A number of the sort `Int`
       data Number(value :: Integer)
         override pure def to_s → fresh String
-          value < 0 ? "(- #{-value})" : value.to_s
+          SMT.text_of_term(self)
         end
       end
 
@@ -41,17 +41,7 @@ module Roupe
       # line, of ASCII, and Z3 reads no escape that the text does not have
       data Characters(value :: frozen String)
         override pure def to_s → fresh String
-          let parts = value.each_char.map do |character|
-            let number = character.ord
-            if character == "\""
-              "\"\""
-            elsif number < 32 || number > 126 || character == "\\"
-              "\\u{#{number.to_s(16)}}"
-            else
-              character
-            end
-          end
-          "\"#{parts.join}\""
+          SMT.text_of_term(self)
         end
       end
 
@@ -70,7 +60,7 @@ module Roupe
       )
 
         override pure def to_s → fresh String
-          set ? "(#{kind} #{variable} #{set} #{body})" : "(#{kind} #{variable} #{low} #{high} #{body})"
+          SMT.text_of_term(self)
         end
       end
 
@@ -79,68 +69,161 @@ module Roupe
       # `Value`. A query is written without it, with a function of the sequences for `body`, so Z3 does not read it.
       data Sum(variable :: Name, sequence :: term, body :: term)
         override pure def to_s → fresh String
-          "(sum #{variable} #{sequence} #{body})"
+          SMT.text_of_term(self)
         end
+      end
+
+      # The text of the term in SMT-LIB
+      pure def self.text_of_term(subject :: term) → fresh String
+        let text = "".dup
+        write(subject, text)
+        text
       end
 
       # Adds the term to the text, as `to_s` writes it: the text of an application is written once, without the texts
-      # of its arguments on their own, which are in it
-      def self.write(subject :: term, text :: String) → fresh String
-        unless subject.is_a?(Apply)
-          return text << subject.to_s
-        end
-        text << "(" << quote(subject.function)
-        subject.arguments.each do |argument|
+      # of its arguments on their own, which are in it. A quantifier and a sum are written as `to_s` shows them, which
+      # a query does not have.
+      def self.write(subject :: term, text :: String) → void
+        modifies text
+        decreases subject
+        case subject
+        when Name
+          text << quote(subject.name)
+        when Number
+          let value = subject.value
+          if value < 0
+            text << "(- "
+            text << (-value).to_s
+            text << ")"
+          else
+            text << value.to_s
+          end
+        when Characters
+          write_characters(subject.value, text)
+        when Apply
+          text << "("
+          text << quote(subject.function)
+          subject.arguments.each do |argument|
+            text << " "
+            write(argument, text)
+          end
+          text << ")"
+        when Quantifier
+          text << "("
+          text << subject.kind.to_s
           text << " "
-          write(argument, text)
+          write(subject.variable, text)
+          let set = subject.set
+          let low = subject.low
+          let high = subject.high
+          if set
+            text << " "
+            write(set, text)
+          else
+            text << " "
+            if low
+              write(low, text)
+            end
+            text << " "
+            if high
+              write(high, text)
+            end
+          end
+          text << " "
+          write(subject.body, text)
+          text << ")"
+        when Sum
+          text << "(sum "
+          write(subject.variable, text)
+          text << " "
+          write(subject.sequence, text)
+          text << " "
+          write(subject.body, text)
+          text << ")"
         end
-        text << ")"
+      end
+
+      # The characters as a literal of SMT-LIB: `"` is written twice, and `\` and the characters that are not printable
+      # ones of ASCII as `\u{…}` with their numbers, so that the literal is on one line, of ASCII, and Z3 reads no
+      # escape that the text does not have
+      def self.write_characters(value :: view String, text :: String) → void
+        modifies text
+        text << "\""
+        value.each_char do |character|
+          let number = character.ord
+          if character == "\""
+            text << "\"\""
+          elsif number < 32 || number > 126 || character == "\\"
+            text << "\\u{"
+            text << number.to_s(16)
+            text << "}"
+          else
+            text << character
+          end
+        end
+        text << "\""
       end
 
       # The text of the term, where an application that is in it more than once, as the same object, is written once,
-      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term
-      def self.shared_text(subject :: term) → fresh String
-        let counts = new Hash().compare_by_identity
+      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term. The
+      # applications are told apart by their objects, by `object_id`.
+      pure def self.shared_text(subject :: term) → fresh String
+        let counts = new Hash⟨Integer, Integer⟩()
         let order = new Array⟨Apply⟩()
         count_terms(subject, counts, order)
-        let shared = order.select { |term| counts[term] > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
-        let names = new Hash().compare_by_identity
-        let text = +""
-        shared.each_with_index do |term, index|
-          let name = "|shared #{index}|"
-          text << "(let ((" << name << " "
+        let shared = order.select { |term| counts.fetch(term.object_id) > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
+        let names = new Hash⟨Integer, frozen String⟩()
+        let text = "".dup
+        var index = 0
+        while index < shared.size
+          decreases shared.size - index
+          let term = shared.fetch(index)
+          let name = "|shared #{index}|".freeze
+          text << "(let (("
+          text << name
+          text << " "
           write_named(term, text, names)
           text << ")) "
-          names[term] = name
+          names[term.object_id] = name
+          index += 1
         end
         write_named(subject, text, names)
         text << (")" * shared.size)
+        text
       end
 
       # The applications in the term, after those in their arguments, with how many times each is in it
-      def self.count_terms(subject :: term, counts :: Hash⟨Apply, Integer⟩, order :: Array⟨Apply⟩) → void
+      def self.count_terms(subject :: term, counts :: Hash⟨Integer, Integer⟩, order :: Array⟨Apply⟩) → void
+        modifies counts, order
+        decreases subject
         unless subject.is_a?(Apply)
           return
         end
-        if counts.key?(subject)
-          counts[subject] += 1
+        let count = counts[subject.object_id]
+        if count
+          counts[subject.object_id] = count + 1
           return
         end
-        counts[subject] = 1
+        counts[subject.object_id] = 1
         subject.arguments.each { |argument| count_terms(argument, counts, order) }
         order << subject
       end
 
       # Adds the term to the text, with the names of the terms that have them
-      def self.write_named(subject :: term, text :: String, names :: view Hash⟨Apply, String⟩) → void
-        let name = names[subject]
-        if name
-          return text << name
-        end
+      def self.write_named(subject :: term, text :: String, names :: view Hash⟨Integer, frozen String⟩) → void
+        modifies text
+        decreases subject
         unless subject.is_a?(Apply)
-          return text << subject.to_s
+          write(subject, text)
+          return
         end
-        text << "(" << quote(subject.function)
+        let name = names[subject.object_id]
+        if name
+          text << name
+          return
+        end
+        text << "("
+        text << quote(subject.function)
         subject.arguments.each do |argument|
           text << " "
           write_named(argument, text, names)
@@ -150,14 +233,14 @@ module Roupe
 
       # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are
       # different symbols, and a symbol is on one line, as the answers of Z3 are read by the line.
-      def self.quote(name :: view String) → fresh String
+      pure def self.quote(name :: view String) → view String
         let escaped = escape(name)
         escaped.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? escaped : "|#{escaped}|"
       end
 
       # The name with `%` and two hexadecimal digits for each byte that a symbol in `| |` cannot have: `|`, `\`, and
       # what is not a printable character of ASCII, as a line break. `%` is written so too, to tell it from them.
-      def self.escape(name :: view String) → view String
+      pure def self.escape(name :: view String) → view String
         if name.match?(/\A[ -$&-\[\]-{}~]*\z/)
           return name
         end
@@ -168,25 +251,26 @@ module Roupe
         parts.join
       end
 
-      def self.name(name :: view String) → Name
+      # `name` of a module is its name, which `named` does not take the place of
+      pure def self.named(name :: frozen String) → Name
         new Name(name: name)
       end
 
-      def self.apply(function :: view String, arguments :: view Array⟨term⟩) → Apply
+      pure def self.apply(function :: frozen String, arguments :: frozen Array⟨term⟩) → Apply
         new Apply(function: function, arguments: arguments)
       end
 
-      def self.number(value :: Integer) → Number
+      pure def self.number(value :: Integer) → Number
         new Number(value: value)
       end
 
       # The `Value` of the number
-      def self.integer(number :: term) → Apply
+      pure def self.integer(number :: term) → Apply
         apply("v.int", [number])
       end
 
       # The number of the `Value`, which is an integer
-      def self.number_of(value :: term) → term
+      pure def self.number_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.int"
           return value.arguments.fetch(0)
         end
@@ -194,12 +278,12 @@ module Roupe
       end
 
       # The `Value` of the sequence, which is of the sort `(Seq Value)`
-      def self.sequence(elements :: term) → Apply
+      pure def self.sequence(elements :: term) → Apply
         apply("v.seq", [elements])
       end
 
       # The sequence of the `Value`, which is a sequence
-      def self.sequence_of(value :: term) → Apply
+      pure def self.sequence_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.seq"
           return value.arguments.fetch(0)
         end
@@ -207,17 +291,17 @@ module Roupe
       end
 
       # The characters of a text that is written
-      def self.characters(value :: view String) → Characters
+      pure def self.characters(value :: frozen String) → Characters
         new Characters(value: value)
       end
 
       # The `Value` of the text, whose characters are of the sort `String`
-      def self.text(characters :: term) → Apply
+      pure def self.text(characters :: term) → Apply
         apply("v.text", [characters])
       end
 
       # The characters of the `Value`, which is a text
-      def self.text_of(value :: term) → term
+      pure def self.text_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.text"
           return value.arguments.fetch(0)
         end
@@ -225,17 +309,17 @@ module Roupe
       end
 
       # The sequence without elements
-      def self.empty_sequence → Name
-        name("seq.none")
+      pure def self.empty_sequence → Name
+        named("seq.none")
       end
 
       # The `Value` of the map, which is of the sort `(Array Value Value)`, of `v.nil` where it has no key
-      def self.map(array :: term) → Apply
+      pure def self.map(array :: term) → Apply
         apply("v.map", [array])
       end
 
       # The array of the `Value`, which is a map
-      def self.map_of(value :: term) → Apply
+      pure def self.map_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.map"
           return value.arguments.fetch(0)
         end
@@ -243,17 +327,17 @@ module Roupe
       end
 
       # The map without keys
-      def self.empty_map → Name
-        name("map.none")
+      pure def self.empty_map → Name
+        named("map.none")
       end
 
       # The `Value` of the set, which is of the sort `(Array Value Bool)`, true of its members
-      def self.set(members :: term) → Apply
+      pure def self.set(members :: term) → Apply
         apply("v.set", [members])
       end
 
       # The members of the `Value`, which is a set
-      def self.set_of(value :: term) → Apply
+      pure def self.set_of(value :: term) → term
         if value.is_a?(Apply) && value.function == "v.set"
           return value.arguments.fetch(0)
         end
@@ -261,28 +345,28 @@ module Roupe
       end
 
       # The set without members
-      def self.empty_set → Name
-        name("set.none")
+      pure def self.empty_set → Name
+        named("set.none")
       end
 
-      def self.truth → Name
-        name("true")
+      pure def self.truth → Name
+        named("true")
       end
 
-      def self.falsity → Name
-        name("false")
+      pure def self.falsity → Name
+        named("false")
       end
 
-      def self.true?(subject :: term) → bool
+      pure def self.true?(subject :: term) → bool
         subject.is_a?(Name) && subject.name == "true"
       end
 
-      def self.false?(subject :: term) → bool
+      pure def self.false?(subject :: term) → bool
         subject.is_a?(Name) && subject.name == "false"
       end
 
       # `(and a b)`, without `true`
-      def self.conjunction(terms :: view Array⟨term⟩) → term
+      pure def self.conjunction(terms :: view Array⟨term⟩) → term
         let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
         if operands.any? { |operand| false?(operand) }
           return falsity
@@ -298,7 +382,7 @@ module Roupe
       end
 
       # `(or a b)`, without `false`
-      def self.disjunction(terms :: view Array⟨term⟩) → term
+      pure def self.disjunction(terms :: view Array⟨term⟩) → term
         let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
         if operands.any? { |operand| true?(operand) }
           return truth
@@ -313,7 +397,7 @@ module Roupe
         end
       end
 
-      def self.negation(subject :: term) → term
+      pure def self.negation(subject :: term) → term
         if true?(subject)
           return falsity
         end
@@ -326,27 +410,40 @@ module Roupe
         apply("not", [subject])
       end
 
-      def self.implication(premise :: term, conclusion :: term) → term
+      pure def self.implication(premise :: term, conclusion :: term) → term
         disjunction([negation(premise), conclusion])
       end
 
-      def self.equality(left :: term, right :: term) → term
+      pure def self.equality(left :: term, right :: term) → term
         left == right ? truth : apply("=", [left, right])
       end
 
-      def self.condition(test :: Apply, then_term :: term, else_term :: term) → Apply
+      pure def self.condition(test :: term, then_term :: term, else_term :: term) → Apply
         apply("ite", [test, then_term, else_term])
       end
 
       # The names in the term
-      def self.names(subject :: term, found :: Hash⟨frozen String, bool⟩) → bool | view Array⟨term⟩ | nil
+      def self.names(subject :: term, found :: Hash⟨frozen String, bool⟩) → void
+        modifies found
+        decreases subject
         case subject
         when Name
           found[subject.name] = true
         when Apply
           subject.arguments.each { |argument| names(argument, found) }
         when Quantifier
-          [subject.low, subject.high, subject.set].compact.each { |part| names(part, found) }
+          let low = subject.low
+          let high = subject.high
+          let set = subject.set
+          if low
+            names(low, found)
+          end
+          if high
+            names(high, found)
+          end
+          if set
+            names(set, found)
+          end
           names(subject.body, found)
         when Sum
           names(subject.sequence, found)
@@ -355,13 +452,22 @@ module Roupe
       end
 
       # The functions in the term
-      def self.functions(subject :: term, found :: Hash⟨frozen String, bool⟩) → view Array⟨term⟩ | nil
+      def self.functions(subject :: term, found :: Hash⟨frozen String, bool⟩) → void
+        modifies found
+        decreases subject
         case subject
         when Apply
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         when Quantifier
-          [subject.low, subject.high, subject.set].compact.each { |part| functions(part, found) }
+          let high = subject.high
+          let set = subject.set
+          if high
+            functions(high, found)
+          end
+          if set
+            functions(set, found)
+          end
           functions(subject.body, found)
         when Sum
           functions(subject.sequence, found)
@@ -370,7 +476,8 @@ module Roupe
       end
 
       # Whether the term has a quantifier
-      def self.quantified?(subject :: term) → bool
+      pure def self.quantified?(subject :: term) → bool
+        decreases subject
         case subject
         when Quantifier
           true
@@ -384,14 +491,17 @@ module Roupe
       end
 
       # Whether the term has a sum
-      def self.summed?(subject :: term) → bool
+      pure def self.summed?(subject :: term) → bool
+        decreases subject
         case subject
         when Sum
           true
         when Apply
           subject.arguments.any? { |argument| summed?(argument) }
         when Quantifier
-          [subject.low, subject.high, subject.set, subject.body].compact.any? { |part| summed?(part) }
+          let high = subject.high
+          let set = subject.set
+          (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
         else
           false
         end
@@ -400,22 +510,25 @@ module Roupe
       # The term with `value` for the variable of a quantifier or of a sum, which is a name. `origins` takes the
       # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
       # is written for.
-      def self.substitute(subject :: term, variable :: view String, value :: term, origins :: Array⟨frozen Array⟨String⟩⟩) → term
+      def self.substitute(subject :: term, variable :: view String, value :: term, origins :: Array⟨[frozen String, frozen String]⟩) → term
+        modifies origins
+        decreases subject
         case subject
         when Name
           subject.name == variable ? value : subject
         when Apply
           let replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
           if subject.function == "seq.nth" && replaced != subject
-            origins << [replaced.to_s, subject.to_s]
+            origins << ([replaced.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
           end
           replaced
         when Quantifier
-          # The variable of a quantifier is its own in its body
+          # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          let high = subject.high
+          let set = subject.set
           subject.with(
-            low: subject.low && substitute(subject.low, variable, value, origins),
-            high: subject.high && substitute(subject.high, variable, value, origins),
-            set: subject.set && substitute(subject.set, variable, value, origins),
+            high: high ? substitute(high, variable, value, origins) : nil,
+            set: set ? substitute(set, variable, value, origins) : nil,
             body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
           )
         when Sum
@@ -447,19 +560,19 @@ module Roupe
       class Solver
         let @limit :: Integer
         var @io :: IO?
-        var @failure :: String?
+        var @failure :: frozen String?
         var @asked :: bool
 
-        OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n"
+        OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n" :: frozen String
 
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
-        LIMIT = 2_000_000
+        LIMIT = 2_000_000 :: Integer
 
         # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
         def self.version → fresh String | nil
           let text = IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }
           text.start_with?("Z3 version") ? text.strip : nil
-        rescue SystemCallError
+        rescue IOError, SystemCallError
           nil
         end
 
@@ -472,8 +585,10 @@ module Roupe
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
-        # written in SMT-LIB, when they are
-        def check(commands :: view Array⟨String⟩, terms :: view Array⟨String⟩) → Answer
+        # written in SMT-LIB, when they are. Z3 is read until it answers, so this may not end where it does not.
+        def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
+          modifies self
+          diverges
           let io = start
           unless io
             return new Answer(status: :failed, values: {}, message: @failure)
@@ -488,27 +603,27 @@ module Roupe
             var status = status_of(lines)
             let again = status == :unknown
             if again
-              lines = new Array()
+              lines = new Array⟨String⟩()
               unless ask(io, "(reset)\n#{OPTIONS}#{problem}(check-sat)\n", lines)
                 return stopped(io, lines.join("\n"))
               end
               status = status_of(lines)
             end
-            let values = new Hash⟨frozen String, String⟩()
+            let values = new Hash⟨frozen String, frozen String⟩()
             if status == :sat
               terms.each do |term|
-                let answered = new Array()
+                let answered = new Array⟨String⟩()
                 unless ask(io, "(get-value (#{term}))\n", answered)
                   return stopped(io, answered.join("\n"))
                 end
-                values[term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip
+                values[-term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip.freeze
               end
             end
             io.write(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
             io.flush
             @asked = !again
-            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
-          rescue SystemCallError => error
+            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n").freeze : nil)
+          rescue IOError, SystemCallError => error
             stopped(io, error.message)
           end
         end
@@ -516,18 +631,20 @@ module Roupe
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
         def forget → void
+          modifies self
           let io = @io
           if io && @asked
             @asked = false
             begin
               io.write("(reset)\n#{OPTIONS}")
-            rescue SystemCallError => error
+            rescue IOError, SystemCallError => error
               stopped(io, error.message)
             end
           end
         end
 
         def close → void
+          modifies self
           let io = @io
           @io = nil
           if io
@@ -535,14 +652,15 @@ module Roupe
               io.write("(exit)\n")
               io.flush
               io.close
-            rescue SystemCallError
+            rescue IOError, SystemCallError
               # Z3 has stopped
               nil
             end
           end
         end
 
-        private def start → IO
+        private def start → IO?
+          modifies self
           let current = @io
           if current || @failure
             return current
@@ -553,27 +671,31 @@ module Roupe
             @io = io
             @asked = false
             io
-          rescue SystemCallError => error
-            @failure = "cannot run `z3 -in`: #{error.message}"
+          rescue IOError, SystemCallError => error
+            @failure = "cannot run `z3 -in`: #{error.message}".freeze
             nil
           end
         end
 
         # Z3 does not answer any more, after `output`
         private def stopped(io :: IO, output :: view String) → Answer
+          modifies self
           @io = nil
-          let failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
+          var failure = "`z3 -in` stopped" :: frozen String
+          unless output.empty?
+            failure = "`z3 -in` stopped: #{output}".freeze
+          end
           @failure = failure
           begin
             io.close
-          rescue SystemCallError
+          rescue IOError, SystemCallError
             nil
           end
           new Answer(status: :failed, values: {}, message: failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
-        private def status_of(lines :: view Array⟨String⟩) → Symbol
+        private pure def status_of(lines :: view Array⟨String⟩) → :rejected | :sat | :unknown | :unsat
           unless lines.size == 1
             return :rejected
           end
@@ -586,14 +708,21 @@ module Roupe
         end
 
         # Gives the commands to Z3 and reads what it answers into `lines`. It is false when Z3 stops before the end.
-        private def ask(io :: IO, commands :: view String, lines :: view Array⟨unknown⟩) → bool
+        private def ask(io :: IO, commands :: view String, lines :: Array⟨String⟩) → bool
+          modifies lines
+          raises IOError, SystemCallError
+          diverges
           io.write("#{commands}(echo \"end\")\n")
           io.flush
           read_lines(io, lines)
         end
 
-        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.
-        private def read_lines(io :: IO, lines :: Array⟨unknown⟩) → bool
+        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it, and it does not end while Z3
+        # writes lines without it.
+        private def read_lines(io :: IO, lines :: Array⟨String⟩) → bool
+          modifies lines
+          raises IOError, SystemCallError
+          diverges
           var line = io.gets
           while line && line.chomp != "end"
             lines << line.chomp

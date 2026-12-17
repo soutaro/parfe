@@ -12,6 +12,12 @@ module Roupe
   # The tree keeps the meaning but not the layout, such as parentheses of calls or `do ... end` versus `{ }`;
   # the formatter decides how to print it. Names are Symbols. Types are in `Roupe::AST::Types`.
   module AST
+    # The key of a method or a lemma in a table: the name of its file and its `id`. A node that `with` makes of it has
+    # its key too, as the method of an implementation that the linker gives the types of its declaration.
+    pure def self.key(node :: DefNode | LemmaNode) → [frozen String, Integer]
+      [node.location.source.name, node.id] :: [frozen String, Integer]
+    end
+
     # A node of the syntax tree
     type node = ProgramNode | StatementsNode | NilNode | TrueNode | FalseNode | SelfNode | IntegerNode | FloatNode
       | StringNode | InterpolatedStringNode | EmbeddedStatementsNode | SymbolNode | InterpolatedSymbolNode
@@ -31,6 +37,9 @@ module Roupe
       | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
       | ProofLetNode | ProofIfNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | ElidedNode
+
+    # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
+    type target = LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode
 
     # The whole file
     data ProgramNode(statements :: StatementsNode, location :: Location)
@@ -114,7 +123,7 @@ module Roupe
     end
 
     # `->(x :: Integer) { x + 1 }`
-    data LambdaNode(parameters :: ParametersNode?, body :: StatementsNode, location :: Location)
+    data LambdaNode(parameters :: ParametersNode?, body :: BeginNode | StatementsNode, location :: Location)
     end
 
     # --- Variables and constants
@@ -170,17 +179,18 @@ module Roupe
     end
 
     # `VERSION :: String` in `extern`
-    data ConstantDeclarationNode(name :: Symbol, type :: Types::Name, location :: Location)
+    data ConstantDeclarationNode(name :: Symbol, type :: Types::node, location :: Location)
     end
 
     # --- Assignments
 
     # `a, b = pair`, `first, *rest = list`, `cond, *whens, last = list`. Only local variables are assigned:
-    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`.
+    # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`,
+    # of the types of the targets of block parameters, which the parser reads with them.
     data MultiWriteNode(
-      lefts :: frozen Array⟨LocalVariableTargetNode⟩,
-      rest :: LocalVariableTargetNode?,
-      rights :: frozen Array⟨LocalVariableTargetNode⟩,
+      lefts :: frozen Array⟨target⟩,
+      rest :: LocalVariableTargetNode | RequiredParameterNode | nil,
+      rights :: frozen Array⟨target⟩,
       value :: node,
       location :: Location
     )
@@ -190,9 +200,9 @@ module Roupe
     # (`|(key, value), index|`). The variables are `RequiredParameterNode`s in block parameters, and
     # `LocalVariableTargetNode`s elsewhere.
     data MultiTargetNode(
-      lefts :: frozen Array⟨LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode⟩,
+      lefts :: frozen Array⟨target⟩,
       rest :: LocalVariableTargetNode | RequiredParameterNode | nil,
-      rights :: frozen Array⟨LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode⟩,
+      rights :: frozen Array⟨target⟩,
       location :: Location
     )
     end
@@ -223,7 +233,7 @@ module Roupe
       receiver :: node?,
       name :: Symbol,
       name_location :: Location,
-      type_arguments :: frozen Array⟨Types::Name⟩,
+      type_arguments :: frozen Array⟨Types::node⟩,
       type_arguments_location :: Location?,
       arguments :: frozen Array⟨node⟩,
       block :: BlockArgumentNode | BlockNode | nil,
@@ -233,7 +243,7 @@ module Roupe
     end
 
     # `{ |x| ... }` and `do |x| ... end`. `body` is a `BeginNode` when the block has `rescue`.
-    data BlockNode(parameters :: ParametersNode?, body :: StatementsNode, location :: Location)
+    data BlockNode(parameters :: ParametersNode?, body :: BeginNode | StatementsNode, location :: Location)
     end
 
     # `&blk`, `&:price`
@@ -245,7 +255,7 @@ module Roupe
     end
 
     # `super(x)`. Roupe has no `super` without arguments.
-    data SuperNode(arguments :: frozen Array⟨node⟩, block :: BlockNode?, location :: Location)
+    data SuperNode(arguments :: frozen Array⟨node⟩, block :: BlockArgumentNode | BlockNode | nil, location :: Location)
     end
 
     # `yield x, y`
@@ -256,7 +266,7 @@ module Roupe
     data NewNode(
       type :: Types::Name | Types::Self,
       arguments :: frozen Array⟨node⟩,
-      block :: BlockNode?,
+      block :: BlockArgumentNode | BlockNode | nil,
       location :: Location
     )
     end
@@ -274,7 +284,7 @@ module Roupe
     end
 
     # `(a)`, `(a; b)`
-    data ParenthesesNode(body :: StatementsNode, location :: Location)
+    data ParenthesesNode(body :: StatementsNode?, location :: Location)
     end
 
     # --- Control flow
@@ -298,7 +308,7 @@ module Roupe
 
     # `case x when A then ... else ... end`
     data CaseNode(
-      predicate :: node,
+      predicate :: node?,
       conditions :: frozen Array⟨WhenNode⟩,
       else_clause :: ElseNode?,
       location :: Location
@@ -382,9 +392,9 @@ module Roupe
     # `ractor [n, xs] { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
     # `LocalVariableReadNode`s, and `body` is a `BeginNode` when a `do` block has `rescue`.
     data RactorNode(
-      variables :: frozen Array⟨node⟩,
+      variables :: frozen Array⟨LocalVariableReadNode⟩,
       list_location :: Location,
-      body :: StatementsNode,
+      body :: BeginNode | StatementsNode,
       opening_location :: Location,
       closing_location :: Location,
       location :: Location
@@ -401,7 +411,7 @@ module Roupe
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
       superclass :: Types::Name?,
-      visibility :: :private | :public,
+      visibility :: :private | :protected | :public,
       unchecked :: bool,
       body :: StatementsNode,
       location :: Location
@@ -414,7 +424,7 @@ module Roupe
       name_location :: Location,
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
-      visibility :: :private | :public,
+      visibility :: :private | :protected | :public,
       body :: StatementsNode,
       location :: Location
     )
@@ -426,7 +436,7 @@ module Roupe
       name_location :: Location,
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
-      visibility :: :public,
+      visibility :: :private | :protected | :public,
       body :: StatementsNode,
       location :: Location
     )
@@ -443,7 +453,7 @@ module Roupe
     end
 
     # `T < Comparable⟨T⟩` after `where` of `extension`
-    data TypeConstraintNode(name :: Symbol, upper_bound :: Types::Name, location :: Location)
+    data TypeConstraintNode(name :: Symbol, upper_bound :: Types::node, location :: Location)
     end
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`
@@ -455,7 +465,7 @@ module Roupe
       type_parameters_location :: Location?,
       fields :: frozen Array⟨DataFieldNode⟩,
       fields_location :: Location,
-      visibility :: :private | :public,
+      visibility :: :private | :protected | :public,
       new_visibility :: :private | :public,
       new_visibility_location :: Location?,
       body :: StatementsNode,
@@ -481,7 +491,7 @@ module Roupe
       type_parameters :: frozen Array⟨TypeParameterNode⟩,
       type_parameters_location :: Location?,
       type :: Types::node,
-      visibility :: :private | :public,
+      visibility :: :private | :protected | :public,
       location :: Location
     )
     end
@@ -490,7 +500,7 @@ module Roupe
     data TypeParameterNode(
       name :: Symbol,
       variance :: :in | :out | nil,
-      upper_bound :: Types::Name | Types::Optional | Types::Union | nil,
+      upper_bound :: Types::node?,
       location :: Location
     )
     end
@@ -508,7 +518,10 @@ module Roupe
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
+    # - `id` is the number of the method among the methods and the lemmas of its file, in their order, which tells it
+    #   from the others where they are the keys of a table (`AST.key`)
     data DefNode(
+      id :: Integer,
       name :: Symbol,
       name_location :: Location,
       singleton :: bool,
@@ -560,7 +573,7 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       operator_location :: Location,
-      type :: Types::Name?,
+      type :: Types::node?,
       location :: Location
     )
     end
@@ -579,7 +592,7 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       value :: node,
-      type :: Types::Name | Types::Optional | Types::Refinement | nil,
+      type :: Types::node?,
       location :: Location
     )
     end
@@ -589,7 +602,7 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       operator_location :: Location,
-      type :: Types::Name?,
+      type :: Types::node?,
       location :: Location
     )
     end
@@ -599,14 +612,14 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       operator_location :: Location,
-      type :: Types::Function | Types::Name | Types::Optional | nil,
+      type :: Types::node?,
       escaping :: bool,
       location :: Location
     )
     end
 
     # `import A::B`, `import A::{B, C}`, `import A::B as X`. `namespace` is `A`, and `names` are the `ImportedNameNode`s.
-    data ImportNode(namespace :: node, names :: frozen Array⟨ImportedNameNode⟩, location :: Location)
+    data ImportNode(namespace :: ConstantPathNode | ConstantReadNode, names :: frozen Array⟨ImportedNameNode⟩, location :: Location)
     end
 
     # `B` and `B as X` in `import`. `alias_name` is nil without `as`.
@@ -622,7 +635,7 @@ module Roupe
     end
 
     # `self :: T` in a module
-    data SelfTypeNode(type :: Types::Name, location :: Location)
+    data SelfTypeNode(type :: Types::node, location :: Location)
     end
 
     # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`. `feature` is nil for core.
@@ -652,8 +665,8 @@ module Roupe
     # which it raises one of them, before it changes anything, and without which it does not.
     data RaisesNode(
       types :: frozen Array⟨Types::Name⟩,
-      formula :: Spec::Binary | Spec::Comparison | Spec::Literal | nil,
-      condition = nil :: Spec::Binary | Spec::Comparison | Spec::Result | nil,
+      formula :: Spec::node?,
+      condition = nil :: Spec::node?,
       location :: Location
     )
     end
@@ -669,9 +682,9 @@ module Roupe
     # `blk keeps self, xs` of a method: its block, `block` the name of the parameter, does not change the objects of
     # `targets`, `Spec::Self` and `Spec::Variable`s of the parameters, each time it is called
     data KeepsNode(
-      block :: :blk | :block,
+      block :: Symbol,
       block_location :: Location,
-      targets :: frozen Array⟨Spec::Self | Spec::Variable⟩,
+      targets :: frozen Array⟨Spec::node⟩,
       location :: Location
     )
     end
@@ -680,9 +693,9 @@ module Roupe
     # by the parameters of the block in their order, of the state where the method begins: of each term of `targets`,
     # an element of a sequence, a member of a set, a value of a map, or the value of another term
     data TakesNode(
-      block :: :blk | :block,
+      block :: Symbol,
       block_location :: Location,
-      targets :: frozen Array⟨Spec::Call | Spec::Literal | Spec::Variable⟩,
+      targets :: frozen Array⟨Spec::node⟩,
       location :: Location
     )
     end
@@ -694,9 +707,9 @@ module Roupe
     # every value.
     data CallsNode(
       names :: frozen Array⟨Symbol⟩,
-      target :: Spec::Call | Spec::Self | Spec::Variable | nil,
-      type :: Types::Name | Types::Optional | nil,
-      having :: :to_ary | :to_hash | :to_str | nil,
+      target :: Spec::node?,
+      type :: Types::node?,
+      having :: Symbol?,
       location :: Location
     )
     end
@@ -706,7 +719,7 @@ module Roupe
     data ModelNode(
       name :: Symbol,
       name_location :: Location,
-      type :: Types::Name | Types::Optional | Types::Union,
+      type :: Types::node,
       location :: Location
     )
     end
@@ -733,7 +746,7 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       parameters :: frozen Array⟨MeasureParameterNode⟩,
-      return_type :: Types::Bool | Types::Name | Types::Optional,
+      return_type :: Types::node,
       body :: Spec::node?,
       decreases = nil :: DecreasesNode?,
       rules = nil :: frozen Array⟨RuleNode⟩ | nil,
@@ -752,7 +765,7 @@ module Roupe
     # `entry :: Entry` of a measure
     data MeasureParameterNode(
       name :: Symbol,
-      type :: Types::Name | Types::Optional | Types::Refinement,
+      type :: Types::node,
       location :: Location
     )
     end
@@ -761,12 +774,13 @@ module Roupe
     # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
     # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
-    # none.
+    # none. `id` is its number among the methods and the lemmas of its file, as of a `DefNode`.
     data LemmaNode(
+      id :: Integer,
       name :: Symbol,
       name_location :: Location,
       parameters :: frozen Array⟨LemmaParameterNode⟩,
-      contract :: frozen Array⟨DecreasesNode | EnsuresNode | RequiresNode⟩,
+      contract :: frozen Array⟨node⟩,
       body :: ElidedNode | frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩ | nil,
       location :: Location
     )
@@ -775,7 +789,7 @@ module Roupe
     # `s :: seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
     data LemmaParameterNode(
       name :: Symbol,
-      type :: Types::Name | Types::Optional | Types::Refinement | nil,
+      type :: Types::node?,
       location :: Location
     )
     end
@@ -789,7 +803,7 @@ module Roupe
     # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.
     data ProofIfNode(
       condition :: Spec::node,
-      then_body :: frozen Array⟨AssertNode | ProofLetNode⟩,
+      then_body :: frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩,
       else_body :: frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩,
       location :: Location
     )
@@ -800,7 +814,7 @@ module Roupe
     end
 
     # `constraint φ` in a class body: what holds of the state where a method begins and the state where it ends
-    data ConstraintNode(formula :: Spec::Binary | Spec::Comparison | Spec::Quantifier, location :: Location)
+    data ConstraintNode(formula :: Spec::node, location :: Location)
     end
 
     # `assert x ≠ nil`, which the checker proves, and which holds after it. `lemma` is the `Spec::Call` of
@@ -816,7 +830,7 @@ module Roupe
     # The body of a method, or the proof of a lemma, in the declarations that the check of another body reads: it is
     # there, and what it is is not read. A walk of the fields of the nodes that comes to it raises.
     data ElidedNode(location :: Location)
-      def to_h → void
+      override pure def to_h → Hash⟨Symbol, unknown⟩
         raise "the body at #{location} is not read where another is checked"
       end
     end

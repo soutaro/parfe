@@ -18,21 +18,21 @@ module Roupe
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
       ::Roupe::TypeChecker::SMT::Name = ::Data.define(:name); class ::Roupe::TypeChecker::SMT::Name; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze); end
         def to_s
-          ::Roupe::TypeChecker::SMT.quote(name)
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
       end
 
       # `(f a b)`
       ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
-          ::Roupe::TypeChecker::SMT.write(self, +"".freeze)
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
       end
 
       # A number of the sort `Int`
       ::Roupe::TypeChecker::SMT::Number = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Number
         def to_s
-          value < 0 ? "(- #{-value})" : value.to_s
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
       end
 
@@ -41,17 +41,7 @@ module Roupe
       # line, of ASCII, and Z3 reads no escape that the text does not have
       ::Roupe::TypeChecker::SMT::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Characters; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
         def to_s
-          parts = value.each_char.map do |character|
-            number = character.ord
-            if character == "\"".freeze
-              "\"\"".freeze
-            elsif number < 32 || number > 126 || character == "\\".freeze
-              "\\u{#{number.to_s(16)}}"
-            else
-              character
-            end
-          end
-          "\"#{parts.join}\""
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
       end
 
@@ -70,7 +60,7 @@ module Roupe
 
 
         def to_s
-          set ? "(#{kind} #{variable} #{set} #{body})" : "(#{kind} #{variable} #{low} #{high} #{body})"
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
       end
 
@@ -79,68 +69,161 @@ module Roupe
       # `Value`. A query is written without it, with a function of the sequences for `body`, so Z3 does not read it.
       ::Roupe::TypeChecker::SMT::Sum = ::Data.define(:variable, :sequence, :body); class ::Roupe::TypeChecker::SMT::Sum
         def to_s
-          "(sum #{variable} #{sequence} #{body})"
+          ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
+      end
+
+      # The text of the term in SMT-LIB
+      def self.text_of_term(subject)
+        text = "".freeze.dup
+        write(subject, text)
+        text
       end
 
       # Adds the term to the text, as `to_s` writes it: the text of an application is written once, without the texts
-      # of its arguments on their own, which are in it
+      # of its arguments on their own, which are in it. A quantifier and a sum are written as `to_s` shows them, which
+      # a query does not have.
       def self.write(subject, text)
-        unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
-          return text << subject.to_s
-        end
-        text << "(".freeze << quote(subject.function)
-        subject.arguments.each do |argument|
+
+
+        case subject
+        when ::Roupe::TypeChecker::SMT::Name
+          text << quote(subject.name)
+        when ::Roupe::TypeChecker::SMT::Number
+          value = subject.value
+          if value < 0
+            text << "(- ".freeze
+            text << (-value).to_s
+            text << ")".freeze
+          else
+            text << value.to_s
+          end
+        when ::Roupe::TypeChecker::SMT::Characters
+          write_characters(subject.value, text)
+        when ::Roupe::TypeChecker::SMT::Apply
+          text << "(".freeze
+          text << quote(subject.function)
+          subject.arguments.each do |argument|
+            text << " ".freeze
+            write(argument, text)
+          end
+          text << ")".freeze
+        when ::Roupe::TypeChecker::SMT::Quantifier
+          text << "(".freeze
+          text << subject.kind.to_s
           text << " ".freeze
-          write(argument, text)
+          write(subject.variable, text)
+          set = subject.set
+          low = subject.low
+          high = subject.high
+          if set
+            text << " ".freeze
+            write(set, text)
+          else
+            text << " ".freeze
+            if low
+              write(low, text)
+            end
+            text << " ".freeze
+            if high
+              write(high, text)
+            end
+          end
+          text << " ".freeze
+          write(subject.body, text)
+          text << ")".freeze
+        when ::Roupe::TypeChecker::SMT::Sum
+          text << "(sum ".freeze
+          write(subject.variable, text)
+          text << " ".freeze
+          write(subject.sequence, text)
+          text << " ".freeze
+          write(subject.body, text)
+          text << ")".freeze
         end
-        text << ")".freeze
+      end
+
+      # The characters as a literal of SMT-LIB: `"` is written twice, and `\` and the characters that are not printable
+      # ones of ASCII as `\u{…}` with their numbers, so that the literal is on one line, of ASCII, and Z3 reads no
+      # escape that the text does not have
+      def self.write_characters(value, text)
+
+        text << "\"".freeze
+        value.each_char do |character|
+          number = character.ord
+          if character == "\"".freeze
+            text << "\"\"".freeze
+          elsif number < 32 || number > 126 || character == "\\".freeze
+            text << "\\u{".freeze
+            text << number.to_s(16)
+            text << "}".freeze
+          else
+            text << character
+          end
+        end
+        text << "\"".freeze
       end
 
       # The text of the term, where an application that is in it more than once, as the same object, is written once,
-      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term
+      # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term. The
+      # applications are told apart by their objects, by `object_id`.
       def self.shared_text(subject)
-        counts = ::Hash.new().compare_by_identity
+        counts = ::Hash.new()
         order = ::Array.new()
         count_terms(subject, counts, order)
-        shared = order.select { |term| counts[term] > 1 && term.arguments.any? { |argument| argument.is_a?(::Roupe::TypeChecker::SMT::Apply) } }
-        names = ::Hash.new().compare_by_identity
-        text = +"".freeze
-        shared.each_with_index do |term, index|
-          name = "|shared #{index}|"
-          text << "(let ((".freeze << name << " ".freeze
+        shared = order.select { |term| counts.fetch(term.object_id) > 1 && term.arguments.any? { |argument| argument.is_a?(::Roupe::TypeChecker::SMT::Apply) } }
+        names = ::Hash.new()
+        text = "".freeze.dup
+        index = 0
+        while index < shared.size
+
+          term = shared.fetch(index)
+          name = "|shared #{index}|".freeze
+          text << "(let ((".freeze
+          text << name
+          text << " ".freeze
           write_named(term, text, names)
           text << ")) ".freeze
-          names[term] = name
+          names[term.object_id] = name
+          index += 1
         end
         write_named(subject, text, names)
         text << (")".freeze * shared.size)
+        text
       end
 
       # The applications in the term, after those in their arguments, with how many times each is in it
       def self.count_terms(subject, counts, order)
+
+
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return
         end
-        if counts.key?(subject)
-          counts[subject] += 1
+        count = counts[subject.object_id]
+        if count
+          counts[subject.object_id] = count + 1
           return
         end
-        counts[subject] = 1
+        counts[subject.object_id] = 1
         subject.arguments.each { |argument| count_terms(argument, counts, order) }
         order << subject
       end
 
       # Adds the term to the text, with the names of the terms that have them
       def self.write_named(subject, text, names)
-        name = names[subject]
-        if name
-          return text << name
-        end
+
+
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
-          return text << subject.to_s
+          write(subject, text)
+          return
         end
-        text << "(".freeze << quote(subject.function)
+        name = names[subject.object_id]
+        if name
+          text << name
+          return
+        end
+        text << "(".freeze
+        text << quote(subject.function)
         subject.arguments.each do |argument|
           text << " ".freeze
           write_named(argument, text, names)
@@ -168,11 +251,12 @@ module Roupe
         parts.join
       end
 
-      def self.name(name)
+      # `name` of a module is its name, which `named` does not take the place of
+      def self.named(name); name.freeze
         ::Roupe::TypeChecker::SMT::Name.new(name: name)
       end
 
-      def self.apply(function, arguments)
+      def self.apply(function, arguments); function.freeze; arguments.freeze
         ::Roupe::TypeChecker::SMT::Apply.new(function: function, arguments: arguments)
       end
 
@@ -207,7 +291,7 @@ module Roupe
       end
 
       # The characters of a text that is written
-      def self.characters(value)
+      def self.characters(value); value.freeze
         ::Roupe::TypeChecker::SMT::Characters.new(value: value)
       end
 
@@ -226,7 +310,7 @@ module Roupe
 
       # The sequence without elements
       def self.empty_sequence
-        name("seq.none".freeze)
+        named("seq.none".freeze)
       end
 
       # The `Value` of the map, which is of the sort `(Array Value Value)`, of `v.nil` where it has no key
@@ -244,7 +328,7 @@ module Roupe
 
       # The map without keys
       def self.empty_map
-        name("map.none".freeze)
+        named("map.none".freeze)
       end
 
       # The `Value` of the set, which is of the sort `(Array Value Bool)`, true of its members
@@ -262,15 +346,15 @@ module Roupe
 
       # The set without members
       def self.empty_set
-        name("set.none".freeze)
+        named("set.none".freeze)
       end
 
       def self.truth
-        name("true".freeze)
+        named("true".freeze)
       end
 
       def self.falsity
-        name("false".freeze)
+        named("false".freeze)
       end
 
       def self.true?(subject)
@@ -340,13 +424,26 @@ module Roupe
 
       # The names in the term
       def self.names(subject, found)
+
+
         case subject
         when ::Roupe::TypeChecker::SMT::Name
           found[subject.name] = true
         when ::Roupe::TypeChecker::SMT::Apply
           subject.arguments.each { |argument| names(argument, found) }
         when ::Roupe::TypeChecker::SMT::Quantifier
-          [subject.low, subject.high, subject.set].freeze.compact.each { |part| names(part, found) }
+          low = subject.low
+          high = subject.high
+          set = subject.set
+          if low
+            names(low, found)
+          end
+          if high
+            names(high, found)
+          end
+          if set
+            names(set, found)
+          end
           names(subject.body, found)
         when ::Roupe::TypeChecker::SMT::Sum
           names(subject.sequence, found)
@@ -356,12 +453,21 @@ module Roupe
 
       # The functions in the term
       def self.functions(subject, found)
+
+
         case subject
         when ::Roupe::TypeChecker::SMT::Apply
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         when ::Roupe::TypeChecker::SMT::Quantifier
-          [subject.low, subject.high, subject.set].freeze.compact.each { |part| functions(part, found) }
+          high = subject.high
+          set = subject.set
+          if high
+            functions(high, found)
+          end
+          if set
+            functions(set, found)
+          end
           functions(subject.body, found)
         when ::Roupe::TypeChecker::SMT::Sum
           functions(subject.sequence, found)
@@ -371,6 +477,7 @@ module Roupe
 
       # Whether the term has a quantifier
       def self.quantified?(subject)
+
         case subject
         when ::Roupe::TypeChecker::SMT::Quantifier
           true
@@ -385,13 +492,16 @@ module Roupe
 
       # Whether the term has a sum
       def self.summed?(subject)
+
         case subject
         when ::Roupe::TypeChecker::SMT::Sum
           true
         when ::Roupe::TypeChecker::SMT::Apply
           subject.arguments.any? { |argument| summed?(argument) }
         when ::Roupe::TypeChecker::SMT::Quantifier
-          [subject.low, subject.high, subject.set, subject.body].freeze.compact.any? { |part| summed?(part) }
+          high = subject.high
+          set = subject.set
+          (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
         else
           false
         end
@@ -401,21 +511,24 @@ module Roupe
       # elements `(seq.nth s i)` that are written so, as pairs of the two terms in SMT-LIB: the new one and the one it
       # is written for.
       def self.substitute(subject, variable, value, origins)
+
+
         case subject
         when ::Roupe::TypeChecker::SMT::Name
           subject.name == variable ? value : subject
         when ::Roupe::TypeChecker::SMT::Apply
           replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
           if subject.function == "seq.nth".freeze && replaced != subject
-            origins << [replaced.to_s, subject.to_s].freeze
+            origins << ([replaced.to_s.freeze, subject.to_s.freeze].freeze)
           end
           replaced
         when ::Roupe::TypeChecker::SMT::Quantifier
-          # The variable of a quantifier is its own in its body
+          # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          high = subject.high
+          set = subject.set
           subject.with(
-            low: subject.low && substitute(subject.low, variable, value, origins),
-            high: subject.high && substitute(subject.high, variable, value, origins),
-            set: subject.set && substitute(subject.set, variable, value, origins),
+            high: high ? substitute(high, variable, value, origins) : nil,
+            set: set ? substitute(set, variable, value, origins) : nil,
             body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
           )
         when ::Roupe::TypeChecker::SMT::Sum
@@ -459,21 +572,23 @@ module Roupe
         def self.version
           text = ::IO.popen(["z3".freeze, "--version".freeze].freeze, err: ::File::NULL) { |io| io.read }
           text.start_with?("Z3 version".freeze) ? text.strip : nil
-        rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError
+        rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError
           nil
         end
 
         def initialize(limit: ::Roupe::TypeChecker::SMT::Solver::LIMIT)
           @limit = limit
           @io = nil
-          @failure = nil
+          @failure = (nil).freeze
           # Whether Z3 has answered a query since it started or forgot the ones before
           @asked = false
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
-        # written in SMT-LIB, when they are
+        # written in SMT-LIB, when they are. Z3 is read until it answers, so this may not end where it does not.
         def check(commands, terms)
+
+
           io = start
           unless io
             return ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}.freeze, message: @failure)
@@ -501,14 +616,14 @@ module Roupe
                 unless ask(io, "(get-value (#{term}))\n", answered)
                   return stopped(io, answered.join("\n".freeze))
                 end
-                values[term] = answered.join(" ".freeze).strip.delete_prefix("((#{term} ").delete_suffix("))".freeze).strip
+                values[-term] = answered.join(" ".freeze).strip.delete_prefix("((#{term} ").delete_suffix("))".freeze).strip.freeze
               end
             end
             io.write(again ? "(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}" : "(pop 1)\n".freeze)
             io.flush
             @asked = !again
-            ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze) : nil)
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError => error
+            ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze).freeze : nil)
+          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
             stopped(io, error.message)
           end
         end
@@ -516,18 +631,20 @@ module Roupe
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
         def forget
+
           io = @io
           if io && @asked
             @asked = false
             begin
               io.write("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}")
-            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError => error
+            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
               stopped(io, error.message)
             end
           end
         end
 
         def close
+
           io = @io
           @io = nil
           if io
@@ -535,7 +652,7 @@ module Roupe
               io.write("(exit)\n".freeze)
               io.flush
               io.close
-            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError
+            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError
               # Z3 has stopped
               nil
             end
@@ -543,6 +660,7 @@ module Roupe
         end
 
         private def start
+
           current = @io
           if current || @failure
             return current
@@ -553,20 +671,24 @@ module Roupe
             @io = io
             @asked = false
             io
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError => error
-            @failure = "cannot run `z3 -in`: #{error.message}"
+          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
+            @failure = ("cannot run `z3 -in`: #{error.message}".freeze).freeze
             nil
           end
         end
 
         # Z3 does not answer any more, after `output`
         private def stopped(io, output)
+
           @io = nil
-          failure = output.empty? ? "`z3 -in` stopped".freeze : "`z3 -in` stopped: #{output}"
-          @failure = failure
+          failure = "`z3 -in` stopped".freeze
+          unless output.empty?
+            failure = "`z3 -in` stopped: #{output}".freeze
+          end
+          @failure = (failure).freeze
           begin
             io.close
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError
+          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError
             nil
           end
           ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}.freeze, message: failure)
@@ -587,13 +709,20 @@ module Roupe
 
         # Gives the commands to Z3 and reads what it answers into `lines`. It is false when Z3 stops before the end.
         private def ask(io, commands, lines)
+
+
+
           io.write("#{commands}(echo \"end\")\n")
           io.flush
           read_lines(io, lines)
         end
 
-        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.
+        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it, and it does not end while Z3
+        # writes lines without it.
         private def read_lines(io, lines)
+
+
+
           line = io.gets
           while line && line.chomp != "end".freeze
             lines << line.chomp

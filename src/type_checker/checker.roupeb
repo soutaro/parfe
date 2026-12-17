@@ -265,16 +265,16 @@ module Roupe
       let @called :: own Hash⟨Symbol, Array⟨frozen String⟩⟩
       let @trusted :: own Hash⟨AST::DefNode, MethodDefinition⟩
       let @tasks :: own Array⟨Task⟩
-      let @method_calls :: MethodCalls
+      let @method_calls :: own MethodCalls
       let @dispatched :: own Hash⟨frozen Array⟨bool | Symbol | Array⟨unknown⟩⟩, Array⟨MethodDefinition⟩⟩
       let @argument_types :: own Hash⟨AST::node, Types::ty⟩
-      let @lemma_calls :: LemmaCalls
+      let @lemma_calls :: own LemmaCalls
 
       # The calls in class bodies that declare members, which the definitions have read
-      DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant]
+      DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant] :: frozen Array⟨Symbol⟩
 
       # What an error of an `ensure` clause says after its message, before how the code has left
-      CLEANUP_MARK = ", where the `ensure` clause runs after "
+      CLEANUP_MARK = ", where the `ensure` clause runs after " :: frozen String
 
       def initialize(definitions :: Definitions, solver :: SMT::Solver) → void
         @definitions = definitions
@@ -322,7 +322,7 @@ module Roupe
       # they are declared.
       def outcome → Outcome
         new Outcome(
-          declared: @definitions.diagnostics, reported: @diagnostics, trusted: @trusted.values, unavailable: @verifier.unavailable,
+          declared: @definitions.diagnostics.dup, reported: @diagnostics.dup, trusted: @trusted.values, unavailable: @verifier.unavailable,
           calls: @method_calls.calls
         )
       end
@@ -491,7 +491,7 @@ module Roupe
       end
 
       # An error is reported once, also where the code is checked for each member of a union
-      private def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
+      private def error(message :: frozen String, location :: Location) → void
         let diagnostic = new Diagnostic(message: message, location: location)
         unless @diagnostics.include?(diagnostic)
           @diagnostics << diagnostic
@@ -1029,7 +1029,7 @@ module Roupe
         body(statements, Locals.empty(@values), inner)
       end
 
-      private def extension_body(node, context)
+      private def extension_body(node :: AST::ExtensionNode, context :: Context) → void
         let path = @definitions.environment.resolve(node.type.path, node.type.absolute, context.scopes)
         if path
           let definition = @definitions.class_definition(path)
@@ -1064,7 +1064,7 @@ module Roupe
         if made && node.name == :initialize
           # The facts of `initialize` have its `self`, by which the proofs know that the object is being made
           @values.declare_initializing(made)
-          locals = locals.assume(SMT.negation(SMT.equality(SMT.name(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
+          locals = locals.assume(SMT.negation(SMT.equality(SMT.named(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
         end
         var frame = new Frame(
           method: found,
@@ -1399,7 +1399,7 @@ module Roupe
       end
 
       # A local variable as it is, which a receiver reads without taking its object
-      private def local_read(node :: AST::node, locals :: Locals) → Typed
+      private def local_read(node :: AST::LocalVariableReadNode, locals :: Locals) → Typed
         let local = locals.get(node.name)
         unless local
           error("`#{node.name}` is not declared", node.location)
@@ -1554,19 +1554,19 @@ module Roupe
         var current = typed.locals.created(name)
         let observed = fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :size) : nil
         if size && observed
-          current = current.assume(SMT.equality(observed.read(current, SMT.name(name)), @verifier.integer_value(size)))
+          current = current.assume(SMT.equality(observed.read(current, SMT.named(name)), @verifier.integer_value(size)))
         end
         let contents = elements && fresh_type.is_a?(Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
         if elements && contents
-          current = current.assume(SMT.equality(contents.read(current, SMT.name(name)), @verifier.sequence_value(elements)))
+          current = current.assume(SMT.equality(contents.read(current, SMT.named(name)), @verifier.sequence_value(elements)))
         end
         # The entries of a hash whose keys are compared by identity
         let keyed = entries && fresh_type.is_a?(Types::ClassInstance) && hashed_by_identity?(fresh_type.arguments[0] || unknown_type)
         let mapped = keyed ? @verifier.accessor(fresh_type, :entries) : nil
         if keyed && mapped
-          current = current.assume(SMT.equality(mapped.read(current, SMT.name(name)), @verifier.map_value(entries)))
+          current = current.assume(SMT.equality(mapped.read(current, SMT.named(name)), @verifier.map_value(entries)))
         end
-        typed.with(type: fresh_type, locals: current, value: SMT.name(name))
+        typed.with(type: fresh_type, locals: current, value: SMT.named(name))
       end
 
       # The number of the elements of an array literal, without splats
@@ -1596,8 +1596,8 @@ module Roupe
         if value.nil? && made
           @values.declare_created(name)
         end
-        let named = value ? typed.locals.assume(SMT.equality(SMT.name(name), value)) : typed.locals
-        typed.with(locals: named.created(name), value: SMT.name(name))
+        let named = value ? typed.locals.assume(SMT.equality(SMT.named(name), value)) : typed.locals
+        typed.with(locals: named.created(name), value: SMT.named(name))
       end
 
       # The members of the type that the value can be, as the facts say
@@ -1638,7 +1638,7 @@ module Roupe
 
       # The term of the value, or a new value of its type
       private def value_term(typed :: Typed, label :: view String) → SMT::term
-        typed.value || SMT.name(@values.fresh(label, typed.type))
+        typed.value || SMT.named(@values.fresh(label, typed.type))
       end
 
       # `[a, b]` against `[A, B]`
@@ -1677,7 +1677,7 @@ module Roupe
           return nil
         end
         found.each { |refinement| @verifier.check_refinement(refinement) }
-        let value = typed.value || SMT.name(@values.fresh("value", typed.type))
+        let value = typed.value || SMT.named(@values.fresh("value", typed.type))
         let labels = new Hash⟨frozen String, SMT::Name⟩()
         let text = location.text.gsub(/\s+/, " ")
         unless value.is_a?(SMT::Apply) && value.function == "v.int"
@@ -1755,7 +1755,7 @@ module Roupe
         when AST::SelfNode
           check_initialized(locals, "`self` is used", node.location)
           let self_value = locals.receiver
-          new Typed(type: context.self_type, locals: locals, value: self_value ? SMT.name(self_value) : nil)
+          new Typed(type: context.self_type, locals: locals, value: self_value ? SMT.named(self_value) : nil)
         when AST::IntegerNode
           new Typed(type: class_type(:Integer), locals: locals, value: @verifier.integer_value(node.value))
         when AST::FloatNode
@@ -1959,7 +1959,7 @@ module Roupe
 
       # The string of a literal, with its characters as its text, which the Ruby freezes where it is written: a
       # `frozen String`, which is not a new object, as Ruby makes it once
-      private def string_literal(node :: AST::node, locals :: Locals) → Typed
+      private def string_literal(node :: AST::StringNode, locals :: Locals) → Typed
         let string_type = class_type(:String)
         let text = @verifier.text_value(node.value)
         let written = text ? @verifier.accessor(string_type, :text) : nil
@@ -1969,7 +1969,7 @@ module Roupe
         end
         let name = @values.fresh("string", string_type)
         @values.declare_literal(name)
-        let literal = new Typed(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.name(name)), text)), value: SMT.name(name))
+        let literal = new Typed(type: string_type, locals: locals.assume(SMT.equality(written.read(locals, SMT.named(name)), text)), value: SMT.named(name))
         freeze_call(node, string_type, literal.value, literal, node.location, nil) || literal
       end
 
@@ -2022,13 +2022,13 @@ module Roupe
         @verifier.string_text(typed.type, locals, value)
       end
 
-      private def noescape_local?(node :: AST::node, locals :: Locals) → bool
+      private def noescape_local?(node :: AST::LocalVariableReadNode, locals :: Locals) → bool
         let local = locals.get(node.name)
         local ? local.noescape : false
       end
 
       # An escaping block or a lambda cannot use a block that does not escape from outside it
-      private def check_captured(node :: AST::node, locals :: Locals, context :: Context) → void
+      private def check_captured(node :: AST::LocalVariableReadNode, locals :: Locals, context :: Context) → void
         if context.escaping && context.outer.include?(node.name)
           error("`#{node.name}` does not escape, and cannot be used in an escaping block or a lambda", node.location)
         end
@@ -2369,7 +2369,7 @@ module Roupe
           let assigned = operator_value(local.current, node, locals, context, local.value)
           # The target is the new value
           let checked = check_typed(assigned, local.declared, target.location)
-          let value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
+          let value = assigned.value || SMT.named(@values.fresh(target.name.to_s, checked.type))
           new Typed(type: checked.type, locals: checked.locals.assign(target.name, checked.type, value), value: value)
         when AST::InstanceVariableTargetNode
           let variable = instance_variable(target.name, target.location, context)
@@ -2387,7 +2387,7 @@ module Roupe
           let expected = taken == variable.type && !handing?(variable.type) ? nil : taken
           let assigned = operator_value(variable.type, node, locals, context, locals.field(target.name), expected)
           let checked = check_typed(assigned, kept ? variable.type : taken, target.location)
-          let assigned_value = assigned.value || SMT.name(@values.fresh(target.name.to_s, checked.type))
+          let assigned_value = assigned.value || SMT.named(@values.fresh(target.name.to_s, checked.type))
           let assigned_locals = checked.locals.give_back(target.name).assign_field(target.name, assigned_value, checked.type)
           new Typed(type: stored(checked.type, variable), locals: assigned_locals, value: assigned_value)
         else
@@ -2513,7 +2513,7 @@ module Roupe
       end
 
       # `a.b` of `a.b += 1` and `h[k]` of `h[k] += 1`, which the operator is called on
-      private def member_read(receiver :: AST::node, name :: Symbol, arguments :: view Array⟨AST::node⟩, safe_navigation :: bool, location :: Location) → AST::node
+      private def member_read(receiver :: AST::LocalVariableReadNode | AST::SelfNode, name :: Symbol, arguments :: view Array⟨AST::node⟩, safe_navigation :: bool, location :: Location) → AST::node
         new AST::CallNode(
           receiver: receiver, name: name, name_location: location, type_arguments: [], type_arguments_location: nil, arguments: arguments,
           block: nil, safe_navigation: safe_navigation, location: location
@@ -2568,7 +2568,7 @@ module Roupe
 
       # The value of an instance variable. One of `unique T` is only read as a value: its object stays where it is,
       # until a local variable takes it.
-      private def instance_variable_read(node :: AST::node, locals :: Locals, context :: Context) → Typed
+      private def instance_variable_read(node :: AST::InstanceVariableReadNode, locals :: Locals, context :: Context) → Typed
         let variable = instance_variable(node.name, node.location, context)
         unless variable
           return new Typed(type: invalid, locals: locals)
@@ -2711,8 +2711,8 @@ module Roupe
         if family
           @values.declare_taken(name, family)
         end
-        let current = value ? locals.assume(SMT.equality(SMT.name(name), value)) : locals
-        new Typed(type: variable.type, locals: current.created(name).take(node.name), value: SMT.name(name))
+        let current = value ? locals.assume(SMT.equality(SMT.named(name), value)) : locals
+        new Typed(type: variable.type, locals: current.created(name).take(node.name), value: SMT.named(name))
       end
 
       # The instance variables of `unique T` whose objects the code takes, by the nodes that read them
@@ -2835,7 +2835,7 @@ module Roupe
       end
 
       # The class of `Foo`, or the type of the constant
-      private def constant(node :: AST::node, context :: Context) → Types::ty
+      private def constant(node :: AST::ConstantPathNode | AST::ConstantReadNode, context :: Context) → Types::ty
         if node.is_a?(AST::ConstantPathNode)
           let parent = node.parent
           if parent && !parent.is_a?(AST::ConstantReadNode) && !parent.is_a?(AST::ConstantPathNode)
@@ -2911,7 +2911,7 @@ module Roupe
         if first_value == second_value
           return new Typed(type: joined_type, locals: first.locals.join(second.locals), value: first_value)
         end
-        let merged = SMT.name(@values.fresh("branch", joined_type))
+        let merged = SMT.named(@values.fresh("branch", joined_type))
         var joined = first.locals.assume(SMT.equality(merged, first_value)).join(second.locals.assume(SMT.equality(merged, second_value)))
         # The value is of an object that the method created where each branch created it
         if first.locals.created?(first_value) && second.locals.created?(second_value)
@@ -3451,7 +3451,7 @@ module Roupe
       end
 
       # `!x`, `x.nil?`, and `x.is_a?(C)` narrow `x`
-      private def call_condition(node :: AST::node, locals :: Locals, context :: Context) → Condition
+      private def call_condition(node :: AST::CallNode, locals :: Locals, context :: Context) → Condition
         let receiver = node.receiver
         if receiver && node.name == :! && node.arguments.empty?
           let inner = condition(receiver, locals, context)
@@ -3622,7 +3622,7 @@ module Roupe
 
       # --- Calls
 
-      private def call(node :: AST::node, locals :: Locals, context :: Context, expected :: Types::ty?) → Typed
+      private def call(node :: AST::CallNode, locals :: Locals, context :: Context, expected :: Types::ty?) → Typed
         let receiver = node.receiver
         if receiver.nil? && node.name == :raise
           return raise_call(node, locals, context)
@@ -3742,7 +3742,7 @@ module Roupe
       # The type that the expected type of `[a, b].freeze` or `{ a => b }.freeze` tells of the literal: the array or the
       # hash of the expected type, before it is frozen. It is nil for the other calls, and when no array or hash is
       # expected.
-      private def frozen_literal(node :: AST::node, expected :: Types::ty) → void
+      private def frozen_literal(node :: AST::CallNode, expected :: Types::ty) → void
         unless node.name == :freeze && node.arguments.empty? && node.block.nil? && !node.safe_navigation
           return nil
         end
@@ -3772,7 +3772,7 @@ module Roupe
           error("only a new object can be frozen, and `#{receiver.location.text.gsub(/\s+/, " ")}` is `#{receiver_type}`", location)
           return called.with(type: frozen_type, value: receiver_value)
         end
-        let value = receiver_value || SMT.name(@values.fresh("frozen", frozen_type))
+        let value = receiver_value || SMT.named(@values.fresh("frozen", frozen_type))
         # Ruby makes a literal that is frozen where it is written once, so it is not a new object each time
         if value.is_a?(SMT::Name) && variable.nil?
           @values.forget_created(value.name)
@@ -3792,7 +3792,7 @@ module Roupe
 
       # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
       # are compared by identity, where it is `=`.
-      private def predicate_fact(node :: AST::node, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::Apply?
+      private def predicate_fact(node :: AST::CallNode, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::Apply?
         let arguments = node.arguments
         let argument = arguments[0]
         if arguments.empty?
@@ -3980,7 +3980,7 @@ module Roupe
       end
 
       # The class of a constant, without reporting errors
-      private def class_constant(node :: AST::node, context :: Context) → fresh Array⟨Symbol⟩ | nil
+      private def class_constant(node :: AST::ConstantPathNode | AST::ConstantReadNode | AST::SelfNode, context :: Context) → fresh Array⟨Symbol⟩ | nil
         unless node.is_a?(AST::ConstantReadNode) || node.is_a?(AST::ConstantPathNode)
           return nil
         end
@@ -3992,7 +3992,7 @@ module Roupe
 
       # `raise` does not return
       # `raise E`, `raise new E(...)`, `raise "message"` (a `RuntimeError`), and `raise` in a `rescue` clause
-      private def raise_call(node :: AST::node, locals :: Locals, context :: Context) → Typed
+      private def raise_call(node :: AST::CallNode, locals :: Locals, context :: Context) → Typed
         var current = locals
         let types = new Array⟨Types::ty⟩()
         node.arguments.each do |argument|
@@ -4300,7 +4300,7 @@ module Roupe
       # The block of `&:name`, which calls the method of the first value that it is given, with the others as the
       # arguments: `{ |element| element.name }`, and `{ |sum, element| sum + element }` of `reduce(0, &:+)`. The names
       # of its parameters are not names of the program.
-      private def symbol_block(symbol :: AST::node, count :: Integer, location :: Location) → AST::BlockNode
+      private def symbol_block(symbol :: AST::SymbolNode, count :: Integer, location :: Location) → AST::BlockNode
         let names = count.times.map { |index| :"&#{index}" }
         let parameters = new AST::ParametersNode(
           requireds: names.map { |name| new AST::RequiredParameterNode(name: name, name_location: location, type: nil, location: location) },
@@ -4790,7 +4790,7 @@ module Roupe
 
       # Checks a value of the type against the parameters that it can be the argument of: an element of a splat whose
       # number of elements is not known, and an argument after it. The first error is reported.
-      private def check_spread(argument :: AST::node, given :: Types::ty, candidates :: view Array⟨Types::ClassInstance | Types::Unknown⟩, free :: view Array⟨unknown⟩, inferred :: view Hash⟨unknown, unknown⟩, locals :: Locals, context :: Context) → void
+      private def check_spread(argument :: AST::LocalVariableReadNode | AST::SplatNode | AST::StringNode, given :: Types::ty, candidates :: view Array⟨Types::ClassInstance | Types::Unknown⟩, free :: view Array⟨unknown⟩, inferred :: view Hash⟨unknown, unknown⟩, locals :: Locals, context :: Context) → void
         candidates.each do |parameter|
           let reported = @diagnostics.size
           check_argument(argument, given, parameter, free, inferred, locals, context)
@@ -5228,7 +5228,7 @@ module Roupe
           unless definition.kind == :data
             @values.declare_created(name)
           end
-          return new Typed(type: created_type, locals: called.locals.created(name), value: SMT.name(name))
+          return new Typed(type: created_type, locals: called.locals.created(name), value: SMT.named(name))
         end
         let overload = found.method.overloads.fetch(0)
         let constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
@@ -5304,7 +5304,7 @@ module Roupe
         let created_type = new Types::ClassInstance(name: [:Ractor], arguments: [value_type], ownership: :fresh)
         let name = @values.fresh("ractor", created_type)
         @values.declare_created(name)
-        new Typed(type: created_type, locals: locals.created(name), value: SMT.name(name))
+        new Typed(type: created_type, locals: locals.created(name), value: SMT.named(name))
       end
 
       # What the body of `ractor` is given for a variable of the type: a copy, which nothing else has, or the object
@@ -5325,13 +5325,14 @@ module Roupe
       end
 
       # The names of the parameters of a block or a lambda
-      private def block_parameter_names(parameters)
-        let names = []
+      private def block_parameter_names(parameters :: AST::ParametersNode?) → fresh Array⟨Symbol⟩
+        let names = new Array⟨Symbol⟩()
         collect_parameter_names(parameters, names)
         names
       end
 
-      private def collect_parameter_names(value, names)
+      private def collect_parameter_names(value :: unknown, names :: Array⟨Symbol⟩) → void
+        modifies names
         case value
         when AST::RequiredParameterNode, AST::OptionalParameterNode, AST::RestParameterNode, AST::RequiredKeywordParameterNode,
           AST::OptionalKeywordParameterNode, AST::KeywordRestParameterNode, AST::BlockParameterNode, AST::LocalVariableTargetNode
@@ -5339,7 +5340,8 @@ module Roupe
         when AST::ParametersNode, AST::MultiTargetNode
           value.to_h.each_value { |field| collect_parameter_names(field, names) }
         when Array
-          value.each { |element| collect_parameter_names(element, names) }
+          let elements = value.dup
+          elements.each { |element| collect_parameter_names(element, names) }
         end
       end
 
@@ -5446,7 +5448,7 @@ module Roupe
         unless definition.kind == :data
           @values.declare_created(name)
         end
-        let object = SMT.name(name)
+        let object = SMT.named(name)
         # The code of `initialize` can read `self` with the invariants of its class, as that of a call does
         let frame = context.frame
         if frame && creation_reads_self?(method, context)
@@ -5768,7 +5770,7 @@ module Roupe
 
       # The reader or the writer of an attribute with the name of a method of an ancestor takes the place of that
       # method, as a method that overrides it does, without `override`
-      private def check_attributes(node :: AST::node, context :: Context) → void
+      private def check_attributes(node :: AST::CallNode, context :: Context) → void
         let class_name = context.class_name
         let definition = class_name ? @definitions.class_definition(class_name) : nil
         if definition.nil? || node.name == :private_constant
@@ -6522,7 +6524,7 @@ module Roupe
         if beginning
           beginning.unknown.each do |family, unknown_function|
             let versions = [unknown_function, entry.version(family), locals.version(family)]
-            current = current.assume(SMT.apply("=old", versions.map { |version| SMT.name(version) }))
+            current = current.assume(SMT.apply("=old", versions.map { |version| SMT.named(version) }))
           end
         end
         current
@@ -6546,7 +6548,7 @@ module Roupe
           if making && !definition.methods.key?(:initialize)
             next
           end
-          let bound = new Bound(term: SMT.name(receiver), type: definition.self_type)
+          let bound = new Bound(term: SMT.named(receiver), type: definition.self_type)
           let inside = locals.assume(@verifier.instance_of(definition.name, bound.term))
           let scope = new SpecScope(variables: {}, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {})
           let formula = invariant_definition.node.formula
@@ -6627,7 +6629,7 @@ module Roupe
           if making && !definition.methods.key?(:initialize)
             next
           end
-          let bound = new Bound(term: SMT.name(receiver), type: definition.self_type)
+          let bound = new Bound(term: SMT.named(receiver), type: definition.self_type)
           let scope = new SpecScope(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {})
           let term = translate(invariant_definition.node.formula, scope, new Hash(), false)
           if term
@@ -6671,7 +6673,7 @@ module Roupe
 
       private def check_invariant_after(node :: AST::InvariantNode, definition :: ClassDefinition, method :: MethodDefinition, ancestor :: Types::ClassInstance, types :: TypeContext) → void
         let receiver = @values.fresh("self", definition.self_type)
-        let bound = new Bound(term: SMT.name(receiver), type: definition.self_type)
+        let bound = new Bound(term: SMT.named(receiver), type: definition.self_type)
         var before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
         let created = method.name == :initialize
         unless created
@@ -6872,7 +6874,7 @@ module Roupe
         let left = leaving(frame, locals)
         frame.constraints.each do |constraint_definition, self_type|
           let scope = new SpecScope(
-            variables: {}, receiver: new Bound(term: SMT.name(receiver), type: self_type), state: old, post: locals, result: nil,
+            variables: {}, receiver: new Bound(term: SMT.named(receiver), type: self_type), state: old, post: locals, result: nil,
             type_context: constraint_definition.type_context,
             narrowed: {}
           )
@@ -6912,7 +6914,7 @@ module Roupe
 
       # An attribute writer that is not private assigns any value of the type of its instance variable where the
       # invariants hold: the invariants and the constraints of the class hold after it
-      private def check_writers(node :: AST::node, context :: Context) → void
+      private def check_writers(node :: AST::CallNode, context :: Context) → void
         let class_name = context.class_name
         let definition = class_name ? @definitions.class_definition(class_name) : nil
         unless definition && definition.kind == :class && (node.name == :attr_writer || node.name == :attr_accessor)
@@ -6943,7 +6945,7 @@ module Roupe
             end
             constraints.each do |constraint_definition, self_type|
               let scope = new SpecScope(
-                variables: {}, receiver: new Bound(term: SMT.name(receiver), type: self_type), state: before, post: after, result: nil,
+                variables: {}, receiver: new Bound(term: SMT.named(receiver), type: self_type), state: before, post: after, result: nil,
                 type_context: constraint_definition.type_context,
                 narrowed: {}
               )
@@ -6984,11 +6986,11 @@ module Roupe
         end
         unless reads
           # A call without a receiver is of `self`
-          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? SMT.name(self_value) : nil), current, location, context)
+          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? SMT.named(self_value) : nil), current, location, context)
         end
         let object =
           if on_self && self_value
-            SMT.name(self_value)
+            SMT.named(self_value)
           else
             receiver_value || @verifier.fresh("receiver", receiver_type)
           end
@@ -7764,7 +7766,7 @@ module Roupe
       end
 
       # The methods of a `data` that call those of its fields, by the names of what they call
-      DATA_CALLBACKS = { "==": :==, "!=": :==, eql?: :eql?, hash: :hash, inspect: :inspect, to_s: :inspect }.freeze
+      DATA_CALLBACKS = { "==": :==, "!=": :==, eql?: :eql?, hash: :hash, inspect: :inspect, to_s: :inspect }.freeze :: frozen Hash⟨Symbol, Symbol⟩
 
       # The fields of a value of a `data`, with the methods that the method of the name calls of them, where the `data`
       # does not define it
@@ -8102,7 +8104,7 @@ module Roupe
       private def held_object(object :: KeptObject, frame :: Frame, context :: Context) → Bound
         let entry = frame.entry
         if object.name == :self
-          return entry.receiver ? new Bound(term: SMT.name(entry.receiver), type: context.self_type) : nil
+          return entry.receiver ? new Bound(term: SMT.named(entry.receiver), type: context.self_type) : nil
         end
         let local = entry.variables[object.name]
         local && local.value ? new Bound(term: local.value, type: local.declared || local.current) : nil
@@ -8376,7 +8378,7 @@ module Roupe
       # it creates the object, or has it in its `modifies` as a whole
       private def check_whole_covered(frame :: Frame, locals :: Locals, object :: SMT::term, method :: MethodDefinition, location :: Location) → void
         let self_value = frame.entry.receiver
-        if self_value && object == SMT.name(self_value)
+        if self_value && object == SMT.named(self_value)
           unless frame.footprint.whole
             error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
           end
@@ -8398,7 +8400,7 @@ module Roupe
         let entry = frame.entry
         let footprint = frame.footprint
         let own_receiver = entry.receiver
-        if own_receiver && object == SMT.name(own_receiver) && footprint.whole
+        if own_receiver && object == SMT.named(own_receiver) && footprint.whole
           return nil
         end
         var named = nil :: frozen String | nil
@@ -8414,7 +8416,7 @@ module Roupe
         let definition = @definitions.class_definition(frame.method.owner)
         if self_value && definition
           instance_fields(definition).each do |field|
-            if field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+            if field.variable.kind == :let && object == entry.read(field.family, SMT.named(self_value))
               if footprint.held.include?(field.name) || owns_all?(field.variable.type)
                 return nil
               end
@@ -8432,10 +8434,10 @@ module Roupe
         let name = :"@#{field}"
         let entry = frame.entry
         let self_value = entry.receiver
-        if self_value && object == SMT.name(self_value) && frame.footprint.whole
+        if self_value && object == SMT.named(self_value) && frame.footprint.whole
           return
         end
-        if state.nil? && self_value && object == SMT.name(self_value)
+        if state.nil? && self_value && object == SMT.named(self_value)
           let owner = @definitions.class_definition(frame.method.owner)
           let declared = owner ? instance_fields(owner).any? { |field| field.family == family } : false
           if declared && (frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family })
@@ -8460,14 +8462,14 @@ module Roupe
         end
         footprint.field_paths.each do |holder, held|
           let holder_family = entry.own_family(holder)
-          if state.nil? && self_value && holder_family && held == name && object == entry.read(holder_family, SMT.name(self_value))
+          if state.nil? && self_value && holder_family && held == name && object == entry.read(holder_family, SMT.named(self_value))
             return
           end
         end
         let class_name = frame.method.owner
         let definition = @definitions.class_definition(class_name)
         if self_value && definition
-          let receiver = SMT.name(self_value)
+          let receiver = SMT.named(self_value)
           let covered = instance_fields(definition).any? do |field|
             let in_field = object == entry.read(field.family, receiver) || object == locals.read(field.family, receiver)
             # The object in an instance variable of `modifies`, or of the representation of `self`
@@ -8486,7 +8488,7 @@ module Roupe
         end
         if named.nil? && self_value && definition
           instance_fields(definition).each do |field|
-            if named.nil? && field.variable.kind == :let && object == entry.read(field.family, SMT.name(self_value))
+            if named.nil? && field.variable.kind == :let && object == entry.read(field.family, SMT.named(self_value))
               named = field.name.to_s
             end
           end
@@ -8553,7 +8555,7 @@ module Roupe
           return true
         end
         let self_value = locals.receiver
-        let on_self = receiver.nil? || receiver.is_a?(AST::SelfNode) || (!self_value.nil? && receiver_value == SMT.name(self_value))
+        let on_self = receiver.nil? || receiver.is_a?(AST::SelfNode) || (!self_value.nil? && receiver_value == SMT.named(self_value))
         reads_self?(method, on_self, frame, context)
       end
 
@@ -8573,7 +8575,7 @@ module Roupe
         end
         let types = found.map { |member, method| member }
         let self_value = receiver.nil? || receiver.is_a?(AST::SelfNode) ? locals.receiver : nil
-        let term = receiver_value || (self_value ? SMT.name(self_value) : nil)
+        let term = receiver_value || (self_value ? SMT.named(self_value) : nil)
         let bound = new Bound(term: term || @verifier.fresh("receiver", Types.union(types)), type: Types.union(types))
         let label = receiver ? "`#{text_of(receiver)}`" : "`self`"
         new During(
@@ -8747,7 +8749,7 @@ module Roupe
         let definition = owner ? @definitions.class_definition(owner) : nil
         # `self` of a class with type parameters is of the class with them, so that a model of `T` is read as `T`
         let self_type = definition ? definition.self_type : nil
-        receiver && self_type ? new Bound(term: SMT.name(receiver), type: self_type) : nil
+        receiver && self_type ? new Bound(term: SMT.named(receiver), type: self_type) : nil
       end
 
       private def variable_bounds(locals :: Locals) → fresh Hash⟨Symbol, Bound⟩

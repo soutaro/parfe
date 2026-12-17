@@ -12,10 +12,13 @@ module Roupe
   #
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
+    # Where a token is read, which tells what its characters are
+    type mode = :expr_beg | :expr_end | :spec | :type
+
     let @source :: Source
-    let @scanner :: StringScanner
+    let @scanner :: own StringScanner
     var @frames :: own Array⟨HeredocFrame | InterpolationFrame | LiteralFrame | RubyExprFrame⟩
-    var @comments :: Array⟨Location⟩
+    var @comments :: own Array⟨Location⟩
     var @last_type :: Symbol?
     var @heredoc_line_end :: Integer?
     var @heredoc_skip :: Integer?
@@ -59,13 +62,13 @@ module Roupe
     )
     end
 
-    MODES = [:expr_beg, :expr_end, :type, :spec]
+    MODES = [:expr_beg, :expr_end, :type, :spec] :: frozen Array⟨Symbol⟩
 
     RUBY_KEYWORDS = [
       "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end",
       "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry",
       "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield"
-    ]
+    ] :: frozen Array⟨frozen String⟩
 
     ROUPE_KEYWORDS = [
       "let", "var", "new", "interface", "extension", "implements", "data", "type", "import", "as", "extern",
@@ -75,9 +78,9 @@ module Roupe
       # Contracts and refinements
       "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant", "constraint", "where", "result", "model",
       "measure", "predicate", "opaque", "lemma", "axiom", "ghost", "assert", "check!", "proof"
-    ]
+    ] :: frozen Array⟨frozen String⟩
 
-    KEYWORDS = (::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS).freeze
+    KEYWORDS = (::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS).freeze :: frozen Array⟨frozen String⟩
 
     # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
@@ -85,7 +88,7 @@ module Roupe
       "new", "ractor", "let", "var", "assert", "check!", "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant",
       "constraint", "where", "private", "protected", "overridable", "abstract", "override", "redefine", "final", "pure",
       "trusted"
-    ]
+    ] :: frozen Array⟨frozen String⟩
 
     SPEC_WORDS = {
       "forall" => :"∀",
@@ -93,7 +96,7 @@ module Roupe
       "subset" => :"⊆",
       "union" => :"∪",
       "inter" => :"∩"
-    }
+    } :: frozen Hash⟨frozen String, Symbol⟩
 
     # Characters that look like Roupe's symbols, with their names and the characters to write instead
     CONFUSABLES = {
@@ -122,31 +125,31 @@ module Roupe
       "\u{1D740}" => ["U+1D740 MATHEMATICAL BOLD ITALIC SMALL LAMDA", "λ"],
       "\u{1D77A}" => ["U+1D77A MATHEMATICAL SANS-SERIF BOLD SMALL LAMDA", "λ"],
       "\u{1D7B4}" => ["U+1D7B4 MATHEMATICAL SANS-SERIF BOLD ITALIC SMALL LAMDA", "λ"]
-    }
+    } :: frozen Hash⟨frozen String, frozen Array⟨frozen String⟩⟩
 
-    WORD = /[a-z_][A-Za-z0-9_]*(?:[?!](?!=))?|[A-Z][A-Za-z0-9_]*/
+    WORD = /[a-z_][A-Za-z0-9_]*(?:[?!](?!=))?|[A-Z][A-Za-z0-9_]*/ :: Regexp
     # `?` after a name in a type is an optional type: `cents?`
-    TYPE_WORD = /[a-z_][A-Za-z0-9_]*|[A-Z][A-Za-z0-9_]*/
+    TYPE_WORD = /[a-z_][A-Za-z0-9_]*|[A-Z][A-Za-z0-9_]*/ :: Regexp
 
-    FLOAT = /\d(?:_?\d)*(?:\.\d(?:_?\d)*(?:[eE][+-]?\d(?:_?\d)*)?|[eE][+-]?\d(?:_?\d)*)/
-    INTEGER = /0[xX]\h(?:_?\h)*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|\d(?:_?\d)*/
+    FLOAT = /\d(?:_?\d)*(?:\.\d(?:_?\d)*(?:[eE][+-]?\d(?:_?\d)*)?|[eE][+-]?\d(?:_?\d)*)/ :: Regexp
+    INTEGER = /0[xX]\h(?:_?\h)*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|\d(?:_?\d)*/ :: Regexp
 
-    SYMBOL = /:[A-Za-z_][A-Za-z0-9_]*(?:[?!=](?![=~>]))?/
-    OPERATOR_SYMBOL = /:(?:\[\]=?|<=>|===?|=~|!=|!~|\*\*|<<|>>|<=|>=|[+\-]@|[+\-*\/%<>!&|^~])/
+    SYMBOL = /:[A-Za-z_][A-Za-z0-9_]*(?:[?!=](?![=~>]))?/ :: Regexp
+    OPERATOR_SYMBOL = /:(?:\[\]=?|<=>|===?|=~|!=|!~|\*\*|<<|>>|<=|>=|[+\-]@|[+\-*\/%<>!&|^~])/ :: Regexp
 
-    CHARACTER = /\?(?:\\(?:u\{\h+\}|u\h{4}|x\h{1,2}|[0-7]{1,3}|[CM]-.|.)|[^\\\s])(?![A-Za-z0-9_])/m
-    HEREDOC_START = /<<[~-]?(?:[A-Za-z_]|["'`])/
-    PERCENT_START = /%([qQwWiIrsx]?)([^A-Za-z0-9\s])/
-    PERCENT_PAIRS = { "(" => ")", "[" => "]", "{" => "}", "<" => ">" }
+    CHARACTER = /\?(?:\\(?:u\{\h+\}|u\h{4}|x\h{1,2}|[0-7]{1,3}|[CM]-.|.)|[^\\\s])(?![A-Za-z0-9_])/m :: Regexp
+    HEREDOC_START = /<<[~-]?(?:[A-Za-z_]|["'`])/ :: Regexp
+    PERCENT_START = /%([qQwWiIrsx]?)([^A-Za-z0-9\s])/ :: Regexp
+    PERCENT_PAIRS = { "(" => ")", "[" => "]", "{" => "}", "<" => ">" } :: frozen Hash⟨frozen String, frozen String⟩
 
-    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃Σ∧∨¬⇒⇔⟹≤≥≠∈∉⊆⊑∪∩∅∖]/
+    UNICODE_SYMBOL = /[→λ⟨⟩≜⟦⟧′∀∃Σ∧∨¬⇒⇔⟹≤≥≠∈∉⊆⊑∪∩∅∖]/ :: Regexp
 
-    RUBY_OPERATOR = /\*\*=|<=>|===|\.\.\.|<<=|>>=|&&=|\|\|=|\*\*|==|!=|!~|=~|>=|<=|&&|\|\||<<|>>|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|->|=>|&\.|\.\.|[+\-*\/%=<>!&|^~.,;()\[\]{}?]/
+    RUBY_OPERATOR = /\*\*=|<=>|===|\.\.\.|<<=|>>=|&&=|\|\|=|\*\*|==|!=|!~|=~|>=|<=|&&|\|\||<<|>>|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|->|=>|&\.|\.\.|[+\-*\/%=<>!&|^~.,;()\[\]{}?]/ :: Regexp
 
-    TYPE_OPERATOR = /->|\*\*|[\^<>|&?*()\[\]{},=;.\-\\]/
-    TYPE_ALIASES = { "->" => :"→", "^" => :"λ", "<" => :"⟨", ">" => :"⟩", "\\" => :"∖" }
+    TYPE_OPERATOR = /->|\*\*|[\^<>|&?*()\[\]{},=;.\-\\]/ :: Regexp
+    TYPE_ALIASES = { "->" => :"→", "^" => :"λ", "<" => :"⟨", ">" => :"⟩", "\\" => :"∖" } :: frozen Hash⟨frozen String, Symbol⟩
 
-    SPEC_OPERATOR = /<==>|==>|=>|\.\.\.|==|!=|<=|>=|&&|\|\||\[\||\|\]|\.\.|[=<>!+\-*\/%.,()\[\]{}|]/
+    SPEC_OPERATOR = /<==>|==>|=>|\.\.\.|==|!=|<=|>=|&&|\|\||\[\||\|\]|\.\.|[=<>!+\-*\/%.,()\[\]{}|]/ :: Regexp
     SPEC_ALIASES = {
       "<==>" => :"⇔",
       "==>" => :"⇒",
@@ -159,14 +162,15 @@ module Roupe
       "!" => :"¬",
       "[|" => :"⟦",
       "|]" => :"⟧"
-    }
+    } :: frozen Hash⟨frozen String, Symbol⟩
 
     # In specifications, `'` right after one of these is the post-state `′`, not the start of a string
-    PRIME_TARGETS = [:identifier, :ivar, :")", :"]", :"⟧"]
+    PRIME_TARGETS = [:identifier, :ivar, :")", :"]", :"⟧"] :: frozen Array⟨Symbol⟩
 
     attr_reader :source, :comments
 
     def initialize(source :: Source) → void
+      raises SyntaxError
       @source = source
       @scanner = new ::StringScanner(source.content)
       @frames = new Array()
@@ -181,7 +185,9 @@ module Roupe
       end
     end
 
-    def next_token(mode :: :expr_beg | :expr_end | :spec | :type) → Token
+    def next_token(mode :: mode) → Token
+      raises SyntaxError
+      modifies self
       unless ::Roupe::Lexer::MODES.include?(mode)
         raise new ::ArgumentError("unknown mode: #{mode.inspect}")
       end
@@ -199,7 +205,7 @@ module Roupe
 
       if @scanner.eos?
         if frame
-          raise_unterminated(frame)
+          raise unterminated(frame)
         end
         return make_token(:eof, start, space)
       end
@@ -224,7 +230,7 @@ module Roupe
         lex_word(mode) || lex_variable(start) || lex_number(start) || lex_quote(mode, start, space) ||
         lex_colon(mode, start) || lex_operator(mode, start)
       unless ty
-        raise_unexpected_character(start)
+        raise unexpected_character(start)
       end
 
       make_token(ty, start, space)
@@ -238,6 +244,7 @@ module Roupe
     end
 
     def restore(state :: State) → void
+      modifies self
       @scanner.pos = state.pos
       @frames = state.frames.dup
       @last_type = state.last_type
@@ -259,10 +266,11 @@ module Roupe
     end
 
     private def make_token(ty :: Symbol, start :: Integer, space :: bool) → Token
+      modifies self
       @last_type = ty
       new ::Roupe::Token(
         type: ty,
-        value: @source.content.byteslice(start, @scanner.pos - start),
+        value: @source.slice(start, @scanner.pos),
         location: location(start, @scanner.pos),
         space_before: space
       )
@@ -273,6 +281,7 @@ module Roupe
     end
 
     private def skip_space → bool
+      raises SyntaxError
       var skipped = false
       let start = @scanner.pos
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
@@ -284,6 +293,7 @@ module Roupe
 
     # The line of a heredoc ends with a line break of its own, after which its body starts
     private def check_heredoc_line(start :: Integer, pos :: Integer) → void
+      raises SyntaxError
       let line_end = @heredoc_line_end
       if line_end && start <= line_end && line_end < pos
         raise new ::Roupe::SyntaxError("the line of a heredoc must end before its body", location(line_end, line_end + 1))
@@ -299,7 +309,7 @@ module Roupe
       true
     end
 
-    private def lex_word(mode :: :expr_beg | :expr_end | :spec | :type) → Symbol?
+    private def lex_word(mode :: mode) → Symbol?
       let word = @scanner.scan(mode == :type ? ::Roupe::Lexer::TYPE_WORD : ::Roupe::Lexer::WORD)
       unless word
         return nil
@@ -337,6 +347,7 @@ module Roupe
     end
 
     private def lex_variable(start :: Integer) → Symbol?
+      raises SyntaxError
       if @scanner.skip(/@[A-Za-z_][A-Za-z0-9_]*/)
         return :ivar
       end
@@ -350,6 +361,7 @@ module Roupe
     end
 
     private def lex_number(start :: Integer) → Symbol?
+      raises SyntaxError
       let ty =
         if @scanner.skip(::Roupe::Lexer::FLOAT)
           :float
@@ -368,7 +380,7 @@ module Roupe
       ty
     end
 
-    private def lex_quote(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer, space :: bool) → Symbol?
+    private def lex_quote(mode :: mode, start :: Integer, space :: bool) → Symbol?
       if @scanner.skip(/"/)
         push_literal(start, "\"", true, false, false)
         return :string_begin
@@ -390,7 +402,7 @@ module Roupe
       nil
     end
 
-    private def lex_colon(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer) → Symbol?
+    private def lex_colon(mode :: mode, start :: Integer) → Symbol?
       if mode == :spec && @scanner.skip(/:=/)
         return :"≜"
       end
@@ -421,7 +433,8 @@ module Roupe
       nil
     end
 
-    private def lex_operator(mode :: :expr_beg | :expr_end | :spec | :type, start :: Integer) → Symbol
+    private def lex_operator(mode :: mode, start :: Integer) → Symbol?
+      raises SyntaxError
       let unicode = @scanner.scan(::Roupe::Lexer::UNICODE_SYMBOL)
       if unicode
         return bracket(unicode.to_sym, start)
@@ -478,11 +491,12 @@ module Roupe
     end
 
     private def lex_percent_start(start :: Integer) → Symbol?
+      raises SyntaxError
       unless @scanner.scan(::Roupe::Lexer::PERCENT_START)
         return nil
       end
-      let kind = @scanner[1]
-      let opener = @scanner[2]
+      let kind = group(1)
+      let opener = group(2)
 
       case kind
       when "q"
@@ -508,7 +522,17 @@ module Roupe
       end
     end
 
+    # The text of a group of the pattern that the scanner matched last, which the pattern has wherever it matches
+    private def group(index :: Integer) → fresh String
+      let text = @scanner[index]
+      unless text
+        raise "the group #{index} of the last match is not there"
+      end
+      text
+    end
+
     private def lex_character → Symbol?
+      raises SyntaxError
       if @scanner.skip(::Roupe::Lexer::CHARACTER)
         return :character
       end
@@ -518,7 +542,7 @@ module Roupe
       nil
     end
 
-    private def push_literal(start :: Integer, opener :: view String, interpolate :: bool, regexp :: bool, words :: bool) → void
+    private def push_literal(start :: Integer, opener :: frozen String, interpolate :: bool, regexp :: bool, words :: bool) → void
       let terminator = ::Roupe::Lexer::PERCENT_PAIRS[opener] || opener
 
       var excluded = "\\\\" + ::Regexp.escape(terminator)
@@ -547,16 +571,19 @@ module Roupe
       )
     end
 
-    private def next_literal_part(frame :: LiteralFrame) → Token?
+    private def next_literal_part(frame :: LiteralFrame) → Token
+      modifies self
+      raises SyntaxError
       let start = @scanner.pos
       let ty = lex_literal_part(frame)
       unless ty
-        raise_unterminated(frame)
+        raise unterminated(frame)
       end
       make_token(ty, start, false)
     end
 
     private def lex_literal_part(frame :: LiteralFrame) → Symbol?
+      raises SyntaxError
       let start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
         check_heredoc_line(start, @scanner.pos)
@@ -596,6 +623,7 @@ module Roupe
     end
 
     private def lex_interpolation_begin → Symbol?
+      raises SyntaxError
       let start = @scanner.pos
       if @scanner.skip(/#\{/)
         @frames.push(new ::Roupe::Lexer::InterpolationFrame(start_pos: start, depth: 0))
@@ -609,7 +637,9 @@ module Roupe
 
     # `<<~EOS`, `<<~'EOS'` without escapes and interpolation, or `<<~"EOS"`. The body is read first, from the line after
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
-    private def lex_heredoc_start(start :: Integer, space :: bool) → Token?
+    private def lex_heredoc_start(start :: Integer, space :: bool) → Token
+      raises SyntaxError
+      modifies self
       if @scanner.check(/<<[~\-]?`/)
         raise new ::Roupe::SyntaxError("command literals are not supported", location(start, start + 3))
       end
@@ -646,7 +676,9 @@ module Roupe
 
     # A run of the characters of a line of the body of a heredoc, with its line break, an interpolation, or the line
     # of the name, which ends the body: its token has the location of the body and of the name
-    private def next_heredoc_part(frame :: HeredocFrame) → Token?
+    private def next_heredoc_part(frame :: HeredocFrame) → Token
+      raises SyntaxError
+      modifies self
       let start = @scanner.pos
       let content = @source.content
       let line_start = start == frame.body_start || content.getbyte(start - 1) == 10
@@ -662,7 +694,7 @@ module Roupe
           @last_type = :string_end
           return new ::Roupe::Token(
             type: :string_end,
-            value: content.byteslice(frame.body_start, name_end - frame.body_start),
+            value: @source.slice(frame.body_start, name_end),
             location: location(frame.body_start, name_end),
             space_before: false
           )
@@ -686,7 +718,7 @@ module Roupe
       make_token(:string_content, start, false)
     end
 
-    private def raise_unterminated(frame :: InterpolationFrame | LiteralFrame) → void
+    private def unterminated(frame :: InterpolationFrame | LiteralFrame | RubyExprFrame) → SyntaxError
       let message =
         case frame
         when ::Roupe::Lexer::LiteralFrame
@@ -696,10 +728,10 @@ module Roupe
         else
           "unterminated `⟦`"
         end
-      raise new ::Roupe::SyntaxError(message, location(frame.start_pos, @scanner.pos))
+      new ::Roupe::SyntaxError(message, location(frame.start_pos, @scanner.pos))
     end
 
-    private def raise_unexpected_character(start :: Integer) → void
+    private def unexpected_character(start :: Integer) → SyntaxError
       let char = @scanner.check(/./m) || ""
       let confusable = ::Roupe::Lexer::CONFUSABLES[char]
       let message =
@@ -708,7 +740,7 @@ module Roupe
         else
           format("unexpected character `%s` (U+%04X)", char, char.ord)
         end
-      raise new ::Roupe::SyntaxError(message, location(start, start + char.bytesize))
+      new ::Roupe::SyntaxError(message, location(start, start + char.bytesize))
     end
   end
 end

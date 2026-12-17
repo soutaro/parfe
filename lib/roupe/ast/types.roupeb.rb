@@ -85,16 +85,17 @@ module Roupe
       # Whether `frozen` is written in the type, of a class, of a member of a union, or of the base of a refinement,
       # without its aliases: a parameter, an instance variable, a field, the value of a method, or an annotation of the
       # type freezes what it takes, which the emitter writes and the type checker reads
-      def self.frozen?(ty)
+      def self.freezing?(ty)
+
         case ty
         when ::Roupe::AST::Types::Name
           ty.ownership == :frozen
         when ::Roupe::AST::Types::Optional
-          frozen?(ty.type)
+          freezing?(ty.type)
         when ::Roupe::AST::Types::Union
-          ty.types.any? { |member| frozen?(member) }
+          ty.types.any? { |member| freezing?(member) }
         when ::Roupe::AST::Types::Refinement
-          frozen?(ty.type)
+          freezing?(ty.type)
         else
           false
         end
@@ -103,6 +104,7 @@ module Roupe
       # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
       # `data` of such a type takes nil where `new` does not give it
       def self.nilable?(ty)
+
         case ty
         when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
           true

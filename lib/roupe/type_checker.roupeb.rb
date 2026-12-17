@@ -15,7 +15,7 @@ module Roupe
     end
 
     # The directory of the files of the checker, which a digest is of
-    LIBRARY = ::File.dirname(__dir__).freeze
+    LIBRARY = (::File.dirname(__dir__ || ".".freeze).freeze).freeze
 
     # Checks the files in `sources`, with the declarations of `programs`, which are the `extern` declarations and all
     # the files, the specifications before the implementations. `linkage` has the methods of the implementations for
@@ -211,10 +211,15 @@ module Roupe
       declared = spliced(around.declared, tasks.map { |task| task.declared }, outcomes.map { |outcome| outcome.declared })
       reported = spliced(around.reported, tasks.map { |task| task.reported }, outcomes.map { |outcome| outcome.reported })
       called = spliced(around.trusted, tasks.map { |task| task.trusted }, outcomes.map { |outcome| outcome.trusted })
-      # A method is trusted once, where it is called first
+      # A method is trusted once, where it is called first: the methods are found by the keys of their declarations
+      # (`AST.key`). One without a declaration is not written in a file.
       trusted_methods = ::Hash.new()
-      trusted_methods.compare_by_identity
-      called.each { |method| trusted_methods[method.node] = method }
+      called.each do |method|
+        node = method.node
+        if node
+          trusted_methods[::Roupe::AST.key(node)] = method
+        end
+      end
       # Z3 did not run: one error says so, after the others
       unavailable = ([around].freeze + outcomes).map { |outcome| outcome.unavailable }.compact.first(1)
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and

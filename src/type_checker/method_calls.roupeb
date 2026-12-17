@@ -15,8 +15,9 @@ module Roupe
     # are reported when the call is in a group. The body of each method is checked by a checker of its own, which
     # reads its calls, and the groups are of the calls of all of them, which one `MethodCalls` reads from the others.
     class MethodCalls
-      let @vertices :: own Hash⟨AST::DefNode, Vertex⟩
-      let @calls :: own Hash⟨Integer, Array⟨Vertex⟩⟩
+      let @numbers :: own Hash⟨[frozen String, Integer], Integer⟩
+      let @methods :: own Array⟨MethodDefinition⟩
+      let @edges :: own Array⟨own Array⟨Integer⟩⟩
       let @sites :: own Array⟨Site⟩
 
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
@@ -28,73 +29,83 @@ module Roupe
       data Calls(methods :: frozen Array⟨MethodDefinition⟩, sites :: frozen Array⟨Site⟩)
       end
 
-      # A method as a member of the calls, with its number in the order the methods are read, which `Tarjan` takes as
-      # its name
-      data Vertex(name :: Integer, method :: MethodDefinition)
-      end
-
       def initialize → void
-        @vertices = new Hash().compare_by_identity
-        @calls = new Hash()
+        # The numbers of the methods, in the order they are read, by the keys of their declarations
+        @numbers = new Hash()
+        @methods = new Array()
+        # The numbers of the methods that each method calls
+        @edges = new Array()
         @sites = new Array()
       end
 
-      # The method has a body, whose calls are read
-      def enter(method :: MethodDefinition) → Vertex
+      # The methods are the same where their declarations are, as a definition and its outline, and its copies in
+      # other Ractors
+      pure def self.identity(method :: MethodDefinition) → [frozen String, Integer]
         let node = method.node
-        var found = @vertices[node]
-        unless found
-          found = new Vertex(name: @vertices.size, method: method)
-          @vertices[node] = found
-          @calls[found.name] = new Array()
+        unless node
+          raise "a method without a declaration has no calls"
         end
-        found
+        AST.key(node)
       end
 
-      def add(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: view Array⟨Diagnostic⟩) → void
+      # The method has a body, whose calls are read: its number
+      def enter(method :: MethodDefinition) → Integer
+        let identity = MethodCalls.identity(method)
+        let found = @numbers[identity]
+        if found
+          return found
+        end
+        let number = @methods.size
+        @numbers[identity] = number
+        @methods << method
+        @edges << new Array⟨Integer⟩()
+        number
+      end
+
+      def add(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: frozen Array⟨Diagnostic⟩?) → void
         let from = enter(caller)
         let to = enter(callee)
-        let callees = @calls.fetch(from.name)
-        unless callees.include?(to)
-          callees << to
+        unless @edges.fetch(from).include?(to)
+          @edges.fetch(from) << to
         end
         @sites << new Site(caller: caller, callee: callee, diagnostics: diagnostics)
       end
 
       # The methods and the calls that are read
-      def calls → Calls
-        new Calls(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
+      pure def calls → Calls
+        new Calls(methods: @methods.dup, sites: @sites.dup)
       end
 
       # Reads the methods and the calls that another has read, after its own
-      def read(calls :: Calls) → view Array⟨Site⟩
+      def read(calls :: Calls) → void
         calls.methods.each { |method| enter(method) }
         calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
       end
 
-      # The groups of the methods that call each other, each in the order the methods are read, and the methods that
-      # are in no group
-      def groups → view Array⟨Array⟨MethodDefinition | Array⟨unknown⟩⟩⟩
-        let state = new MeasureCalls::Tarjan(@calls)
-        @vertices.each_value { |vertex| state.visit(vertex) }
-        let grouped = new Array⟨Array⟨MethodDefinition⟩⟩()
-        let alone = new Array⟨MethodDefinition⟩()
-        state.components.each do |component|
+      # The groups of the methods that call each other, each in the order the methods are read, in the order of their
+      # first methods, and the methods that are in no group
+      pure def groups → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
+        let edges = @edges.map { |callees| callees.dup.freeze }
+        let grouped = new Array⟨frozen Array⟨Integer⟩⟩()
+        let alone = new Array⟨Integer⟩()
+        MeasureCalls::Tarjan.components(edges).each do |component|
           let first = component.fetch(0)
-          if component.size > 1 || @calls.fetch(first.name).include?(first)
-            grouped << component.sort_by { |vertex| vertex.name }.map { |vertex| vertex.method }
+          if component.size > 1 || edges.fetch(first).include?(first)
+            grouped << component.sort.freeze
           else
-            alone << first.method
+            alone << first
           end
         end
-        [grouped.sort_by { |group| @vertices.fetch(group.fetch(0).node).name }, alone.sort_by { |method| @vertices.fetch(method.node).name }]
+        let groups = grouped.sort_by { |group| group.fetch(0) }.map { |group| group.map { |number| @methods.fetch(number) }.freeze }
+        let others = alone.sort.map { |number| @methods.fetch(number) }
+        [groups.freeze, others.freeze] :: [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
       end
 
       # The calls between the methods of the group
-      def sites(group :: view Array⟨MethodDefinition⟩) → fresh Array⟨Site⟩
-        let nodes = new Hash().compare_by_identity
-        group.each { |method| nodes[method.node] = true }
-        @sites.select { |site| nodes.key?(site.caller.node) && nodes.key?(site.callee.node) }
+      pure def sites(group :: view Array⟨MethodDefinition⟩) → fresh Array⟨Site⟩
+        let members = new Hash⟨[frozen String, Integer], bool⟩()
+        group.each { |method| members[MethodCalls.identity(method)] = true }
+        @sites.select { |site| members.key?(MethodCalls.identity(site.caller)) && members.key?(MethodCalls.identity(site.callee)) }
       end
     end
   end

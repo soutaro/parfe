@@ -30,10 +30,10 @@ module Roupe
       let @groups :: own Hash⟨frozen String, Hash⟨Array⟨unknown⟩, frozen String⟩⟩
       let @functions :: own Hash⟨frozen String, Function⟩
 
-      ROUNDS = 2
+      ROUNDS = 2 :: Integer
 
       # The most definitions of the functions in a query
-      LIMIT = 200
+      LIMIT = 200 :: Integer
 
       # The function of a measure of a group: `parameters` are the names of the parameters in `body`, `sort` is `Bool`
       # for a measure of `bool`, whose `body` is a formula, and `Value` for the others, `type` is the type of the
@@ -210,11 +210,11 @@ module Roupe
 
       # That a call of a least function has a value
       private def derived(call :: SMT::Apply) → SMT::Apply
-        SMT.negation(SMT.equality(call, SMT.name("v.nil")))
+        SMT.negation(SMT.equality(call, SMT.named("v.nil")))
       end
 
       # The most facts that a derivation of a height is one of a greater height too
-      TALLER = 400
+      TALLER = 400 :: Integer
 
       # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
       # function of the derivations of the same predicate in the assertions, whose arguments can be the same
@@ -276,7 +276,7 @@ module Roupe
       end
 
       # The constants that are distinct values, with those of the symbols, whose names begin with `v.:`
-      CONSTANTS = ["v.nil", "v.true", "v.false"]
+      CONSTANTS = ["v.nil", "v.true", "v.false"] :: frozen Array⟨frozen String⟩
 
       # What the literal is, as a value that is the same of two literals of the same value and different of two of
       # different values: a number, the characters of a text, a constant, an integer, a text, or a sequence of them,
@@ -336,8 +336,8 @@ module Roupe
       end
 
       # The digits of the number, as `str.from_int` writes them: none of a negative number
-      private def digits(number)
-        number >= 0 ? number.to_s : ""
+      private pure def digits(number :: Integer) → fresh String
+        number >= 0 ? number.to_s : "".dup
       end
 
       # The term with what it computes of the literals: the numbers of the integers, `+`, `-`, `*`, and the comparisons

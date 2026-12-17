@@ -19,7 +19,7 @@ module Roupe
       DAY = 86_400
 
       def initialize(directory)
-        @directory = directory
+        @directory = (directory.dup.freeze).freeze
       end
 
       # What is kept of the task of the key, which is read now, or nil of a task that is not kept
@@ -69,7 +69,7 @@ module Roupe
       end
 
       private def path(key)
-        ::File.join(@directory, "proved".freeze, key[0, 2], key[2..])
+        ::File.join(@directory, "proved".freeze, key[0, 2] || "".freeze, key[2..] || "".freeze)
       end
     end
   end

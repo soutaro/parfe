@@ -14,23 +14,23 @@ module Roupe
       let @environment :: Environment
       let @bodies :: bool
       let @text :: own String
-      let @sources :: own Hash⟨Source, bool⟩
+      let @sources :: own Hash⟨frozen String, bool⟩
 
       def initialize(environment :: Environment, bodies :: bool) → void
         @environment = environment
         @bodies = bodies
         @text = new String(capacity: 4096, encoding: Encoding::BINARY)
-        # Whether each file is an implementation
+        # Whether each file is an implementation, by its name
         @sources = new Hash()
-        @sources.compare_by_identity
       end
 
       # The digest of what is written
-      def digest → fresh String
+      pure def digest → fresh String
         Digest::SHA256.hexdigest(@text)
       end
 
-      def write(value :: Symbol | bool | Environment | Environment::Declaration | Location | Definitions | view String | view Array⟨Symbol | String⟩ | view Hash⟨frozen Array⟨Symbol⟩, Environment::Declaration⟩ | nil) → Fingerprint
+      def write(value :: unknown) → Fingerprint
+        diverges
         case value
         when nil
           @text << "n"
@@ -39,7 +39,7 @@ module Roupe
         when false
           @text << "f"
         when Symbol
-          let name = value.name
+          let name = value.to_s
           @text.append_as_bytes("y", name.bytesize.to_s, ":", name)
         when String
           @text.append_as_bytes("s", value.bytesize.to_s, ":", value)
@@ -49,10 +49,13 @@ module Roupe
           @text.append_as_bytes("r", value.to_s, ";")
         when Array
           @text.append_as_bytes("a", value.size.to_s, ":")
-          value.each { |element| write(element) }
+          let elements = value.dup
+          elements.each { |element| write(element) }
         when Hash
           @text.append_as_bytes("h", value.size.to_s, ":")
-          value.each do |key, element|
+          let entries = value.to_a
+          entries.each do |entry|
+            let key, element = entry
             write(key)
             write(element)
           end
@@ -60,11 +63,18 @@ module Roupe
           write_source(value.source)
         when AST::ElidedNode
           @text << "e"
+        when AST::DefNode, AST::LemmaNode
+          # The number of a declaration in its file is not read: the digest is the same wherever it is
+          unless @bodies
+            check_elided(value)
+          end
+          let fields = value.to_h.to_a.reject { |entry| entry.fetch(0) == :id }.map { |entry| entry.fetch(1) }
+          write_fields(value.class.name || "", fields)
         when Data
           unless @bodies
             check_elided(value)
           end
-          write_fields(value.class.name, value.to_h.values)
+          write_fields(value.class.name || "", value.to_h.values)
         when ClassDefinition
           write_fields("class", value.contents)
         when Definitions
@@ -77,24 +87,26 @@ module Roupe
         self
       end
 
-      private def write_fields(name :: view String, fields :: view Array⟨bool | Environment | Location | Symbol | frozen Array⟨Symbol⟩ | frozen Hash⟨Array⟨unknown⟩, bool | Types::ClassInstance | Environment::Declaration | ClassDefinition | Array⟨unknown⟩⟩ | nil⟩) → void
+      private def write_fields(name :: view String, fields :: frozen Array⟨unknown⟩) → void
+        diverges
         @text.append_as_bytes("d", name.bytesize.to_s, ":", name, fields.size.to_s, ":")
         fields.each { |field| write(field) }
       end
 
       private def write_source(source :: Source) → void
-        var known = @sources[source]
+        var known = @sources[source.name]
         if known.nil?
           known = @environment.implementation_source?(source)
-          @sources[source] = known
+          @sources[source.name] = known
         end
         @text << (known ? "b" : "l")
       end
 
       # The declarations have no body of a method and no proof of a lemma
-      private def check_elided(node :: Environment::Declaration) → void
-        if (node.is_a?(AST::DefNode) || node.is_a?(AST::LemmaNode)) && node.body
-          unless node.body.is_a?(AST::ElidedNode)
+      private pure def check_elided(node :: unknown) → void
+        if node.is_a?(AST::DefNode) || node.is_a?(AST::LemmaNode)
+          let body = node.body
+          if body && !body.is_a?(AST::ElidedNode)
             raise "the body at #{node.location} is in the declarations"
           end
         end

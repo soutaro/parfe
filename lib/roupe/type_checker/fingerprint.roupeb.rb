@@ -20,9 +20,8 @@ module Roupe
         @environment = environment
         @bodies = bodies
         @text = ::String.new(capacity: 4096, encoding: ::Encoding::BINARY)
-        # Whether each file is an implementation
+        # Whether each file is an implementation, by its name
         @sources = ::Hash.new()
-        @sources.compare_by_identity
       end
 
       # The digest of what is written
@@ -31,6 +30,7 @@ module Roupe
       end
 
       def write(value)
+
         case value
         when nil
           @text << "n".freeze
@@ -39,7 +39,7 @@ module Roupe
         when false
           @text << "f".freeze
         when ::Symbol
-          name = value.name
+          name = value.to_s
           @text.append_as_bytes("y".freeze, name.bytesize.to_s, ":".freeze, name)
         when ::String
           @text.append_as_bytes("s".freeze, value.bytesize.to_s, ":".freeze, value)
@@ -49,10 +49,13 @@ module Roupe
           @text.append_as_bytes("r".freeze, value.to_s, ";".freeze)
         when ::Array
           @text.append_as_bytes("a".freeze, value.size.to_s, ":".freeze)
-          value.each { |element| write(element) }
+          elements = value.dup
+          elements.each { |element| write(element) }
         when ::Hash
           @text.append_as_bytes("h".freeze, value.size.to_s, ":".freeze)
-          value.each do |key, element|
+          entries = value.to_a
+          entries.each do |entry|
+            key, element = entry
             write(key)
             write(element)
           end
@@ -60,11 +63,18 @@ module Roupe
           write_source(value.source)
         when ::Roupe::AST::ElidedNode
           @text << "e".freeze
+        when ::Roupe::AST::DefNode, ::Roupe::AST::LemmaNode
+          # The number of a declaration in its file is not read: the digest is the same wherever it is
+          unless @bodies
+            check_elided(value)
+          end
+          fields = value.to_h.to_a.reject { |entry| entry.fetch(0) == :id }.map { |entry| entry.fetch(1) }
+          write_fields(value.class.name || "".freeze, fields)
         when ::Data
           unless @bodies
             check_elided(value)
           end
-          write_fields(value.class.name, value.to_h.values)
+          write_fields(value.class.name || "".freeze, value.to_h.values)
         when ::Roupe::TypeChecker::ClassDefinition
           write_fields("class".freeze, value.contents)
         when ::Roupe::TypeChecker::Definitions
@@ -77,24 +87,26 @@ module Roupe
         self
       end
 
-      private def write_fields(name, fields)
+      private def write_fields(name, fields); fields.freeze
+
         @text.append_as_bytes("d".freeze, name.bytesize.to_s, ":".freeze, name, fields.size.to_s, ":".freeze)
         fields.each { |field| write(field) }
       end
 
       private def write_source(source)
-        known = @sources[source]
+        known = @sources[source.name]
         if known.nil?
           known = @environment.implementation_source?(source)
-          @sources[source] = known
+          @sources[source.name] = known
         end
         @text << (known ? "b".freeze : "l".freeze)
       end
 
       # The declarations have no body of a method and no proof of a lemma
       private def check_elided(node)
-        if (node.is_a?(::Roupe::AST::DefNode) || node.is_a?(::Roupe::AST::LemmaNode)) && node.body
-          unless node.body.is_a?(::Roupe::AST::ElidedNode)
+        if node.is_a?(::Roupe::AST::DefNode) || node.is_a?(::Roupe::AST::LemmaNode)
+          body = node.body
+          if body && !body.is_a?(::Roupe::AST::ElidedNode)
             raise "the body at #{node.location} is in the declarations"
           end
         end

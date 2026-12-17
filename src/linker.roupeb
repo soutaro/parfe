@@ -11,10 +11,10 @@ module Roupe
   #
   # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
-    let @specified :: own Hash⟨frozen Array⟨Symbol⟩, Specified⟩
-    let @lemmas :: own Hash⟨Array⟨Symbol⟩, AST::LemmaNode⟩
-    let @proved :: own Hash⟨Array⟨Symbol⟩, bool⟩
-    let @linkage :: Linkage
+    let @specified :: own Hash⟨frozen Array⟨Symbol⟩, own Specified⟩
+    let @lemmas :: own Hash⟨frozen Array⟨Symbol⟩, AST::LemmaNode⟩
+    let @proved :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
+    var @linkage :: unique Linkage
     let @diagnostics :: own Array⟨Diagnostic⟩
 
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
@@ -27,53 +27,113 @@ module Roupe
     end
 
     # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
-    # compared by identity.
+    # found by their keys (`AST.key`), and not by their fields, which a hash would read whole.
     class Linkage
-      let @implementations :: own Hash⟨AST::DefNode | AST::LemmaNode, AST::DefNode | AST::LemmaNode⟩
-      let @linked :: own Hash⟨AST::DefNode | AST::LemmaNode, bool⟩
-      let @declarations :: own Hash⟨AST::DefNode | AST::LemmaNode, AST::DefNode | AST::LemmaNode⟩
+      let @implementations :: own Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
+      let @linked :: own Hash⟨[frozen String, Integer], bool⟩
+      let @declarations :: own Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
 
       def initialize → void
-        @implementations = new Hash().compare_by_identity
-        @linked = new Hash().compare_by_identity
-        @declarations = new Hash().compare_by_identity
+        @implementations = new Hash()
+        @linked = new Hash()
+        @declarations = new Hash()
       end
 
       # `written` is the method as the implementation writes it, without the types
-      def link(declaration :: AST::DefNode | AST::LemmaNode, implementation :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode) → AST::DefNode | AST::LemmaNode | Result
-        @implementations[declaration] = implementation
-        @linked[implementation] = true
-        @declarations[written] = declaration
+      def link(declaration :: AST::DefNode | AST::LemmaNode, implementation :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode) → void
+        @implementations[AST.key(declaration)] = implementation
+        @linked[AST.key(implementation)] = true
+        @declarations[AST.key(written)] = declaration
       end
 
-      # The declarations of the methods by the methods that implement them as they are written, which the emitter reads
-      attr_reader :declarations
+      # The declarations of the methods by the keys of the methods that implement them, which the emitter reads
+      pure def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
+        @declarations.dup
+      end
 
       # The method that implements the declaration of a specification, or nil
-      def implementation(declaration :: AST::DefNode | AST::LemmaNode) → AST::LemmaNode?
-        @implementations[declaration]
+      pure def implementation(declaration :: AST::DefNode | AST::LemmaNode) → AST::DefNode | AST::LemmaNode | nil
+        @implementations[AST.key(declaration)]
       end
 
       # Whether the method is of an implementation, with its declaration in a specification
-      def linked?(node :: AST::DefNode | AST::LemmaNode) → bool
-        @linked.key?(node)
+      pure def linked?(node :: AST::DefNode | AST::LemmaNode) → bool
+        @linked.key?(AST.key(node))
       end
     end
 
     # A class or a module of a specification, with the declarations of its methods by `[name, singleton]`, and of its
-    # models by their names
-    data Specified(
-      path :: frozen Array⟨Symbol⟩,
-      methods :: Hash⟨[Symbol, bool], AST::DefNode⟩,
-      implemented :: Hash⟨[Symbol, bool], bool⟩,
-      models :: Hash⟨Symbol, AST::ModelNode⟩,
-      modeled :: Hash⟨Symbol, bool⟩
-    )
+    # models by their names, and what the implementations have of them
+    class Specified
+      let @path :: frozen Array⟨Symbol⟩
+      let @methods :: own Hash⟨[Symbol, bool], AST::DefNode⟩
+      let @implemented :: own Hash⟨[Symbol, bool], bool⟩
+      let @models :: own Hash⟨Symbol, AST::ModelNode⟩
+      let @modeled :: own Hash⟨Symbol, bool⟩
+
+      def initialize(path :: frozen Array⟨Symbol⟩) → void
+        @path = path
+        @methods = new Hash()
+        @implemented = new Hash()
+        @models = new Hash()
+        @modeled = new Hash()
+      end
+
+      attr_reader :path
+
+      pure def method_declaration(key :: [Symbol, bool]) → AST::DefNode?
+        @methods[key]
+      end
+
+      def declare_method(key :: [Symbol, bool], node :: AST::DefNode) → void
+        @methods[key] = node
+      end
+
+      pure def implemented?(key :: [Symbol, bool]) → bool
+        @implemented.key?(key)
+      end
+
+      def implement(key :: [Symbol, bool]) → void
+        @implemented[key] = true
+      end
+
+      # The first declaration of a model of the name
+      def declare_model(node :: AST::ModelNode) → void
+        unless @models.key?(node.name)
+          @models[node.name] = node
+        end
+      end
+
+      def model(name :: Symbol) → void
+        @modeled[name] = true
+      end
+
+      # The methods that are not implemented, but the abstract ones
+      pure def unimplemented → fresh Array⟨AST::DefNode⟩
+        let found = new Array⟨AST::DefNode⟩()
+        @methods.each do |key, declaration|
+          unless @implemented.key?(key) || declaration.modifier == :abstract
+            found << declaration
+          end
+        end
+        found
+      end
+
+      # The models that no instance variable is given to
+      pure def unmodeled → fresh Array⟨AST::ModelNode⟩
+        let found = new Array⟨AST::ModelNode⟩()
+        @models.each do |name, declared_model|
+          unless @modeled.key?(name)
+            found << declared_model
+          end
+        end
+        found
+      end
     end
 
-    ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor]
+    ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor] :: frozen Array⟨Symbol⟩
 
-    def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → unknown
+    def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
       new Linker().link(specifications, implementations)
     end
 
@@ -87,43 +147,49 @@ module Roupe
     end
 
     def link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
-      specifications.each { |program| collect(program.statements, []) }
-      let linked = implementations.map do |program|
-        program.with(statements: implement(program.statements, []))
+      modifies @linkage
+      let read = specifications.dup
+      read.each { |program| collect(program.statements, [] :: frozen Array⟨Symbol⟩) }
+      let implemented = implementations.dup
+      let linked = implemented.map do |program|
+        program.with(statements: implement(program.statements, [] :: frozen Array⟨Symbol⟩))
       end
+      let missing = new Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩()
+      let unmodeled = new Array⟨[frozen Array⟨Symbol⟩, AST::ModelNode]⟩()
       @specified.each_value do |specified|
-        specified.methods.each do |key, declaration|
-          unless specified.implemented[key] || declaration.modifier == :abstract
-            error("`#{method_name(specified.path, declaration)}` has no implementation", declaration.name_location)
-          end
-        end
-        specified.models.each do |name, declared_model|
-          unless specified.modeled[name]
-            error(
-              "the model `#{name}` of `#{specified.path.join("::")}` has no instance variable: write `model #{name} = @#{name}` in the implementation",
-              declared_model.name_location
-            )
-          end
-        end
+        specified.unimplemented.each { |declaration| missing << [specified.path, declaration] }
+        specified.unmodeled.each { |declared_model| unmodeled << [specified.path, declared_model] }
       end
-      new Result(implementations: linked, linkage: @linkage, diagnostics: @diagnostics)
+      missing.each do |path, declaration|
+        error("`#{method_name(path, declaration)}` has no implementation", declaration.name_location)
+      end
+      unmodeled.each do |path, declared_model|
+        error(
+          "the model `#{declared_model.name}` of `#{path.join("::")}` has no instance variable: write `model #{declared_model.name} = @#{declared_model.name}` in the implementation",
+          declared_model.name_location
+        )
+      end
+      let linkage = @linkage
+      @linkage = new Linkage()
+      new Result(implementations: linked, linkage: linkage, diagnostics: @diagnostics.dup)
     end
 
-    private def error(message :: view String, location :: Location) → fresh Array⟨Diagnostic⟩
+    private def error(message :: frozen String, location :: Location) → void
       @diagnostics << new Diagnostic(message: message, location: location)
     end
 
-    private def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
+    private pure def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
       "#{path.join("::")}#{node.singleton ? "." : "#"}#{node.name}"
     end
 
     # --- The specifications
 
     private def collect(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩) → void
+      decreases statements
       statements.body.each do |statement|
         case statement
         when AST::LemmaNode
-          let path = namespace + [statement.name]
+          let path = (namespace + [statement.name]).freeze
           if @lemmas.key?(path)
             error("`#{path.join("::")}` is already declared", statement.name_location)
           else
@@ -131,16 +197,19 @@ module Roupe
           end
           statement.contract.each { |clause| check_clause(clause) }
         when AST::ClassNode, AST::ModuleNode, AST::DataNode
-          let path = namespace + [statement.name]
-          let specified = (@specified[path] ||= new Specified(path: path, methods: new Hash(), implemented: new Hash(), models: new Hash(), modeled: new Hash()))
+          let path = (namespace + [statement.name]).freeze
+          unless @specified.key?(path)
+            @specified[path] = new Specified(path)
+          end
+          let specified = @specified.fetch(path)
           statement.body.body.each do |member|
             case member
             when AST::DefNode
-              let key = [member.name, member.singleton]
-              if specified.methods.key?(key)
+              let key = [member.name, member.singleton] :: [Symbol, bool]
+              if specified.method_declaration(key)
                 error("`#{method_name(path, member)}` is already declared", member.name_location)
               else
-                specified.methods[key] = member
+                specified.declare_method(key, member)
               end
               let formula = member.formula
               if formula
@@ -150,7 +219,7 @@ module Roupe
             when AST::InvariantNode, AST::ConstraintNode
               check_formula(member.formula)
             when AST::ModelNode
-              specified.models[member.name] ||= member
+              specified.declare_model(member)
             end
           end
           collect(statement.body, path)
@@ -181,6 +250,7 @@ module Roupe
     end
 
     private def check_formula(node :: AST::Spec::node) → void
+      decreases node
       case node
       when AST::Spec::InstanceVariable
         error("a specification does not read `#{node.name}`, which is of the implementation: declare a `model`", node.location)
@@ -188,7 +258,19 @@ module Roupe
         if receiver
           check_formula(receiver)
         end
-      when AST::Spec::Quantifier, AST::Spec::Sum
+      # Apart, as a field of a union of classes has no rank of the value of a class
+      when AST::Spec::Quantifier
+        node.binders.each do |binder|
+          let domain = binder.domain
+          if domain.is_a?(AST::Spec::Range)
+            check_formula(domain.left)
+            check_formula(domain.right)
+          else
+            check_formula(domain)
+          end
+        end
+        check_formula(node.body)
+      when AST::Spec::Sum
         node.binders.each do |binder|
           let domain = binder.domain
           if domain.is_a?(AST::Spec::Range)
@@ -223,7 +305,9 @@ module Roupe
         node.arguments.each { |argument| check_formula(argument) }
       when AST::Spec::Post
         check_formula(node.subject)
-      when AST::Spec::Sequence, AST::Spec::Set
+      when AST::Spec::Sequence
+        node.elements.each { |element| check_formula(element) }
+      when AST::Spec::Set
         node.elements.each { |element| check_formula(element) }
       when AST::Spec::Map
         node.entries.each do |entry|
@@ -241,38 +325,42 @@ module Roupe
     # --- The implementations
 
     private def implement(statements :: AST::StatementsNode, namespace :: view Array⟨Symbol⟩) → AST::StatementsNode
-      let body = statements.body.filter_map do |statement|
-        case statement
-        when AST::ClassNode
-          let path = namespace + [statement.name]
-          let specified = @specified[path]
-          if specified
-            if statement.superclass
-              error("the superclass of `#{path.join("::")}` is written in its specification", statement.superclass.location)
-            end
-            check_header(statement, path)
+      statements.with(body: statements.body.filter_map { |statement| implemented(statement, namespace) })
+    end
+
+    # A statement of an implementation with its methods linked, or nil where it is an error
+    private def implemented(statement :: AST::node, namespace :: view Array⟨Symbol⟩) → AST::node?
+      decreases statement
+      case statement
+      when AST::ClassNode
+        let path = namespace + [statement.name]
+        let specified = @specified.key?(path)
+        if specified
+          let superclass = statement.superclass
+          if superclass
+            error("the superclass of `#{path.join("::")}` is written in its specification", superclass.location)
           end
-          statement.with(body: members(statement.body, path, specified))
-        when AST::ModuleNode
-          let path = namespace + [statement.name]
-          let specified = @specified[path]
-          if specified
-            check_header(statement, path)
-          end
-          statement.with(body: members(statement.body, path, specified))
-        when AST::DataNode
-          let path = namespace + [statement.name]
-          statement.with(body: members(statement.body, path, nil))
-        when AST::ExternNode
-          error("`extern` is written in a specification, a `.roupe` file", statement.location)
-          nil
-        when AST::LemmaNode
-          lemma(statement, namespace)
-        else
-          statement
+          check_header(statement, path)
         end
+        statement.with(body: members(statement.body, path, specified))
+      when AST::ModuleNode
+        let path = namespace + [statement.name]
+        let specified = @specified.key?(path)
+        if specified
+          check_header(statement, path)
+        end
+        statement.with(body: members(statement.body, path, specified))
+      when AST::DataNode
+        let path = namespace + [statement.name]
+        statement.with(body: members(statement.body, path, false))
+      when AST::ExternNode
+        error("`extern` is written in a specification, a `.roupe` file", statement.location)
+        nil
+      when AST::LemmaNode
+        lemma(statement, namespace)
+      else
+        statement
       end
-      statements.with(body: body)
     end
 
     private def check_header(node :: AST::ClassNode | AST::ModuleNode, path :: view Array⟨Symbol⟩) → void
@@ -282,8 +370,10 @@ module Roupe
       end
     end
 
-    # The members of a class or a module of an implementation, which has a specification or is internal
-    private def members(statements :: AST::StatementsNode, path :: view Array⟨Symbol⟩, specified :: Specified?) → AST::StatementsNode
+    # The members of a class or a module of an implementation, which has a specification, where `specified` is true, or
+    # is internal
+    private def members(statements :: AST::StatementsNode, path :: view Array⟨Symbol⟩, specified :: bool) → AST::StatementsNode
+      decreases statements
       let body = statements.body.filter_map do |statement|
         case statement
         when AST::DefNode
@@ -304,18 +394,18 @@ module Roupe
           end
         when AST::ModelValueNode
           if specified
-            specified.modeled[statement.name] = true
+            @specified.fetch(path).model(statement.name)
           end
           statement
         when AST::CallNode
           if specified && statement.receiver.nil? && ATTRIBUTES.include?(statement.name)
-            attributes(statement, path, specified)
+            attributes(statement, path)
           end
           statement
         when AST::LemmaNode
           lemma(statement, path)
         when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::ExternNode
-          implement(new AST::StatementsNode(body: [statement], location: statement.location), path).body[0]
+          implemented(statement, path)
         else
           statement
         end
@@ -324,12 +414,13 @@ module Roupe
     end
 
     # The readers and the writers of `attr_reader :name` implement the methods of the specification
-    private def attributes(call :: AST::node, path :: view Array⟨Symbol⟩, specified :: Specified) → void
+    private def attributes(call :: AST::CallNode, path :: view Array⟨Symbol⟩) → void
+      let specified = @specified.fetch(path)
       call.arguments.each do |argument|
         unless argument.is_a?(AST::SymbolNode)
           next
         end
-        let names = new Array()
+        let names = new Array⟨Symbol⟩()
         if call.name == :attr_reader || call.name == :attr_accessor
           names << argument.value.to_sym
         end
@@ -337,9 +428,9 @@ module Roupe
           names << :"#{argument.value}="
         end
         names.each do |name|
-          let key = [name, false]
-          if specified.methods.key?(key)
-            specified.implemented[key] = true
+          let key = [name, false] :: [Symbol, bool]
+          if specified.method_declaration(key)
+            specified.implement(key)
           else
             error(
               "`#{path.join("::")}##{name}` is not in the specification of `#{path.join("::")}`: declare it there, or do not define it",
@@ -351,15 +442,16 @@ module Roupe
     end
 
     # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
-    private def method(node :: AST::DefNode, path :: view Array⟨Symbol⟩, specified :: Specified?) → AST::DefNode?
+    private def method(node :: AST::DefNode, path :: view Array⟨Symbol⟩, specified :: bool) → AST::DefNode?
       if node.trusted
         error("`trusted` is written in a specification, a `.roupe` file", node.name_location)
       end
       unless specified
         return node
       end
-      let key = [node.name, node.singleton]
-      let declaration = specified.methods[key]
+      let declared = @specified.fetch(path)
+      let key = [node.name, node.singleton] :: [Symbol, bool]
+      let declaration = declared.method_declaration(key)
       let name = method_name(path, node)
       unless declaration
         if node.visibility == :public
@@ -367,11 +459,11 @@ module Roupe
         end
         return node
       end
-      if specified.implemented[key]
+      if declared.implemented?(key)
         error("`#{name}` is already implemented", node.name_location)
         return nil
       end
-      specified.implemented[key] = true
+      declared.implement(key)
       if declaration.modifier == :abstract
         error("`#{name}` is `abstract` in the specification, and has no body", node.name_location)
         return nil
@@ -380,8 +472,9 @@ module Roupe
       if node.visibility != :public || node.modifier || node.final || node.pure
         error("the modifiers of `#{name}` are written in the specification", node.name_location)
       end
-      if node.type_parameters_location
-        error("the type parameters of `#{name}` are written in the specification", node.type_parameters_location)
+      let type_parameters_location = node.type_parameters_location
+      if type_parameters_location
+        error("the type parameters of `#{name}` are written in the specification", type_parameters_location)
       end
       let return_type = node.return_type
       if return_type
@@ -431,7 +524,7 @@ module Roupe
     # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
     # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
     private def lemma(node :: AST::LemmaNode, namespace :: view Array⟨Symbol⟩) → AST::LemmaNode?
-      let path = namespace + [node.name]
+      let path = (namespace + [node.name]).freeze
       let declaration = @lemmas[path]
       unless declaration
         return node
@@ -481,8 +574,13 @@ module Roupe
       end
       var typed = false
       let requireds = written.requireds.each_with_index.map do |parameter, index|
-        typed ||= !parameter.type.nil?
-        parameter.with(type: declared.requireds.fetch(index).type)
+        let declared_parameter = declared.requireds.fetch(index)
+        if parameter.is_a?(AST::RequiredParameterNode) && declared_parameter.is_a?(AST::RequiredParameterNode)
+          typed ||= !parameter.type.nil?
+          parameter.with(type: declared_parameter.type)
+        else
+          parameter
+        end
       end
       let optionals = written.optionals.each_with_index.map do |parameter, index|
         typed ||= !parameter.type.nil?
@@ -523,8 +621,8 @@ module Roupe
     end
 
     # The names of the parameters as they are written, as `amount`, `limit = `, `*rest`, `memo:`, `**options`, `&blk`
-    private def names(parameters :: AST::ParametersNode) → fresh Array⟨String⟩
-      let names = new Array⟨String⟩()
+    private pure def names(parameters :: AST::ParametersNode) → fresh Array⟨view String⟩
+      let names = new Array⟨view String⟩()
       parameters.requireds.each do |parameter|
         names << (parameter.is_a?(AST::RequiredParameterNode) ? parameter.name.to_s : "(…)")
       end

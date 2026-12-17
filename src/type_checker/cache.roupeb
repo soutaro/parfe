@@ -10,16 +10,16 @@ module Roupe
     # A proof that no check has read for `DAYS` days is removed. The errors of the files are not reported: a cache that
     # cannot be read has nothing, and one that cannot be written keeps nothing.
     class Cache
-      let @directory :: String
+      let @directory :: frozen String
 
       # The days that a proof is kept after a check read it last
-      DAYS = 30
+      DAYS = 30 :: Integer
 
       # The seconds of a day
-      DAY = 86_400
+      DAY = 86_400 :: Integer
 
       def initialize(directory :: view String) → void
-        @directory = directory
+        @directory = directory.dup.freeze
       end
 
       # What is kept of the task of the key, which is read now, or nil of a task that is not kept
@@ -68,8 +68,8 @@ module Roupe
         nil
       end
 
-      private def path(key :: view String) → fresh String
-        File.join(@directory, "proved", key[0, 2], key[2..])
+      private pure def path(key :: view String) → fresh String
+        File.join(@directory, "proved", key[0, 2] || "", key[2..] || "")
       end
     end
   end

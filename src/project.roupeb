@@ -14,21 +14,22 @@ module Roupe
     end
 
     # The `extern` declarations of Ruby's core, which every project reads
-    CORE = ::File.expand_path("prelude/core.roupe", __dir__).freeze
+    CORE = ::File.expand_path("prelude/core.roupe", __dir__ || ".").freeze :: frozen String
 
-    def self.load(path :: view String) → Project?
-      let settings = ::YAML.safe_load(::File.read(path))
-      unless settings.is_a?(::Hash)
+    def self.load(path :: view String) → Project
+      raises Error, SystemCallError, Psych::Exception
+      let settings = ::Roupe::Project.table(::YAML.safe_load(::File.read(path)))
+      unless settings
         raise new ::Roupe::Project::Error("#{path}: expected the settings")
       end
       let root = ::File.dirname(::File.expand_path(path))
-      let source = settings["source"]
-      let output = settings["output"]
-      let extern_directories = settings.fetch("extern", [])
-      unless source.is_a?(::String) && output.is_a?(::String)
+      let source = ::Roupe::Project.string(settings["source"])
+      let output = ::Roupe::Project.string(settings["output"])
+      unless source && output
         raise new ::Roupe::Project::Error("#{path}: `source` and `output` are the names of directories")
       end
-      unless extern_directories.is_a?(::Array) && extern_directories.all? { |directory| directory.is_a?(::String) }
+      let extern_directories = ::Roupe::Project.strings(settings.key?("extern") ? settings["extern"] : ([] :: frozen Array⟨String⟩))
+      unless extern_directories
         raise new ::Roupe::Project::Error("#{path}: `extern` is a list of the names of directories")
       end
       new ::Roupe::Project(
@@ -39,8 +40,48 @@ module Roupe
       )
     end
 
+    # The settings, which are a hash
+    pure def self.table(value :: unknown) → view Hash⟨unknown, unknown⟩?
+      case value
+      when ::Hash
+        value
+      else
+        nil
+      end
+    end
+
+    # A value of the settings that is a string
+    pure def self.string(value :: unknown) → view String?
+      case value
+      when ::String
+        value
+      else
+        nil
+      end
+    end
+
+    # A value of the settings that is a list of strings
+    pure def self.strings(value :: unknown) → fresh Array⟨view String⟩?
+      case value
+      when ::Array
+        let found = new Array⟨view String⟩()
+        let elements = value.dup
+        elements.each do |element|
+          case element
+          when ::String
+            found << element
+          else
+            return nil
+          end
+        end
+        found
+      else
+        nil
+      end
+    end
+
     # The path of a file to show, relative to the project
-    def relative(path :: view String) → fresh String
+    pure def relative(path :: view String) → fresh String
       path.delete_prefix(root + "/")
     end
   end

@@ -24,9 +24,9 @@ module Roupe
       var @read :: own Array⟨Symbol⟩
 
       # The operators of the formulas for the methods that compare
-      COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" }
+      COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" } :: frozen Hash⟨Symbol, Symbol⟩
 
-      ARITHMETIC = [:+, :-, :*, :/, :%]
+      ARITHMETIC = [:+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
 
       # The characters of a string literal
       data Characters(value :: frozen String)
@@ -267,7 +267,7 @@ module Roupe
         end
       end
 
-      private def joined(operator :: Symbol, left_node :: AST::node, right_node :: AST::node, location :: Location) → AST::Spec::Binary?
+      private def joined(operator :: Symbol, left_node :: AST::CallNode, right_node :: AST::CallNode | AST::StringNode, location :: Location) → AST::Spec::Binary?
         let left = expression(left_node)
         let right = expression(right_node)
         left && right ? new AST::Spec::Binary(operator: operator, left: left, right: right, location: location) : nil
@@ -275,7 +275,7 @@ module Roupe
 
       # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
       # text a formula says.
-      private def call(node :: AST::node) → AST::Spec::node?
+      private def call(node :: AST::CallNode) → AST::Spec::node?
         unless node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
           return nil
         end

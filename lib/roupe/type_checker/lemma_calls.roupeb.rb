@@ -15,52 +15,54 @@ module Roupe
 
       # The lemmas of the group of the lemma, in the order they are declared, or nil when it does not call itself
       def group(definition)
+
         groups = @groups
         unless groups
           groups = groups_of_lemmas
           @groups = groups
         end
-        groups[definition.name]
+        (groups[definition.name]).freeze
       end
 
       # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
       # names of their lemmas
       private def groups_of_lemmas
         definitions = @definitions.lemma_definitions
-        calls = ::Hash.new()
-        definitions.each do |definition|
+        numbers = ::Hash.new()
+        (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
+        edges = definitions.map do |definition|
           found = ::Array.new()
-          collect(definition.node.body || [].freeze, definition, found)
-          calls[definition.name] = found.uniq { |callee| callee.name }
+          body = definition.node.body
+          if body.is_a?(::Array)
+            body.each { |statement| collect(statement, definition, found) }
+          end
+          found.filter_map { |callee| numbers[callee.name] }.uniq.freeze
         end
-        state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(calls)
-        definitions.each { |definition| state.visit(definition) }
         groups = ::Hash.new()
-        state.components.each do |component|
+        ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
           first = component.fetch(0)
-          recursive = component.size > 1 || calls.fetch(first.name).any? { |callee| callee.name == first.name }
-          if recursive
-            ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
+          if component.size > 1 || edges.fetch(first).include?(first)
+            ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
         groups
       end
 
-      # The lemmas that the statements call
-      private def collect(statements, definition, found)
-        statements.each do |statement|
-          case statement
-          when ::Roupe::AST::AssertNode
-            lemma_use = statement.lemma
-            callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
-            if callee
-              found << callee
-            end
-          when ::Roupe::AST::ProofIfNode
-            collect(statement.then_body, definition, found)
-            collect(statement.else_body, definition, found)
+      # The lemmas that the statement calls
+      private def collect(statement, definition, found)
+
+
+        case statement
+        when ::Roupe::AST::AssertNode
+          lemma_use = statement.lemma
+          callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
+          if callee
+            found << callee
           end
+        when ::Roupe::AST::ProofIfNode
+          statement.then_body.each { |inner| collect(inner, definition, found) }
+          statement.else_body.each { |inner| collect(inner, definition, found) }
         end
       end
     end

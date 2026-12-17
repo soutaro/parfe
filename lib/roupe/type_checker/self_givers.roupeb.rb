@@ -14,6 +14,7 @@ module Roupe
 
       # The paths of the classes and the modules whose methods give `self`. The objects of `data` do not change.
       def classes
+
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
         handing = ::Hash.new()
         @definitions.class_definitions.each do |definition|
@@ -35,6 +36,7 @@ module Roupe
 
       # Whether the type `self` is in the types of the syntax
       private def self_type_in?(value)
+
         case value
         when ::Roupe::AST::Types::Self
           true
@@ -50,13 +52,14 @@ module Roupe
       end
 
       private def method_gives_self?(method, handing)
+
         node = method.node
         body = node ? node.body : nil
         unless node && body
           return false
         end
         # `self` at the end of a method that returns `self` is the receiver, as its caller has it
-        if node.return_type.is_a?(::Roupe::AST::Types::Self) && body.is_a?(::Roupe::AST::StatementsNode) && body.body[-1].is_a?(::Roupe::AST::SelfNode)
+        if node.return_type.is_a?(::Roupe::AST::Types::Self) && body.is_a?(::Roupe::AST::StatementsNode) && body.body.last.is_a?(::Roupe::AST::SelfNode)
           return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing) }
         end
         self_given?(body, handing)
@@ -64,6 +67,7 @@ module Roupe
 
       # Whether `self` is a value in the code, and not only the receiver of calls
       private def self_given?(value, handing)
+
         case value
         when ::Roupe::AST::SelfNode
           true
@@ -72,7 +76,10 @@ module Roupe
           if (receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)) && handing.key?(value.name)
             return true
           end
-          value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(::Roupe::AST::SelfNode)) && self_given?(field, handing) }
+          value.to_h.to_a.any? do |entry|
+            name, field = entry
+            !(name == :receiver && receiver.is_a?(::Roupe::AST::SelfNode)) && self_given?(field, handing)
+          end
         when ::Array
           value.any? { |element| self_given?(element, handing) }
         when ::Roupe::Location

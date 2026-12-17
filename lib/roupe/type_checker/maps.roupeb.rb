@@ -69,7 +69,7 @@ module Roupe
       # The name of the function of the term `body` of the element `variable`, which is a name
       def function(variable, body, elements, ty)
         origins = ::Array.new()
-        term = ::Roupe::TypeChecker::SMT.substitute(body, variable.name, ::Roupe::TypeChecker::SMT.name(::Roupe::TypeChecker::Maps::VARIABLE), origins)
+        term = ::Roupe::TypeChecker::SMT.substitute(body, variable.name, ::Roupe::TypeChecker::SMT.named(::Roupe::TypeChecker::Maps::VARIABLE), origins)
         key = term.to_s
         found = @functions[key]
         unless found
@@ -114,7 +114,7 @@ module Roupe
             used[function.name] = function
             origins.concat(function.origins)
           end
-          index = ::Roupe::TypeChecker::SMT.name(::Roupe::TypeChecker::Maps::INDEX)
+          index = ::Roupe::TypeChecker::SMT.named(::Roupe::TypeChecker::Maps::INDEX)
           size = ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)
           element = ::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [sequence, index].freeze)
           mapped = ::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [application, index].freeze)
@@ -178,7 +178,7 @@ module Roupe
 
       # The quantifier that says that the two sequences, of the sort `(Seq Value)`, have the same elements
       def self.same_elements(first, second)
-        index = ::Roupe::TypeChecker::SMT.name(::Roupe::TypeChecker::Maps::INDEX)
+        index = ::Roupe::TypeChecker::SMT.named(::Roupe::TypeChecker::Maps::INDEX)
         same = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [first, index].freeze), ::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [second, index].freeze))
         ::Roupe::TypeChecker::SMT::Quantifier.new(kind: :forall, variable: index, low: ::Roupe::TypeChecker::SMT.number(0), high: ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [first].freeze), body: same)
       end
