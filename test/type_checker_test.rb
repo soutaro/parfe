@@ -1211,6 +1211,107 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An `Array`, a `Hash`, or a `Set` that is frozen or only read gives the values of its type arguments only, so it is
+  # given where its type arguments are supertypes: `frozen Array⟨frozen String⟩` as `view Array⟨view String⟩`
+  def test_read_only_collections_are_covariant
+    assert_errors(
+      [
+        "6:17: expected `Array⟨view String⟩`, but `frozen Array⟨frozen String⟩`",
+        "26:7: `<<` is not pure, and cannot be called on `view Array⟨view String⟩`, which is only read"
+      ],
+      <<~ROUPE
+        class Words
+          def run(name :: String) → bool
+            let xs = ["a", "b"]
+            let h = { "a" => true }
+            let ok = read(xs, name) && look(h, name) && kept(new Array⟨frozen String⟩())
+            ok && shared(xs, name)
+          end
+
+          pure def read(xs :: view Array⟨view String⟩, name :: String) → bool
+            xs.include?(name)
+          end
+
+          pure def look(h :: frozen Hash⟨view String, bool⟩, name :: String) → bool
+            h[name] || false
+          end
+
+          pure def kept(xs :: frozen Array⟨view String⟩) → bool
+            xs.empty?
+          end
+
+          pure def shared(xs :: Array⟨view String⟩, name :: String) → bool
+            xs.include?(name)
+          end
+
+          def add(xs :: view Array⟨view String⟩, name :: String) → void
+            xs << name
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # `view T` of a type parameter is a value of it that is only read, as the key that `Hash#[]` looks up: a hash of
+  # `frozen String` keys is looked up with any string, and a literal finds a value in a `Hash⟨String, V⟩`
+  def test_keys_that_are_looked_up_are_read
+    assert_errors(
+      [
+        "9:23: expected `view String`, but `Integer`",
+        "31:14: expected `T`, but `view T`",
+        "36:11: `T` is `out`, but `has?` takes a value of it"
+      ],
+      <<~ROUPE
+        class Table
+          NAMES = { "foo" => 1 } :: frozen Hash⟨frozen String, Integer⟩
+
+          pure def look(name :: String, shown :: view String) → Integer
+            let a = NAMES[name] || 0
+            let b = NAMES.fetch(shown, 0)
+            let shared = new Hash⟨String, Integer⟩()
+            let c = shared["bar"] || 0
+            a + b + c + (NAMES[1] || 0)
+          end
+
+          pure def symbols → Integer?
+            ensures result = 1
+            let h = { a: 1 }
+            h[:a]
+          end
+        end
+
+        class Box⟨T⟩
+          let @items :: own Array⟨T⟩
+
+          def initialize → void
+            @items = new Array⟨T⟩()
+          end
+
+          pure def has?(item :: view T) → bool
+            @items.include?(item)
+          end
+
+          def put(item :: view T) → void
+            @items << item
+          end
+        end
+
+        class Shelf⟨out T⟩
+          pure def has?(item :: view T) → bool
+            false
+          end
+        end
+
+        class Use
+          pure def run(name :: String) → bool
+            let box = new Box⟨frozen String⟩()
+            box.has?(name)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # An exception that is not checked stops the program: `rescue` takes the checked ones only
   def test_exceptions_that_stop_the_program
     assert_errors(

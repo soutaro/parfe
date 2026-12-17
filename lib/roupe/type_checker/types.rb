@@ -109,10 +109,15 @@ module Roupe
         end
       end
 
-      # A type parameter
-      Variable = Data.define(:name) do
+      # A type parameter. `view T`, whose `ownership` is `:view`, is a value of `T` that is only read: of `T` where an
+      # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
+      Variable = Data.define(:name, :ownership) do
+        def initialize(**fields)
+          super(ownership: nil, **fields)
+        end
+
         def to_s
-          name.to_s
+          ownership ? "#{ownership} #{name}" : name.to_s
         end
       end
 
@@ -220,7 +225,12 @@ module Roupe
         end
         case subject
         when Variable
-          mapping.fetch(subject.name, subject)
+          argument = mapping.fetch(subject.name, nil)
+          if argument.nil?
+            subject
+          else
+            subject.ownership == :view ? viewed(argument) : argument
+          end
         when ClassInstance
           subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
         when Interface
@@ -245,6 +255,21 @@ module Roupe
             return_type: substitute(subject.return_type, mapping),
             raises: subject.raises.map { |exception| substitute(exception, mapping) }
           )
+        else
+          subject
+        end
+      end
+
+      # `view T` of the type of `T`: the objects of the classes are views, whatever they are of, as only read, and a
+      # type parameter is `view T` too. A type alias is not looked into, as `frozen` is not.
+      def self.viewed(subject)
+        case subject
+        when ClassInstance, Variable
+          subject.with(ownership: :view)
+        when Union
+          union(subject.types.map { |member| viewed(member) })
+        when Refinement
+          subject.with(base: viewed(subject.base))
         else
           subject
         end
@@ -338,7 +363,7 @@ module Roupe
       def self.substitute_read(subject, mapping, kept)
         case subject
         when Variable
-          argument = mapping.fetch(subject.name, subject)
+          argument = substitute(subject, mapping)
           kept.include?(subject.name) ? argument : read(argument)
         when ClassInstance
           arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }

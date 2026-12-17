@@ -63,7 +63,11 @@ module Roupe
         case subject
         when Types::Variable
           bound = bounds[subject.name]
-          bound ? bounded_by(bound, bounds) : subject
+          if bound
+            subject.ownership == :view ? Types.viewed(bounded_by(bound, bounds)) : bounded_by(bound, bounds)
+          else
+            subject
+          end
         when Types::Union
           Types.union(subject.types.map { |member| bounded_by(member, bounds) })
         when Types::Alias
@@ -184,7 +188,7 @@ module Roupe
         when Types::Variable
           # A type parameter is a subtype of what its upper bound is, and of a union with the parameter
           bound = @bounds[sub.name]
-          (bound ? subtype?(bound, sup) : false) || subtype_of_members?(sub, sup)
+          (bound ? subtype?(sub.ownership == :view ? Types.viewed(bound) : bound, sup) : false) || subtype_of_members?(sub, sup)
         else
           subtype_of_members?(sub, sup)
         end
@@ -236,7 +240,7 @@ module Roupe
           class_subtype?(sub, sup)
         when Types::Interface
           if sup.is_a?(Types::Interface)
-            sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments)
+            sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments, false)
           else
             object?(sup)
           end
@@ -272,8 +276,9 @@ module Roupe
             subtype?(Types::ClassInstance.new(name: [:Proc], arguments: []), sup)
           end
         when Types::Variable
-          # A value of a type parameter can be an object that is only read, which a shared `Object` is not
-          false
+          # A value of a type parameter can be an object that is only read, which a shared `Object` is not. `view T`
+          # takes the values of `T`.
+          sup.is_a?(Types::Variable) && sup.name == sub.name && sup.ownership == :view
         else
           # `self` and `instance` are subtypes only of themselves, and of the top types
           object?(sup)
@@ -315,7 +320,7 @@ module Roupe
             return false
           end
           ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
-          ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments) : false
+          ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments, read_only?(sup)) : false
         when Types::Interface
           # An object of an interface is shared, as one of a class without an ownership is
           unless ownership_subtype?(sub.ownership, nil) || immutable?(sub.name)
@@ -327,7 +332,7 @@ module Roupe
               mapping = mapping(definition.type_parameters, ancestor.arguments)
               definition.implements.any? do |implemented|
                 substituted = Types.substitute(implemented, mapping)
-                substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments)
+                substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments, false)
               end
             else
               false
@@ -338,8 +343,14 @@ module Roupe
         end
       end
 
-      # The type arguments, compared by the variance of the parameters
-      private def arguments_subtype?(name, subs, sups)
+      # An `Array`, a `Hash`, or a `Set` that is frozen or only read, which keeps no value that it is given, as its
+      # `pure` methods only compare what they take: its type arguments are those of `out`
+      def read_only?(subject)
+        [:frozen, :freezing, :view].include?(subject.ownership) && [[:Array], [:Hash], [:Set]].include?(subject.name)
+      end
+
+      # The type arguments, compared by the variance of the parameters, or as those of `out` where `read_only`
+      private def arguments_subtype?(name, subs, sups, read_only)
         definition = @definitions.class_definition(name)
         parameters = definition ? definition.type_parameters : []
         subs.each_with_index.all? do |sub, index|
@@ -348,7 +359,7 @@ module Roupe
             true
           else
             parameter = parameters[index]
-            case parameter ? parameter.variance : nil
+            case read_only ? :out : (parameter ? parameter.variance : nil)
             when :out
               subtype?(sub, sup)
             when :in
