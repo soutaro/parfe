@@ -1209,8 +1209,8 @@ module Roupe
         when AST::StringNode
           Types::ClassInstance.new(name: [:String], arguments: [], ownership: :frozen)
         when AST::InterpolatedStringNode
-          frozen = value.parts.all?(AST::StringNode)
-          Types::ClassInstance.new(name: [:String], arguments: [], ownership: frozen ? :frozen : nil)
+          written = value.parts.all?(AST::StringNode)
+          Types::ClassInstance.new(name: [:String], arguments: [], ownership: written ? :frozen : nil)
         when AST::SymbolNode
           Types::ClassInstance.new(name: [:Symbol], arguments: [])
         when AST::RegularExpressionNode, AST::InterpolatedRegularExpressionNode
