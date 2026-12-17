@@ -21,10 +21,15 @@ module Roupe
     end
 
     # Checks the tasks of a program in Ractors, which run at the same time: each is a worker with Z3 of its own, and
-    # takes a task when it has checked another
+    # takes a task when it has checked another. A worker sends its messages to the port of the Ractor that checks the
+    # tasks, which sends the numbers of the tasks to the port of the worker.
     class Workers
+      # The worker of the number has started, and receives the numbers of the tasks at `inbox`
+      Ready = Data.define(:worker, :inbox)
       # The task of the number is checked by the worker of the number, with the outcome
       Done = Data.define(:worker, :index, :outcome)
+      # The worker of the number has stopped with the exception
+      Failed = Data.define(:worker, :error)
 
       # `definitions` are of the declarations of the program, which are read. `count` is the number of the Ractors.
       def initialize(definitions, count)
@@ -36,71 +41,90 @@ module Roupe
       # The outcomes of the tasks, in their order
       def check(tasks)
         results = Ractor::Port.new
-        ractors = start(tasks, results)
+        workers = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
         waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
-        ractors.each { |worker| worker.send(waiting.shift) }
+        inboxes = {}
         outcomes = {}
-        while outcomes.size < tasks.size
+        # The workers that have not been sent nil, after which a worker stops Z3 and ends
+        running = workers.size
+        while running > 0
           message = results.receive
           case message
+          when Ready
+            inboxes[message.worker] = message.inbox
+            task = waiting.shift
+            give(message.inbox, task)
+            running -= task ? 0 : 1
           when Done
             outcomes[message.index] = message.outcome
-            # Without a task, the worker ends
-            ractors.fetch(message.worker).send(waiting.shift)
-          else
-            # A Ractor has ended, which the port is told as it monitors them
-            worker, ending = message
-            if ending == :aborted
-              ractors.each { |other| stop(other) }
-              # Raises the exception of the worker
-              worker.value
-            end
+            task = waiting.shift
+            give(inboxes.fetch(message.worker), task)
+            running -= task ? 0 : 1
+          when Failed
+            inboxes.each_value { |inbox| give(inbox, nil) }
+            raise message.error
           end
         end
-        # Each worker is sent nil after its last task, and stops Z3
-        ractors.each { |worker| worker.join }
+        workers.each { |worker| worker.value }
         tasks.each_index.map { |index| outcomes.fetch(index) }
       end
 
-      # Checks the tasks of the numbers that the Ractor is sent, until it is sent nil, and sends each outcome to
-      # `results`. A Ractor of `check` runs it.
+      # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
+      # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
       def self.work(definitions, tasks, results, number)
-        solver = SMT::Solver.new
+        inbox = Ractor::Port.new
         begin
-          worker = Worker.new(definitions, solver)
-          index = Ractor.receive
-          while index
-            results.send(Done.new(worker: number, index: index, outcome: worker.check(tasks.fetch(index))))
-            index = Ractor.receive
+          solver = SMT::Solver.new
+          begin
+            worker = Worker.new(definitions, solver)
+            results.send(Ready.new(worker: number, inbox: inbox))
+            index = inbox.receive
+            while index
+              results.send(Done.new(worker: number, index: index, outcome: worker.check(tasks.fetch(index))))
+              index = inbox.receive
+            end
+          ensure
+            solver.close
           end
-        ensure
-          solver.close
+        rescue Ractor::ClosedError
+          # The Ractor that checks the tasks has ended
+          nil
+        rescue StandardError => error
+          # The Ractor that checks the tasks raises it
+          report(results, Failed.new(worker: number, error: error))
         end
       end
 
-      # The Ractors of the workers, which `results` is told the ends of
+      # Sends that the worker has stopped, unless the Ractor that checks the tasks has ended
+      def self.report(results, failed)
+        begin
+          results.send(failed)
+        rescue Ractor::ClosedError
+          nil
+        end
+      end
+
+      # The Ractors of the workers
       private def start(tasks, results)
         # Ruby warns once that the Ractors are experimental, which is not about the program that is checked
         experimental = Warning[:experimental]
         Warning[:experimental] = false
         begin
           @count.times.map do |number|
-            worker = Ractor.new(@definitions, tasks, results, number) do |definitions, shared, port, index|
+            Ractor.new(@definitions, tasks, results, number) do |definitions, shared, port, index|
               Workers.work(definitions, shared, port, index)
             end
-            worker.monitor(results)
-            worker
           end
         ensure
           Warning[:experimental] = experimental
         end
       end
 
-      # Has the worker end after the task that it checks, unless it has ended
-      private def stop(worker)
+      # Sends the number of a task to the worker, or nil, after which it ends, unless it has ended
+      private def give(inbox, index)
         begin
-          worker.send(nil)
+          inbox.send(index)
         rescue Ractor::ClosedError
           nil
         end
