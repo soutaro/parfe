@@ -4152,9 +4152,10 @@ module Roupe
         known = known_objects(read, named.keys, making)
         terms = ::Hash.new()
         expanded_assertions = read.freeze.map { |assertion| expand(assertion, objects, known, making, terms) }
-        state_applications = ::Array.new()
-        expanded_assertions.each { |assertion| collect_applications(assertion, state_applications) }
-        expanded = expanded_assertions + observer_facts(state_applications.uniq)
+        # The observers say what they are of the states that the assertions observe only: each version of the state of
+        # a class has a state of each object that the query knows, and what they say of a state that no term observes
+        # changes no answer, as its observers can be any values that they say
+        expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
         expanded += data_facts(expanded)
         ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
       end
@@ -4516,6 +4517,13 @@ module Roupe
           end
         end
         facts.dup
+      end
+
+      # The states that the observations of the terms read, as `(Array#.3 xs)` of `(Array#size (Array#.3 xs))`
+      private def observed_states(terms)
+        observations = ::Array.new()
+        terms.dup.freeze.each { |term| collect_observations(term, observations) }
+        observations.filter_map { |observation| observation.arguments[0] }.uniq
       end
 
       # The observations `(Array#size s)` in the term
