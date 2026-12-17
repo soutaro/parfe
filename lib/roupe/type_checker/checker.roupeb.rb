@@ -1544,7 +1544,9 @@ module Roupe
         end
         value = typed.value
         if value
-          refined = refine(typed.type, value, typed.locals)
+          # The facts are asked of the members that are not of the expected type only
+          questioned = members(typed.type).reject { |member| subtype?(member, expected) }
+          refined = refine(typed.type, value, typed.locals, questioned.freeze)
           if subtype?(refined, expected)
             return typed.with(type: refined)
           end
@@ -1651,13 +1653,14 @@ module Roupe
         typed.with(locals: named.created(name), value: ::Roupe::TypeChecker::SMT.named(name))
       end
 
-      # The members of the type that the value can be, as the facts say
-      private def refine(subject, value, locals)
+      # The members of the type that the value can be, as the facts say of the members of `questioned`, or of all of
+      # them without it
+      private def refine(subject, value, locals, questioned = nil); questioned.freeze
         all = members(subject)
         if all.size < 2 || locals.facts.empty?
           return subject
         end
-        ::Roupe::TypeChecker::Types.union(all.select { |member| @verifier.possible?(locals.facts, @verifier.type_fact(value, member)) })
+        ::Roupe::TypeChecker::Types.union(all.select { |member| (questioned && !questioned.include?(member)) || @verifier.possible?(locals.facts, @verifier.type_fact(value, member)) })
       end
 
       # The value of a variable or a literal, which the checker knows without checking the node
