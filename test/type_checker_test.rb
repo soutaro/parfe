@@ -16017,6 +16017,47 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A refinement with a quantifier or a sum is written with the assertions of a query, for its indexes and its
+  # sequences, of a parameter, of a field of a `data`, and of a value that a call returns
+  def test_quantified_refinements
+    assert_errors [
+      "30:22: `starts` may not be `{ starts :: frozen Array⟨Integer⟩ where starts.size > 0 ∧ ∀ i ∈ 1...starts.size. starts.elements[i - 1] < starts.elements[i] }`"
+    ], <<~ROUPE
+      type ascending = { xs :: frozen Array⟨Integer⟩ where ∀ i ∈ 1...xs.size. xs.elements[i - 1] < xs.elements[i] }
+
+      data Steps(starts :: frozen Array⟨Integer⟩ where starts.size > 0 ∧ ∀ i ∈ 1...starts.size. starts.elements[i - 1] < starts.elements[i])
+      end
+
+      class Reader
+        pure def first(xs :: frozen Array⟨Integer⟩ where ∀ i ∈ 0...xs.size. xs.elements[i] > 0) → Integer
+          requires xs.size > 0
+          ensures result > 0
+          xs.fetch(0)
+        end
+
+        pure def increasing(steps :: Steps) → bool
+          requires steps.starts.size > 1
+          ensures result
+          steps.starts.fetch(0) < steps.starts.fetch(1)
+        end
+
+        pure def total(xs :: frozen Array⟨Integer⟩ where (Σ x ∈ xs.elements. x) = 10) → bool
+          ensures (Σ x ∈ xs.elements. x) > 5
+          true
+        end
+
+        pure def made → ascending
+          [1, 2, 3]
+        end
+
+        pure def wrong(starts :: frozen Array⟨Integer⟩) → Steps
+          requires starts.size > 1
+          new Steps(starts: starts)
+        end
+      end
+    ROUPE
+  end
+
   def test_refinements_of_parameters
     errors = check(<<~ROUPE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n

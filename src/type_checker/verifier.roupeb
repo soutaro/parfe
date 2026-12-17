@@ -270,13 +270,15 @@ module Roupe
         SMT.named(@values.fresh(label, subject))
       end
 
-      # The fact that the value has the type
-      def type_fact(value :: SMT::term, subject :: Types::ty) → SMT::term
+      # The fact that the value has the type. Without `quantified`, it leaves out the formulas of the refinements with
+      # quantifiers or sums, which are written for the query with its assertions (`quantified_refinements`), and not
+      # with the facts of the types that are found after them.
+      def type_fact(value :: SMT::term, subject :: Types::ty, quantified = true :: bool) → SMT::term
         modifies self
-        SMT.disjunction(members(subject).freeze.map { |member| member_fact(value, member) })
+        SMT.disjunction(members(subject).freeze.map { |member| member_fact(value, member, quantified) })
       end
 
-      private def member_fact(value :: SMT::term, member :: Types::ty) → SMT::term
+      private def member_fact(value :: SMT::term, member :: Types::ty, quantified :: bool) → SMT::term
         decreases trusted
         modifies self
         case member
@@ -301,7 +303,9 @@ module Roupe
         when Types::ClassInstance
           instance_of(member.name, value)
         when Types::Refinement
-          SMT.conjunction([type_fact(value, member.base), refinement_fact(member, value) || SMT.truth])
+          let fact = refinement_fact(member, value)
+          let written = fact && (quantified || !(SMT.quantified?(fact) || SMT.summed?(fact))) ? fact : SMT.truth
+          SMT.conjunction([type_fact(value, member.base, quantified), written])
         when Types::Tuple
           instance_of([:Array], value)
         when Types::Record
@@ -4109,7 +4113,7 @@ module Roupe
         let sums = new Sums()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
-        let recursion = @recursions.expand(given, @ending)
+        let recursion = @recursions.expand(given + quantified_refinements(given), @ending)
         let stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
@@ -4160,6 +4164,44 @@ module Roupe
         new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
       end
 
+      # The facts of the refinements with quantifiers or sums of the types of the values that the assertions name, which
+      # are written with the assertions, so that their quantifiers and sums are written for the indexes and the
+      # sequences of the query: the facts of the types of the values that the query has after them, as the fields of the
+      # objects that are expanded, leave those formulas out
+      private def quantified_refinements(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+        modifies self
+        let found = new Hash⟨frozen String, bool⟩()
+        let versioned = new Array⟨SMT::Apply⟩()
+        assertions.dup.freeze.each do |assertion|
+          SMT.names(assertion, found)
+          collect_applications(assertion, versioned)
+        end
+        let typed = new Array⟨[SMT::term, Types::ty]⟩()
+        found.each_key do |name|
+          let declared = @values.type_of(name)
+          if declared
+            typed << [SMT.named(name), declared]
+          end
+        end
+        versioned.uniq.each do |application|
+          let version = @values.version(application.function)
+          if version
+            typed << [application, version.type]
+          end
+        end
+        let facts = new Array⟨SMT::term⟩()
+        typed.each do |entry|
+          let value, declared = entry
+          if members(declared).any? { |member| member.is_a?(Types::Refinement) }
+            let fact = type_fact(value, declared)
+            if SMT.quantified?(fact) || SMT.summed?(fact)
+              facts << fact
+            end
+          end
+        end
+        facts
+      end
+
       # The names of the values in the assertions, the applications in them, and the facts of their types
       private def query_types(expanded :: frozen Array⟨SMT::term⟩) → Typing
         modifies self
@@ -4176,12 +4218,12 @@ module Roupe
         let variables = found.keys.select { |name| !@values.type_of(name).nil? }.freeze
         let type_facts = variables.filter_map do |name|
           let declared = @values.type_of(name)
-          declared ? type_fact(SMT.named(name), declared) : nil
+          declared ? type_fact(SMT.named(name), declared, false) : nil
         end
         applications.uniq.freeze.each do |application|
           let version = application.is_a?(SMT::Apply) ? @values.version(application.function) : nil
           if version
-            type_facts << type_fact(application, version.type)
+            type_facts << type_fact(application, version.type, false)
           end
         end
         # The values of the measures that call themselves are of their types
@@ -4190,14 +4232,14 @@ module Roupe
         recursive.uniq.freeze.each do |application|
           let function = @recursions.function(application.function)
           if function && function.sort == "Value"
-            type_facts << type_fact(application, function.type)
+            type_facts << type_fact(application, function.type, false)
             applications << application
           end
         end
         observations.uniq.freeze.each do |observation|
           let observed_type = observation.is_a?(SMT::Apply) ? @values.observer(observation.function) : nil
           if observed_type
-            type_facts << type_fact(observation, observed_type)
+            type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
         end
@@ -4210,7 +4252,7 @@ module Roupe
           let index = element.arguments[1]
           if element_type && sequence && index
             let within = SMT.conjunction([SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [sequence])])])
-            type_facts << SMT.implication(within, type_fact(element, element_type))
+            type_facts << SMT.implication(within, type_fact(element, element_type, false))
           end
           applications << element
         end
@@ -4220,7 +4262,7 @@ module Roupe
         looked_up.uniq.freeze.each do |looked|
           let value_type = @map_values[looked.to_s]
           if value_type
-            type_facts << SMT.implication(SMT.negation(SMT.equality(looked, nil_value)), type_fact(looked, value_type))
+            type_facts << SMT.implication(SMT.negation(SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
           end
           applications << looked
         end
@@ -4231,7 +4273,7 @@ module Roupe
           let member_type = @set_members[selection.arguments.fetch(0).to_s]
           let member = selection.arguments.fetch(1)
           if member_type
-            type_facts << SMT.implication(selection, type_fact(member, member_type))
+            type_facts << SMT.implication(selection, type_fact(member, member_type, false))
             applications << member
           end
         end
