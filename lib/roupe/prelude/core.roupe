@@ -202,6 +202,7 @@ extern
     pure def clamp(min :: Integer, max :: Integer) → Integer
   end
   class Float < Numeric
+    INFINITY :: Float
     pure def +(other :: Integer | Float) → Float
     pure def -(other :: Integer | Float) → Float
     pure def *(other :: Integer | Float) → Float
@@ -884,6 +885,7 @@ extern
       raises IOError, SystemCallError
   end
   class File < IO
+    NULL :: frozen String
     def self.read(path :: view String, encoding: nil :: view String?) → String
       raises SystemCallError
     def self.write(path :: view String, content :: view String) → Integer
@@ -1371,6 +1373,7 @@ extern
   STDERR :: IO
   ARGV :: Array⟨String⟩
   RUBY_VERSION :: String
+  RUBY_DESCRIPTION :: frozen String
 end
 
 extern "strscan"

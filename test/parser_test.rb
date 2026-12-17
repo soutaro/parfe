@@ -1528,10 +1528,12 @@ end"
     assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
   end
 
-  # The files of the checker are Ruby that Roupe parses too, which is a step to checking them with Roupe
+  # The files of the compiler, in src/, are Roupe, which `rake compile` compiles to lib/roupe
   def test_files_of_the_checker
-    library = ::File.expand_path("../lib", __dir__)
-    failed = ::Dir.glob("**/*.rb", base: library).sort.filter_map do |name|
+    library = ::File.expand_path("../src", __dir__)
+    names = ::Dir.glob("**/*.roupeb", base: library).sort
+    refute_empty names
+    failed = names.filter_map do |name|
       parse(::File.read(::File.join(library, name)))
       nil
     rescue ::Roupe::SyntaxError => error

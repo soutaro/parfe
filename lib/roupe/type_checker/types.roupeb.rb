@@ -1,0 +1,472 @@
+# shareable_constant_value: literal
+
+module Roupe
+  module TypeChecker
+    # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are
+    # absolute paths.
+    module Types
+      # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
+      # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
+      # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
+      # the representation or shared, and `:frozen` for one that does not change. `:freezing` is the type of a place
+      # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
+      # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
+      ClassInstance = ::Data.define(:name, :arguments, :ownership) do
+        def initialize(**fields)
+          super(ownership: nil, **fields)
+        end
+
+        def to_s
+          ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : "".freeze
+          "#{ownership_text}#{::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)}"
+        end
+      end
+
+      # The class itself, as the value of the constant `Array`
+      ClassSingleton = ::Data.define(:name) do
+        def to_s
+          "singleton(#{name.join("::".freeze)})"
+        end
+      end
+
+      # `Each⟨Integer⟩`
+      Interface = ::Data.define(:name, :arguments) do
+        def to_s
+          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)
+        end
+      end
+
+      # A type alias, which is expanded where its structure matters. One named `DIFFERENCE` is `ty ∖ (Union | Bottom)`,
+      # of its two arguments, which the definitions expand once they know the classes.
+      Alias = ::Data.define(:name, :arguments) do
+        def to_s
+          if name == ::Roupe::TypeChecker::Types::DIFFERENCE
+            ty = arguments.fetch(0)
+            removed = arguments.fetch(1)
+            removed_text = removed.is_a?(::Roupe::TypeChecker::Types::Union) || removed.is_a?(::Roupe::TypeChecker::Types::Function) || ::Roupe::TypeChecker::Types.difference?(removed) ? "(#{removed})" : removed.to_s
+            type_text = ty.is_a?(::Roupe::TypeChecker::Types::Union) || ty.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{ty})" : ty.to_s
+            return "#{type_text} ∖ #{removed_text}"
+          end
+          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)
+        end
+      end
+
+      # The name of the aliases of differences, which no alias of a program has
+      DIFFERENCE = [:"∖"].freeze
+
+      def self.difference(ty, removed)
+        ::Roupe::TypeChecker::Types::Alias.new(name: ::Roupe::TypeChecker::Types::DIFFERENCE, arguments: [ty, removed].freeze)
+      end
+
+      def self.difference?(subject)
+        subject.is_a?(::Roupe::TypeChecker::Types::Alias) && subject.name == ::Roupe::TypeChecker::Types::DIFFERENCE
+      end
+
+      # Its members are not unions, and are different
+      Union = ::Data.define(:types) do
+        def to_s
+          types.map { |member| member.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{member})" : member.to_s }.join(" | ".freeze)
+        end
+      end
+
+      Tuple = ::Data.define(:types) do
+        def to_s
+          "[#{types.map { |member| member.to_s }.join(", ".freeze)}]"
+        end
+      end
+
+      Record = ::Data.define(:fields) do
+        def to_s
+          "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ".freeze)} }"
+        end
+      end
+
+      # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
+      # formula is read in `context`.
+      Refinement = ::Data.define(:base, :name, :formula, :context) do
+        def to_s
+          "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ".freeze)} }"
+        end
+      end
+
+      # `λ(T) [self: B] → U raises E`
+      Function = ::Data.define(:parameters, :self_type, :return_type, :raises) do
+        def initialize(**fields)
+          super(self_type: nil, **fields)
+        end
+
+        def to_s
+          binding = self_type ? " [self: #{self_type}]" : "".freeze
+          exceptions = self.raises.empty? ? "".freeze : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ".freeze)}"
+          "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ".freeze)})#{binding} → #{return_type}#{exceptions}"
+        end
+      end
+
+      # `:paid`, `"a"`, `1`, `true`
+      Literal = ::Data.define(:value) do
+        def to_s
+          value.inspect
+        end
+      end
+
+      # A type parameter. `view T`, whose `ownership` is `:view`, is a value of `T` that is only read: of `T` where an
+      # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
+      Variable = ::Data.define(:name, :ownership) do
+        def initialize(**fields)
+          super(ownership: nil, **fields)
+        end
+
+        def to_s
+          ownership ? "#{ownership} #{name}" : name.to_s
+        end
+      end
+
+      Nil = ::Data.define do
+        def to_s
+          "nil".freeze
+        end
+      end
+
+      Bool = ::Data.define do
+        def to_s
+          "bool".freeze
+        end
+      end
+
+      Void = ::Data.define do
+        def to_s
+          "void".freeze
+        end
+      end
+
+      # The top type, whose values must be narrowed before they are used
+      Unknown = ::Data.define do
+        def to_s
+          "unknown".freeze
+        end
+      end
+
+      # The type of the expressions that do not return, as `return` and `raise`
+      Bottom = ::Data.define do
+        def to_s
+          "bottom".freeze
+        end
+      end
+
+      # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
+      # does not cause more
+      Invalid = ::Data.define do
+        def to_s
+          "unknown".freeze
+        end
+      end
+
+      # The type of the receiver
+      SelfType = ::Data.define do
+        def to_s
+          "self".freeze
+        end
+      end
+
+      # The instance of the class of the receiver
+      InstanceType = ::Data.define do
+        def to_s
+          "instance".freeze
+        end
+      end
+
+      # Written without the leading `::`, as in the source
+      def self.name_with_arguments(name, arguments)
+        path = name.join("::".freeze)
+        arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ".freeze)}⟩"
+      end
+
+      # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
+      def self.union(types)
+        members = ::Array.new()
+        # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
+        large = types.sum { |each_type| each_type.is_a?(::Roupe::TypeChecker::Types::Union) ? each_type.types.size : 1 } > 8
+        seen = ::Hash.new()
+        types.each do |each_type|
+          flattened = each_type.is_a?(::Roupe::TypeChecker::Types::Union) ? each_type.types : [each_type].freeze
+          flattened.each do |member|
+            unless member.is_a?(::Roupe::TypeChecker::Types::Bottom) || (large ? seen.key?(member) : members.include?(member))
+              if large
+                seen[member] = true
+              end
+              members << member
+            end
+          end
+        end
+        if members.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
+          return ::Roupe::TypeChecker::Types::Invalid.new
+        end
+        if members.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Unknown) }
+          return ::Roupe::TypeChecker::Types::Unknown.new
+        end
+        case members.size
+        when 0
+          ::Roupe::TypeChecker::Types::Bottom.new
+        when 1
+          members.fetch(0)
+        else
+          ::Roupe::TypeChecker::Types::Union.new(types: members)
+        end
+      end
+
+      def self.optional(subject)
+        union([subject, ::Roupe::TypeChecker::Types::Nil.new].freeze)
+      end
+
+      # Replaces the type variables
+      def self.substitute(subject, mapping)
+        if mapping.empty?
+          return subject
+        end
+        case subject
+        when ::Roupe::TypeChecker::Types::Variable
+          argument = mapping.fetch(subject.name, nil)
+          if argument.nil?
+            subject
+          else
+            subject.ownership == :view ? viewed(argument) : argument
+          end
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| substitute(member, mapping) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.with(types: subject.types.map { |member| substitute(member, mapping) })
+        when ::Roupe::TypeChecker::Types::Record
+          fields = ::Hash.new()
+          subject.fields.each { |name, field| fields[name] = substitute(field, mapping) }
+          subject.with(fields: fields)
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: substitute(subject.base, mapping))
+        when ::Roupe::TypeChecker::Types::Function
+          binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute(parameter, mapping) },
+            self_type: binding ? substitute(binding, mapping) : nil,
+            return_type: substitute(subject.return_type, mapping),
+            raises: subject.raises.map { |exception| substitute(exception, mapping) }
+          )
+        else
+          subject
+        end
+      end
+
+      # `view T` of the type of `T`: the objects of the classes are views, whatever they are of, as only read, and a
+      # type parameter is `view T` too. A type alias is not looked into, as `frozen` is not.
+      def self.viewed(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Variable
+          subject.with(ownership: :view)
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| viewed(member) })
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: viewed(subject.base))
+        else
+          subject
+        end
+      end
+
+      # The type with the ownership `from` replaced with `to`, as another object sees it: a parameter of the
+      # representation of the receiver takes a new object. `read` is what it sees of a result.
+      # The place of a type that is written `frozen T`, as a member of a union or the base of a refinement, which
+      # freezes what it takes. A type alias is not looked into, as Ruby freezes where `frozen` is written.
+      def self.freezing(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          subject.ownership == :frozen ? subject.with(ownership: :freezing) : subject
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| freezing(member) })
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: freezing(subject.base))
+        else
+          subject
+        end
+      end
+
+      def self.adapt(subject, from, to)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
+          subject.with(arguments: arguments, ownership: subject.ownership == from ? to : subject.ownership)
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| adapt(member, from, to) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.with(types: subject.types.map { |member| adapt(member, from, to) })
+        when ::Roupe::TypeChecker::Types::Record
+          fields = ::Hash.new()
+          subject.fields.each { |name, field| fields[name] = adapt(field, from, to) }
+          subject.with(fields: fields)
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: adapt(subject.base, from, to))
+        when ::Roupe::TypeChecker::Types::Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
+            return_type: adapt(subject.return_type, from, to)
+          )
+        else
+          subject
+        end
+      end
+
+      # The type as one that only reads the representation sees it: an object of the representation is a view. So is
+      # a shared object with one in a type argument, as `Array⟨own T⟩`: it would take a view as an element, which
+      # the object that has it reads as one of its own.
+      def self.read(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          arguments = subject.arguments.map { |argument| read(argument) }
+          ownership = subject.ownership
+          if ownership == :own || (ownership.nil? && arguments != subject.arguments)
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| read(member) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.with(types: subject.types.map { |member| read(member) })
+        when ::Roupe::TypeChecker::Types::Record
+          fields = ::Hash.new()
+          subject.fields.each { |name, field| fields[name] = read(field) }
+          subject.with(fields: fields)
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: read(subject.base))
+        when ::Roupe::TypeChecker::Types::Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| read(parameter) },
+            return_type: read(subject.return_type)
+          )
+        else
+          subject
+        end
+      end
+
+      # Replaces the type variables in the type arguments of a type that is read, where an object of the
+      # representation is in an object that does not have it: `Array⟨T⟩` of `own T` is `Array⟨view T⟩`, and an object
+      # whose type arguments change so is a view, unless it is new. `kept` are the variables whose objects are new.
+      def self.substitute_read(subject, mapping, kept)
+        case subject
+        when ::Roupe::TypeChecker::Types::Variable
+          argument = substitute(subject, mapping)
+          kept.include?(subject.name) ? argument : read(argument)
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
+          ownership = subject.ownership
+          if (ownership.nil? || ownership == :own) && arguments != subject.arguments.map { |argument| substitute(argument, mapping) }
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when ::Roupe::TypeChecker::Types::Record
+          fields = ::Hash.new()
+          subject.fields.each { |name, field| fields[name] = substitute_read(field, mapping, kept) }
+          subject.with(fields: fields)
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: substitute_read(subject.base, mapping, kept))
+        when ::Roupe::TypeChecker::Types::Function
+          binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute_read(parameter, mapping, kept) },
+            self_type: binding ? substitute_read(binding, mapping, kept) : nil,
+            return_type: substitute_read(subject.return_type, mapping, kept),
+            raises: subject.raises.map { |exception| substitute_read(exception, mapping, kept) }
+          )
+        else
+          subject
+        end
+      end
+
+      # Replaces `self` and `instance` with the types of the receiver
+      def self.bind_self(subject, receiver, instance_type)
+        case subject
+        when ::Roupe::TypeChecker::Types::SelfType
+          receiver
+        when ::Roupe::TypeChecker::Types::InstanceType
+          instance_type
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when ::Roupe::TypeChecker::Types::Union
+          union(subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when ::Roupe::TypeChecker::Types::Refinement
+          subject.with(base: bind_self(subject.base, receiver, instance_type))
+        when ::Roupe::TypeChecker::Types::Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
+            return_type: bind_self(subject.return_type, receiver, instance_type)
+          )
+        else
+          subject
+        end
+      end
+
+      # The names of the classes, the interfaces, and the aliases in the type
+      def self.names(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+          [subject.name].freeze + subject.arguments.flat_map { |argument| names(argument) }
+        when ::Roupe::TypeChecker::Types::ClassSingleton
+          [subject.name].freeze
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.flat_map { |member| names(member) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.values.flat_map { |field| names(field) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          names(subject.base)
+        when ::Roupe::TypeChecker::Types::Function
+          subject.parameters.flat_map { |parameter| names(parameter) } + names(subject.return_type)
+        else
+          [].freeze
+        end
+      end
+
+      # The type variables in the type
+      def self.variables(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Variable
+          [subject.name].freeze
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.flat_map { |member| variables(member) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.values.flat_map { |field| variables(field) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          variables(subject.base)
+        when ::Roupe::TypeChecker::Types::Function
+          subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
+        else
+          [].freeze
+        end
+      end
+    end
+  end
+end

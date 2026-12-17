@@ -1,0 +1,8946 @@
+# shareable_constant_value: literal
+
+module Roupe
+  module TypeChecker
+    # Where the code is: the class whose instance variables it sees, `self`, the namespaces of the names, the type
+    # parameters, and the method with its return type and block
+    #
+    # - `raised` collects the checked exceptions that the code raises, and `rescued` is the exception of the `rescue` clause.
+    # - `breaks` collects the values of `break` in the loop or the block, with the states where it leaves, and `nexts`
+    #   the values of `next` in the block, which `next_type` checks when the type of the block is known.
+    # - In an escaping block or a lambda, `escaping` is `:block` or `:lambda`, and `outer` has the variables outside it.
+    # - In a method, `frame` has what its contract needs. `rescues` are the exceptions that the enclosing `rescue`
+    #   clauses take, and `loop_invariants` the invariants of the enclosing loop, and `loop_decreasing` the terms of
+    #   its `decreases` where the round begins. `keeping` are the objects that the enclosing block keeps, as the method
+    #   of its call says, with their states where the round begins.
+    # - `cleanup` is what the code leaves the method through, the innermost last: the enclosing `ensure` clauses, which
+    #   run then, and the calls whose blocks it is in. `round_cleanup` are the `ensure` clauses inside the enclosing loop
+    #   or block, which run where `break` and `next` leave it.
+    # - `held` are the variables from before the enclosing loops, blocks, and bodies with `rescue`, where the code runs
+    #   again or stops midway: the result of a method that returns `self` of a new object of them is only read there.
+    # - `takes` are the instance variables of `unique T` whose objects the enclosing loop or block takes: they are
+    #   assigned again where a round ends. `in_use` is the instance variable of `unique T` whose object the call that
+    #   is checked changes in place, for its block.
+    # - `keeps` is whether the enclosing loop or block calls the block of the method, or is the block of a call that
+    #   needs the invariants of the class: they hold where a round of it ends. `during` is what the method of the
+    #   call that is checked does while its block runs, for its block.
+    # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor, and `unending` whether it
+    #   is the body itself or a block of a call there, which may not end, and not a lambda or an escaping block there.
+    Context = ::Data.define(
+      :class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping,
+      :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
+      :during, :isolated, :unending
+    ) do
+      def initialize(**fields)
+        super(
+          class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
+          escaping: nil, frame: nil, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, keeping: [].freeze, held: [].freeze, takes: [].freeze,
+          in_use: nil, keeps: false, during: nil, isolated: false, unending: false, **fields
+        )
+      end
+    end
+
+    # The method whose body is checked, with what its contract needs: the state at its entry, the instance variables it
+    # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
+    # with the type of `self` that its formula reads, and the context of the types in its
+    # contract. `decreasing` is its `decreases` where it begins, which the calls of the methods that call it decrease.
+    Frame = ::Data.define(
+      :method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type,
+      :decreasing
+    ) do
+      def initialize(**fields)
+        super(decreasing: nil, **fields)
+      end
+    end
+
+    # `decreases` of a method, with its terms where the method begins and the texts of the values that they read
+    Decreasing = ::Data.define(:clause, :terms, :labels)
+
+    # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
+    # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
+    # (`@cart.@state`)
+    Footprint = ::Data.define(:fields, :objects, :object_fields, :field_paths, :held, :whole)
+
+    # The states of a call of a method as its callers know them: where it begins, where it returns, with `result` for
+    # what it returns, and where it raises each exception
+    InheritedCall = ::Data.define(:pre, :returned, :raised, :result)
+
+    # An instance variable of the objects of a class, with the field of its values
+    InstanceField = ::Data.define(:name, :variable, :family)
+
+    # A checked exception raised at the location. `locals` is the state where it is raised, when the code between there
+    # and a `rescue` clause changes nothing: a clause that takes the exception starts with it.
+    Raised = ::Data.define(:type, :location, :locals) do
+      def initialize(**fields)
+        super(locals: nil, **fields)
+      end
+    end
+
+    # An `ensure` clause that the code leaves through, with the context of its `begin` and the names of the variables
+    # from before it, which the clause sees wherever its body is left. `found` collects the errors of the clause where
+    # it runs after the code has left.
+    Cleanup = ::Data.define(:clause, :context, :variables, :found)
+
+    # An error of an `ensure` clause where it runs after the code has left, with the words of how it has
+    Left = ::Data.define(:diagnostic, :by)
+
+    # A call whose block the code is in, with the context of the call. The code that leaves the block leaves the method
+    # of the call, which runs its own `ensure` clauses then: `families` are the fields that it can change, and `keeps`
+    # is whether it needs the invariants of the class, as `During` says.
+    Running = ::Data.define(:context, :families, :keeps)
+
+    # A method found for a call, with the type arguments of its class
+    Found = ::Data.define(:method, :mapping)
+
+    # What `when x` of a `case` says of the value of its subject: `fact` holds where the clause is taken, and its
+    # negation where it is not, if `exact`
+    WhenTest = ::Data.define(:fact, :exact)
+
+    # The type of a call, the variables after it, the types inferred for the type parameters, the overload that the
+    # arguments chose, and the values of the arguments that the checker knows. `block` is the block that the method
+    # calls, as it is written at the call or for `&:name`, and `broken` whether a `break` in it leaves the method.
+    # `entry` is the state where the method begins: after the arguments, and before the block, which the method calls.
+    # `changes` is whether the block can change an object that is there while the method runs.
+    #
+    # `type_arguments` has the types inferred for the type parameters of the method, by their names.
+    Called = ::Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes, :type_arguments) do
+      def initialize(**fields)
+        super(block: nil, broken: false, changes: false, type_arguments: {}.freeze, **fields)
+      end
+    end
+
+    # What the method of a call does while its block runs: `families` are the fields that it can change before it
+    # calls the block, and `keeps` is whether the invariants of the class hold before the call, so that they hold
+    # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
+    # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
+    # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
+    During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
+      def initialize(**fields)
+        super(receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, **fields)
+      end
+    end
+
+    # A value that a block is given, as `blk takes elements` says: `term`, of which `fact` holds, or nil, as that the
+    # index of an element is within the sequence
+    Given = ::Data.define(:term, :fact)
+
+    # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
+    # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
+    Keeping = ::Data.define(:bound, :label, :method_name, :pairs, :hint) do
+      def initialize(**fields)
+        super(method_name: nil, pairs: [].freeze, hint: "".freeze, **fields)
+      end
+    end
+
+    # How a call reads the types of the method that it calls. `renaming` gives the type parameters of the method new
+    # variables, with the type arguments of the receiver, and `kept` is the same with those that take what the method
+    # keeps, of a method that changes its receiver, `changing`: `keeper` is the receiver with them. `seen` are the type
+    # arguments of the receiver as the call sees them. `foreign` is whether the receiver is another object than `self`,
+    # and `freezing` whether the method freezes what its parameters of `frozen T` take.
+    CallTypes = ::Data.define(:receiver_type, :keeper, :renaming, :kept, :seen, :foreign, :changing, :freezing)
+
+    # A part of the program that is checked on its own: the body of a method, a lemma with its proof, or a measure,
+    # which `node` is, with the context of the body of the class or of the file where it is written. `group` is the
+    # names of the lemmas that call each other with a lemma in their proofs, in the order they are declared, or nil.
+    # Its check reads them, the declarations, which are the definitions without the bodies and the proofs, and its own
+    # code, and nothing that the check of another task finds, so the tasks are checked in any order, each by a checker
+    # of its own, and what is found of one is the same whatever the other bodies and proofs are.
+    # `declared`, `reported`, and `trusted` are the numbers of the errors of the definitions, of the errors of the
+    # checker, and of the methods that the proofs trust, which the code before the task in the files has: those of the
+    # task are after them.
+    Task = ::Data.define(:node, :context, :group, :declared, :reported, :trusted) do
+      # The bytes of the code, which tell the tasks that take long
+      def size
+        location = node.location
+        location.end_pos - location.start_pos
+      end
+    end
+
+    # What a checker has found: the errors of the definitions and its own, the methods of `extern` that the code calls,
+    # the error of the first proof that Z3 did not run for, the calls of the methods of the program in the bodies that
+    # it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other,
+    # and the locations of the loops with `decreases trusted`, whose end is not proved
+    Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops) do
+      def initialize(**fields)
+        super(loops: [].freeze, **fields)
+      end
+    end
+
+    # Checks the code of the files: the method bodies, and the statements in class bodies and at the top level
+    class Checker
+      # The calls in class bodies that declare members, which the definitions have read
+      DECLARING_CALLS = [:attr_reader, :attr_writer, :attr_accessor, :private_constant].freeze
+
+      # What an error of an `ensure` clause says after its message, before how the code has left
+      CLEANUP_MARK = ", where the `ensure` clause runs after ".freeze
+
+      def initialize(definitions, solver)
+        @definitions = definitions
+        # The subtyping with the type parameters where the checked code is
+        @subtyping = ::Roupe::TypeChecker::Subtyping.new(definitions)
+        @diagnostics = ::Array.new()
+        @counter = 0
+        @values = ::Roupe::TypeChecker::Values.new
+        # The contracts are read without the type parameters of the code
+        @verifier = ::Roupe::TypeChecker::Verifier.new(definitions, ::Roupe::TypeChecker::Subtyping.new(definitions), @values, @diagnostics, solver)
+        # The fields of the objects that the objects of each class own, which a call that changes the object can change
+        @represented = ::Hash.new()
+        # Whether each `initialize`, by its node, can give `self` to another object
+        @giving = ::Hash.new()
+        @giving.compare_by_identity
+        # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
+        # name can change, which are computed once
+        @related = ::Hash.new()
+        # The classes whose instance variables an object of each class, module, or interface can have
+        @field_classes = ::Hash.new()
+        # The invariants of the classes that inherit each class
+        @subclass_invariants = ::Hash.new()
+        # What `==` of the objects of each class compares, by the path of the class
+        @equalities = ::Hash.new()
+        # The instance variable of `own T` that the objects of each class can have, in the words of an error
+        @copied = ::Hash.new()
+        @called = ::Hash.new()
+        # The methods of `extern` that the bodies of the methods call, by their declarations
+        @trusted = ::Hash.new()
+        @trusted.compare_by_identity
+        # The locations of the loops with `decreases trusted`
+        @trusted_loops = ::Array.new()
+        # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
+        @tasks = ::Array.new()
+        # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
+        # by the method that the call reads, its singleton, and the class of the receiver
+        @method_calls = ::Roupe::TypeChecker::MethodCalls.new
+        @dispatched = ::Hash.new()
+        # The types of the arguments of the calls, by their nodes, which a method of `extern` can call methods of
+        @argument_types = ::Hash.new().compare_by_identity
+        # The lemmas that call each other in their proofs, which are read where the files are
+        @lemma_calls = ::Roupe::TypeChecker::LemmaCalls.new(definitions)
+      end
+
+      # What is found so far. The methods of `extern` that the bodies of the methods call are in the order of the
+      # calls: no proof reads their bodies, so the proofs of the specifications take their types and their contracts as
+      # they are declared.
+      def outcome
+        ::Roupe::TypeChecker::Outcome.new(
+          declared: @definitions.diagnostics, reported: @diagnostics, trusted: @trusted.values, unavailable: @verifier.unavailable,
+          calls: @method_calls.calls, loops: @trusted_loops.dup
+        )
+      end
+
+      # The method bodies, the lemmas, and the measures of the files that are read, in their order, which
+      # `check_program` does not check. They are frozen copies, with the syntax trees themselves: the check of a task
+      # changes nothing of it, and a Ractor reads it.
+      def tasks
+        ::Ractor.make_shareable(@tasks, copy: true)
+      end
+
+      def check_program(program)
+        body(program.statements, ::Roupe::TypeChecker::Locals.empty(@values), body_context(nil, class_type(:Object), @definitions.top_scopes, [].freeze))
+      end
+
+      # Checks the task, with the definitions of the declarations only: the body of the method and the proof of the
+      # lemma are those of the task
+      def check_task(task)
+        node = task.node
+        context = task.context
+        case node
+        when ::Roupe::AST::DefNode
+          method_body(node, context)
+        when ::Roupe::AST::MeasureNode
+          measure_definition = @definitions.resolve_measure(node.name, context.scopes)
+          if measure_definition
+            @verifier.check_measure(measure_definition)
+          end
+        when ::Roupe::AST::LemmaNode
+          lemma_definition = @definitions.resolve_lemma(node.name, context.scopes)
+          if lemma_definition
+            @verifier.check_lemma(lemma_definition.with(node: node), context.scopes, task.group)
+          end
+        end
+      end
+
+      # The task of the statement, which is checked after the files are read
+      private def add_task(statement, context, group)
+        @tasks << ::Roupe::TypeChecker::Task.new(
+          node: statement, context: context, group: group, declared: @definitions.diagnostics.size, reported: @diagnostics.size,
+          trusted: @trusted.size
+        )
+      end
+
+      # Whether the `def` is the one that the class has its method from, and not one that another `def` replaces
+      private def defining?(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition
+          return false
+        end
+        found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
+        found ? found.node.equal?(node) : false
+      end
+
+      # Reads the contracts of the methods without bodies, of `extern`, of an interface, and `abstract`, which reports
+      # their errors once: no body reads them, and a call reads a formula with an error as one that says nothing
+      def check_declared_contracts
+        @definitions.class_definitions.each do |definition|
+          (definition.methods.values + definition.singleton_methods.values).each do |method|
+            if method.owner == definition.name
+              method.overloads.each_index do |index|
+                overload = method.overload(index)
+                check_divergence(overload)
+                check_raised_classes(overload)
+                check_calls_clauses(overload)
+                check_declared_contract(definition, overload)
+              end
+            end
+          end
+        end
+      end
+
+      # A model of a map is of the entries of a `Hash` whose keys are compared by identity, which the contracts of
+      # `Hash` say, and a model of a set of the members of such a `Set`
+      def check_hashed_models
+        @definitions.class_definitions.each do |definition|
+          definition.models.each_value do |declared_model|
+            name = declared_model.variable
+            variable = name ? definition.instance_variables[name] : nil
+            hash = variable ? variable.type : nil
+            mapped = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && @verifier.map_types(declared_model.type)
+            setted = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.name == [:Set].freeze && @verifier.set_members(declared_model.type)
+            keys = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
+            if keys && !hashed_by_identity?(keys)
+              what = mapped ? "entries".freeze : "members".freeze
+              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash".freeze : "a set".freeze} finds #{mapped ? "keys".freeze : "members".freeze} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
+            end
+          end
+        end
+      end
+
+      private def check_declared_contract(definition, method)
+        node = method.node
+        types = method.type_context
+        unless node && types && node.body.nil? && !node.contract.empty?
+          return
+        end
+        method_type = method.overloads.fetch(0)
+        @subtyping.scope(definition.type_parameters, method_type.type_parameters)
+        self_type = method.singleton ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: method.owner, arguments: [].freeze) : definition.self_type
+        pre = ::Roupe::TypeChecker::Locals.empty(@values)
+        parameters = node.parameters
+        block = parameters ? parameters.block : nil
+        entry = ::Roupe::TypeChecker::SpecScope.new(
+          variables: parameter_bounds(method, nil, pre, {}.freeze), receiver: ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("self".freeze, self_type), type: self_type),
+          state: pre, post: nil, result: nil, type_context: types, narrowed: {}.freeze,
+          # The contract calls the block of the method in the postconditions of a method of `extern` only
+          blocks: block ? { block.name => ::Roupe::TypeChecker::BlockFunction.new }.freeze : nil
+        )
+        return_type = method_type.return_type
+        result_bound = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("result".freeze, return_type), type: @subtyping.bounded(return_type))
+        node.contract.each do |clause|
+          case clause
+          when ::Roupe::AST::RequiresNode
+            @verifier.check_declared_formula(clause.formula, entry)
+          when ::Roupe::AST::EnsuresNode
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result_bound, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
+          when ::Roupe::AST::RaisesNode
+            formula = clause.formula
+            if formula
+              @verifier.check_declared_formula(formula, entry.with(post: pre))
+            end
+            condition = clause.condition
+            if condition
+              @verifier.check_declared_formula(condition, entry)
+            end
+          when ::Roupe::AST::DecreasesNode
+            # What the calls of a body make smaller
+            error("`#{node.name}` has no body, and has no `decreases`", clause.location)
+          when ::Roupe::AST::CallsNode
+            if clause.type
+              @definitions.resolve(clause.type, method.type_context)
+            elsif !block_values(method, clause.target)
+              @verifier.check_callback_target(clause.target, entry)
+            end
+          when ::Roupe::AST::TakesNode
+            clause.targets.each { |target| @verifier.check_callback_target(target, entry) }
+          end
+        end
+      end
+
+      # `calls` says what a method of `extern` calls, whose body is not read
+      private def check_calls_clauses(method)
+        node = method.node
+        unless node && !(extern_method?(method) && node.body.nil?)
+          return
+        end
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::CallsNode)
+            error("`calls` is written of the methods of `extern`, whose bodies are not read".freeze, clause.location)
+          end
+          if clause.is_a?(::Roupe::AST::TakesNode)
+            error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
+          end
+        end
+      end
+
+      # The context of the code in a file or a class body, outside methods
+      private def body_context(class_name, self_type, scopes, variables)
+        ::Roupe::TypeChecker::Context.new(
+          class_name: class_name, self_type: self_type, scopes: scopes, variables: variables, method_name: nil, return_type: nil,
+          block: nil, raised: ::Array.new(), rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer: [].freeze, frame: nil,
+          rescues: [].freeze, cleanup: [].freeze, loop_invariants: nil
+        )
+      end
+
+      # An error is reported once, also where the code is checked for each member of a union
+      private def error(message, location)
+        diagnostic = ::Roupe::Diagnostic.new(message: message, location: location)
+        unless @diagnostics.include?(diagnostic)
+          @diagnostics << diagnostic
+        end
+      end
+
+      private def class_type(name)
+        ::Roupe::TypeChecker::Types::ClassInstance.new(name: [name].freeze, arguments: [].freeze)
+      end
+
+      private def nil_type
+        ::Roupe::TypeChecker::Types::Nil.new
+      end
+
+      private def unknown_type
+        ::Roupe::TypeChecker::Types::Unknown.new
+      end
+
+      # The type of an expression with an error
+      private def invalid
+        ::Roupe::TypeChecker::Types::Invalid.new
+      end
+
+      private def subtype?(sub, sup)
+        @subtyping.subtype?(sub, sup)
+      end
+
+      # --- Declarations
+
+      # The statements of a file or a class body, where `import` adds names for the statements after it
+      private def body(statements, locals, context)
+        current_context = context
+        current_locals = locals
+        statements.body.each do |statement|
+          # A class and a method in the statements before this one have set the type parameters of their own
+          scope(context, [].freeze)
+          case statement
+          when ::Roupe::AST::ImportNode
+            current_context = current_context.with(scopes: @definitions.with_import(statement, current_context.scopes))
+          when ::Roupe::AST::ClassNode
+            check_header(statement.name, statement.type_parameters, statement.superclass, current_context)
+            check_unchecked_mark(statement, current_context)
+            check_variance(statement, current_context)
+            check_initializer(statement, current_context)
+            class_body(statement.name, statement.body, current_context)
+          when ::Roupe::AST::ModuleNode, ::Roupe::AST::InterfaceNode
+            check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
+            class_body(statement.name, statement.body, current_context)
+          when ::Roupe::AST::DataNode
+            # The fields are read with the type parameters of the data
+            check_header(statement.name, statement.type_parameters, nil, current_context)
+            check_variance(statement, current_context)
+            parameters = statement.type_parameters.map { |parameter| parameter.name }
+            statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
+            check_field_defaults(statement.name, current_context)
+            class_body(statement.name, statement.body, current_context)
+          when ::Roupe::AST::ExtensionNode
+            extension_body(statement, current_context)
+          when ::Roupe::AST::DefNode
+            if current_context.class_name
+              check_signature(statement, current_context)
+              check_override(statement, current_context)
+              check_formula_method(statement, current_context)
+              if statement.body && defining?(statement, current_context)
+                add_task(statement, current_context, nil)
+              end
+            else
+              # Ruby makes it a private method of `Object`, which takes the place of a method of `Kernel` for every
+              # object, and no class declares
+              error("#{misplaced(statement)}, not at the top of a file", statement.location)
+            end
+          when ::Roupe::AST::ImplementsNode
+            check_implements(statement, current_context)
+          when ::Roupe::AST::InvariantNode
+            check_invariant_formula(statement, current_context)
+          when ::Roupe::AST::ConstraintNode
+            check_constraint_formula(statement, current_context)
+          when ::Roupe::AST::InstanceVariableDeclarationNode
+            check_refinements(statement.type, current_context, [].freeze, true, true, statement.kind == :var)
+            check_inherited_variable(statement, current_context)
+          when ::Roupe::AST::TypeAliasNode
+            # The definitions read the type of an alias where it is used
+            check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
+          when ::Roupe::AST::MixNode
+            check_declared(statement.type, type_context(current_context), true, true)
+            check_mixin(statement, current_context)
+          when ::Roupe::AST::ConstantDeclarationNode
+            check_declared(statement.type, type_context(current_context), true, true)
+          when ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ExternNode, ::Roupe::AST::ModelNode, ::Roupe::AST::ModelValueNode
+            nil
+          when ::Roupe::AST::MeasureNode
+            measure_definition = @definitions.resolve_measure(statement.name, current_context.scopes)
+            if measure_definition && measure_definition.node.equal?(statement)
+              add_task(statement, current_context, nil)
+            end
+          when ::Roupe::AST::LemmaNode
+            # A lemma of a specification is checked where the implementation proves it
+            lemma_definition = @definitions.resolve_lemma(statement.name, current_context.scopes)
+            if lemma_definition && lemma_definition.node.equal?(statement)
+              group = @lemma_calls.group(lemma_definition)
+              add_task(statement, current_context, group ? group.map { |member| member.name } : nil)
+            end
+          when ::Roupe::AST::CallNode
+            if statement.receiver.nil? && ::Roupe::TypeChecker::Checker::DECLARING_CALLS.include?(statement.name)
+              check_attributes(statement, current_context)
+              check_writers(statement, current_context)
+            else
+              current_locals = synthesize(statement, current_locals, current_context).locals
+            end
+          else
+            current_locals = synthesize(statement, current_locals, current_context).locals
+          end
+        end
+      end
+
+      # The type parameters where the code is checked from here on: those of the class of the context, and those of a
+      # method
+      private def scope(context, parameters)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        class_parameters = definition ? definition.type_parameters : [].freeze
+        @subtyping.scope(class_parameters, parameters)
+      end
+
+      # Reports the errors of the formulas of the refinements in a declared type, and of its type arguments
+      private def check_refinements(node, context, parameters, defined = true, kept = false, handing = false)
+        resolved = check_declared(node, ::Roupe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: context.variables + parameters), defined, kept, handing)
+        deep_refinements(resolved).each { |refinement| @verifier.check_refinement(refinement) }
+      end
+
+      # A type in a declaration, whose type arguments are subtypes of the upper bounds of the type parameters. The
+      # definitions have reported the errors of the type that they read, which is `defined`. `kept` is of the type of
+      # what keeps its objects, as an instance variable, which is not `fresh T`, and `handing` of a `var` instance
+      # variable, which can be `unique T`.
+      private def check_declared(node, type_context, defined = true, kept = false, handing = false)
+        count = @definitions.diagnostics.size
+        resolved = @definitions.resolve(node, type_context)
+        if defined
+          @definitions.diagnostics.slice!(count..)
+        end
+        check_type_arguments(resolved, node.location)
+        check_new_types(resolved, node.location, !kept, handing)
+        resolved
+      end
+
+      # The type of the syntax in the code
+      private def resolve(node, context)
+        resolved = @definitions.resolve(node, type_context(context))
+        check_type_arguments(resolved, node.location)
+        check_new_types(resolved, node.location, true)
+        resolved
+      end
+
+      # `fresh T` is the type of a new object where it is given: a parameter, a result, and the value of an annotation,
+      # which `given` is. What keeps its objects has no new one, as what is read from it twice is the same object: an
+      # instance variable, a constant, a field of a `data`, and the elements of a type argument, a tuple, or a record.
+      # `unique T` is the same, and it is also the type of a `var` instance variable, `handing`, which hands its
+      # object over: what its object owns goes with it, so its type arguments have no `own`, whose objects the
+      # variables of the methods can have.
+      private def check_new_types(subject, location, given, handing = false)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          held = handing && subject.ownership == :unique
+          if sole?(subject.ownership) && !given && !held
+            places = subject.ownership == :unique ? ", of the value of an annotation, or of a `var` instance variable".freeze : ", or of the value of an annotation".freeze
+            error("`#{subject}` is the type of a parameter, of a result#{places} only", location)
+          end
+          if held && represented?(subject)
+            error("an instance variable of `unique T` has no `own` in its type arguments: `#{subject}`", location)
+          end
+          subject.arguments.each { |argument| check_new_types(argument, location, false) }
+        when ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+          subject.arguments.each { |argument| check_new_types(argument, location, false) }
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.each { |member| check_new_types(member, location, given, handing) }
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.types.each { |member| check_new_types(member, location, false) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.each_value { |field| check_new_types(field, location, false) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          check_new_types(subject.base, location, given, handing)
+        when ::Roupe::TypeChecker::Types::Function
+          # Each call gives and returns its objects
+          subject.parameters.each { |parameter| check_new_types(parameter, location, true) }
+          check_new_types(subject.return_type, location, true)
+        end
+      end
+
+      # The type arguments of the classes in the type are subtypes of the upper bounds of the type parameters, which
+      # the code of the classes relies on. The bounds can refer to the type parameters.
+      private def check_type_arguments(subject, location)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface
+          definition = @definitions.class_definition(subject.name)
+          if definition
+            mapping = @subtyping.mapping(definition.type_parameters, subject.arguments)
+            definition.type_parameters.each_with_index do |parameter, index|
+              bound = parameter.upper_bound
+              argument = subject.arguments[index]
+              if bound && argument
+                expected = ::Roupe::TypeChecker::Types.substitute(bound, mapping)
+                unless subtype?(argument, expected)
+                  error("the type parameter `#{parameter.name}` of `#{subject.name.join("::".freeze)}` is `#{argument}`, which is not `#{expected}`", location)
+                end
+              end
+            end
+          end
+          subject.arguments.each { |argument| check_type_arguments(argument, location) }
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.arguments.each { |argument| check_type_arguments(argument, location) }
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.each { |member| check_type_arguments(member, location) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.each_value { |field| check_type_arguments(field, location) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          check_type_arguments(subject.base, location)
+        when ::Roupe::TypeChecker::Types::Function
+          subject.parameters.each { |parameter| check_type_arguments(parameter, location) }
+          binding = subject.self_type
+          if binding
+            check_type_arguments(binding, location)
+          end
+          check_type_arguments(subject.return_type, location)
+          subject.raises.each { |exception| check_type_arguments(exception, location) }
+        end
+      end
+
+      # The types in the header of a class: the upper bounds of its type parameters, and its superclass
+      private def check_header(name, parameters, superclass, context)
+        path = context.scopes.fetch(0).namespace + [name].freeze
+        definition = @definitions.class_definition(path)
+        unless definition
+          return
+        end
+        @subtyping.scope(definition.type_parameters, [].freeze)
+        variables = definition.type_parameters.map { |parameter| parameter.name }
+        inner = ::Roupe::TypeChecker::TypeContext.new(scopes: @definitions.inner_scopes(path, context.scopes), variables: variables)
+        parameters.each do |parameter|
+          bound = parameter.upper_bound
+          if bound
+            check_declared(bound, inner)
+          end
+        end
+        if superclass
+          check_declared(superclass, ::Roupe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: variables))
+          inherited = definition.superclass
+          if inherited && stop_iteration?(inherited)
+            error("`#{name}` does not inherit `#{inherited}`: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`", superclass.location)
+          end
+        end
+      end
+
+      # Whether the method is `loop` of `Kernel`, which takes a `StopIteration` that its block raises, and returns
+      private def kernel_loop?(method)
+        method.owner == [:Kernel].freeze && method.name == :loop && !method.singleton
+      end
+
+      # The block of `loop` does not raise a `StopIteration`, as `Ractor::ClosedError` of a message to a Ractor that has
+      # ended: `loop` takes it and returns, where the proofs read it as raised. The exceptions after `count` are those of
+      # the block, which do not leave `loop`.
+      private def leave_loop(count, context)
+        stopping = context.raised.drop(count).select { |exception| stop_iteration?(exception.type) }
+        stopping.each do |exception|
+          error("`#{exception.type}` can be raised in the block of `loop`, which ends where its block raises a `StopIteration` and returns: rescue it in the block", exception.location)
+        end
+        unless stopping.empty?
+          others = context.raised.drop(count).reject { |exception| stop_iteration?(exception.type) }
+          context.raised.slice!(count..)
+          context.raised.concat(others)
+        end
+      end
+
+      # Whether the objects of the class are a `StopIteration`, which `loop` takes where its block raises one: it ends
+      # the loop as a `break` does, where the proofs read an exception that the core raises as one that stops the program
+      private def stop_iteration?(instance_type)
+        @subtyping.ancestors(instance_type).any? { |ancestor| ancestor.name == [:StopIteration].freeze }
+      end
+
+      # A type parameter that is `out` is in the types of what the objects give only, and one that is `in` in the types
+      # of what they take only, so that a `Box⟨Integer⟩` given as a `Box⟨Integer?⟩` is not given nil: of the methods
+      # of the objects but the private ones, which are called on `self` with its values, and `initialize` and `with`
+      # of a `data`, which create objects, of the attributes, and of the classes and the modules that it inherits, mixes in, and
+      # implements, which it is given as
+      private def check_variance(statement, context)
+        path = context.scopes.fetch(0).namespace + [statement.name].freeze
+        definition = @definitions.class_definition(path)
+        if definition.nil?
+          return
+        end
+        variances = ::Hash.new()
+        definition.type_parameters.each do |parameter|
+          if parameter.variance
+            variances[parameter.name] = parameter.variance
+          end
+        end
+        if variances.empty?
+          return
+        end
+        ancestors = ::Array.new()
+        if definition.superclass
+          ancestors << definition.superclass
+        end
+        definition.mixins.each { |mixin| ancestors << mixin.type }
+        ancestors.concat(definition.implements)
+        ancestors.each do |ancestor|
+          misplaced_variables(ancestor, :out, variances, [].freeze).uniq.each do |name, _position|
+            only = variances.fetch(name) == :out ? "give values of it only".freeze : "take values of it only".freeze
+            error("`#{name}` is `#{variances.fetch(name)}`, but `#{path.join("::".freeze)}` is a `#{ancestor}`, which does not #{only}", statement.name_location)
+          end
+        end
+        definition.methods.each_value do |method|
+          # `with` of a `data` creates an object, as `initialize` does
+          if method.owner != path || method.visibility == :private || method.name == :initialize || (definition.kind == :data && method.name == :with)
+            next
+          end
+          location = method.node.is_a?(::Roupe::AST::DefNode) ? method.node.name_location : statement.name_location
+          method.overloads.each do |overload|
+            found = ::Array.new()
+            overload.type_parameters.each do |parameter|
+              if parameter.upper_bound
+                found.concat(misplaced_variables(parameter.upper_bound, :in, variances, [].freeze))
+              end
+            end
+            parameters = overload.parameters
+            [*parameters.requireds, *parameters.optionals, parameters.rest, *parameters.required_keywords.values, *parameters.optional_keywords.values, parameters.keyword_rest].freeze.each do |parameter|
+              if parameter
+                found.concat(misplaced_variables(parameter, :in, variances, [].freeze))
+              end
+            end
+            block = overload.block
+            if block
+              found.concat(misplaced_variables(block.function, :in, variances, [].freeze))
+            end
+            found.concat(misplaced_variables(overload.return_type, :out, variances, [].freeze))
+            found.uniq.each do |name, position|
+              how =
+                case position
+                when :in
+                  "takes a value of it".freeze
+                when :out
+                  "gives a value of it".freeze
+                else
+                  "has it in a type argument that is neither `out` nor `in`, whose values are given and taken".freeze
+                end
+              error("`#{name}` is `#{variances.fetch(name)}`, but `#{method.name}` #{how}", location)
+            end
+          end
+        end
+      end
+
+      # The type parameters of the variances that the type has in a place that their variance does not allow, with the
+      # place: `position` is `:out` where the values of the type are given, `:in` where they are taken, and `:both`
+      # where they are given and taken, as in a type argument of neither `out` nor `in`. An `Array`, a `Hash`, or a `Set`
+      # that is frozen or only read, as `frozen Array⟨T⟩`, takes no value that it keeps, as its `pure` methods only
+      # compare what they take: it gives the values of its type arguments only.
+      private def misplaced_variables(subject, position, variances, expanded)
+        case subject
+        when ::Roupe::TypeChecker::Types::Variable
+          variance = variances[subject.name]
+          variance && variance != position ? [[subject.name, position].freeze].freeze : [].freeze
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface
+          definition = @definitions.class_definition(subject.name)
+          parameters = definition ? definition.type_parameters : [].freeze
+          read_only = subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && @subtyping.read_only?(subject)
+          found = ::Array.new()
+          subject.arguments.each_with_index do |argument, index|
+            parameter = parameters[index]
+            inner =
+              case parameter ? parameter.variance : nil
+              when :out
+                position
+              when :in
+                opposite_position(position)
+              else
+                read_only ? position : :both
+              end
+            found.concat(misplaced_variables(argument, inner, variances, expanded))
+          end
+          found
+        when ::Roupe::TypeChecker::Types::Alias
+          if expanded.include?(subject)
+            [].freeze
+          else
+            misplaced_variables(@definitions.expand(subject), position, variances, expanded + [subject].freeze)
+          end
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.values.flat_map { |field| misplaced_variables(field, position, variances, expanded) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          misplaced_variables(subject.base, position, variances, expanded)
+        when ::Roupe::TypeChecker::Types::Function
+          # A function takes its parameters and `self`, and gives its result and its exceptions
+          taken = [*subject.parameters, subject.self_type].freeze.compact.flat_map do |parameter|
+            misplaced_variables(parameter, opposite_position(position), variances, expanded)
+          end
+          given = [subject.return_type, *subject.raises].freeze.flat_map { |member| misplaced_variables(member, position, variances, expanded) }
+          taken + given
+        else
+          [].freeze
+        end
+      end
+
+      private def opposite_position(position)
+        case position
+        when :out
+          :in
+        when :in
+          :out
+        else
+          :both
+        end
+      end
+
+      # The types of a method: of its parameters, its result, and its exceptions, and the upper bounds of its type
+      # parameters
+      private def check_signature(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        found = definition ? (node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]) : nil
+        type_context = found ? found.type_context : nil
+        unless found && found.node == node && type_context
+          return
+        end
+        scope(context, found.overloads.fetch(0).type_parameters)
+        written = ::Array.new()
+        node.type_parameters.each { |parameter| written << parameter.upper_bound }
+        parameters = node.parameters
+        if parameters
+          parameters.requireds.each { |parameter| written << (parameter.is_a?(::Roupe::AST::RequiredParameterNode) ? parameter.type : nil) }
+          parameters.optionals.each { |parameter| written << parameter.type }
+          parameters.keywords.each { |parameter| written << parameter.type }
+          written << parameters.rest&.type
+          written << parameters.keyword_rest&.type
+          written << parameters.block&.type
+        end
+        written << node.return_type
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RaisesNode)
+            clause.types.each { |exception| written << exception }
+          end
+        end
+        written.each do |type_node|
+          if type_node
+            check_declared(type_node, type_context)
+          end
+        end
+      end
+
+      # A method with a formula, `pure def balance → Integer ≜ signed_sum(entries)`, is one of the objects that
+      # changes nothing, and whose body returns the formula: the formulas that call it read its formula, which is
+      # what every object of the class returns when no class overrides the method.
+      private def check_formula_method(node, context)
+        formula = node.formula
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        found = definition ? (node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]) : nil
+        # The declaration of a specification is checked with its body, where the implementation is
+        unless formula && found && found.node == node
+          return
+        end
+        modifier = node.modifier
+        if node.singleton
+          error("`self.#{node.name}` is a method of the class, which does not have a formula yet", formula.location)
+        elsif !node.pure
+          error("`#{node.name}` is not a `pure def`, and only a `pure def` has a formula", formula.location)
+        elsif modifier == :overridable || modifier == :abstract || modifier == :override
+          error("`#{node.name}` is `#{modifier}`, and a method with a formula is one that no class overrides", formula.location)
+        end
+      end
+
+      # The refinements in the type and in its type arguments, but not in the aliases
+      private def deep_refinements(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Refinement
+          [subject].freeze + deep_refinements(subject.base)
+        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+          subject.arguments.flat_map { |argument| deep_refinements(argument) }
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.flat_map { |member| deep_refinements(member) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.values.flat_map { |field| deep_refinements(field) }
+        when ::Roupe::TypeChecker::Types::Function
+          subject.parameters.flat_map { |parameter| deep_refinements(parameter) } + deep_refinements(subject.return_type)
+        else
+          [].freeze
+        end
+      end
+
+      # An instance variable that needs a value has it from an `initialize` of its class: an object of a class without
+      # one is made by the `initialize` of a superclass, which does not assign it
+      private def check_initializer(node, context)
+        path = context.scopes.fetch(0).namespace + [node.name].freeze
+        definition = @definitions.class_definition(path)
+        declaration = @definitions.environment.declaration(path)
+        if definition.nil? || (declaration && declaration.extern)
+          return
+        end
+        initializer = definition.methods[:initialize]
+        if initializer && initializer.owner == path
+          return
+        end
+        node.body.body.each do |statement|
+          variable = statement.is_a?(::Roupe::AST::InstanceVariableDeclarationNode) ? definition.instance_variables[statement.name] : nil
+          if variable && valued?(variable)
+            error("`#{variable.name}` has no value: `#{path.join("::".freeze)}` has no `initialize` that assigns it", statement.location)
+          end
+        end
+      end
+
+      # The default value of a field of a `data` is of the type of the field, refinements too
+      private def check_field_defaults(name, context)
+        path = context.scopes.fetch(0).namespace + [name].freeze
+        definition = @definitions.class_definition(path)
+        unless definition
+          return
+        end
+        variables = definition.type_parameters.map { |parameter| parameter.name }
+        inner = body_context(path, ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
+        definition.fields.each do |field|
+          default = field.default
+          if default
+            check(default, ::Roupe::TypeChecker::Types.freezing(field.type), ::Roupe::TypeChecker::Locals.empty(@values), inner)
+          end
+        end
+      end
+
+      # The body of a class runs with the class as `self`
+      private def class_body(name, statements, context)
+        path = context.scopes.fetch(0).namespace + [name].freeze
+        definition = @definitions.class_definition(path)
+        variables = definition ? definition.type_parameters.map { |parameter| parameter.name } : [].freeze
+        inner = body_context(path, ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
+        body(statements, ::Roupe::TypeChecker::Locals.empty(@values), inner)
+      end
+
+      private def extension_body(node, context)
+        path = @definitions.environment.resolve(node.type.path, node.type.absolute, context.scopes)
+        if path
+          definition = @definitions.class_definition(path)
+          variables = definition ? definition.type_parameters.map { |parameter| parameter.name } : [].freeze
+          inner = body_context(path, ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
+          body(node.body, ::Roupe::TypeChecker::Locals.empty(@values), inner)
+        end
+      end
+
+      private def method_body(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        method_body = node.body
+        unless definition && method_body
+          return
+        end
+        found = node.singleton ? definition.singleton_methods[node.name] : definition.methods[node.name]
+        unless found
+          return
+        end
+        method_type = found.overloads.fetch(0)
+        scope(context, method_type.type_parameters)
+        parameters = method_type.parameters
+        signature = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values + [method_type.return_type].freeze
+        signature.each { |declared| deep_refinements(declared).each { |refinement| @verifier.check_refinement(refinement) } }
+        self_type = node.singleton ? ::Roupe::TypeChecker::Types::ClassSingleton.new(name: definition.name) : definition.self_type
+        raised = ::Array.new()
+        variables = context.variables + method_type.type_parameters.map { |parameter| parameter.name }
+        @values.enter
+        locals = parameter_locals(node.parameters, method_type, entry_fields(definition, node, self_type))
+        made = locals.receiver
+        if made && node.name == :initialize
+          # The facts of `initialize` have its `self`, by which the proofs know that the object is being made
+          @values.declare_initializing(made)
+          locals = locals.assume(::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.name(made), @verifier.nil_value))).with(unassigned: unassigned_at_entry(definition))
+        end
+        frame = ::Roupe::TypeChecker::Frame.new(
+          method: found,
+          node: node,
+          entry: locals,
+          footprint: declared_modifies(node, definition, locals),
+          initializer: node.name == :initialize,
+          invariants: node.singleton ? [].freeze : definition.invariants,
+          subclass_invariants: node.singleton ? [].freeze : subclass_invariants(definition),
+          constraints: constrained?(found) ? class_constraints(definition.self_type) : [].freeze,
+          type_context: found.type_context || ::Roupe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: variables),
+          return_type: method_type.return_type
+        )
+        @method_calls.enter(found)
+        frame = frame.with(decreasing: method_decreasing(frame))
+        # The method freezes what it returns where its type is `frozen T`
+        return_type = ::Roupe::TypeChecker::Types.freezing(method_type.return_type)
+        inner = context.with(
+          self_type: self_type,
+          variables: variables,
+          method_name: node.name,
+          return_type: return_type,
+          block: method_type.block,
+          raised: raised,
+          frame: frame
+        )
+        entered = enter(frame, default_values(node.parameters, method_type, locals, inner))
+        typed =
+          if return_type.is_a?(::Roupe::TypeChecker::Types::Void)
+            body_statements(method_body, entered, inner, nil)
+          else
+            body_statements(method_body, entered, inner, return_type)
+          end
+        unless typed.type.is_a?(::Roupe::TypeChecker::Types::Bottom)
+          check_exit(frame, typed.locals, typed.value, exit_location(node, method_body))
+        end
+        # A method declares the checked exceptions it raises
+        raised.each do |exception|
+          unless method_type.raises.any? { |declared| subtype?(exception.type, declared) }
+            error("`#{exception.type}` can be raised: add `raises #{exception.type}` to `#{node.name}`", exception.location)
+          end
+        end
+      end
+
+      # Records the checked exceptions of the type
+      private def raise_exception(exception, location, context)
+        members(exception).each do |member|
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(member)
+            context.raised << ::Roupe::TypeChecker::Raised.new(type: member, location: location)
+          end
+        end
+      end
+
+      # The exceptions of `StandardError` but those of the classes marked `unchecked`, as the classes of the core that a
+      # caller causes, which the core raises where no contract says. The mark is of the class, and not of those that
+      # inherit it: `Psych::SyntaxError` of `YAML.safe_load`, a `RuntimeError`, is checked. One that is not checked, and
+      # an exception that is not a `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses
+      # do not run.
+      private def checked?(exception)
+        subtype?(exception, class_type(:StandardError)) && !(exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && @definitions.environment.unchecked?(exception.name))
+      end
+
+      # `unchecked` marks a class of `StandardError`: an exception that is not one is not checked whatever it is
+      private def check_unchecked_mark(node, context)
+        path = context.scopes.fetch(0).namespace + [node.name].freeze
+        if node.unchecked && !@definitions.environment.standard_error?(path)
+          error("`unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program".freeze, node.name_location)
+        end
+      end
+
+      # A method declares the exceptions that its callers can rescue, which are the checked ones: one of a class marked
+      # `unchecked` stops the program
+      private def check_raised_classes(method)
+        node = method.node
+        unless node
+          return
+        end
+        declared = node.contract.flat_map { |clause| clause.is_a?(::Roupe::AST::RaisesNode) ? clause.types : [].freeze }
+        declared.zip(method.overloads.fetch(0).raises).each do |type_node, exception|
+          if exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && subtype?(exception, class_type(:StandardError)) && !checked?(exception)
+            error("`#{exception}` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue", type_node.location)
+          end
+        end
+      end
+
+      # The parameters are `let` variables with the types of the method
+      private def parameter_locals(node, method_type, locals)
+        unless node
+          return locals
+        end
+        current = locals
+        parameters = method_type.parameters
+        node.requireds.each_with_index do |parameter, index|
+          if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
+            current = entry_value(current.declare(parameter.name, :let, handed(parameters.requireds[index] || unknown_type)), parameter.name)
+          end
+        end
+        node.optionals.each_with_index do |parameter, index|
+          current = current.declare(parameter.name, :let, handed(parameters.optionals[index] || unknown_type))
+        end
+        rest = node.rest
+        rest_type = parameters.rest
+        if rest
+          current = current.declare(rest.name, :let, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [rest_type || unknown_type].freeze))
+        end
+        node.keywords.each do |parameter|
+          keyword_type = parameters.required_keywords[parameter.name] || parameters.optional_keywords[parameter.name] || unknown_type
+          declared = current.declare(parameter.name, :let, handed(keyword_type))
+          current = parameter.is_a?(::Roupe::AST::OptionalKeywordParameterNode) ? declared : entry_value(declared, parameter.name)
+        end
+        keyword_rest = node.keyword_rest
+        keyword_rest_type = parameters.keyword_rest
+        if keyword_rest
+          current = current.declare(keyword_rest.name, :let, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [class_type(:Symbol), keyword_rest_type || unknown_type].freeze))
+        end
+        block = node.block
+        block_type = method_type.block
+        if block && block_type
+          function = block_type.function
+          declared = block_type.required ? function : ::Roupe::TypeChecker::Types.optional(function)
+          current = block_type.escaping ? current.declare(block.name, :let, declared) : current.declare_block(block.name, declared)
+        end
+        current
+      end
+
+      # The value of a parameter that the caller gives is there at the entry of the method. A default value can be an
+      # object that the method creates.
+      private def entry_value(locals, name)
+        local = locals.get(name)
+        value = local ? local.value : nil
+        if value.is_a?(::Roupe::TypeChecker::SMT::Name)
+          @values.declare_entry(value.name)
+        end
+        locals
+      end
+
+      # The object of a parameter of `fresh T` is one that the caller created, and that nothing else changes: in the
+      # method, the lambda, or the block, it is handed over, `unique T`, and not a new object of its own, which the
+      # result of `fresh T` is.
+      private def handed(subject)
+        unless members(subject).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :fresh }
+          return subject
+        end
+        ::Roupe::TypeChecker::Types.union(members(subject).map do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :fresh ? member.with(ownership: :unique) : member
+        end)
+      end
+
+      # The default values of the parameters are of their types. A default value reads the parameters before its own,
+      # and what it does to a variable may have been done in the body: a new object that it gives is new there only
+      # when the argument is given.
+      private def default_values(node, method_type, locals, context)
+        unless node
+          return locals
+        end
+        parameters = method_type.parameters
+        names = ::Array.new()
+        node.requireds.each do |parameter|
+          if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
+            names << parameter.name
+          end
+        end
+        defaults = ::Array.new()
+        node.optionals.each_with_index do |parameter, index|
+          names << parameter.name
+          defaults << [parameter, parameters.optionals[index]].freeze
+        end
+        rest = node.rest
+        if rest
+          names << rest.name
+        end
+        node.keywords.each do |parameter|
+          names << parameter.name
+          if parameter.is_a?(::Roupe::AST::OptionalKeywordParameterNode)
+            defaults << [parameter, parameters.optional_keywords[parameter.name]].freeze
+          end
+        end
+        keyword_rest = node.keyword_rest
+        if keyword_rest
+          names << keyword_rest.name
+        end
+        block = node.block
+        if block
+          names << block.name
+        end
+        current = locals
+        defaults.each do |parameter, declared|
+          # The parameters before this one, and the other variables
+          later = names.drop(names.index(parameter.name) || 0)
+          visible = ::Hash.new()
+          current.variables.each do |name, local|
+            if !later.include?(name)
+              visible[name] = local
+            end
+          end
+          before = current.with(variables: visible)
+          # The method freezes the value of a parameter of `frozen T` where its body begins
+          typed = declared ? check(parameter.value, ::Roupe::TypeChecker::Types.freezing(handed(declared)), before, context) : synthesize(parameter.value, before, context)
+          visible.each do |name, local|
+            after = typed.locals.get(name)
+            if after && after.current != local.current
+              current = current.narrow(name, ::Roupe::TypeChecker::Types.union([local.current, after.current].freeze))
+            end
+          end
+        end
+        current
+      end
+
+      # The body of a method or a block, which may have `rescue`
+      private def body_statements(node, locals, context, expected)
+        case node
+        when ::Roupe::AST::BeginNode
+          begin_node(node, locals, context, expected)
+        else
+          statements(node, locals, context, expected)
+        end
+      end
+
+      # --- Statements
+
+      # The type is of the last statement, which is checked against `expected`
+      private def statements(node, locals, context, expected)
+        current = locals
+        body = node.body
+        if body.empty?
+          if expected
+            unless subtype?(nil_type, expected)
+              error("expected `#{expected}`, but the body is empty", node.location)
+            end
+          end
+          return ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: current)
+        end
+        body.take(body.size - 1).each do |statement|
+          current = synthesize(statement, current, context).locals
+        end
+        last = body.fetch(-1)
+        expected ? check(last, expected, current, context) : synthesize(last, current, context)
+      end
+
+      # --- Checking against an expected type
+
+      def check(node, expected, locals, context)
+        if expected.is_a?(::Roupe::TypeChecker::Types::Void) || expected.is_a?(::Roupe::TypeChecker::Types::Unknown)
+          return synthesize(node, locals, context)
+        end
+        frozen_given(check_node(node, expected, locals, context), expected)
+      end
+
+      private def check_node(node, expected, locals, context)
+        case node
+        when ::Roupe::AST::ArrayNode
+          size = node.elements.size
+          tuple = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::Tuple) && member.types.size == size }
+          if tuple.is_a?(::Roupe::TypeChecker::Types::Tuple) && node.elements.none? { |element| element.is_a?(::Roupe::AST::SplatNode) }
+            return tuple_node(node, tuple, locals, context)
+          end
+          element = collection_argument(expected, :Array, 0)
+          if element
+            # The literal is frozen, and a refinement is proved of it with its elements
+            typed, elements = array(node, element, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "array".freeze, literal_size(node.elements), elements))
+            return check_typed(literal, expected, node.location, literal: :Array)
+          end
+        when ::Roupe::AST::HashNode
+          fields = record_fields(expected)
+          if fields
+            return created(record(node, fields, locals, context, expected), "record".freeze, nil, nil)
+          end
+          key = collection_argument(expected, :Hash, 0)
+          value = collection_argument(expected, :Hash, 1)
+          if key && value
+            typed, entries = hash_node(node, key, value, locals, context, unowned(expected))
+            literal = frozen_literal_value(node, created(typed, "hash".freeze, node.elements.empty? ? 0 : nil, nil, entries))
+            return check_typed(literal, expected, node.location, literal: :Hash)
+          end
+        when ::Roupe::AST::SymbolNode, ::Roupe::AST::StringNode, ::Roupe::AST::IntegerNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode
+          literal = literal_value(node)
+          members = members(expected)
+          if members.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Literal) && member.value == literal }
+            return ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Literal.new(value: literal), locals: locals, value: simple_value(node, locals))
+          end
+          if node.is_a?(::Roupe::AST::StringNode)
+            return check_typed(string_literal(node, locals), expected, node.location, literal: :String)
+          end
+        when ::Roupe::AST::RactorNode
+          return check_typed(ractor_node(node, locals, context, expected), expected, node.location)
+        when ::Roupe::AST::LambdaNode
+          function = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::Function) }
+          if function.is_a?(::Roupe::TypeChecker::Types::Function)
+            # The parameters that the lambda declares take what the function is given
+            return check_typed(lambda_node(node, function, locals, context), expected, node.location)
+          end
+        when ::Roupe::AST::IfNode
+          return if_node(node, locals, context, expected)
+        when ::Roupe::AST::UnlessNode
+          return unless_node(node, locals, context, expected)
+        when ::Roupe::AST::CaseNode
+          return case_node(node, locals, context, expected)
+        when ::Roupe::AST::ParenthesesNode
+          body = node.body
+          return body ? statements(body, locals, context, expected) : check_type(nil_type, expected, locals, node.location)
+        when ::Roupe::AST::BeginNode
+          return begin_node(node, locals, context, expected)
+        when ::Roupe::AST::AndNode, ::Roupe::AST::OrNode
+          logical_typed = logical(node, locals, context, expected)
+          return check_typed(logical_typed, expected, node.location)
+        when ::Roupe::AST::CallNode
+          called = call(node, locals, context, expected)
+          returned = called.variable
+          unless returned && new?(called.type)
+            return check_typed(called, expected, node.location).with(variable: nil)
+          end
+          # The result of a method that returns `self` of the variable of a new object is the object of the variable,
+          # which goes where the value does, as where the variable is read. Where the code runs again or stops midway,
+          # it is only read.
+          local = called.locals.get(returned)
+          unless local && new?(local.current) && !context.held.include?(returned)
+            return check_typed(called.with(type: given(called.type, :view), variable: nil), expected, node.location)
+          end
+          checked = check_typed(called, expected, node.location)
+          return checked.with(locals: checked.locals.narrow(returned, transfer(local.current, expected)), variable: returned)
+        when ::Roupe::AST::NewNode
+          created = new_instance(node, locals, context, expected)
+          return check_typed(created, expected, node.location)
+        end
+        if node.is_a?(::Roupe::AST::LocalVariableReadNode)
+          read = local_read(node, locals)
+          checked = check_typed(read, expected, node.location)
+          return new?(read.type) ? checked.with(locals: checked.locals.narrow(node.name, transfer(read.type, expected)), variable: node.name) : checked
+        end
+        check_typed(synthesize(node, locals, context), expected, node.location)
+      end
+
+      # A local variable as it is, which a receiver reads without taking its object
+      private def local_read(node, locals)
+        local = locals.get(node.name)
+        unless local
+          error("`#{node.name}` is not declared", node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: locals)
+        end
+        if local.noescape
+          error("`#{node.name}` is a block that does not escape: call it, or pass it as a block", node.location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: local.current, locals: locals, value: local.value)
+      end
+
+      # Whether the type is of an object that nothing else changes: a new one, `fresh T`, or one that is handed over,
+      # `unique T`. Its variable is the only reference that changes it, until it is given.
+      private def new?(subject)
+        members(subject).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) }
+      end
+
+      # Whether the ownership is of an object that nothing else changes
+      private def sole?(ownership)
+        ownership == :fresh || ownership == :unique
+      end
+
+      # The type of a new object after it is given: of the representation, shared, which is nil, or only read
+      private def given(subject, ownership)
+        ::Roupe::TypeChecker::Types.union(members(subject).map do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) ? member.with(ownership: ownership) : member
+        end)
+      end
+
+      # A new object that is stored or given is, from then on, what the expected type where it goes says: of the
+      # representation or shared. A view only reads it, so it stays new. What takes a new object has it, as a parameter
+      # of the representation of another object, so it is only read from then on.
+      private def transfer(subject, expected)
+        target = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        unless target.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return given(subject, nil)
+        end
+        case target.ownership
+        when :view
+          subject
+        when :fresh, :unique
+          given(subject, :view)
+        when :freezing
+          given(subject, :frozen)
+        else
+          given(subject, target.ownership)
+        end
+      end
+
+      # The variables of new objects among the names are shared, or only read, from then on
+      private def release(locals, names, ownership)
+        current = locals
+        names.uniq.each do |name|
+          local = locals.get(name)
+          if local && new?(local.current)
+            current = current.narrow(name, given(local.current, ownership))
+          end
+        end
+        current
+      end
+
+      # The local variables that the code reads as values, and also as the receivers of calls with `receivers`. A
+      # lambda and a block can run later, so they have what they read.
+      private def collect_read(value, receivers, names)
+        case value
+        when ::Roupe::AST::LocalVariableReadNode
+          names << value.name
+        when ::Roupe::AST::LambdaNode, ::Roupe::AST::BlockNode
+          value.to_h.each_value { |field| collect_read(field, true, names) }
+        when ::Roupe::AST::CallNode
+          receiver = value.receiver
+          value.to_h.each do |name, field|
+            unless name == :receiver && receiver.is_a?(::Roupe::AST::LocalVariableReadNode) && !receivers
+              collect_read(field, receivers, names)
+            end
+          end
+        when ::Array
+          value.each { |element| collect_read(element, receivers, names) }
+        when ::Roupe::Location
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_read(field, receivers, names) }
+        end
+      end
+
+      # Checks the type of a value, which the facts about it can narrow
+      private def check_typed(given_typed, expected, location, literal: nil)
+        typed = frozen_given(given_typed, expected)
+        if subtype?(typed.type, expected)
+          return typed
+        end
+        value = typed.value
+        if value
+          refined = refine(typed.type, value, typed.locals)
+          if subtype?(refined, expected)
+            return typed.with(type: refined)
+          end
+        end
+        proved = check_refinement(typed, expected, location)
+        if proved
+          return proved
+        end
+        error("expected `#{expected}`, but `#{typed.type}`#{freeze_hint(typed.type, expected)}#{literal_hint(literal, expected)}", location)
+        ::Roupe::TypeChecker::Typed.new(type: expected, locals: typed.locals)
+      end
+
+      # The members of the type, without the refinements and the ownership of the classes: the types of a literal and
+      # of its elements, before it is frozen, which `check_typed` compares with the type
+      private def unowned(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? member.with(ownership: nil) : member })
+      end
+
+      # Where a literal, which is frozen, goes where an array or a hash that changes is expected
+      private def literal_hint(name, expected)
+        unless name
+          return "".freeze
+        end
+        changing = members(expected).find do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [name].freeze && member.ownership != :frozen && member.ownership != :view
+        end
+        unless changing.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return "".freeze
+        end
+        if name == :String
+          return ": a literal is frozen, so the place takes a `frozen String` or a `view String`, or `.dup` makes a string that changes".freeze
+        end
+        noun = name == :Array ? "an array".freeze : "a hash".freeze
+        ": a literal is frozen, so write `new #{changing.with(ownership: nil)}()` for #{noun} that changes"
+      end
+
+      # An array or a hash literal, which the Ruby freezes where it is written: its state is its state there, and it is
+      # not a new object, as Ruby makes a frozen literal of constants once
+      private def frozen_literal_value(node, literal)
+        freeze_call(node, literal.type, literal.value, literal, node.location, nil) || literal
+      end
+
+      # Where a new object goes where `frozen T` is expected, and the place does not freeze it, as an element or an
+      # argument of a method of `extern`
+      private def freeze_hint(given_type, expected)
+        freezing = members(expected).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+        freezing && new?(given_type) ? ": write `.freeze`, as the Ruby does not freeze it here".freeze : "".freeze
+      end
+
+      # A new collection, which can become the representation or shared as a new object, and which the method that
+      # creates it can change, even if it is `pure`. `size` is the number of its elements, `elements` are their
+      # values, and `entries` the pairs of the values of the keys and of the values of a hash, when the literal tells.
+      private def created(typed, label, size, elements, entries = nil)
+        created_type = typed.type
+        fresh_type = created_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && created_type.ownership.nil? ? created_type.with(ownership: :fresh) : created_type
+        name = @values.fresh(label, fresh_type)
+        @values.declare_created(name)
+        current = typed.locals.created(name)
+        observed = fresh_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @verifier.accessor(fresh_type, :size) : nil
+        if size && observed
+          current = current.assume(::Roupe::TypeChecker::SMT.equality(observed.read(current, ::Roupe::TypeChecker::SMT.name(name)), @verifier.integer_value(size)))
+        end
+        contents = elements && fresh_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @verifier.accessor(fresh_type, :elements) : nil
+        if elements && contents
+          current = current.assume(::Roupe::TypeChecker::SMT.equality(contents.read(current, ::Roupe::TypeChecker::SMT.name(name)), @verifier.sequence_value(elements)))
+        end
+        # The entries of a hash whose keys are compared by identity
+        keyed = entries && fresh_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hashed_by_identity?(fresh_type.arguments[0] || unknown_type)
+        mapped = keyed ? @verifier.accessor(fresh_type, :entries) : nil
+        if keyed && mapped
+          current = current.assume(::Roupe::TypeChecker::SMT.equality(mapped.read(current, ::Roupe::TypeChecker::SMT.name(name)), @verifier.map_value(entries)))
+        end
+        typed.with(type: fresh_type, locals: current, value: ::Roupe::TypeChecker::SMT.name(name))
+      end
+
+      # The number of the elements of an array literal, without splats
+      private def literal_size(elements)
+        elements.any? { |element| element.is_a?(::Roupe::AST::SplatNode) } ? nil : elements.size
+      end
+
+      # The result of a method that returns `fresh T` is a new object, which the caller changes as one that it creates.
+      # `declared` is the type that the method declares: the proofs know the object from the values before it when the
+      # method says `fresh T` itself. `fresh T?` can be `nil`, and `self` of a new receiver can be the receiver. The
+      # result of a method that returns `unique T` is handed over: the caller changes it too, and it can be an object
+      # that was there before.
+      private def fresh_result(typed, declared)
+        unless new?(typed.type)
+          return typed
+        end
+        made = declared.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && declared.ownership == :fresh
+        value = typed.value
+        if value.is_a?(::Roupe::TypeChecker::SMT::Name)
+          # The name is of the result of the call, which its contract made
+          if made
+            @values.declare_created(value.name)
+          end
+          return typed.with(locals: typed.locals.created(value.name))
+        end
+        name = @values.fresh("result".freeze, typed.type)
+        if value.nil? && made
+          @values.declare_created(name)
+        end
+        named = value ? typed.locals.assume(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.name(name), value)) : typed.locals
+        typed.with(locals: named.created(name), value: ::Roupe::TypeChecker::SMT.name(name))
+      end
+
+      # The members of the type that the value can be, as the facts say
+      private def refine(subject, value, locals)
+        all = members(subject)
+        if all.size < 2 || locals.facts.empty?
+          return subject
+        end
+        ::Roupe::TypeChecker::Types.union(all.select { |member| @verifier.possible?(locals.facts, @verifier.type_fact(value, member)) })
+      end
+
+      # The value of a variable or a literal, which the checker knows without checking the node
+      private def simple_value(node, locals)
+        case node
+        when ::Roupe::AST::NilNode
+          @verifier.nil_value
+        when ::Roupe::AST::TrueNode
+          @verifier.true_value
+        when ::Roupe::AST::FalseNode
+          @verifier.false_value
+        when ::Roupe::AST::SymbolNode
+          @verifier.symbol_value(node.value)
+        when ::Roupe::AST::IntegerNode
+          @verifier.integer_value(node.value)
+        when ::Roupe::AST::LocalVariableReadNode
+          local = locals.get(node.name)
+          local ? local.value : nil
+        when ::Roupe::AST::InstanceVariableReadNode
+          locals.field(node.name)
+        when ::Roupe::AST::ParenthesesNode
+          body = node.body
+          first = body ? body.body[0] : nil
+          body && body.body.size == 1 && first ? simple_value(first, locals) : nil
+        else
+          nil
+        end
+      end
+
+      # The term of the value, or a new value of its type
+      private def value_term(typed, label)
+        typed.value || ::Roupe::TypeChecker::SMT.name(@values.fresh(label, typed.type))
+      end
+
+      # `[a, b]` against `[A, B]`
+      private def tuple_node(node, tuple, locals, context)
+        current = locals
+        types = node.elements.each_with_index.map do |element, index|
+          typed = check(element, @definitions.taking(tuple.types.fetch(index)), current, context)
+          current = typed.locals
+          typed.type
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Tuple.new(types: types), locals: current)
+      end
+
+      # The type of an element of a literal without an expected type: an object of the representation is only read
+      private def read_element(subject)
+        ::Roupe::TypeChecker::Types.read(subject)
+      end
+
+      private def check_type(actual, expected, locals, location)
+        if subtype?(actual, expected)
+          return ::Roupe::TypeChecker::Typed.new(type: actual, locals: locals)
+        end
+        proved = check_refinement(::Roupe::TypeChecker::Typed.new(type: actual, locals: locals), expected, location)
+        if proved
+          return proved
+        end
+        error("expected `#{expected}`, but `#{actual}`#{freeze_hint(actual, expected)}", location)
+        ::Roupe::TypeChecker::Typed.new(type: expected, locals: locals)
+      end
+
+      # A value of a refinement: of the base type, and of which Z3 proves the formula. It is nil when the type is not
+      # of the base, or the expected type has no refinement.
+      private def check_refinement(typed, expected, location)
+        found = refinements(expected)
+        if found.empty? || !subtype?(typed.type, ::Roupe::TypeChecker::Types.union(members(expected)))
+          return nil
+        end
+        found.each { |refinement| @verifier.check_refinement(refinement) }
+        value = typed.value || ::Roupe::TypeChecker::SMT.name(@values.fresh("value".freeze, typed.type))
+        labels = ::Hash.new()
+        text = location.text.gsub(/\s+/, " ".freeze)
+        unless value.is_a?(::Roupe::TypeChecker::SMT::Apply) && value.function == "v.int".freeze
+          labels[text] = value
+        end
+        goal = @verifier.type_fact(value, expected)
+        @verifier.report(@verifier.prove(typed.locals.facts, goal, labels), "`#{text}` may not be `#{expected}`", location, labels)
+        typed.with(type: expected, value: value)
+      end
+
+      # The members of a union, through the aliases. A refinement is its base, whose values the facts tell.
+      private def members(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Alias
+          members(@definitions.expand(subject))
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.flat_map { |member| members(member) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          members(subject.base)
+        else
+          [subject].freeze
+        end
+      end
+
+      # The refinements among the members of the type
+      private def refinements(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Alias
+          refinements(@definitions.expand(subject))
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.flat_map { |member| refinements(member) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          [subject].freeze
+        else
+          [].freeze
+        end
+      end
+
+      # `T` of `Array⟨T⟩` in the expected type
+      private def collection_argument(expected, name, index)
+        members(expected).each do |member|
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [name].freeze
+            return member.arguments[index] || unknown_type
+          end
+        end
+        nil
+      end
+
+      private def record_fields(expected)
+        found = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::Record) }
+        found.is_a?(::Roupe::TypeChecker::Types::Record) ? found.fields : nil
+      end
+
+      private def literal_value(node)
+        case node
+        when ::Roupe::AST::SymbolNode, ::Roupe::AST::StringNode, ::Roupe::AST::IntegerNode
+          node.value
+        when ::Roupe::AST::TrueNode
+          true
+        else
+          false
+        end
+      end
+
+      # --- Synthesizing types
+
+      def synthesize(node, locals, context)
+        case node
+        when ::Roupe::AST::NilNode
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals, value: @verifier.nil_value)
+        when ::Roupe::AST::TrueNode
+          ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Literal.new(value: true), locals: locals, value: @verifier.true_value)
+        when ::Roupe::AST::FalseNode
+          ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Literal.new(value: false), locals: locals, value: @verifier.false_value)
+        when ::Roupe::AST::SelfNode
+          check_initialized(locals, "`self` is used".freeze, node.location)
+          self_value = locals.receiver
+          ::Roupe::TypeChecker::Typed.new(type: context.self_type, locals: locals, value: self_value ? ::Roupe::TypeChecker::SMT.name(self_value) : nil)
+        when ::Roupe::AST::IntegerNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Integer), locals: locals, value: @verifier.integer_value(node.value))
+        when ::Roupe::AST::FloatNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Float), locals: locals)
+        when ::Roupe::AST::StringNode
+          string_literal(node, locals)
+        when ::Roupe::AST::InterpolatedStringNode
+          interpolated_string(node, locals, context)
+        when ::Roupe::AST::SymbolNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Symbol), locals: locals, value: @verifier.symbol_value(node.value))
+        when ::Roupe::AST::InterpolatedSymbolNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Symbol), locals: parts(node.parts, locals, context).locals)
+        when ::Roupe::AST::RegularExpressionNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Regexp), locals: locals)
+        when ::Roupe::AST::InterpolatedRegularExpressionNode
+          ::Roupe::TypeChecker::Typed.new(type: class_type(:Regexp), locals: parts(node.parts, locals, context).locals)
+        when ::Roupe::AST::ArrayNode
+          typed, elements = array(node, nil, locals, context, nil)
+          frozen_literal_value(node, created(typed, "array".freeze, literal_size(node.elements), elements))
+        when ::Roupe::AST::HashNode
+          typed, entries = hash_node(node, nil, nil, locals, context, nil)
+          frozen_literal_value(node, created(typed, "hash".freeze, node.elements.empty? ? 0 : nil, nil, entries))
+        when ::Roupe::AST::KeywordHashNode
+          hash_node(::Roupe::AST::HashNode.new(elements: node.elements, location: node.location), nil, nil, locals, context, nil).fetch(0)
+        when ::Roupe::AST::RangeNode
+          range(node, locals, context)
+        when ::Roupe::AST::LambdaNode
+          lambda_node(node, nil, locals, context)
+        when ::Roupe::AST::LocalVariableReadNode
+          # What takes a new object as a value can keep it, so the variable is shared from then on
+          read = local_read(node, locals)
+          new?(read.type) ? read.with(type: given(read.type, nil), locals: read.locals.narrow(node.name, given(read.type, nil))) : read
+        when ::Roupe::AST::LocalVariableWriteNode
+          local_write(node, locals, context)
+        when ::Roupe::AST::LocalVariableDeclarationNode
+          local_declaration(node, locals, context)
+        when ::Roupe::AST::InstanceVariableReadNode
+          instance_variable_read(node, locals, context)
+        when ::Roupe::AST::InstanceVariableWriteNode
+          instance_variable_write(node, locals, context)
+        when ::Roupe::AST::ConstantReadNode, ::Roupe::AST::ConstantPathNode
+          ::Roupe::TypeChecker::Typed.new(type: constant(node, context), locals: locals)
+        when ::Roupe::AST::ConstantWriteNode
+          path = context.scopes.fetch(0).namespace + [node.name].freeze
+          declared = @definitions.constant(path)
+          declared ? check(node.value, declared, locals, context) : synthesize(node.value, locals, context)
+        when ::Roupe::AST::MultiWriteNode
+          multi_write(node, locals, context)
+        when ::Roupe::AST::OperatorWriteNode
+          operator_write(node, locals, context)
+        when ::Roupe::AST::CallNode
+          called = call(node, locals, context, nil)
+          # The result of a method that returns `self` of the variable of a new object is not another new object: it
+          # is only read, and the variable still has the object
+          called.variable && new?(called.type) ? called.with(type: given(called.type, :view), variable: nil) : called.with(variable: nil)
+        when ::Roupe::AST::SplatNode
+          synthesize(node.expression, locals, context)
+        when ::Roupe::AST::SuperNode
+          super_node(node, locals, context)
+        when ::Roupe::AST::YieldNode
+          yield_node(node, locals, context)
+        when ::Roupe::AST::NewNode
+          new_instance(node, locals, context, nil)
+        when ::Roupe::AST::AnnotationNode
+          annotated = resolve(node.type, context)
+          # The value of an annotation of `frozen T` is frozen there
+          typed = check(node.expression, ::Roupe::TypeChecker::Types.freezing(annotated), locals, context)
+          ::Roupe::TypeChecker::Typed.new(type: annotated, locals: typed.locals, value: typed.value)
+        when ::Roupe::AST::AndNode, ::Roupe::AST::OrNode
+          logical(node, locals, context, nil)
+        when ::Roupe::AST::ParenthesesNode
+          body = node.body
+          body ? statements(body, locals, context, nil) : ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        when ::Roupe::AST::IfNode
+          if_node(node, locals, context, nil)
+        when ::Roupe::AST::UnlessNode
+          unless_node(node, locals, context, nil)
+        when ::Roupe::AST::CaseNode
+          case_node(node, locals, context, nil)
+        when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
+          loop_node(node.predicate, node.statements, node.contract, node.is_a?(::Roupe::AST::UntilNode), node.location, locals, context)
+        when ::Roupe::AST::AssertNode
+          assert_node(node, locals, context)
+        when ::Roupe::AST::MeasureNode
+          kind = node.rules ? "a least predicate".freeze : "a measure".freeze
+          error("#{kind} is declared at the top of a file, or in the body of a module or a class", node.location)
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        when ::Roupe::AST::LemmaNode
+          error("a lemma is declared at the top of a file, or in the body of a module or a class".freeze, node.location)
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        when ::Roupe::AST::CheckNode
+          reads = @verifier.ghost_reads
+          compared = @verifier.compared.size
+          term = translate(node.formula, state_scope(locals, type_context(context)), ::Hash.new(), true)
+          if @verifier.ghost_reads > reads
+            error("`check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`".freeze, node.location)
+          end
+          @verifier.compared.drop(compared).each do |left, right|
+            other = run_equality(left, right)
+            if other
+              error("`check!` runs `=` as `==`, which is not `=` of `#{other}`: use `assert`", node.location)
+            end
+          end
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
+        when ::Roupe::AST::BreakNode
+          break_node(node, locals, context)
+        when ::Roupe::AST::NextNode
+          next_node(node, locals, context)
+        when ::Roupe::AST::ReturnNode
+          return_node(node, locals, context)
+        when ::Roupe::AST::BeginNode
+          begin_node(node, locals, context, nil)
+        when ::Roupe::AST::RescueModifierNode
+          error("`rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`".freeze, node.location)
+          typed = synthesize(node.expression, locals, context)
+          rescued = synthesize(node.rescue_expression, locals, context)
+          ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([typed.type, rescued.type].freeze), locals: typed.locals.join(rescued.locals))
+        when ::Roupe::AST::DynamicNode
+          # The code in `dynamic` is not checked, and its value is `unknown`
+          ::Roupe::TypeChecker::Typed.new(type: unknown_type, locals: locals)
+        when ::Roupe::AST::RactorNode
+          ractor_node(node, locals, context, nil)
+        when ::Roupe::AST::DefNode, ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ExtensionNode,
+          ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode,
+          ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ConstantDeclarationNode
+          # The definitions read the declarations of the bodies of the files, the modules, and the classes only, so
+          # one in code, which Ruby runs where the code runs, would declare what no proof knows: a method that takes
+          # the place of one of its class, or a class that reopens one
+          error("#{misplaced(node)}, not in code", node.location)
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        else
+          # The other declarations in a method are errors of the parser
+          ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        end
+      end
+
+      # Where a declaration is written, for the error of one in code, or of a method at the top of a file
+      private def misplaced(node)
+        case node
+        when ::Roupe::AST::DefNode
+          "a method is declared in the body of a module or a class".freeze
+        when ::Roupe::AST::MixNode
+          "`mix` is written in the body of a module or a class".freeze
+        when ::Roupe::AST::ImplementsNode
+          "`implements` is written in the body of a class".freeze
+        when ::Roupe::AST::InstanceVariableDeclarationNode
+          "an instance variable is declared in the body of a class".freeze
+        when ::Roupe::AST::SelfTypeNode
+          "`self ::` is written in the body of a module".freeze
+        when ::Roupe::AST::ImportNode
+          "`import` is written at the top of a file, or in the body of a module or a class".freeze
+        when ::Roupe::AST::ExternNode
+          "`extern` is written at the top of a file, or in the body of a module or a class".freeze
+        else
+          kinds = {
+            ::Roupe::AST::ClassNode => "a class".freeze, ::Roupe::AST::ModuleNode => "a module".freeze, ::Roupe::AST::DataNode => "a `data`".freeze,
+            ::Roupe::AST::InterfaceNode => "an interface".freeze, ::Roupe::AST::ExtensionNode => "an extension".freeze, ::Roupe::AST::TypeAliasNode => "a type alias".freeze,
+            ::Roupe::AST::ConstantDeclarationNode => "a constant".freeze
+          }.freeze
+          "#{kinds.fetch(node.class)} is declared at the top of a file, or in the body of a module or a class"
+        end
+      end
+
+      # The parts of an interpolation, in their order: the characters that are written, and the value of `#{x}`
+      private def parts(nodes, locals, context)
+        current = locals
+        pieces = ::Array.new()
+        nodes.each do |part|
+          if part.is_a?(::Roupe::AST::EmbeddedStatementsNode)
+            embedded = part.statements
+            only = embedded && embedded.body.size == 1 ? embedded.body[0] : nil
+            if only.is_a?(::Roupe::AST::LocalVariableReadNode)
+              # An interpolation reads the variable, and does not take its object
+              read = local_read(only, current)
+              current = read.locals
+              check_implicit_call(:to_s, read, part.location, current, context)
+              pieces << read
+            elsif embedded
+              typed = statements(embedded, current, context, nil)
+              current = typed.locals
+              check_implicit_call(:to_s, typed, part.location, current, context)
+              pieces << typed
+            else
+              pieces << "".freeze
+            end
+          elsif part.is_a?(::Roupe::AST::StringNode)
+            pieces << part.value
+          else
+            pieces << nil
+          end
+        end
+        ::Roupe::TypeChecker::Interpolated.new(locals: current, pieces: pieces)
+      end
+
+      # A call of a method of the value that the syntax makes, which can be a method of the program: `to_s` of `#{x}`
+      # of a value that is not a string, `===` of `when x`, `hash` and `eql?` of a key of a hash literal, and `<=>` of
+      # the ends of a range
+      private def check_implicit_call(name, typed, location, locals, context)
+        callback(name, ::Roupe::TypeChecker::Bound.new(term: typed.value || @verifier.fresh("value".freeze, typed.type), type: typed.type), locals, locals, location, context, 0)
+      end
+
+      # The string of a literal, with its characters as its text, which the Ruby freezes where it is written: a
+      # `frozen String`, which is not a new object, as Ruby makes it once
+      private def string_literal(node, locals)
+        string_type = class_type(:String)
+        text = @verifier.text_value(node.value)
+        written = text ? @verifier.accessor(string_type, :text) : nil
+        unless text && written
+          literal = ::Roupe::TypeChecker::Typed.new(type: string_type, locals: locals)
+          return freeze_call(node, string_type, nil, literal, node.location, nil) || literal
+        end
+        name = @values.fresh("string".freeze, string_type)
+        @values.declare_literal(name)
+        literal = ::Roupe::TypeChecker::Typed.new(type: string_type, locals: locals.assume(::Roupe::TypeChecker::SMT.equality(written.read(locals, ::Roupe::TypeChecker::SMT.name(name)), text)), value: ::Roupe::TypeChecker::SMT.name(name))
+        freeze_call(node, string_type, literal.value, literal, node.location, nil) || literal
+      end
+
+      # A new string, which a literal without interpolation is not. Its text is the texts of its parts: the characters
+      # that are written, the digits of an integer, and the text of a string where all the parts have their values,
+      # which is when Ruby reads it.
+      private def interpolated_string(node, locals, context)
+        # Literals written next to each other, `"a" "b"`, are one literal
+        if node.parts.all? { |part| part.is_a?(::Roupe::AST::StringNode) }
+          joined = node.parts.map { |part| part.is_a?(::Roupe::AST::StringNode) ? part.value : "".freeze }.join
+          return string_literal(::Roupe::AST::StringNode.new(value: joined, location: node.location), locals)
+        end
+        interpolated = parts(node.parts, locals, context)
+        string = created(::Roupe::TypeChecker::Typed.new(type: class_type(:String), locals: interpolated.locals), "string".freeze, nil, nil)
+        value = string.value
+        current = string.locals
+        texts = ::Array.new()
+        interpolated.pieces.each do |piece|
+          text =
+            case piece
+            when ::String
+              @verifier.text_value(piece)
+            when ::Roupe::TypeChecker::Typed
+              part_text(piece, current)
+            else
+              nil
+            end
+          unless text
+            return string
+          end
+          texts << text
+        end
+        written = @verifier.accessor(string.type, :text)
+        unless value && written
+          return string
+        end
+        string.with(locals: current.assume(::Roupe::TypeChecker::SMT.equality(written.read(current, value), @verifier.joined_text(texts))))
+      end
+
+      # What `#{x}` writes of the value: the digits of an integer, and the text of a string. `to_s` of another object is
+      # not known.
+      private def part_text(typed, locals)
+        value = typed.value
+        unless value
+          return nil
+        end
+        if subtype?(typed.type, class_type(:Integer))
+          return @verifier.digits(value)
+        end
+        @verifier.string_text(typed.type, locals, value)
+      end
+
+      private def noescape_local?(node, locals)
+        local = locals.get(node.name)
+        local ? local.noescape : false
+      end
+
+      # An escaping block or a lambda cannot use a block that does not escape from outside it
+      private def check_captured(node, locals, context)
+        if context.escaping && context.outer.include?(node.name)
+          error("`#{node.name}` does not escape, and cannot be used in an escaping block or a lambda", node.location)
+        end
+      end
+
+      # An escaping block or a lambda cannot assign the variables outside it
+      private def check_outer_assignment(name, location, context)
+        if context.escaping && context.outer.include?(name)
+          place = escaping_place(context)
+          error("`#{name}` is outside #{place}, which cannot assign it", location)
+        end
+      end
+
+      # The literal type of a value becomes the type of its class when it is the type of a variable, and a new object
+      # in a collection or a type argument is shared
+      private def widen(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Literal
+          value = subject.value
+          value == true || value == false ? ::Roupe::TypeChecker::Types::Bool.new : @subtyping.literal_class(subject)
+        when ::Roupe::TypeChecker::Types::Union
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| widen(member) })
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          sole?(subject.ownership) ? subject.with(ownership: nil) : subject
+        else
+          subject
+        end
+      end
+
+      # A variable keeps a new object new, until it is stored as the representation or as a shared object
+      private def widen_declared(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Union
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| widen_declared(member) })
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          subject
+        else
+          widen(subject)
+        end
+      end
+
+      # --- Collections
+
+      # An element of `own T` is a new object, which is then an element of the array only. Without an expected type,
+      # the array only reads an object of the representation that it is given.
+      # The array of a literal, and the values of its elements, which are nil where one of them has no value or is a
+      # splat
+      private def array(node, element, locals, context, expected)
+        current = locals
+        types = ::Array.new()
+        elements = [].freeze
+        taken = element ? @definitions.taking(element) : nil
+        node.elements.each do |element_node|
+          if element_node.is_a?(::Roupe::AST::SplatNode)
+            splatted = synthesize(element_node.expression, current, context)
+            current = splatted.locals
+            splatted_element = collection_argument(splatted.type, :Array, 0) || unknown_type
+            if taken && !subtype?(splatted_element, taken)
+              error("expected `#{taken}`, but `#{splatted_element}`", element_node.location)
+            end
+            types << read_element(splatted_element)
+            elements = nil
+          else
+            typed = taken ? check(element_node, taken, current, context) : synthesize(element_node, current, context)
+            current = typed.locals
+            types << (taken ? typed.type : read_element(widen(typed.type)))
+            value = typed.value
+            elements = elements && value ? elements + [value].freeze : nil
+          end
+        end
+        if expected && element
+          return [check_type(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [element].freeze, ownership: :fresh), expected, current, node.location), elements].freeze
+        end
+        if types.empty?
+          error("the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes".freeze, node.location)
+          return [::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [unknown_type].freeze), locals: current), elements].freeze
+        end
+        [::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Roupe::TypeChecker::Types.union(types)].freeze), locals: current), elements].freeze
+      end
+
+      # The hash of a literal, and the pairs of the values of its keys and of its values, which are nil where one of
+      # them has no value or is a splat
+      private def hash_node(node, key, value, locals, context, expected)
+        current = locals
+        keys = ::Array.new()
+        values = ::Array.new()
+        entries = [].freeze
+        taken_key = key ? @definitions.taking(key) : nil
+        taken_value = value ? @definitions.taking(value) : nil
+        node.elements.each do |element|
+          case element
+          when ::Roupe::AST::AssocNode
+            key_typed = taken_key ? check(element.key, taken_key, current, context) : synthesize(element.key, current, context)
+            check_implicit_call(:hash, key_typed, element.key.location, key_typed.locals, context)
+            check_implicit_call(:eql?, key_typed, element.key.location, key_typed.locals, context)
+            value_typed = taken_value ? check(element.value, taken_value, key_typed.locals, context) : synthesize(element.value, key_typed.locals, context)
+            current = value_typed.locals
+            keys << read_element(widen(key_typed.type))
+            values << read_element(widen(value_typed.type))
+            entries = entries && key_typed.value && value_typed.value ? entries + [[key_typed.value, value_typed.value].freeze].freeze : nil
+          when ::Roupe::AST::AssocSplatNode
+            splatted = synthesize(element.value, current, context)
+            current = splatted.locals
+            splatted_key = collection_argument(splatted.type, :Hash, 0) || unknown_type
+            splatted_value = collection_argument(splatted.type, :Hash, 1) || unknown_type
+            if taken_key && !subtype?(splatted_key, taken_key)
+              error("expected `#{taken_key}`, but `#{splatted_key}`", element.location)
+            elsif taken_value && !subtype?(splatted_value, taken_value)
+              error("expected `#{taken_value}`, but `#{splatted_value}`", element.location)
+            end
+            keys << read_element(splatted_key)
+            values << read_element(splatted_value)
+            entries = nil
+          end
+        end
+        if expected && key && value
+          return [check_type(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [key, value].freeze, ownership: :fresh), expected, current, node.location), entries].freeze
+        end
+        if keys.empty?
+          error("the type of an empty hash needs an annotation: `{} :: frozen Hash⟨K, V⟩`, or `new Hash⟨K, V⟩()` for one that changes".freeze, node.location)
+          return [::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [unknown_type, unknown_type].freeze), locals: current), entries].freeze
+        end
+        [::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [::Roupe::TypeChecker::Types.union(keys), ::Roupe::TypeChecker::Types.union(values)].freeze), locals: current), entries].freeze
+      end
+
+      # `{ name: "a", age: 1 }` against `{ name: String, age: Integer }`
+      private def record(node, fields, locals, context, expected)
+        current = locals
+        given = ::Array.new()
+        node.elements.each do |element|
+          key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
+          if element.is_a?(::Roupe::AST::AssocNode) && key.is_a?(::Roupe::AST::SymbolNode)
+            name = key.value
+            field = fields[name]
+            if field
+              current = check(element.value, @definitions.taking(field), current, context).locals
+              given << name
+            else
+              error("`#{name}` is not a field of `#{expected}`", key.location)
+              current = synthesize(element.value, current, context).locals
+            end
+          else
+            error("a record has symbol keys".freeze, element.location)
+          end
+        end
+        missing = fields.keys - given
+        unless missing.empty?
+          error("the record needs #{missing.map { |name| "`#{name}`" }.join(", ".freeze)}", node.location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Record.new(fields: fields), locals: current)
+      end
+
+      private def range(node, locals, context)
+        current = locals
+        types = ::Array.new()
+        left = node.left
+        right = node.right
+        first = nil
+        if left
+          typed = synthesize(left, current, context)
+          first = typed
+          current = typed.locals
+          types << widen(typed.type)
+        end
+        if right
+          typed = synthesize(right, current, context)
+          current = typed.locals
+          types << widen(typed.type)
+          # A range of two ends compares them by `<=>` of the first
+          if first
+            check_implicit_call(:<=>, first, node.location, current, context)
+          end
+        else
+          # A range without an end has nil as its end
+          types << nil_type
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Range].freeze, arguments: [::Roupe::TypeChecker::Types.union(types)].freeze), locals: current)
+      end
+
+      # `->(x :: Integer) { x + 1 }`, whose parameter types can come from the expected function
+      private def lambda_node(node, expected, locals, context)
+        parameters = ::Array.new()
+        # A lambda has the new objects of the variables that it reads, which are shared from then on
+        read = ::Array.new()
+        collect_read(node.body, true, read)
+        released = release(locals, read, nil)
+        inner = escaped(released)
+        parameters_node = node.parameters
+        if parameters_node
+          parameters_node.requireds.each_with_index do |parameter, index|
+            if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
+              annotation = parameter.type
+              expected_parameter = expected ? expected.parameters[index] : nil
+              parameter_type =
+                if annotation
+                  resolve(annotation, context)
+                elsif expected_parameter
+                  expected_parameter
+                else
+                  error("the parameter needs its type: `#{parameter.name} :: T`", parameter.name_location)
+                  unknown_type
+                end
+              parameters << parameter_type
+              inner = inner.declare(parameter.name, :let, handed(parameter_type))
+            end
+          end
+        end
+        # A lambda is a method of its own for `return` and its exceptions, and sees the variables around it without
+        # assigning them
+        raised = ::Array.new()
+        lambda_context = context.with(
+          return_type: expected ? expected.return_type : nil, raised: raised, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
+          escaping: :lambda, outer: locals.variables.keys, frame: nil, rescues: [].freeze, cleanup: [].freeze, round_cleanup: [].freeze, loop_invariants: nil,
+          loop_decreasing: nil, keeping: [].freeze, takes: [].freeze, keeps: false, unending: false
+        )
+        return_type = expected ? expected.return_type : nil
+        body = body_statements(node.body, inner, lambda_context, return_type && !return_type.is_a?(::Roupe::TypeChecker::Types::Void) ? return_type : nil)
+        exceptions = raised.map { |exception| exception.type }.uniq
+        if expected
+          raised.each do |exception|
+            unless expected.raises.any? { |declared| subtype?(exception.type, declared) }
+              error("`#{exception.type}` can be raised in the lambda, but `#{expected}` does not raise it", exception.location)
+            end
+          end
+        end
+        function = ::Roupe::TypeChecker::Types::Function.new(
+          parameters: parameters, self_type: nil, return_type: return_type || widen(body.type), raises: expected ? expected.raises : exceptions
+        )
+        ::Roupe::TypeChecker::Typed.new(type: function, locals: released)
+      end
+
+      # --- Variables
+
+      private def local_write(node, locals, context)
+        local = locals.get(node.name)
+        unless local
+          error("declare `#{node.name}` with `let` or `var`", node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize(node.value, locals, context).locals)
+        end
+        if local.kind == :let
+          error("`#{node.name}` is `let`, and cannot be assigned", node.location)
+        end
+        check_outer_assignment(node.name, node.location, context)
+        # A variable that only reads does not take the object of an instance variable of `unique T`
+        taken = only_read?(local.declared) ? nil : taken_value(node.value, locals, context)
+        typed = taken ? check_typed(taken, local.declared, node.location) : check(node.value, local.declared, locals, context)
+        value = value_term(typed, node.name.to_s)
+        ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: typed.locals.assign(node.name, typed.type, value), value: value)
+      end
+
+      # Whether the objects of the type are only read
+      private def only_read?(subject)
+        classes = members(subject).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        !classes.empty? && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :view }
+      end
+
+      private def local_declaration(node, locals, context)
+        typed = taken_value(node.value, locals, context) || synthesize(node.value, locals, context)
+        target = node.target
+        case target
+        when ::Roupe::AST::LocalVariableTargetNode
+          # An annotated value keeps its literal types: `let state = :open :: :open | :closed`
+          declared = node.value.is_a?(::Roupe::AST::AnnotationNode) ? typed.type : widen_declared(typed.type)
+          declared_locals = declare_local(target.name, node.kind, declared, typed.locals, target.location)
+          ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: declared_locals.assign(target.name, declared, value_term(typed, target.name.to_s)))
+        else
+          ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: declare_targets(target.lefts, target.rest, target.rights, node.kind, typed.type, typed.locals))
+        end
+      end
+
+      private def declare_local(name, kind, declared, locals, location)
+        if locals.get(name)
+          error("`#{name}` is already declared", location)
+        end
+        locals.declare(name, kind, declared)
+      end
+
+      # `let a, b = pair` takes the members of a tuple, or the elements of an array
+      private def declare_targets(lefts, rest, rights, kind, value, locals)
+        current = locals
+        targets = lefts + rights
+        # An optional tuple gives optional members
+        nilable = members(value).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) }
+        tuple = subtract(value, nil_type)
+        targets.each_with_index do |target, index|
+          member =
+            if tuple.is_a?(::Roupe::TypeChecker::Types::Tuple)
+              index < lefts.size ? tuple.types[index] : tuple.types[tuple.types.size - targets.size + index]
+            else
+              collection_argument(value, :Array, 0)
+            end
+          element = member && nilable ? ::Roupe::TypeChecker::Types.optional(member) : member
+          case target
+          when ::Roupe::AST::LocalVariableTargetNode, ::Roupe::AST::RequiredParameterNode
+            current = declare_local(target.name, kind, widen(element || nil_type), current, target.location)
+          when ::Roupe::AST::MultiTargetNode
+            current = declare_targets(target.lefts, target.rest, target.rights, kind, element || unknown_type, current)
+          end
+        end
+        if rest
+          current = declare_local(rest.name, kind, ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [collection_argument(value, :Array, 0) || unknown_type].freeze), current, rest.location)
+        end
+        current
+      end
+
+      private def multi_write(node, locals, context)
+        typed = synthesize(node.value, locals, context)
+        current = typed.locals
+        (node.lefts + node.rights).each do |target|
+          if target.is_a?(::Roupe::AST::LocalVariableTargetNode)
+            local = current.get(target.name)
+            if local.nil?
+              error("declare `#{target.name}` with `let` or `var`", target.location)
+            elsif local.kind == :let
+              error("`#{target.name}` is `let`, and cannot be assigned", target.location)
+            else
+              check_outer_assignment(target.name, target.location, context)
+              current = current.reset([target.name].freeze)
+            end
+          end
+        end
+        ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: current)
+      end
+
+      private def operator_write(node, locals, context)
+        target = node.target
+        case target
+        when ::Roupe::AST::LocalVariableTargetNode
+          local = locals.get(target.name)
+          unless local
+            error("declare `#{target.name}` with `let` or `var`", target.location)
+            return synthesize(node.value, locals, context)
+          end
+          if local.kind == :let
+            error("`#{target.name}` is `let`, and cannot be assigned", target.location)
+          end
+          check_outer_assignment(target.name, target.location, context)
+          assigned = operator_value(local.current, node, locals, context, local.value)
+          # The target is the new value
+          checked = check_typed(assigned, local.declared, target.location)
+          value = assigned.value || ::Roupe::TypeChecker::SMT.name(@values.fresh(target.name.to_s, checked.type))
+          ::Roupe::TypeChecker::Typed.new(type: checked.type, locals: checked.locals.assign(target.name, checked.type, value), value: value)
+        when ::Roupe::AST::InstanceVariableTargetNode
+          variable = instance_variable(target.name, target.location, context)
+          unless variable
+            return synthesize(node.value, locals, context)
+          end
+          check_instance_variable_kind(variable, target.location, context)
+          check_field_assignment(variable, target.location, context)
+          if handing?(variable.type)
+            check_not_taken(target.name, locals, target.location)
+          end
+          # An instance variable of `own T` takes a new object only, and keeps the one it has
+          taken = @definitions.taking(variable.type)
+          kept = node.operator == :"||" || node.operator == :"&&"
+          expected = taken == variable.type && !handing?(variable.type) ? nil : taken
+          assigned = operator_value(variable.type, node, locals, context, locals.field(target.name), expected)
+          checked = check_typed(assigned, kept ? variable.type : taken, target.location)
+          assigned_value = assigned.value || ::Roupe::TypeChecker::SMT.name(@values.fresh(target.name.to_s, checked.type))
+          assigned_locals = checked.locals.give_back(target.name).assign_field(target.name, assigned_value, checked.type)
+          ::Roupe::TypeChecker::Typed.new(type: stored(checked.type, variable), locals: assigned_locals, value: assigned_value)
+        else
+          member_write(node, target, locals, context)
+        end
+      end
+
+      # `a.b += 1` and `h[k] ||= v` call the methods that read and write: `b` and `b=` of `a`, `[]` and `[]=` of `h`.
+      # The receiver and the indexes are evaluated once.
+      private def member_write(node, target, locals, context)
+        receiver_node = target.receiver
+        receiver =
+          if receiver_node.is_a?(::Roupe::AST::LocalVariableReadNode)
+            # A receiver does not take the object of a variable
+            local_read(receiver_node, locals)
+          elsif receiver_node.is_a?(::Roupe::AST::CallNode)
+            call(receiver_node, locals, context, nil)
+          else
+            synthesize(receiver_node, locals, context)
+          end
+        current = receiver.locals
+        receiver_type = @subtyping.bounded(receiver.type)
+        optional = false
+        if target.is_a?(::Roupe::AST::CallTargetNode) && target.safe_navigation
+          optional = members(receiver_type).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) }
+          receiver_type = subtract(receiver_type, nil_type)
+        end
+        reader = target.is_a?(::Roupe::AST::CallTargetNode) ? target.name : :[]
+        writer = target.is_a?(::Roupe::AST::CallTargetNode) ? :"#{target.name}=" : :[]=
+        receiver_value = receiver.value
+        # The facts can show that the receiver is not the members without the method
+        if receiver_value && members(receiver_type).any? { |member| lookup(member, reader).nil? }
+          receiver_type = refine(receiver_type, receiver_value, current)
+        end
+        arguments = target.is_a?(::Roupe::AST::IndexTargetNode) ? target.arguments : [].freeze
+        types = ::Array.new()
+        # The nodes are the keys by their identity: the hash of a node is of all its tree
+        values = ::Hash.new()
+        values.compare_by_identity
+        arguments.each do |argument|
+          typed = synthesize(argument, current, context)
+          current = typed.locals
+          types << typed.type
+          value = typed.value
+          if value
+            values[argument] = value
+          end
+        end
+        reported = @diagnostics.size
+        read = call_method(receiver_type, reader, arguments, types, nil, receiver_node, target.location, target.location, current, context, nil, receiver_value, values)
+        if read.type.is_a?(::Roupe::TypeChecker::Types::Invalid) || @diagnostics.size > reported
+          # The method that writes has the errors of the one that reads, of the receiver and of the indexes
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize(node.value, read.locals, context).locals)
+        end
+        stored =
+          if node.operator == :"||" || node.operator == :"&&"
+            # The value at the right is stored only where the member is not there, or is: `h[k] ||= v` writes where
+            # `h[k]` is nil or false, and keeps it where it is not
+            condition = value_condition(read)
+            writing, keeping = node.operator == :"||" ? [condition.falsy, condition.truthy].freeze : [condition.truthy, condition.falsy].freeze
+            written = call_method(
+              receiver_type, writer, arguments + [node.value].freeze, types + [nil].freeze, nil, receiver_node, target.location, node.location, writing,
+              context, nil, receiver_value, values
+            )
+            kept = node.operator == :"||" ? truthy_part(read.type) : falsy_part(read.type)
+            ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([kept, written.type].freeze), locals: keeping.join(written.locals))
+          else
+            applied = operator_value(read.type, node, read.locals, context, read.value)
+            known = values.dup
+            applied_value = applied.value
+            if applied_value
+              known[node.value] = applied_value
+            end
+            written = call_method(
+              receiver_type, writer, arguments + [node.value].freeze, types + [applied.type].freeze, nil, receiver_node, target.location, node.location,
+              applied.locals, context, nil, receiver_value, known
+            )
+            ::Roupe::TypeChecker::Typed.new(type: applied.type, locals: written.locals, value: optional ? nil : applied_value)
+          end
+        optional ? stored.with(type: ::Roupe::TypeChecker::Types.optional(stored.type)) : stored
+      end
+
+      # The value at the right of `x ||= v` and `x &&= v`, which is of `taken` when the variable takes only such values
+      private def operand(node, taken, locals, context)
+        taken ? check(node, taken, locals, context) : synthesize(node, locals, context)
+      end
+
+      # The value of `x += v`, `x ||= v`, and `x &&= v`
+      private def operator_value(current, node, locals, context, receiver_value, taken = nil)
+        case node.operator
+        when :"||"
+          value = operand(node.value, taken, locals, context)
+          ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([truthy_part(current), value.type].freeze), locals: value.locals)
+        when :"&&"
+          value = operand(node.value, taken, locals, context)
+          ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([falsy_part(current), value.type].freeze), locals: value.locals)
+        else
+          value = synthesize(node.value, locals, context)
+          argument_value = value.value
+          # The nodes are the keys by their identity: the hash of a node is of all its tree
+          known = ::Hash.new()
+          known.compare_by_identity
+          if argument_value
+            known[node.value] = argument_value
+          end
+          # The receiver is the variable, and not `self`
+          target = node.target
+          receiver =
+            case target
+            when ::Roupe::AST::LocalVariableTargetNode
+              ::Roupe::AST::LocalVariableReadNode.new(name: target.name, location: target.location)
+            when ::Roupe::AST::InstanceVariableTargetNode
+              ::Roupe::AST::InstanceVariableReadNode.new(name: target.name, location: target.location)
+            when ::Roupe::AST::CallTargetNode
+              member_read(target.receiver, target.name, [].freeze, target.safe_navigation, target.location)
+            when ::Roupe::AST::IndexTargetNode
+              member_read(target.receiver, :[], target.arguments, false, target.location)
+            else
+              nil
+            end
+          call_method(current, node.operator, [node.value].freeze, [value.type].freeze, nil, receiver, node.location, node.location, value.locals, context, nil, receiver_value, known)
+        end
+      end
+
+      # `a.b` of `a.b += 1` and `h[k]` of `h[k] += 1`, which the operator is called on
+      private def member_read(receiver, name, arguments, safe_navigation, location)
+        ::Roupe::AST::CallNode.new(
+          receiver: receiver, name: name, name_location: location, type_arguments: [].freeze, type_arguments_location: nil, arguments: arguments,
+          block: nil, safe_navigation: safe_navigation, location: location
+        )
+      end
+
+      # A lambda, an escaping block, or the body of `ractor`, which the errors of the code there name
+      private def escaping_place(context)
+        if context.escaping == :lambda
+          "a lambda".freeze
+        elsif context.isolated
+          "the body of `ractor`".freeze
+        else
+          "an escaping block".freeze
+        end
+      end
+
+      # The instance variables of a class are seen only in its own body
+      private def instance_variable(name, location, context)
+        variable = declared_instance_variable(name, context)
+        if variable.nil? && context.isolated
+          error("the body of `ractor` runs with the Ractor as `self`, which has no `#{name}`", location)
+        elsif variable.nil?
+          error("`#{name}` is not declared in the class", location)
+        end
+        variable
+      end
+
+      # The instance variable of the class of the code, or nil
+      private def declared_instance_variable(name, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        definition && !context.self_type.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) ? definition.instance_variables[name] : nil
+      end
+
+      # Whether the type is of an instance variable that hands its object over: `unique T`
+      private def handing?(subject)
+        members(subject).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :unique }
+      end
+
+      # The instance variable of `unique T` that the node reads where its object can be taken or changed in place: in a
+      # method that is not `pure`, and not in a lambda or an escaping block, which only read it
+      private def handing_variable(node, context)
+        unless node.is_a?(::Roupe::AST::InstanceVariableReadNode)
+          return nil
+        end
+        variable = declared_instance_variable(node.name, context)
+        frame = context.frame
+        reading = context.escaping || (frame && frame.node.pure && !frame.node.trusted)
+        variable && handing?(variable.type) && !reading ? variable : nil
+      end
+
+      # The value of an instance variable. One of `unique T` is only read as a value: its object stays where it is,
+      # until a local variable takes it.
+      private def instance_variable_read(node, locals, context)
+        variable = instance_variable(node.name, node.location, context)
+        unless variable
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: locals)
+        end
+        check_assigned(node.name, locals, node.location)
+        unless handing?(variable.type)
+          return ::Roupe::TypeChecker::Typed.new(type: variable.type, locals: locals, value: simple_value(node, locals))
+        end
+        check_not_taken(node.name, locals, node.location)
+        ::Roupe::TypeChecker::Typed.new(type: given(variable.type, :view), locals: locals, value: simple_value(node, locals))
+      end
+
+      # The instance variables that `initialize` assigns: those whose types do not take nil, which Ruby gives an
+      # instance variable that is not assigned, and `:super`, the call that assigns those of the superclasses
+      private def unassigned_at_entry(definition)
+        names = definition.instance_variables.values.filter_map { |variable| valued?(variable) ? variable.name : nil }
+        inherited_values?(definition) ? names + [:super].freeze : names
+      end
+
+      # Whether the instance variable needs a value from `initialize`: its type does not take nil
+      private def valued?(variable)
+        members(variable.type).none? { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) || member.is_a?(::Roupe::TypeChecker::Types::Unknown) }
+      end
+
+      # Whether a superclass has an instance variable that needs a value from its `initialize`
+      private def inherited_values?(definition)
+        superclass = definition.superclass
+        seen = ::Array.new()
+        while superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          unless parent
+            return false
+          end
+          if parent.instance_variables.values.any? { |variable| valued?(variable) }
+            return true
+          end
+          superclass = parent.superclass
+        end
+        false
+      end
+
+      # What `initialize` has not done yet: `assigns `@a`, `@b` and calls `super``
+      private def unassigned_text(names)
+        fields = names.reject { |name| name == :super }.sort
+        parts = ::Array.new()
+        unless fields.empty?
+          parts << "assigns #{fields.map { |name| "`#{name}`" }.join(", ".freeze)}"
+        end
+        if names.include?(:super)
+          parts << "calls `super`".freeze
+        end
+        parts.join(" and ".freeze)
+      end
+
+      # An instance variable has no value until `initialize` assigns it
+      private def check_assigned(name, locals, location)
+        if locals.unassigned.include?(name)
+          error("`#{name}` is read before `initialize` assigns it", location)
+        end
+      end
+
+      # `self` is not used until `initialize` gives the instance variables their values: the methods of the class, and
+      # the objects that are given `self`, read them
+      private def check_initialized(locals, used, location)
+        unless locals.unassigned.empty?
+          error("#{used} before `initialize` #{unassigned_text(locals.unassigned)}", location)
+        end
+      end
+
+      # An object has one instance variable of a name, which the methods of its class and of the superclasses read and
+      # assign: a class does not declare one that a superclass declares
+      private def check_inherited_variable(node, context)
+        class_name = context.class_name
+        unless class_name
+          return
+        end
+        definition = @definitions.class_definition(class_name)
+        superclass = definition ? definition.superclass : nil
+        seen = ::Array.new()
+        while superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && !seen.include?(superclass.name)
+          seen << superclass.name
+          parent = @definitions.class_definition(superclass.name)
+          if parent && parent.instance_variables.key?(node.name)
+            error("`#{node.name}` is an instance variable of `#{parent.name.join("::".freeze)}`, which `#{class_name.join("::".freeze)}` inherits: its objects have one `#{node.name}`", node.location)
+            return
+          end
+          superclass = parent ? parent.superclass : nil
+        end
+      end
+
+      # The instance variable that the class or a superclass declares
+      private def inherited_instance_variable(definition, name)
+        current = definition
+        seen = ::Array.new()
+        while current && !seen.include?(current.name)
+          seen << current.name
+          variable = current.instance_variables[name]
+          if variable
+            return variable
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        nil
+      end
+
+      # Whether the method is of a class of `extern`, whose code reads no instance variable of the program
+      private def extern_method?(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        !declaration.nil? && declaration.extern
+      end
+
+      # An instance variable of `unique T` whose object a local variable took has no object until it is assigned, and
+      # one whose object a method is changing in place is not read in the block of the method
+      private def check_not_taken(name, locals, location)
+        if locals.taken.include?(name)
+          error("`#{name}` has no object: a variable took it, and `#{name}` is not assigned since", location)
+        elsif locals.lent.include?(name)
+          error("`#{name}` is not read in the block of a method that is changing its object", location)
+        end
+      end
+
+      # `let tokens = @tokens` takes the object of an instance variable of `unique T`: the variable is the only one
+      # that changes it from then on, as the variable of the result of `unique T`, and the instance variable has no
+      # object until it is assigned. It is nil for another value.
+      private def taken_value(node, locals, context)
+        variable = handing_variable(node, context)
+        unless variable && node.is_a?(::Roupe::AST::InstanceVariableReadNode)
+          return nil
+        end
+        check_assigned(node.name, locals, node.location)
+        value = locals.field(node.name)
+        if locals.taken.include?(node.name) || locals.lent.include?(node.name)
+          check_not_taken(node.name, locals, node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: given(variable.type, :view), locals: locals, value: value)
+        end
+        name = @values.fresh(node.name.to_s.delete_prefix("@".freeze), variable.type)
+        family = locals.own_family(node.name)
+        if family
+          @values.declare_taken(name, family)
+        end
+        current = value ? locals.assume(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.name(name), value)) : locals
+        ::Roupe::TypeChecker::Typed.new(type: variable.type, locals: current.created(name).take(node.name), value: ::Roupe::TypeChecker::SMT.name(name))
+      end
+
+      # The instance variables of `unique T` whose objects the code takes, by the nodes that read them
+      private def take_sites(value, sites, context)
+        case value
+        when ::Roupe::AST::LocalVariableDeclarationNode, ::Roupe::AST::LocalVariableWriteNode
+          taken = value.value
+          if taken.is_a?(::Roupe::AST::InstanceVariableReadNode) && handing_variable(taken, context)
+            sites << taken
+          end
+          take_sites(taken, sites, context)
+        when ::Array
+          value.each { |element| take_sites(element, sites, context) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          nil
+        when ::Data
+          value.to_h.each_value { |field| take_sites(field, sites, context) }
+        end
+      end
+
+      # The names of the instance variables of `unique T` whose objects the code takes
+      private def taken_names(value, context)
+        sites = ::Array.new()
+        take_sites(value, sites, context)
+        sites.map { |site| site.name }.uniq
+      end
+
+      # A round of a loop or of a block ends with the objects of the instance variables that it took: the next round
+      # reads them, and so does the code after it
+      private def check_round(locals, context, place, location)
+        locals.taken.each do |name|
+          if context.takes.include?(name)
+            error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
+          end
+        end
+        frame = context.frame
+        if frame && context.keeps
+          check_invariants(frame, locals, place, location)
+        end
+      end
+
+      # Whether the loop or the block calls the block of the method. The block changes any field, so what the code
+      # knows of the fields where a round begins is the invariants of the class: they hold before the first round, which
+      # is checked here, and where each round ends.
+      private def keeps_invariants(node, locals, place, location, context)
+        frame = context.frame
+        unless frame && calls_block?(node, locals)
+          return false
+        end
+        check_invariants(frame, locals, "#{place}, which calls the block of the method", location)
+        true
+      end
+
+      # The state where a round of a loop or of a block that keeps the invariants begins, and after it
+      private def kept_invariants(locals, keeps, context)
+        frame = context.frame
+        frame && keeps ? assume_invariants(frame, locals) : locals
+      end
+
+      # Where the code of others runs, and where the method ends, the instance variables of `unique T` have their
+      # objects: a call that is not `pure` can read them, change their objects, and hand them over
+      private def check_taken(locals, place, location)
+        locals.taken.each do |name|
+          error("`#{name}` has no object #{place}: a variable took it, so assign `#{name}` before", location)
+        end
+        locals.lent.each do |name|
+          error("`#{name}` is in use #{place}: this is the block of a method that is changing its object", location)
+        end
+      end
+
+      # The value of an assignment to an instance variable is the object that the instance variable has from then on,
+      # as the instance variable says it: a new object is of the representation, shared, or only read
+      private def stored(subject, variable)
+        new?(subject) ? transfer(subject, variable.type) : subject
+      end
+
+      private def instance_variable_write(node, locals, context)
+        variable = instance_variable(node.name, node.location, context)
+        unless variable
+          return synthesize(node.value, locals, context)
+        end
+        check_instance_variable_kind(variable, node.location, context)
+        check_field_assignment(variable, node.location, context)
+        # The value of an instance variable of `frozen T` is frozen where it is assigned
+        typed = check(node.value, ::Roupe::TypeChecker::Types.freezing(@definitions.taking(variable.type)), locals, context)
+        current = typed.locals
+        # The variable of a new object that is stored is what the instance variable says from then on: of the
+        # representation, which the method still changes, and not only read as what another object takes
+        taken = typed.variable
+        before = taken ? locals.get(taken) : nil
+        if taken && before && new?(before.current)
+          current = current.narrow(taken, transfer(before.current, variable.type))
+        end
+        value = value_term(typed, node.name.to_s)
+        ::Roupe::TypeChecker::Typed.new(type: stored(typed.type, variable), locals: current.give_back(node.name).assigned(node.name).assign_field(node.name, value, typed.type), value: value)
+      end
+
+      # A method assigns only the `var` instance variables in its `modifies`, and an escaping block and a lambda,
+      # which run after the method, assign none
+      private def check_field_assignment(variable, location, context)
+        place = context.escaping
+        if place
+          error("#{escaping_place(context)} cannot assign `#{variable.name}`", location)
+          return
+        end
+        frame = context.frame
+        if frame && frame.node.pure && !frame.node.trusted
+          error("`#{frame.method.name}` is `pure`, and cannot assign `#{variable.name}`", location)
+          return
+        end
+        if frame && variable.kind == :var && !frame.initializer && !frame.footprint.whole && !frame.footprint.fields.include?(variable.name)
+          error("`#{frame.method.name}` assigns `#{variable.name}`: add `modifies #{variable.name}`", location)
+        end
+      end
+
+      private def check_instance_variable_kind(variable, location, context)
+        if variable.kind == :let && context.method_name != :initialize
+          error("`#{variable.name}` is `let`, and can be assigned only in `initialize`", location)
+        end
+      end
+
+      # The class of `Foo`, or the type of the constant
+      private def constant(node, context)
+        if node.is_a?(::Roupe::AST::ConstantPathNode)
+          parent = node.parent
+          if parent && !parent.is_a?(::Roupe::AST::ConstantReadNode) && !parent.is_a?(::Roupe::AST::ConstantPathNode)
+            error("the namespace of a constant is a constant".freeze, parent.location)
+            return invalid
+          end
+        end
+        names, absolute = @definitions.constant_names(node)
+        path = @definitions.environment.resolve(names, absolute, context.scopes)
+        declaration = path ? @definitions.environment.declaration(path) : nil
+        unless path && declaration
+          error("cannot find `#{names.join("::".freeze)}`", node.location)
+          return invalid
+        end
+        @definitions.check_visible(path, node.location, context.scopes)
+        case declaration.kind
+        when :constant
+          @definitions.constant(path) || unknown_type
+        when :interface
+          error("`#{path.join("::".freeze)}` is an interface, which is not a value", node.location)
+          invalid
+        else
+          ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path)
+        end
+      end
+
+      # --- Control flow
+
+      private def if_node(node, locals, context, expected)
+        condition = condition(node.predicate, locals, context)
+        then_typed = statements(node.statements, condition.truthy, context, expected)
+        subsequent = node.subsequent
+        else_typed =
+          case subsequent
+          when ::Roupe::AST::IfNode
+            if_node(subsequent, condition.falsy, context, expected)
+          when ::Roupe::AST::ElseNode
+            statements(subsequent.statements, condition.falsy, context, expected)
+          else
+            if expected
+              check_type(nil_type, expected, condition.falsy, node.location)
+            else
+              ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: condition.falsy)
+            end
+          end
+        branches(then_typed, else_typed)
+      end
+
+      private def unless_node(node, locals, context, expected)
+        condition = condition(node.predicate, locals, context)
+        then_typed = statements(node.statements, condition.falsy, context, expected)
+        else_clause = node.else_clause
+        else_typed = else_clause ? statements(else_clause.statements, condition.truthy, context, expected) : ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: condition.truthy)
+        branches(then_typed, else_typed)
+      end
+
+      # The branches meet: a branch that does not return leaves no variables. The value is the value of the branch.
+      private def branches(first, second)
+        first_type = first.type
+        second_type = second.type
+        joined_type = ::Roupe::TypeChecker::Types.union([first_type, second_type].freeze)
+        if first_type.is_a?(::Roupe::TypeChecker::Types::Bottom)
+          return ::Roupe::TypeChecker::Typed.new(type: joined_type, locals: second.locals, value: second.value)
+        end
+        if second_type.is_a?(::Roupe::TypeChecker::Types::Bottom)
+          return ::Roupe::TypeChecker::Typed.new(type: joined_type, locals: first.locals, value: first.value)
+        end
+        first_value = first.value
+        second_value = second.value
+        unless first_value && second_value
+          return ::Roupe::TypeChecker::Typed.new(type: joined_type, locals: first.locals.join(second.locals))
+        end
+        if first_value == second_value
+          return ::Roupe::TypeChecker::Typed.new(type: joined_type, locals: first.locals.join(second.locals), value: first_value)
+        end
+        merged = ::Roupe::TypeChecker::SMT.name(@values.fresh("branch".freeze, joined_type))
+        joined = first.locals.assume(::Roupe::TypeChecker::SMT.equality(merged, first_value)).join(second.locals.assume(::Roupe::TypeChecker::SMT.equality(merged, second_value)))
+        # The value is of an object that the method created where each branch created it
+        if first.locals.created?(first_value) && second.locals.created?(second_value)
+          joined = joined.created(merged.name)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: joined_type, locals: joined, value: merged)
+      end
+
+      private def case_node(node, locals, context, expected)
+        subject_node = node.predicate
+        current = locals
+        subject = nil
+        subject_value = nil
+        if subject_node
+          typed = synthesize(subject_node, current, context)
+          current = typed.locals
+          subject = typed.type
+          subject_value = typed.value
+        end
+        variable = subject_node.is_a?(::Roupe::AST::LocalVariableReadNode) ? subject_node.name : nil
+        remaining = subject
+        joined = nil
+        node.conditions.each do |clause|
+          branch = current
+          narrowed = ::Array.new()
+          tests = ::Array.new()
+          clause.conditions.each do |when_condition|
+            typed = subject_node ? synthesize(when_condition, branch, context) : condition(when_condition, branch, context).truthy.then { |truthy| ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: truthy) }
+            branch = typed.locals
+            # `when x` calls `x === subject`
+            if subject_node
+              check_implicit_call(:===, typed, when_condition.location, branch, context)
+            end
+            checked = typed.type
+            if checked.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) && subject
+              narrowed << intersect(subject, ::Roupe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze))
+            elsif when_condition.is_a?(::Roupe::AST::NilNode) && subject
+              narrowed << intersect(subject, nil_type)
+            end
+            tests << (subject_value ? when_test(when_condition, checked, subject_value, context) : nil)
+          end
+          if variable && narrowed.size == clause.conditions.size && !narrowed.empty?
+            branch = branch.narrow(variable, ::Roupe::TypeChecker::Types.union(narrowed))
+            current_remaining = remaining
+            if current_remaining
+              remaining = clause.conditions.reduce(current_remaining) { |rest, when_condition| subtract_class(rest, when_condition, context) }
+            end
+          end
+          # The branch knows that one of its conditions holds, and the clauses after it that none of them held
+          if !tests.empty? && tests.all? { |test| test }
+            branch = branch.assume(::Roupe::TypeChecker::SMT.disjunction(tests.map { |test| test.fact }))
+          end
+          tests.each do |test|
+            if test && test.exact
+              current = current.assume(::Roupe::TypeChecker::SMT.negation(test.fact))
+            end
+          end
+          typed = statements(clause.statements, branch, context, expected)
+          previous = joined
+          joined = previous ? branches(previous, typed) : typed
+        end
+        else_clause = node.else_clause
+        else_locals = variable && remaining ? current.narrow(variable, remaining) : current
+        # The `when`s cover every member of the subject, and the case without `else` does not return nil
+        exhaustive = variable && remaining.is_a?(::Roupe::TypeChecker::Types::Bottom)
+        else_typed =
+          if else_clause
+            statements(else_clause.statements, else_locals, context, expected)
+          elsif exhaustive
+            ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: else_locals)
+          elsif expected
+            check_type(nil_type, expected, else_locals, node.location)
+          else
+            ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: else_locals)
+          end
+        previous = joined
+        previous ? branches(previous, else_typed) : else_typed
+      end
+
+      # What `when x` says of the value of the subject where `x === subject` holds: of a class, that the value is an
+      # instance of it, and of nil, `true`, `false`, and a symbol, that the value is it. `exact` says that it does not hold
+      # where `x === subject` does not, as of a class that its constant names, and not of another value of a class, as
+      # `self` of a class method, which can be a class that inherits the class of its type. It is nil of another value,
+      # as an integer, whose `===` is `==`, which takes a float of the same value too.
+      private def when_test(condition, checked, value, context)
+        case condition
+        when ::Roupe::AST::NilNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode, ::Roupe::AST::SymbolNode
+          ::Roupe::TypeChecker::WhenTest.new(fact: ::Roupe::TypeChecker::SMT.equality(value, simple_value(condition, ::Roupe::TypeChecker::Locals.empty(@values))), exact: true)
+        else
+          path = class_constant(condition, context)
+          if path
+            ::Roupe::TypeChecker::WhenTest.new(fact: @verifier.instance_of(path, value), exact: true)
+          elsif checked.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+            ::Roupe::TypeChecker::WhenTest.new(fact: @verifier.instance_of(checked.name, value), exact: false)
+          end
+        end
+      end
+
+      # The type without the instances of the class of `when C`, and without nil of `when nil`
+      private def subtract_class(subject, condition, context)
+        if condition.is_a?(::Roupe::AST::NilNode)
+          return subtract(subject, nil_type)
+        end
+        if condition.is_a?(::Roupe::AST::ConstantReadNode) || condition.is_a?(::Roupe::AST::ConstantPathNode)
+          checked = constant(condition, context)
+          if checked.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+            return subtract(subject, ::Roupe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze))
+          end
+        end
+        subject
+      end
+
+      private def loop_node(condition_node, body, contract, until_loop, location, locals, context)
+        # The variables and the instance variables assigned in the loop have their declared types and unknown values in
+        # it and after it, with the facts of the loop invariants
+        assigned = assigned_names(body) + assigned_names(condition_node)
+        fields = assigned_fields([condition_node, body].freeze, context)
+        invariants = contract.filter_map { |clause| clause.is_a?(::Roupe::AST::InvariantNode) ? clause : nil }
+        invariants.each { |clause| translate(clause.formula, state_scope(locals, type_context(context)), ::Hash.new(), true) }
+        check_loop_invariants(invariants, locals, "before the loop".freeze, context)
+        # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
+        read = ::Array.new()
+        collect_read([condition_node, body].freeze, false, read)
+        entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body].freeze, locals, context))
+        keeps = keeps_invariants([condition_node, body].freeze, locals, "before the loop".freeze, condition_node.location, context)
+        entry = kept_invariants(entry, keeps, context)
+        # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
+        kept = context.keeping.map do |keeping|
+          keeping.with(pairs: kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)].freeze })
+        end
+        kept.each do |keeping|
+          keeping.pairs.each { |family, object, value| entry = entry.assume(::Roupe::TypeChecker::SMT.equality(entry.read(family, object), value)) }
+        end
+        invariants.each do |clause|
+          term = translate(clause.formula, state_scope(entry, type_context(context)), ::Hash.new(), false)
+          if term
+            entry = entry.assume(term)
+          end
+        end
+        condition = condition(condition_node, entry, context)
+        round = until_loop ? condition.falsy : condition.truthy
+        breaks = ::Array.new()
+        takes = taken_names([condition_node, body].freeze, context)
+        loop_context = context.with(
+          breaks: breaks, nexts: nil, next_type: nil, round_cleanup: [].freeze, loop_invariants: invariants,
+          loop_decreasing: loop_decreasing(contract, round, location, context), keeping: kept, held: context.held + locals.variables.keys,
+          takes: takes, keeps: keeps
+        )
+        body_typed = statements(body, round, loop_context, nil)
+        unless body_typed.type.is_a?(::Roupe::TypeChecker::Types::Bottom)
+          check_loop_invariants(invariants, body_typed.locals, "at the end of the loop".freeze, context)
+          check_loop_decreases(body_typed.locals, loop_context, "at the end of the loop".freeze)
+          check_round(body_typed.locals, loop_context, "at the end of the loop".freeze, body ? body.location : condition_node.location)
+          check_keeping(body_typed.locals, loop_context, "at the end of the loop".freeze, location)
+        end
+        # A loop is nil, or the value of a `break`, which leaves it in any round with the state where it is, where the
+        # invariants of the loop need not hold
+        finished = until_loop ? condition.truthy : condition.falsy
+        left = breaks.reduce(finished) { |joined, broken| joined.join(broken.locals) }
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([nil_type].freeze + breaks.map { |broken| broken.type }), locals: left)
+      end
+
+      # `break` gives the value of the loop or of the call with the block. In a lambda, it returns from the lambda.
+      private def break_node(node, locals, context)
+        value = node.value
+        breaks = context.breaks
+        if breaks.nil? && context.escaping == :lambda
+          returned = jump_value(value, context.return_type, node.location, locals, context)
+          after_cleanup(returned.locals, context.cleanup, "`break`".freeze, node.location)
+          return to_bottom(returned)
+        end
+        typed = value ? synthesize(value, locals, context) : ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+        # The round ends after the `ensure` clauses that `break` leaves through
+        left = after_cleanup(typed.locals, context.round_cleanup, "`break`".freeze, node.location)
+        if left
+          check_round(left, context, "at `break`".freeze, node.location)
+        end
+        if breaks
+          # A `break` whose `ensure` clauses do not end does not leave
+          if left
+            breaks << ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: left)
+          end
+        elsif context.escaping == :block
+          error("#{escaping_place(context)} cannot `break`", node.location)
+        else
+          error("`break` is outside a loop or a block".freeze, node.location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: typed.locals)
+      end
+
+      # `next` gives a value of the block, and starts the next round of a loop. In a lambda, it returns from the lambda.
+      private def next_node(node, locals, context)
+        value = node.value
+        nexts = context.nexts
+        if nexts.nil? && context.breaks.nil? && context.escaping == :lambda
+          returned = jump_value(value, context.return_type, node.location, locals, context)
+          after_cleanup(returned.locals, context.cleanup, "`next`".freeze, node.location)
+          return to_bottom(returned)
+        end
+        if nexts.nil? && context.breaks.nil?
+          error("`next` is outside a loop or a block".freeze, node.location)
+        end
+        typed = jump_value(value, context.next_type, node.location, locals, context)
+        if nexts && value
+          nexts << typed.type
+        end
+        # The round ends after the `ensure` clauses that `next` leaves through
+        left = after_cleanup(typed.locals, context.round_cleanup, "`next`".freeze, node.location)
+        invariants = context.loop_invariants
+        if left && invariants && nexts.nil?
+          check_loop_invariants(invariants, left, "at `next`".freeze, context)
+          check_loop_decreases(left, context, "at `next`".freeze)
+        end
+        if left
+          check_round(left, context, "at `next`".freeze, node.location)
+          check_keeping(left, context, "at `next`".freeze, node.location)
+        end
+        to_bottom(typed)
+      end
+
+      # The value of `break` and `next`, checked against the expected type
+      private def jump_value(value, expected, location, locals, context)
+        if value
+          return expected && !expected.is_a?(::Roupe::TypeChecker::Types::Void) ? check(value, expected, locals, context) : synthesize(value, locals, context)
+        end
+        if expected && !expected.is_a?(::Roupe::TypeChecker::Types::Void) && !subtype?(nil_type, expected)
+          error("expected `#{expected}`, but nil", location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals)
+      end
+
+      # The jump does not return
+      private def to_bottom(typed)
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: typed.locals)
+      end
+
+      private def return_node(node, locals, context)
+        if context.escaping == :block
+          error("#{escaping_place(context)} cannot `return`", node.location)
+        end
+        value = node.value
+        return_type = context.return_type
+        current = locals
+        returned = value ? nil : @verifier.nil_value
+        if value
+          typed = return_type ? check(value, return_type, locals, context) : synthesize(value, locals, context)
+          current = typed.locals
+          returned = typed.value
+        elsif return_type && !return_type.is_a?(::Roupe::TypeChecker::Types::Void) && !subtype?(nil_type, return_type)
+          error("expected `#{return_type}`, but `return` returns nil", node.location)
+        end
+        # The method returns after the `ensure` clauses that `return` leaves through, unless one of them leaves
+        left = after_cleanup(current, context.cleanup, "`return`".freeze, node.location)
+        frame = context.frame
+        if left && frame && context.escaping.nil?
+          check_exit(frame, left, returned, node.location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: current)
+      end
+
+      private def begin_node(node, locals, context, expected)
+        else_clause = node.else_clause
+        ensure_clause = node.ensure_clause
+        raised_count = context.raised.size
+        # The body and the clauses run in the context of the `ensure` clause, which runs where they are left
+        cleanup = ensure_clause ? [::Roupe::TypeChecker::Cleanup.new(clause: ensure_clause, context: context, variables: locals.variables.keys, found: ::Array.new())].freeze : [].freeze
+        clause_context = context.with(cleanup: context.cleanup + cleanup, round_cleanup: context.round_cleanup + cleanup)
+        # The exceptions of the body that no clause rescues go out of the `begin`
+        raised = ::Array.new()
+        rescues = node.rescue_clauses.flat_map { |clause| rescued_classes(clause, context) }
+        # The body can stop midway where a clause rescues or runs after it, with the instance variable of `unique T`
+        # and the variable that took its object
+        unless node.rescue_clauses.empty? && ensure_clause.nil?
+          sites = ::Array.new()
+          take_sites(node.statements, sites, context)
+          sites.each do |site|
+            error("`#{site.name}` is taken in a body with `rescue` or `ensure`, which can stop before `#{site.name}` is assigned", site.location)
+          end
+        end
+        stopping = node.rescue_clauses.empty? && ensure_clause.nil? ? context.held : context.held + locals.variables.keys
+        body_context = clause_context.with(raised: raised, rescues: context.rescues + rescues, held: stopping)
+        body = statements(node.statements, locals, body_context, else_clause ? nil : expected)
+        typed = else_clause ? statements(else_clause.statements, body.locals, clause_context, expected) : body
+        # A rescue clause starts with the variables before the body, which may have stopped anywhere: a new object that
+        # the body gives is only read in the clause
+        read = ::Array.new()
+        collect_read(node.statements, false, read)
+        rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, locals, context))
+        rescued_types = ::Array.new()
+        node.rescue_clauses.each do |clause|
+          exceptions = ::Array.new()
+          clause.exceptions.each do |exception|
+            exception_typed = synthesize(exception, rescue_locals, context)
+            members(exception_typed.type).each do |member|
+              if member.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+                rescued = ::Roupe::TypeChecker::Types::ClassInstance.new(name: member.name, arguments: [].freeze)
+                check_rescued(rescued, exception.location)
+                exceptions << rescued
+              else
+                element = collection_argument(member, :Array, 0)
+                if element.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+                  rescued = ::Roupe::TypeChecker::Types::ClassInstance.new(name: element.name, arguments: [].freeze)
+                  check_rescued(rescued, exception.location)
+                  exceptions << rescued
+                else
+                  error("`rescue` takes exception classes".freeze, exception.location)
+                end
+              end
+            end
+          end
+          exception_type = exceptions.empty? ? class_type(:StandardError) : ::Roupe::TypeChecker::Types.union(exceptions)
+          rescued_types << exception_type
+          # A clause of the exceptions of the program starts where the body raises them
+          clause_locals = raise_locals(exception_type, raised, locals, read) || rescue_locals
+          reference = clause.reference
+          if reference
+            clause_locals = declare_local(reference.name, :let, exception_type, clause_locals, reference.location)
+          end
+          typed = branches(typed, statements(clause.statements, clause_locals, clause_context.with(rescued: exception_type), expected))
+        end
+        raised.each do |exception|
+          unless rescued_types.any? { |rescued| subtype?(exception.type, rescued) }
+            context.raised << exception
+          end
+        end
+        if ensure_clause
+          ensured = statements(ensure_clause.statements, typed.locals, context, nil)
+          cleanup.each { |left| report_cleanup(left) }
+          # An exception leaves the body and the clauses through the `ensure` clause, which changes the state, and the
+          # clause raises one from any of the states that it runs with
+          forget_states(context.raised, raised_count)
+          # A clause that does not reach its end, as one that returns, leaves the `begin`
+          return ensured.type.is_a?(::Roupe::TypeChecker::Types::Bottom) ? to_bottom(ensured) : typed.with(locals: ensured.locals)
+        end
+        typed
+      end
+
+      # The state after what the code leaves through, the innermost first. An `ensure` clause runs from the state where
+      # the code leaves, with the variables from before its `begin`. The block of a call is left with the invariants of
+      # the class where the call needs them, as a round of it ends, and the method of the call, which is left too, can
+      # change what it changes: it runs its own `ensure` clauses. The state is nil when a clause does not reach its end,
+      # as one that raises or returns, so the code does not leave as it would. `how` says how the code leaves at the
+      # location, for the errors of the clauses, which are reported where their `begin` ends. The exceptions that a
+      # clause raises are those of its `begin`, as the ones that it raises after the end of the body.
+      private def after_cleanup(locals, cleanups, how, location)
+        current = locals
+        cleanups.reverse_each do |cleanup|
+          if current
+            case cleanup
+            when ::Roupe::TypeChecker::Cleanup
+              visible = current.with(variables: current.variables.select { |name, _local| cleanup.variables.include?(name) })
+              count = @diagnostics.size
+              typed = statements(cleanup.clause.statements, visible, cleanup.context, nil)
+              by = "#{how} in line #{location.start_line}"
+              (@diagnostics.slice!(count..) || [].freeze).each { |diagnostic| cleanup.found << ::Roupe::TypeChecker::Left.new(diagnostic: diagnostic, by: by) }
+              current = typed.type.is_a?(::Roupe::TypeChecker::Types::Bottom) ? nil : typed.locals
+            when ::Roupe::TypeChecker::Running
+              frame = cleanup.context.frame
+              if frame && cleanup.keeps
+                check_invariants(frame, current, "where the block is left".freeze, location)
+              end
+              current = current.havoc_families(cleanup.families)
+            end
+          end
+        end
+        current
+      end
+
+      # What the exception leaves through: the `ensure` clauses and the blocks inside the `rescue` clause that takes it
+      private def left_through(exception, context)
+        inner = context.cleanup.reverse.take_while do |cleanup|
+          context.rescues.drop(cleanup.context.rescues.size).none? { |rescued| subtype?(exception, rescued) }
+        end
+        inner.reverse
+      end
+
+      # The errors of the `ensure` clause where it runs after the code has left. An error that the clause has after the
+      # end of its body too is reported once, and so is one of two ways to leave.
+      private def report_cleanup(cleanup)
+        cleanup.found.each do |left|
+          diagnostic = left.diagnostic
+          failed_part = failed_proof(diagnostic.message)
+          known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == failed_part }
+          unless known
+            # How the code has left is said once, before the values
+            failed, values = diagnostic.message.split(::Roupe::TypeChecker::Verifier::VALUES_MARK, 2)
+            if failed.nil? || failed.include?(::Roupe::TypeChecker::Checker::CLEANUP_MARK)
+              error(diagnostic.message, diagnostic.location)
+            else
+              shown = values ? "#{::Roupe::TypeChecker::Verifier::VALUES_MARK}#{values}" : "".freeze
+              error("#{failed}#{::Roupe::TypeChecker::Checker::CLEANUP_MARK}#{left.by}#{shown}", diagnostic.location)
+            end
+          end
+        end
+      end
+
+      # The message without the values of a counterexample and how the code has left
+      private def failed_proof(message)
+        (message.split(::Roupe::TypeChecker::Verifier::VALUES_MARK, 2)[0] || "".freeze).split(::Roupe::TypeChecker::Checker::CLEANUP_MARK, 2)[0] || "".freeze
+      end
+
+      # The state where a `rescue` clause of the exceptions starts: one of the states where the body raises them, with
+      # the variables from before the body. It is known for the checked exceptions of the classes of the program, which
+      # are raised by `raise` and by the calls that declare them only, and when each of those tells its state. A new
+      # object that the body gives is only read in the clause.
+      private def raise_locals(exception_type, raised, locals, read)
+        classes = members(exception_type)
+        owned = classes.all? do |member|
+          declaration = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.environment.declaration(member.name) : nil
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(member) && !declaration.nil? && !declaration.extern
+        end
+        unless owned
+          return nil
+        end
+        joined = nil
+        raised.each do |exception|
+          if classes.any? { |member| subtype?(exception.type, member) || subtype?(member, exception.type) }
+            state = exception.locals
+            unless state
+              return nil
+            end
+            outer = state.with(variables: state.variables.select { |name, _local| locals.variables.key?(name) })
+            joined = joined ? joined.join(outer) : outer
+          end
+        end
+        joined ? release(joined, read, :view) : nil
+      end
+
+      # The exceptions recorded from the index leave through code that changes the state where they were raised
+      private def forget_states(raised, index)
+        (index...raised.size).each do |position|
+          raised[position] = raised.fetch(position).with(locals: nil)
+        end
+      end
+
+      # A `rescue` clause takes the checked exceptions only: one that is not checked stops the program, so the code
+      # after it does not see the objects that a method left midway. `rescue StandardError` and `rescue Exception` take
+      # the checked ones.
+      private def check_rescued(exception, location)
+        unless checked?(exception) || subtype?(class_type(:StandardError), exception)
+          error("`#{exception}` is not checked, and stops the program: `rescue` takes the checked exceptions", location)
+        end
+      end
+
+      # The classes of the exceptions that a `rescue` clause takes, read without errors: a clause without them takes
+      # `StandardError`
+      private def rescued_classes(clause, context)
+        if clause.exceptions.empty?
+          return [class_type(:StandardError)].freeze
+        end
+        clause.exceptions.filter_map do |exception|
+          path = class_constant(exception, context)
+          path ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze) : nil
+        end
+      end
+
+      # The names of the local variables that the code assigns
+      private def assigned_names(node)
+        names = ::Array.new()
+        collect_assigned(node, names)
+        names.uniq
+      end
+
+      private def collect_assigned(value, names)
+        case value
+        when ::Roupe::AST::LocalVariableWriteNode
+          names << value.name
+          collect_assigned(value.value, names)
+        when ::Roupe::AST::OperatorWriteNode
+          target = value.target
+          if target.is_a?(::Roupe::AST::LocalVariableTargetNode)
+            names << target.name
+          end
+          collect_assigned(value.value, names)
+        when ::Roupe::AST::MultiWriteNode
+          (value.lefts + value.rights).each do |target|
+            if target.is_a?(::Roupe::AST::LocalVariableTargetNode)
+              names << target.name
+            end
+          end
+          collect_assigned(value.value, names)
+        when ::Array
+          value.each { |element| collect_assigned(element, names) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_assigned(field, names) }
+        end
+      end
+
+      # --- Conditions
+
+      # The variables when the condition is true and false
+      private def condition(node, locals, context)
+        case node
+        when ::Roupe::AST::LocalVariableReadNode
+          local = locals.get(node.name)
+          unless local
+            error("`#{node.name}` is not declared", node.location)
+            return ::Roupe::TypeChecker::Condition.new(type: invalid, truthy: locals, falsy: locals)
+          end
+          truthy = @verifier.truthy(local.value)
+          ::Roupe::TypeChecker::Condition.new(
+            type: local.current,
+            truthy: locals.narrow(node.name, truthy_part(local.current)).assume(truthy),
+            falsy: locals.narrow(node.name, falsy_part(local.current)).assume(::Roupe::TypeChecker::SMT.negation(truthy))
+          )
+        when ::Roupe::AST::ParenthesesNode
+          body = node.body
+          if body && body.body.size == 1
+            return condition(body.body.fetch(0), locals, context)
+          end
+          value_condition(synthesize(node, locals, context))
+        when ::Roupe::AST::AndNode
+          left = condition(node.left, locals, context)
+          right = condition(node.right, left.truthy, context)
+          ::Roupe::TypeChecker::Condition.new(type: ::Roupe::TypeChecker::Types.union([falsy_part(left.type), right.type].freeze), truthy: right.truthy, falsy: left.falsy.join(right.falsy))
+        when ::Roupe::AST::OrNode
+          left = condition(node.left, locals, context)
+          right = condition(node.right, left.falsy, context)
+          ::Roupe::TypeChecker::Condition.new(type: ::Roupe::TypeChecker::Types.union([truthy_part(left.type), right.type].freeze), truthy: left.truthy.join(right.truthy), falsy: right.falsy)
+        when ::Roupe::AST::CallNode
+          call_condition(node, locals, context)
+        else
+          value_condition(synthesize(node, locals, context))
+        end
+      end
+
+      # The facts that the value is truthy and falsy
+      private def value_condition(typed)
+        value = typed.value
+        unless value
+          return ::Roupe::TypeChecker::Condition.new(type: typed.type, truthy: typed.locals, falsy: typed.locals)
+        end
+        truthy = @verifier.truthy(value)
+        ::Roupe::TypeChecker::Condition.new(type: typed.type, truthy: typed.locals.assume(truthy), falsy: typed.locals.assume(::Roupe::TypeChecker::SMT.negation(truthy)), value: value)
+      end
+
+      # `!x`, `x.nil?`, and `x.is_a?(C)` narrow `x`
+      private def call_condition(node, locals, context)
+        receiver = node.receiver
+        if receiver && node.name == :! && node.arguments.empty?
+          inner = condition(receiver, locals, context)
+          return ::Roupe::TypeChecker::Condition.new(type: ::Roupe::TypeChecker::Types::Bool.new, truthy: inner.falsy, falsy: inner.truthy)
+        end
+        typed = synthesize(node, locals, context)
+        base = value_condition(typed)
+        if receiver.is_a?(::Roupe::AST::LocalVariableReadNode)
+          local = typed.locals.get(receiver.name)
+          if local
+            if node.name == :nil? && node.arguments.empty?
+              return ::Roupe::TypeChecker::Condition.new(
+                type: typed.type,
+                truthy: base.truthy.narrow(receiver.name, intersect(local.current, nil_type)),
+                falsy: base.falsy.narrow(receiver.name, subtract(local.current, nil_type))
+              )
+            end
+            argument = node.arguments[0]
+            if (node.name == :is_a? || node.name == :kind_of? || node.name == :instance_of?) && node.arguments.size == 1 && argument
+              checked = synthesize(argument, typed.locals, context).type
+              if checked.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+                instance_type = ::Roupe::TypeChecker::Types::ClassInstance.new(name: checked.name, arguments: [].freeze)
+                # An object of a class that inherits the class is not an instance of it
+                falsy = node.name == :instance_of? ? base.falsy : base.falsy.narrow(receiver.name, subtract(local.current, instance_type))
+                return ::Roupe::TypeChecker::Condition.new(type: typed.type, truthy: base.truthy.narrow(receiver.name, intersect(local.current, instance_type)), falsy: falsy)
+              end
+            end
+          end
+        end
+        base
+      end
+
+      # `a && b` and `a || b`, whose right side is checked against the expected type. The value is the value of the side
+      # that it returns.
+      private def logical(node, locals, context, expected)
+        left = condition(node.left, locals, context)
+        and_node = node.is_a?(::Roupe::AST::AndNode)
+        right_locals = and_node ? left.truthy : left.falsy
+        right = expected ? check(node.right, expected, right_locals, context) : synthesize(node.right, right_locals, context)
+        left_type = and_node ? falsy_part(left.type) : truthy_part(left.type)
+        left_locals = and_node ? left.falsy : left.truthy
+        source = node.left
+        # The new object of a call or of `new` is the value, which no variable has: the result of a method that returns
+        # `self` of a variable is only read already
+        if new?(left_type) && !source.is_a?(::Roupe::AST::CallNode) && !source.is_a?(::Roupe::AST::NewNode)
+          # The value of `xs || ys` that is `xs` is the new object of the variable, which goes where the value does, as
+          # where the variable is read. The new object of another expression, which a variable can have, is only read.
+          local = source.is_a?(::Roupe::AST::LocalVariableReadNode) ? left_locals.get(source.name) : nil
+          if local && expected
+            left_locals = left_locals.narrow(source.name, transfer(local.current, expected))
+          elsif local
+            left_type = given(left_type, nil)
+            left_locals = left_locals.narrow(source.name, given(local.current, nil))
+          else
+            left_type = given(left_type, :view)
+          end
+        end
+        returned = ::Roupe::TypeChecker::Typed.new(type: left_type, locals: left_locals, value: left.value || simple_value(node.left, locals))
+        branches(returned, right)
+      end
+
+      # Without `nil` and `false`
+      private def truthy_part(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).filter_map do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::Nil
+            nil
+          when ::Roupe::TypeChecker::Types::Literal
+            member.value == false ? nil : member
+          when ::Roupe::TypeChecker::Types::Bool
+            ::Roupe::TypeChecker::Types::Literal.new(value: true)
+          else
+            member
+          end
+        end)
+      end
+
+      # Only `nil` and `false`
+      private def falsy_part(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).filter_map do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::Nil
+            member
+          when ::Roupe::TypeChecker::Types::Literal
+            member.value == false ? member : nil
+          when ::Roupe::TypeChecker::Types::Bool
+            ::Roupe::TypeChecker::Types::Literal.new(value: false)
+          when ::Roupe::TypeChecker::Types::Unknown
+            ::Roupe::TypeChecker::Types.optional(::Roupe::TypeChecker::Types::Literal.new(value: false))
+          else
+            nil
+          end
+        end)
+      end
+
+      # The members that are `target`, with a member narrowed to `target` when `target` is its subtype. An object of a
+      # class can be of a module or an interface that the class does not have, as a subclass has it. A test of the
+      # class of an object does not say who changes the object: what a member is narrowed to is only read, of the
+      # representation, new, or frozen as the member is. A value of a type parameter that is of `target` is what its
+      # upper bound gives, and without a bound, as a value of `unknown`, it can be an object that is only read.
+      private def intersect(subject, target)
+        if subject.is_a?(::Roupe::TypeChecker::Types::Unknown)
+          return read_only(target)
+        end
+        ::Roupe::TypeChecker::Types.union(members(subject).filter_map do |member|
+          tested = owned_as(target, member)
+          if subtype?(member, tested)
+            member
+          elsif subtype?(tested, member)
+            tested
+          elsif member.is_a?(::Roupe::TypeChecker::Types::Variable)
+            bound = @subtyping.upper_bound(member)
+            bound ? intersect(bound, target) : read_only(target)
+          elsif (mixed_in?(member) && named?(target)) || (mixed_in?(target) && named?(member))
+            tested
+          else
+            nil
+          end
+        end)
+      end
+
+      # The class `target` of an object of `member`, which is only read, of the representation, new, or frozen as the
+      # object is
+      private def owned_as(target, member)
+        target.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? target.with(ownership: member.ownership) : target
+      end
+
+      # The class `target` of a value of `unknown` or of a type parameter without a bound, which can be an object that
+      # is only read or of the representation of another: it is only read, unless the objects of the class do not change
+      private def read_only(target)
+        if target.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && target.ownership.nil? && !unchanging?(target.name)
+          target.with(ownership: :view)
+        else
+          target
+        end
+      end
+
+      # The classes whose objects do not change, which are the same for all that have them
+      private def unchanging?(name)
+        [[:Integer].freeze, [:Float].freeze, [:Symbol].freeze, [:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze].freeze.include?(name) || @subtyping.immutable?(name)
+      end
+
+      # A class, a module, or an interface
+      private def named?(subject)
+        subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) || subject.is_a?(::Roupe::TypeChecker::Types::Interface)
+      end
+
+      # A module or an interface, which the objects of classes that are not related can be
+      private def mixed_in?(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::Interface
+          true
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          definition = @definitions.class_definition(subject.name)
+          definition ? definition.kind == :module || definition.kind == :interface : false
+        else
+          false
+        end
+      end
+
+      # The members that are not `target`
+      private def subtract(subject, target)
+        if subject.is_a?(::Roupe::TypeChecker::Types::Unknown)
+          return subject
+        end
+        ::Roupe::TypeChecker::Types.union(members(subject).reject { |member| subtype?(member, owned_as(target, member)) })
+      end
+
+      # --- Calls
+
+      private def call(node, locals, context, expected)
+        receiver = node.receiver
+        if receiver.nil? && node.name == :raise
+          return raise_call(node, locals, context)
+        end
+        if node.name == :initialize
+          # The `let` instance variables have the values that `new` gave them
+          error("`initialize` cannot be called: `new` calls it, and `super` in `initialize`".freeze, node.name_location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        current = locals
+        receiver_type = context.self_type
+        receiver_value = nil
+        block_called = false
+        if receiver.nil? && !current.unassigned.empty?
+          found = lookup(receiver_type, node.name)
+          if found && !extern_method?(found.method)
+            check_initialized(current, "`#{node.name}` is called on `self`", node.name_location)
+          end
+        end
+        # The local variable of a new object that the receiver is
+        origin = nil
+        # The instance variable of `unique T` that the receiver is: the method is called on its object in place
+        in_place = receiver ? handing_variable(receiver, context) : nil
+        if receiver.is_a?(::Roupe::AST::LocalVariableReadNode) && noescape_local?(receiver, current)
+          # A block that does not escape can be called
+          check_captured(receiver, current, context)
+          local = current.get(receiver.name)
+          receiver_type = local ? local.current : invalid
+          block_called = true
+        elsif receiver
+          literal_type = expected ? frozen_literal(node, expected) : nil
+          typed =
+            if receiver.is_a?(::Roupe::AST::LocalVariableReadNode)
+              # A receiver does not take the object of a variable
+              local_read(receiver, current)
+            elsif receiver.is_a?(::Roupe::AST::CallNode)
+              # Nor the object of the variable that the receiver is, as `xs` of `xs.push(1).push(2)`
+              call(receiver, current, context, nil)
+            elsif in_place && receiver.is_a?(::Roupe::AST::InstanceVariableReadNode)
+              # Nor the object of an instance variable of `unique T`, which nothing else changes
+              check_not_taken(receiver.name, current, receiver.location)
+              ::Roupe::TypeChecker::Typed.new(type: in_place.type, locals: current, value: current.field(receiver.name))
+            elsif literal_type
+              check(receiver, literal_type, current, context)
+            else
+              synthesize(receiver, current, context)
+            end
+          current = typed.locals
+          receiver_type = typed.type
+          receiver_value = typed.value
+          if new?(receiver_type)
+            origin = receiver.is_a?(::Roupe::AST::LocalVariableReadNode) ? receiver.name : (receiver.is_a?(::Roupe::AST::CallNode) ? typed.variable : nil)
+          end
+        end
+        # The methods of a value of `N < Node` are those of `Node`, which is also the `self` of their types
+        receiver_type = @subtyping.bounded(receiver_type)
+        optional = false
+        if node.safe_navigation
+          optional = members(receiver_type).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) }
+          receiver_type = subtract(receiver_type, nil_type)
+        end
+        # The facts can show that the receiver is not the members without the method
+        known_receiver = receiver_value
+        if known_receiver && members(receiver_type).any? { |member| lookup(member, node.name).nil? }
+          receiver_type = refine(receiver_type, known_receiver, current)
+        end
+        block = node.block
+        # A method that changes the object of an instance variable of `unique T` in place has it until it returns:
+        # its block does not read the instance variable, and the instance variable is not assigned meanwhile
+        changing = !in_place.nil? && members(receiver_type).any? do |member|
+          found = lookup(member, node.name)
+          !found.nil? && !pure_call?(found.method, receiver_type)
+        end
+        returned = call_method(
+          receiver_type, node.name, node.arguments, nil, block, receiver, node.name_location, node.location, current,
+          changing && in_place ? context.with(in_use: in_place.name) : context, expected, known_receiver
+        )
+        family = in_place ? current.own_family(in_place.name) : nil
+        if changing && in_place && family && returned.locals.version(family) != current.version(family)
+          error("`#{in_place.name}` can be assigned while `#{node.name}` changes its object", node.location)
+        end
+        called = block_called ? returned.with(locals: after_block(returned.locals, node.location, context)) : returned
+        if receiver && node.name == :freeze && node.arguments.empty? && block.nil? && !optional
+          # The object of an instance variable stays where it is, and is not frozen there
+          frozen_object = freeze_call(receiver, in_place ? given(receiver_type, :view) : receiver_type, known_receiver, called, node.location, origin)
+          if frozen_object
+            return frozen_object
+          end
+        end
+        result_type = optional ? ::Roupe::TypeChecker::Types.optional(called.type) : called.type
+        if in_place && new?(result_type) && returns_self?(receiver_type, node.name)
+          # The result of a method that returns `self` is the object of the instance variable, which is only read
+          result_type = given(result_type, :view)
+        end
+        defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
+        if defining
+          value = @verifier.fresh(node.name.to_s, ::Roupe::TypeChecker::Types::Bool.new)
+          defined = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.equality(value, @verifier.true_value), defining)
+          return ::Roupe::TypeChecker::Typed.new(type: result_type, locals: called.locals.assume(defined), value: value)
+        end
+        # The result of a method that returns `self` of the variable of a new object is the object of the variable,
+        # and not another new object
+        returned = origin && new?(result_type) && returns_self?(receiver_type, node.name) ? origin : nil
+        ::Roupe::TypeChecker::Typed.new(type: result_type, locals: called.locals, value: optional ? nil : called.value, variable: returned)
+      end
+
+      # Whether the type of a method of the receiver says that it returns the receiver
+      private def returns_self?(receiver_type, name)
+        members(receiver_type).any? do |member|
+          found = lookup(member, name)
+          !found.nil? && found.method.overloads.any? do |overload|
+            members(overload.return_type).any? { |returned| returned.is_a?(::Roupe::TypeChecker::Types::SelfType) }
+          end
+        end
+      end
+
+      # The type that the expected type of `[a, b].freeze` or `{ a => b }.freeze` tells of the literal: the array or the
+      # hash of the expected type, before it is frozen. It is nil for the other calls, and when no array or hash is
+      # expected.
+      private def frozen_literal(node, expected)
+        unless node.name == :freeze && node.arguments.empty? && node.block.nil? && !node.safe_navigation
+          return nil
+        end
+        receiver = node.receiver
+        name = receiver.is_a?(::Roupe::AST::ArrayNode) ? :Array : (receiver.is_a?(::Roupe::AST::HashNode) ? :Hash : nil)
+        unless name
+          return nil
+        end
+        found = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [name].freeze }
+        found.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? found.with(ownership: :frozen) : nil
+      end
+
+      # `xs.freeze` of a new array, hash, or string, which does not change from then on, as no other reference can
+      # change a new object. Its state is the state at `freeze`. It is nil for the objects of the other classes.
+      # `variable` is the local variable that the receiver is, whose object is frozen from then on.
+      private def freeze_call(receiver, receiver_type, receiver_value, called, location, variable)
+        classes = members(receiver_type)
+        unless !classes.empty? && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && @verifier.observed?(member.name) }
+          return nil
+        end
+        if classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+          return called.with(type: receiver_type, value: receiver_value)
+        end
+        frozen_type = ::Roupe::TypeChecker::Types.union(classes.map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? member.with(ownership: :frozen) : member })
+        # A string literal without interpolation is an object that nothing else has
+        unless new?(receiver_type) && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) } || receiver.is_a?(::Roupe::AST::StringNode)
+          error("only a new object can be frozen, and `#{receiver.location.text.gsub(/\s+/, " ".freeze)}` is `#{receiver_type}`", location)
+          return called.with(type: frozen_type, value: receiver_value)
+        end
+        value = receiver_value || ::Roupe::TypeChecker::SMT.name(@values.fresh("frozen".freeze, frozen_type))
+        # Ruby makes a literal that is frozen where it is written once, so it is not a new object each time
+        if value.is_a?(::Roupe::TypeChecker::SMT::Name) && variable.nil?
+          @values.forget_created(value.name)
+        end
+        current = called.locals
+        classes.each do |member|
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            family = @verifier.state_family(member.name)
+            current = current.assume(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply(@values.frozen_version(family), [value].freeze), current.read(family, value)))
+          end
+        end
+        if variable
+          current = current.narrow(variable, frozen_type)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: frozen_type, locals: current, value: value)
+      end
+
+      # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
+      # are compared by identity, where it is `=`.
+      private def predicate_fact(node, receiver, receiver_type, locals, context)
+        arguments = node.arguments
+        argument = arguments[0]
+        if arguments.empty?
+          case node.name
+          when :nil?
+            return ::Roupe::TypeChecker::SMT.equality(receiver, @verifier.nil_value)
+          when :!
+            return ::Roupe::TypeChecker::SMT.negation(@verifier.truthy(receiver))
+          end
+          return nil
+        end
+        unless arguments.size == 1 && argument
+          return nil
+        end
+        if node.name == :is_a? || node.name == :kind_of?
+          path = class_constant(argument, context)
+          return path ? @verifier.instance_of(path, receiver) : nil
+        end
+        if node.name == :== || node.name == :!=
+          other = simple_value(argument, locals)
+          unless other
+            return nil
+          end
+          # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
+          # are equal to no such value
+          constant = argument.is_a?(::Roupe::AST::NilNode) || argument.is_a?(::Roupe::AST::TrueNode) || argument.is_a?(::Roupe::AST::FalseNode) || argument.is_a?(::Roupe::AST::SymbolNode)
+          read = members(receiver_type).all? do |member|
+            compared = equality_of(member)
+            compared == :identity || (constant && compared == :contents)
+          end
+          unless read
+            return nil
+          end
+          equality = ::Roupe::TypeChecker::SMT.equality(receiver, other)
+          return node.name == :== ? equality : ::Roupe::TypeChecker::SMT.negation(equality)
+        end
+        nil
+      end
+
+      # `nil`, `true`, `false`, and the symbols are equal only to themselves
+      private def identity_compared?(member)
+        case member
+        when ::Roupe::TypeChecker::Types::Nil, ::Roupe::TypeChecker::Types::Bool
+          true
+        when ::Roupe::TypeChecker::Types::Literal
+          value = member.value
+          value == true || value == false || value.is_a?(::Symbol)
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          [[:Symbol].freeze, [:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze].freeze.include?(member.name)
+        else
+          false
+        end
+      end
+
+      # What `==` of the values of the type compares. `:identity`: whether the two are the same object, which is `=`,
+      # as `==` of `BasicObject`. `:contents`: the contents of the objects, by a declaration of `extern`, which is not
+      # `=`, and is false with a value that is not such an object. `:unknown`: what a `def` says, or a class that is
+      # not known. It is of the class of the type and of the classes that inherit it, whose objects the value can be,
+      # and of the classes that implement an interface.
+      private def equality_of(member)
+        if identity_compared?(member)
+          return :identity
+        end
+        case member
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          class_equality(member.name, [].freeze)
+        when ::Roupe::TypeChecker::Types::Interface
+          implementers = @definitions.class_definitions.select do |definition|
+            definition.implements.any? { |implemented| implemented.is_a?(::Roupe::TypeChecker::Types::Interface) && implemented.name == member.name }
+          end
+          implementers.empty? ? :unknown : weakest_equality(implementers.map { |definition| class_equality(definition.name, [].freeze) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          class_equality([:Array].freeze, [].freeze)
+        when ::Roupe::TypeChecker::Types::Record
+          class_equality([:Hash].freeze, [].freeze)
+        when ::Roupe::TypeChecker::Types::Literal
+          class_equality(@subtyping.literal_class(member).name, [].freeze)
+        else
+          :unknown
+        end
+      end
+
+      # The type of the two whose `==` is not `=` of its values, when `==` runs for `=` of the two types, or nil. `==`
+      # is `=` of the integers and of the values that are compared by identity, and of the others with `nil`, `true`,
+      # `false`, and a symbol.
+      private def run_equality(left, right)
+        constant = members(left).all? { |member| identity_compared?(member) } || members(right).all? { |member| identity_compared?(member) }
+        (members(left) + members(right)).find do |member|
+          integer = (member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Integer].freeze) || (member.is_a?(::Roupe::TypeChecker::Types::Literal) && member.value.is_a?(::Integer))
+          compared = equality_of(member)
+          !(integer || compared == :identity || (constant && compared == :contents))
+        end
+      end
+
+      private def weakest_equality(equalities)
+        if equalities.include?(:unknown)
+          :unknown
+        elsif equalities.include?(:contents)
+          :contents
+        else
+          :identity
+        end
+      end
+
+      # Whether a `Hash` finds the values of the type as its keys by `=` of the contracts: the integers, and the values
+      # that `==` compares by identity, whose classes take `eql?` and `hash` from `Object`. A `Hash` takes a copy of a
+      # string as a key, and finds an array or a string by its contents, so the entries of a hash of them are not known.
+      private def hashed_by_identity?(subject)
+        members(subject).all? do |member|
+          integer = (member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Integer].freeze) || (member.is_a?(::Roupe::TypeChecker::Types::Literal) && member.value.is_a?(::Integer))
+          integer || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
+        end
+      end
+
+      # Whether a class of the type, or one that inherits it or implements it, has its own `eql?` or `hash`
+      private def own_hashing?(member)
+        paths =
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            related_classes(member.name)
+          when ::Roupe::TypeChecker::Types::Interface
+            @definitions.class_definitions.select do |definition|
+              definition.implements.any? { |implemented| implemented.is_a?(::Roupe::TypeChecker::Types::Interface) && implemented.name == member.name }
+            end.map { |definition| definition.name }
+          else
+            [].freeze
+          end
+        paths.any? do |path|
+          [:eql?, :hash].freeze.any? do |name|
+            found = lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze), name)
+            found && found.method.owner != [:Object].freeze
+          end
+        end
+      end
+
+      # `seen` are the `data` whose fields are being read
+      private def class_equality(path, seen)
+        known = @equalities[path]
+        if known
+          return known
+        end
+        if seen.include?(path)
+          return :identity
+        end
+        ancestors = @subtyping.ancestors(::Roupe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze)).map { |ancestor| ancestor.name }
+        classes = related_classes(path).select { |related| related == path || !ancestors.include?(related) }
+        compared = weakest_equality(classes.map do |related|
+          definition = @definitions.class_definition(related)
+          found = lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: related, arguments: [].freeze), :==)
+          if found.nil?
+            :unknown
+          elsif found.method.owner != [:BasicObject].freeze
+            # `==` of `Comparable` is by `<=>` of the class, which is of a `def`
+            declaration = @definitions.environment.declaration(found.method.owner)
+            declaration && declaration.extern && found.method.owner != [:Comparable].freeze ? :contents : :unknown
+          elsif definition && definition.kind == :data
+            # `==` of a `data` compares its fields, which is `=` when it is so of each field
+            constructor = definition.methods[:initialize]
+            parameters = constructor ? constructor.overloads.fetch(0).parameters : nil
+            fields = parameters ? parameters.required_keywords.values + parameters.optional_keywords.values : [].freeze
+            fields.all? { |field| field_equal?(field, seen + [path].freeze) } ? :identity : :contents
+          else
+            :identity
+          end
+        end)
+        if seen.empty?
+          @equalities[path] = compared
+        end
+        compared
+      end
+
+      # `==` of the values of the type of a field of a `data` is `=`: of the values that the core compares by identity,
+      # of the integers, and of the objects that are compared by identity
+      private def field_equal?(subject, seen)
+        members(subject).all? do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            member.name == [:Integer].freeze || identity_compared?(member) || class_equality(member.name, seen) == :identity
+          when ::Roupe::TypeChecker::Types::Literal
+            member.value.is_a?(::Integer) || identity_compared?(member)
+          else
+            identity_compared?(member)
+          end
+        end
+      end
+
+      # The class of a constant, without reporting errors
+      private def class_constant(node, context)
+        unless node.is_a?(::Roupe::AST::ConstantReadNode) || node.is_a?(::Roupe::AST::ConstantPathNode)
+          return nil
+        end
+        names, absolute = @definitions.constant_names(node)
+        path = @definitions.environment.resolve(names, absolute, context.scopes)
+        declaration = path ? @definitions.environment.declaration(path) : nil
+        declaration && (declaration.kind == :class || declaration.kind == :module || declaration.kind == :data) ? path : nil
+      end
+
+      # `raise` does not return
+      # `raise E`, `raise new E(...)`, `raise "message"` (a `RuntimeError`), and `raise` in a `rescue` clause
+      private def raise_call(node, locals, context)
+        current = locals
+        types = ::Array.new()
+        node.arguments.each do |argument|
+          typed = synthesize(argument, current, context)
+          current = typed.locals
+          types << typed.type
+        end
+        first = types[0]
+        argument = node.arguments[0]
+        # `raise E`, `raise E, "message"`, `raise new E(...)`, and `raise "message"` raise an object of the class, and
+        # another value can be one of a class that inherits its class
+        raised =
+          if first.nil?
+            [[context.rescued || class_type(:RuntimeError), true].freeze].freeze
+          else
+            members(first).map do |member|
+              case member
+              when ::Roupe::TypeChecker::Types::ClassSingleton
+                [::Roupe::TypeChecker::Types::ClassInstance.new(name: member.name, arguments: [].freeze), argument.is_a?(::Roupe::AST::ConstantReadNode) || argument.is_a?(::Roupe::AST::ConstantPathNode)].freeze
+              when ::Roupe::TypeChecker::Types::ClassInstance
+                member.name == [:String].freeze ? [class_type(:RuntimeError), true].freeze : [member.with(ownership: nil), argument.is_a?(::Roupe::AST::NewNode)].freeze
+              when ::Roupe::TypeChecker::Types::Literal
+                [class_type(:RuntimeError), true].freeze
+              else
+                [member, false].freeze
+              end
+            end
+          end
+        exceptions = raised.flat_map { |exception, exact| checked_exceptions(exception, exact) }.uniq
+        exceptions.each do |member|
+          context.raised << ::Roupe::TypeChecker::Raised.new(type: member, location: node.location, locals: current)
+          exceptional_exit(member, current, node.location, context)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: current)
+      end
+
+      # The checked exceptions that a raised value of the type can be: those of its classes, and any of them, as
+      # `StandardError`, for a type that has the values of the others too, as `Exception`, `Object`, a module, and a
+      # type parameter. A value of a class that is not checked, unless it is `exact`, can be one of a class that
+      # inherits it and is, as `Psych::Exception` of `RuntimeError`.
+      private def checked_exceptions(raised, exact = true)
+        standard = class_type(:StandardError)
+        environment = @definitions.environment
+        found = ::Array.new()
+        members(@subtyping.bounded(raised)).each do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            declaration = environment.declaration(member.name)
+            if checked?(member)
+              found << member
+            elsif subtype?(standard, member) || member.name == [:Class].freeze || member.name == [:Module].freeze || (declaration && declaration.kind == :module)
+              found << standard
+            elsif !exact && subtype?(member, standard)
+              environment.checked_under(member.name).each { |path| found << ::Roupe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze) }
+            end
+          when ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Variable
+            found << standard
+          end
+        end
+        found.uniq
+      end
+
+      # Calls a method of `receiver_type` with the argument nodes, or with the types of the arguments when
+      # `argument_types` is given. `receiver` is nil for a call on `self` without a receiver.
+      private def call_method(receiver_type, name, arguments, argument_types, block, receiver, name_location, location, locals, context, expected, receiver_value = nil, argument_values = {}.freeze)
+        receivers = members(receiver_type)
+        if receivers.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Bottom) }
+          return ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: locals)
+        end
+        if receivers.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, block, locals, context))
+        end
+        found = ::Array.new()
+        missing = ::Array.new()
+        receivers.each do |member|
+          method = lookup(member, name)
+          if method
+            found << [member, method].freeze
+          else
+            missing << member
+          end
+        end
+        unless missing.empty?
+          report_missing_method(missing, name, receiver_type, name_location)
+        end
+        if !missing.empty? || found.empty?
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, block, locals, context))
+        end
+        first_receiver, first_found = found.fetch(0)
+        method = first_found.method
+        if receiver && !receiver.is_a?(::Roupe::AST::SelfNode)
+          visibilities = found.map { |member, member_found| member_found.method }
+          if visibilities.any? { |found_method| found_method.visibility == :private }
+            error("`#{name}` is private", name_location)
+          end
+          # Ruby calls a protected method of another object only where `self` is an object of the module of the method
+          protected_method = visibilities.find { |found_method| found_method.visibility == :protected && !protected_caller?(found_method.owner, context) }
+          if protected_method
+            error("`#{name}` is protected, and is called on another object only where `self` is a `#{protected_method.owner.join("::".freeze)}`", name_location)
+          end
+        end
+        # `with` of a data with `private new` is used only in its methods, as `new`
+        owner = @definitions.class_definition(method.owner)
+        if name == :with && owner && owner.private_new && context.class_name != method.owner
+          error("`#{method.owner.join("::".freeze)}` has `private new`, and `with` is used only in its methods", name_location)
+        end
+        found.each do |member, member_found|
+          check_copy(member, member_found.method, name_location)
+          unless check_endless(member, member_found.method, name_location, context)
+            check_succeeding(member, member_found.method, name_location, context)
+          end
+        end
+        foreign = !receiver.nil? && !receiver.is_a?(::Roupe::AST::SelfNode)
+        # The block runs while one of the methods does
+        during = block ? during_call(found.map { |member, member_found| [member, member_found.method].freeze }, receiver, receiver_value, locals, context) : nil
+        called = call_overloads(
+          first_receiver, first_found, arguments, argument_types, block, name_location, location, locals, during ? context.with(during: during) : context,
+          expected, foreign
+        )
+        # The other members of a union receiver use the types inferred for the first
+        types = found.map do |member_receiver, member_found|
+          if member_receiver == first_receiver
+            called.type
+          else
+            overload = member_found.method.overloads.fetch(0)
+            declared = foreign ? ::Roupe::TypeChecker::Types.read(overload.return_type) : overload.return_type
+            bind_result(read_arguments(read_arguments(declared, seen_arguments(member_found.mapping, member_receiver, foreign), [].freeze), called.inferred, [].freeze), member_receiver)
+          end
+        end
+        typed = ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union(types), locals: called.locals)
+        values = called.values.merge(argument_values)
+        # The members of a union that differ in their ownership only, as a new object that one branch gave, call one
+        # method
+        if found.all? { |_, member_found| member_found.method.owner == method.owner && member_found.method.singleton == method.singleton }
+          chosen = method.overload(called.overload)
+          element = receiver_value && block.nil? ? element_type(chosen, first_found, first_receiver, receiver_value, arguments, values, called.locals, foreign) : nil
+          narrowed = element ? typed.with(type: element) : typed
+          contracted = call_contract(
+            chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
+            unknown_return?(called, chosen), call: location, inferred: called.type_arguments
+          )
+          return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
+        end
+        # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
+        # of them changes is not known after it, as their postconditions are not
+        found.each do |member_receiver, member_found|
+          member_bound = ::Roupe::TypeChecker::Bound.new(term: receiver_value || @verifier.fresh("receiver".freeze, member_receiver), type: member_receiver)
+          check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
+          check_call_decreases(member_found.method, member_bound, member_receiver, arguments, values, locals, called.entry, true, location, context)
+          check_callbacks(member_found.method, member_bound, arguments, values, locals, called.entry, location, context, called.type_arguments)
+        end
+        changed = typed
+        found.each do |member_receiver, member_found|
+          changed = call_contract(member_found.method, receiver, member_receiver, receiver_value, arguments, values, changed, called.entry, name_location, locals, context, false)
+        end
+        # A reader that each class has, as a field of `data`, gives the value of the class of the object
+        common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value) : nil
+        typed.with(locals: changed.locals, value: common ? common.term : nil)
+      end
+
+      # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
+      # `unique T` is of one object only. The receiver can be of a class that inherits its class.
+      private def check_copy(receiver, method, location)
+        unless method.name == :dup && method.owner == [:Object].freeze
+          return
+        end
+        path = receiver.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? receiver.name : [:Object].freeze
+        unless @copied.key?(path)
+          @copied[path] = related_classes(path).filter_map do |related|
+            definition = @definitions.class_definition(related)
+            owned = definition ? definition.instance_variables.values.find { |variable| owned?(variable.type) } : nil
+            owned ? "`#{owned.name}` of `#{related.join("::".freeze)}`, which is `#{handing?(owned.type) ? "unique".freeze : "own".freeze}`" : nil
+          end.first
+        end
+        owned = @copied[path]
+        if owned
+          error("`dup` gives the copy the object of #{owned}", location)
+        end
+      end
+
+      # The type of `xs[i]`, `xs.first`, and `xs.last` of an `Array`, and of `s[i]` of a `String`, where the facts show
+      # that the element is there: the declared `T?` without its `nil`. An index is within the size, from the first or
+      # from the last, `-xs.size ≤ i < xs.size`, and the first and the last elements are of `xs.size > 0`. It is nil
+      # for the other calls, and where the facts do not show it.
+      private def element_type(method, found, receiver_type, receiver, arguments, values, locals, foreign)
+        method_type = method.overloads.fetch(0)
+        requireds = method_type.parameters.requireds
+        parameter = requireds[0]
+        argument = arguments[0]
+        indexed = method.name == :[] && (method.owner == [:Array].freeze || method.owner == [:String].freeze) && arguments.size == 1 && requireds.size == 1
+        ended = (method.name == :first || method.name == :last) && method.owner == [:Array].freeze && arguments.empty? && requireds.empty?
+        index = nil
+        if indexed && argument && parameter.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && parameter.name == [:Integer].freeze
+          index = values[argument]
+        end
+        unless ended || index
+          return nil
+        end
+        goal = @verifier.within_size(receiver_type, receiver, index, locals)
+        unless goal && @verifier.prove(locals.facts, goal, {}.freeze).status == :unsat
+          return nil
+        end
+        element = ::Roupe::TypeChecker::Types.union(members(method_type.return_type).reject { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) })
+        bind_receiver(read_arguments(foreign ? ::Roupe::TypeChecker::Types.read(element) : element, seen_arguments(found.mapping, receiver_type, foreign), [].freeze), receiver_type)
+      end
+
+      # One error for the members of the receiver without the method
+      private def report_missing_method(missing, name, receiver_type, location)
+        if missing.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) }
+          error("`#{name}` is called on `#{receiver_type}`, which can be nil", location)
+        elsif missing.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Unknown) }
+          error("`#{name}` is called on `unknown`: narrow its type first", location)
+        elsif missing.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Void) }
+          error("`#{name}` is called on the value of a `void` method", location)
+        elsif missing.size == 1 || missing.size == members(receiver_type).size
+          error("`#{name}` is not a method of `#{missing.size == 1 ? missing.fetch(0) : receiver_type}`", location)
+        else
+          shown = missing.take(3).map { |member| "`#{member}`" }.join(", ".freeze)
+          more = missing.size > 3 ? ", and #{missing.size - 3} more" : "".freeze
+          error("`#{name}` is not a method of #{shown}#{more} in `#{receiver_type}`", location)
+        end
+      end
+
+      private def synthesize_arguments(arguments, block, locals, context)
+        current = locals
+        arguments.each { |argument| current = synthesize(argument, current, context).locals }
+        if block.is_a?(::Roupe::AST::BlockArgumentNode)
+          current = synthesize(block.expression, current, context).locals
+        end
+        current
+      end
+
+      # The first overload whose arguments have no error, or the errors of the first one
+      private def call_overloads(receiver_type, found, arguments, argument_types, block, name_location, location, locals, context, expected, foreign = false)
+        overloads = found.method.overloads
+        changing = !pure_call?(found.method, receiver_type)
+        freezing = freezing_method?(found.method)
+        if overloads.size > 1
+          overloads.each_with_index do |overload, index|
+            count = @diagnostics.size
+            raised_count = context.raised.size
+            called = check_arguments(
+              found.method.name, overload, found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+              changing, freezing: freezing, declaration: found.method.overload(index)
+            )
+            if @diagnostics.size == count
+              return called.with(overload: index)
+            end
+            @diagnostics.slice!(count..)
+            context.raised.slice!(raised_count..)
+          end
+        end
+        check_arguments(
+          found.method.name, overloads.fetch(0), found.mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, context, expected, foreign,
+          changing, freezing: freezing, declaration: found.method.overload(0)
+        )
+      end
+
+      # Whether a parameter of the type freezes what it takes: `frozen T` is written in it, not in a type alias. A method
+      # that takes the place of another freezes where that one does, as its callers give new objects there.
+      private def freezes?(subject)
+        ::Roupe::TypeChecker::Types.freezing(subject) != subject
+      end
+
+      # Whether the method freezes what its parameters of `frozen T` take: a method of the program, whose body and
+      # whose overrides do, unlike a method of `extern` and an attribute writer
+      private def freezing_method?(method)
+        !extern_method?(method) && method.attribute.nil?
+      end
+
+      private def bind_receiver(subject, receiver_type)
+        instance_type = receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: receiver_type.name, arguments: [].freeze) : receiver_type
+        ::Roupe::TypeChecker::Types.bind_self(subject, receiver_type, instance_type)
+      end
+
+      # The type of the result of a method of the receiver. A new object is `self` as the result itself only, which is
+      # then the object of the receiver. As `instance`, and as `self` in a type argument, it is only read: the result
+      # is not another new object, and the receiver still has its object.
+      private def bind_result(subject, receiver_type)
+        unless new?(receiver_type)
+          return bind_receiver(subject, receiver_type)
+        end
+        case subject
+        when ::Roupe::TypeChecker::Types::SelfType
+          receiver_type
+        when ::Roupe::TypeChecker::Types::Union
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| bind_result(member, receiver_type) })
+        else
+          bind_receiver(subject, given(receiver_type, :view))
+        end
+      end
+
+      # The type of the block of a method of the receiver. The block only reads a new object that is `self` in its
+      # parameters, as `x` of `xs.tap { |x| x.size }`, which the receiver still has.
+      private def bind_block(function, receiver_type)
+        unless new?(receiver_type) && function.is_a?(::Roupe::TypeChecker::Types::Function)
+          return bind_receiver(function, receiver_type)
+        end
+        function.with(
+          parameters: function.parameters.map { |parameter| bind_receiver(parameter, given(receiver_type, :view)) },
+          return_type: bind_receiver(function.return_type, receiver_type)
+        )
+      end
+
+      # The block of `&:name`, which calls the method of the first value that it is given, with the others as the
+      # arguments: `{ |element| element.name }`, and `{ |sum, element| sum + element }` of `reduce(0, &:+)`. The names
+      # of its parameters are not names of the program.
+      private def symbol_block(symbol, count, location)
+        names = count.times.map { |index| :"&#{index}" }
+        parameters = ::Roupe::AST::ParametersNode.new(
+          requireds: names.map { |name| ::Roupe::AST::RequiredParameterNode.new(name: name, name_location: location, type: nil, location: location) },
+          optionals: [].freeze, rest: nil, keywords: [].freeze, keyword_rest: nil, block: nil, location: location
+        )
+        values = names.map { |name| ::Roupe::AST::LocalVariableReadNode.new(name: name, location: symbol.location) }
+        call = ::Roupe::AST::CallNode.new(
+          receiver: values.fetch(0), name: symbol.value, name_location: symbol.location, type_arguments: [].freeze, type_arguments_location: nil,
+          arguments: values.drop(1), block: nil, safe_navigation: false, location: symbol.location
+        )
+        ::Roupe::AST::BlockNode.new(parameters: parameters, body: ::Roupe::AST::StatementsNode.new(body: [call].freeze, location: location), location: location)
+      end
+
+      private def fresh_variable(name)
+        ::Roupe::TypeChecker::Types::Variable.new(name: :"#{name}'#{@counter += 1}")
+      end
+
+      # Checks the arguments against a method type. The type parameters of the method are inferred from the arguments
+      # and the block. `changing` says that the method can change its receiver: it is not `pure`.
+      #
+      # `declaration` is the method of the call, with the declaration of the overload, where it is one of a class.
+      private def check_arguments(name, method_type, mapping, receiver_type, arguments, argument_types, block, name_location, location, locals, outer, expected, foreign = false, changing = false, freezing: false, declaration: nil)
+        # The instance variable of `unique T` whose object the method changes in place, which is of this call and not
+        # of the calls in its arguments: it has no object in the block, which runs while the method has it
+        in_use = outer.in_use
+        # What the method does while its block runs is of this call too
+        during = outer.during
+        context = in_use || during ? outer.with(in_use: nil, during: nil) : outer
+        renaming = mapping.dup
+        method_type.type_parameters.each { |parameter| renaming[parameter.name] = fresh_variable(parameter.name) }
+        free = method_type.type_parameters.map { |parameter| renaming.fetch(parameter.name) }.filter_map { |variable| variable.is_a?(::Roupe::TypeChecker::Types::Variable) ? variable.name : nil }
+        # A method that changes its receiver can keep what it is given, as an element. Where a type argument of the
+        # receiver is `own T`, it takes a new object, which is then an element of that receiver only.
+        kept = changing ? taking_arguments(renaming) : renaming
+        keeper = changing && receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? receiver_type.with(arguments: receiver_type.arguments.map { |argument| @definitions.taking(argument) }) : receiver_type
+        seen = seen_arguments(renaming, receiver_type, foreign)
+        typing = ::Roupe::TypeChecker::CallTypes.new(
+          receiver_type: receiver_type, keeper: keeper, renaming: renaming, kept: kept, seen: seen, foreign: foreign, changing: changing,
+          freezing: freezing
+        )
+        parameters = method_type.parameters
+        inferred = ::Hash.new()
+        current = locals
+
+        # The keyword arguments are the last argument without braces
+        last = arguments[-1]
+        keywords = last.is_a?(::Roupe::AST::KeywordHashNode) ? last : nil
+        positional = keywords ? arguments.take(arguments.size - 1) : arguments
+        positional_parameters = parameters.requireds + parameters.optionals
+        splat = positional.any? { |argument| argument.is_a?(::Roupe::AST::SplatNode) }
+        if !splat
+          maximum = parameters.rest ? nil : positional_parameters.size
+          if positional.size < parameters.requireds.size || (maximum && positional.size > maximum)
+            expected_count = maximum == parameters.requireds.size ? "#{maximum}" : (maximum ? "#{parameters.requireds.size}..#{maximum}" : "#{parameters.requireds.size} or more")
+            error("`#{name}` takes #{expected_count} arguments, but #{positional.size} given", name_location)
+          end
+        end
+        # The nodes are the keys by their identity: the hash of a node is of all its tree
+        values = ::Hash.new()
+        values.compare_by_identity
+        # The parameter of the next argument. After a splat of an array, whose number of elements is not known, it is
+        # nil, and `spread` is where that splat is: an argument from there on can be of any parameter from there on.
+        position = 0
+        spread = nil
+        # The number of the arguments that are known to be given
+        count = 0
+        positional.each_with_index do |argument, index|
+          given = argument_types ? argument_types[index] : nil
+          if argument.is_a?(::Roupe::AST::SplatNode) && given.nil?
+            splatted = synthesize(argument, current, context)
+            current = splatted.locals
+            elements = splat_elements(splatted.type)
+            @argument_types[argument] = ::Roupe::TypeChecker::Types.union(elements || [splat_element(splatted.type)].freeze)
+            count += elements ? elements.size : 0
+            if elements && position
+              # The elements of a tuple are the arguments in their order
+              elements.each do |element|
+                parameter = positional_parameters[position] || parameters.rest
+                if parameter
+                  check_argument(argument, element, prepared(parameter, typing), free, inferred, current, context)
+                end
+                position += 1
+              end
+            else
+              spread ||= position || 0
+              position = nil
+              candidates = (positional_parameters.drop(spread) + [parameters.rest].freeze).compact.map { |parameter| prepared(parameter, typing) }
+              (elements || [splat_element(splatted.type)].freeze).each do |element|
+                check_spread(argument, element, candidates, free, inferred, current, context)
+              end
+            end
+          elsif position.nil?
+            count += 1
+            typed = given ? ::Roupe::TypeChecker::Typed.new(type: given, locals: current) : synthesize(argument, current, context)
+            @argument_types[argument] = typed.type
+            current = typed.locals
+            candidates = (positional_parameters.drop(spread || 0) + [parameters.rest].freeze).compact.map { |parameter| prepared(parameter, typing) }
+            check_spread(argument, typed.type, candidates, free, inferred, current, context)
+          else
+            count += 1
+            parameter = positional_parameters[position] || parameters.rest
+            position += 1
+            if argument.is_a?(::Roupe::AST::SplatNode) || parameter.nil?
+              current = given ? current : synthesize(argument, current, context).locals
+            else
+              checked = check_argument(argument, given, prepared_argument(parameter, typing), free, inferred, current, context)
+              @argument_types[argument] = checked.type
+              current = frozen_state(settled(checked, current, parameter, typing, inferred), checked.type, checked.value)
+              value = checked.value
+              if value
+                values[argument] = value
+              end
+            end
+          end
+        end
+        if splat && argument_types.nil?
+          # A splat of an array can give any number of arguments, and one of a tuple gives its elements
+          maximum = parameters.rest ? nil : positional_parameters.size
+          if (spread.nil? && count < parameters.requireds.size) || (maximum && count > maximum)
+            expected_count = maximum == parameters.requireds.size ? "#{maximum}" : (maximum ? "#{parameters.requireds.size}..#{maximum}" : "#{parameters.requireds.size} or more")
+            error("`#{name}` takes #{expected_count} arguments, but #{count}#{spread ? " or more".freeze : "".freeze} given", name_location)
+          end
+        end
+
+        if keywords
+          given_names = ::Array.new()
+          # Whether `**options` of a hash gives keywords whose names are not known
+          spread_keywords = false
+          keywords.elements.each do |element|
+            key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
+            if element.is_a?(::Roupe::AST::AssocNode) && key.is_a?(::Roupe::AST::SymbolNode)
+              keyword = key.value
+              given_names << keyword
+              parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
+              if parameter
+                checked = check_argument(element.value, nil, prepared_argument(parameter, typing), free, inferred, current, context)
+                current = frozen_state(settled(checked, current, parameter, typing, inferred), checked.type, checked.value)
+                value = checked.value
+                if value
+                  values[element.value] = value
+                end
+              else
+                error("`#{name}` has no keyword `#{keyword}`", key.location)
+                current = synthesize(element.value, current, context).locals
+              end
+            elsif element.is_a?(::Roupe::AST::AssocSplatNode)
+              # The values of `**options` are the arguments of the keywords of their names, or of any keyword
+              spread_typed = synthesize(element.value, current, context)
+              current = spread_typed.locals
+              spread_type = spread_typed.type
+              fields = spread_type.is_a?(::Roupe::TypeChecker::Types::Record) ? spread_type.fields : nil
+              if fields
+                fields.each do |keyword, field|
+                  parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
+                  if parameter
+                    given_names << keyword
+                    check_argument(element.value, field, prepared(parameter, typing), free, inferred, current, context)
+                  else
+                    error("`#{name}` has no keyword `#{keyword}`", element.value.location)
+                  end
+                end
+              else
+                spread_keywords = true
+                candidates = (parameters.required_keywords.values + parameters.optional_keywords.values + [parameters.keyword_rest].freeze).compact
+                check_spread(element.value, hash_value(spread_type), candidates.map { |parameter| prepared(parameter, typing) }, free, inferred, current, context)
+              end
+            else
+              current = synthesize(element.key, current, context).locals
+            end
+          end
+          missing = parameters.required_keywords.keys - given_names
+          if !spread_keywords && !missing.empty?
+            error("`#{name}` needs the keywords #{missing.map { |keyword| "`#{keyword}`" }.join(", ".freeze)}", name_location)
+          end
+        elsif !parameters.required_keywords.empty?
+          error("`#{name}` needs the keywords #{parameters.required_keywords.keys.map { |keyword| "`#{keyword}`" }.join(", ".freeze)}", name_location)
+        end
+
+        # The expected type decides the type parameters that the arguments did not, before the block, as `Array⟨U⟩` of
+        # `map`
+        # A type parameter that the expected type decides as `own T` takes new objects from the block, so that the
+        # result has them as it says: `Array⟨own T⟩` of `map` with a block that creates its value.
+        taken = ::Array.new()
+        if expected && !free.empty? && !expected.is_a?(::Roupe::TypeChecker::Types::Void) && !expected.is_a?(::Roupe::TypeChecker::Types::Unknown)
+          decided_before = inferred.keys
+          infer_expected(prepared_result(method_type.return_type, typing), expected, free, inferred)
+          (inferred.keys - decided_before).each do |variable|
+            if represented?(inferred.fetch(variable))
+              taken << variable
+            end
+          end
+        end
+
+        method_block = method_type.block
+        # The objects that the block keeps, as the method says
+        if method_block && !method_block.kept.empty? && !method_block.escaping
+          targets = keeping_targets(name, method_block.kept, during, positional, keywords, parameters, values, splat, current, typing)
+          during = during ? during.with(kept: targets) : ::Roupe::TypeChecker::During.new(families: [].freeze, keeps: false, kept: targets)
+        end
+        # A block in a round of another block keeps what that one keeps
+        if during && !context.keeping.empty? && method_block && !method_block.escaping
+          during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: [].freeze) })
+        end
+        # What a method of `extern` gives its block, as `blk takes elements, object` says
+        if block && during && during.receiver && declaration && method_block && !method_block.escaping
+          given = given_values(declaration, during, receiver_type, arguments, values, current)
+          unless given.empty?
+            during = during.with(given: given)
+          end
+        end
+        breaks = ::Array.new()
+        # The method begins after its arguments, and calls the block
+        entry = current
+        # The block that the method calls
+        run = nil
+        changes = false
+        raised_count = context.raised.size
+        case block
+        when ::Roupe::AST::BlockNode
+          if method_block
+            function = block_type(prepared_block(method_block.function, typing), inferred, taken)
+            if function.is_a?(::Roupe::TypeChecker::Types::Function)
+              current = used_block(block, function, method_block.escaping, free, inferred, breaks, current, context, in_use, during)
+              run = method_block.escaping ? nil : block
+              changes = !method_block.escaping && changing_block?(block, entry, context)
+            end
+          else
+            error("`#{name}` takes no block", block.location)
+            current = synthesize_arguments([].freeze, nil, current, context)
+          end
+        when ::Roupe::AST::BlockArgumentNode
+          expression = block.expression
+          if method_block.nil?
+            error("`#{name}` takes no block", block.location)
+          elsif expression.is_a?(::Roupe::AST::SymbolNode)
+            # `&:name` is the block that calls the method of what it is given: `{ |element| element.name }`
+            function = block_type(prepared_block(method_block.function, typing), inferred, taken)
+            if function.is_a?(::Roupe::TypeChecker::Types::Function)
+              if function.parameters.empty?
+                error("`&:#{expression.value}` calls `#{expression.value}` of what the block is given, and the block of `#{name}` is given nothing", block.location)
+              else
+                called = symbol_block(expression, function.parameters.size, block.location)
+                current = used_block(called, function, method_block.escaping, free, inferred, breaks, current, context, in_use, during)
+                run = method_block.escaping ? nil : called
+                changes = !method_block.escaping && changing_block?(called, entry, context)
+              end
+            end
+          elsif expression.is_a?(::Roupe::AST::LocalVariableReadNode) && noescape_local?(expression, current)
+            # A block that does not escape is passed only to a parameter that does not escape
+            if method_block.escaping
+              error("`#{expression.name}` does not escape, and cannot be passed to an escaping block", expression.location)
+            end
+            if in_use
+              error("`#{name}` changes the object of `#{in_use}`, and `#{expression.name}` can assign `#{in_use}` meanwhile: write the block here", expression.location)
+            end
+            # The block is the code of the caller, which the method calls
+            block_frame = context.frame
+            if block_frame
+              check_invariants(block_frame, current, "where `#{expression.name}` is called", expression.location)
+            end
+            check_taken(current, "where `#{expression.name}` is called", expression.location)
+            check_captured(expression, current, context)
+            if during
+              check_kept_given(during.kept, during.callee || name.to_s, expression.name, current, context, expression.location)
+            end
+            current = after_block(current, expression.location, context)
+            changes = true
+          else
+            current = check_argument(expression, nil, ::Roupe::TypeChecker::Types.optional(block_type(prepared_block(method_block.function, typing), inferred, taken)), free, inferred, current, context).locals
+          end
+        else
+          if method_block && method_block.required
+            error("`#{name}` needs a block", name_location)
+          end
+        end
+        if declaration && kernel_loop?(declaration)
+          leave_loop(raised_count, context)
+        end
+
+        # The type parameters that nothing decided are their upper bounds, and `unknown` without one. The others are
+        # subtypes of their upper bounds, which can refer to the type parameters.
+        decided = inferred.keys
+        method_type.type_parameters.each_with_index do |parameter, index|
+          variable = free.fetch(index)
+          declared = parameter.upper_bound
+          unless inferred.key?(variable)
+            inferred[variable] = declared ? closed_type(::Roupe::TypeChecker::Types.substitute(bind_receiver(::Roupe::TypeChecker::Types.substitute(declared, renaming), receiver_type), inferred), free) : unknown_type
+          end
+        end
+        method_type.type_parameters.each_with_index do |parameter, index|
+          variable = free.fetch(index)
+          declared = parameter.upper_bound
+          argument = inferred[variable]
+          if declared && argument && decided.include?(variable)
+            bound = ::Roupe::TypeChecker::Types.substitute(bind_receiver(::Roupe::TypeChecker::Types.substitute(declared, renaming), receiver_type), inferred)
+            unless subtype?(argument, bound)
+              owner = name == :new && receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? receiver_type.name.join("::".freeze) : name.to_s
+              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which is not `#{bound}`", name_location)
+            end
+          end
+        end
+        if changing
+          # A method that is not `pure` can give what it takes as `T` to another place of `T`, as an array that it is
+          # given too, so its `T` is not an object of the representation, which is in one place. The objects of a
+          # type parameter that the expected type decided are new.
+          method_type.type_parameters.each_with_index do |parameter, index|
+            variable = free.fetch(index)
+            argument = inferred[variable]
+            if argument && !taken.include?(variable) && represented?(argument)
+              owner = name == :new && receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? receiver_type.name.join("::".freeze) : name.to_s
+              error("the type parameter `#{parameter.name}` of `#{owner}` is `#{argument}`, which only a `pure` method takes: another can keep its objects in two places", name_location)
+            end
+          end
+        end
+        method_type.raises.each { |exception| raise_exception(::Roupe::TypeChecker::Types.substitute(prepared(exception, typing), inferred), name_location, context) }
+        # A call with a block is also the value of a `break` in the block
+        return_type = ::Roupe::TypeChecker::Types.union([read_arguments(prepared_result(method_type.return_type, typing), inferred, taken)].freeze + breaks.map { |broken| broken.type })
+        type_arguments = method_type.type_parameters.to_h { |parameter| [parameter.name, ::Roupe::TypeChecker::Types.substitute(renaming.fetch(parameter.name), inferred)].freeze }
+        ::Roupe::TypeChecker::Called.new(
+          type: return_type, locals: current, inferred: inferred, overload: 0, values: values, block: run, broken: !breaks.empty?, entry: entry,
+          changes: changes, type_arguments: type_arguments
+        )
+      end
+
+      # Whether the block of a call, which does not escape, can change an object that was there: it assigns an instance
+      # variable, calls a method that can change a field, or calls the block of the method, which changes anything.
+      # What it does to the objects that it creates is of them too, as the calls are known by their names.
+      # The type of the method, a parameter or an exception, as the call reads it. Another object sees the
+      # representation of the receiver, which the method declares with `own`, as views, and gives its parameters of the
+      # representation new objects. The `own` in the type arguments of the receiver is of the object whose field it is.
+      private def prepared(subject, typing)
+        declared = typing.foreign ? ::Roupe::TypeChecker::Types.adapt(subject, :own, :unique) : subject
+        bind_receiver(::Roupe::TypeChecker::Types.substitute(declared, typing.kept), typing.keeper)
+      end
+
+      # The type of a parameter as the call reads it: a method of the program freezes what its parameters of `frozen T`
+      # take, where its body begins
+      private def prepared_argument(parameter, typing)
+        prepared(typing.freezing ? ::Roupe::TypeChecker::Types.freezing(parameter) : parameter, typing)
+      end
+
+      # The type of the result as the call reads it. The objects of the representation of the receiver in its type
+      # arguments are only read through a shared receiver or a view, as the elements of `xs :: Array⟨own Counter⟩`.
+      private def prepared_result(subject, typing)
+        declared = typing.foreign ? ::Roupe::TypeChecker::Types.read(subject) : subject
+        bind_result(read_arguments(declared, typing.seen, [].freeze), typing.receiver_type)
+      end
+
+      # The type of the block as the call reads it: the block of another object reads what the method gives it of its
+      # representation, and gives it new objects
+      private def prepared_block(function, typing)
+        declared =
+          if typing.foreign && function.is_a?(::Roupe::TypeChecker::Types::Function)
+            function.with(
+              parameters: function.parameters.map { |parameter| ::Roupe::TypeChecker::Types.read(parameter) },
+              return_type: ::Roupe::TypeChecker::Types.adapt(function.return_type, :own, :unique)
+            )
+          else
+            function
+          end
+        bound =
+          if declared.is_a?(::Roupe::TypeChecker::Types::Function)
+            declared.with(
+              parameters: declared.parameters.map { |parameter| read_arguments(parameter, typing.seen, [].freeze) },
+              return_type: ::Roupe::TypeChecker::Types.substitute(declared.return_type, typing.kept)
+            )
+          else
+            ::Roupe::TypeChecker::Types.substitute(declared, typing.renaming)
+          end
+        bind_block(bound, typing.receiver_type)
+      end
+
+      # The variables after an argument of the parameter, which `checked` is. A new object that a type argument of
+      # `own T` takes is of the representation from then on, as the element that it is, and not only read, as one that
+      # another object takes is.
+      private def settled(checked, before, parameter, typing, inferred)
+        variable = checked.variable
+        local = variable ? before.get(variable) : nil
+        unless typing.changing && variable && local && new?(local.current)
+          return checked.locals
+        end
+        declared = typing.foreign ? ::Roupe::TypeChecker::Types.adapt(parameter, :own, :unique) : parameter
+        plain = bind_receiver(::Roupe::TypeChecker::Types.substitute(declared, typing.renaming), typing.receiver_type)
+        plain == prepared(parameter, typing) ? checked.locals : checked.locals.narrow(variable, transfer(local.current, ::Roupe::TypeChecker::Types.substitute(plain, inferred)))
+      end
+
+      private def changing_block?(node, locals, context)
+        body = node.body
+        !assigned_fields(body, context).empty? || !changed_families(body, locals, context).empty?
+      end
+
+      # Whether what a call says of the method where it returns is not known: a `break` in the block leaves the method
+      # where it calls the block, and a method of `extern`, whose contract is not proved, is declared with a block
+      # that changes nothing that the contract reads
+      private def unknown_return?(called, method)
+        called.broken || (called.changes && extern_method?(method))
+      end
+
+      # The type arguments of the receiver where a call reads them, in its result and in the parameters of its block. An
+      # object of the representation in them, as `own Counter` of `Array⟨own Counter⟩`, is of the receiver: it is of
+      # the representation of `self` only where the receiver is, and a shared receiver or a view has it as its own,
+      # which the others only read.
+      private def seen_arguments(mapping, receiver_type, foreign)
+        found = members(receiver_type)
+        shared = foreign && !found.empty? && found.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership != :own && !sole?(member.ownership) }
+        unless shared
+          return mapping
+        end
+        seen = ::Hash.new()
+        mapping.each { |name, argument| seen[name] = ::Roupe::TypeChecker::Types.read(argument) }
+        seen
+      end
+
+      # The type arguments as a method that changes its receiver takes them: a new object for `own T`
+      private def taking_arguments(mapping)
+        taken = ::Hash.new()
+        mapping.each { |name, argument| taken[name] = @definitions.taking(argument) }
+        taken
+      end
+
+      # The type with the type arguments where its values are read: a result, or a parameter of a block. An object that
+      # a type argument says is of the representation is that as the value itself, as `xs.fetch(0)` and the parameter
+      # of the block of `each`. In another object that has it too, as the array of `xs.dup`, it is only read, so that
+      # it is an element of one object. `kept` are the type parameters whose objects are new.
+      private def read_arguments(subject, mapping, kept)
+        case subject
+        when ::Roupe::TypeChecker::Types::Variable
+          ::Roupe::TypeChecker::Types.substitute(subject, mapping)
+        when ::Roupe::TypeChecker::Types::Union
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| read_arguments(member, mapping, kept) })
+        when ::Roupe::TypeChecker::Types::Tuple
+          # A pair of a key and a value, as the parameter of the block of `Hash#each`, is its members
+          subject.with(types: subject.types.map { |member| read_arguments(member, mapping, kept) })
+        else
+          ::Roupe::TypeChecker::Types.substitute_read(subject, mapping, kept)
+        end
+      end
+
+      # The type of the block with the types inferred for the type parameters. The block gives new objects for the
+      # type parameters in `taken`.
+      private def block_type(function, inferred, taken)
+        unless function.is_a?(::Roupe::TypeChecker::Types::Function)
+          return ::Roupe::TypeChecker::Types.substitute(function, inferred)
+        end
+        given = ::Hash.new()
+        inferred.each { |name, argument| given[name] = taken.include?(name) ? @definitions.taking(argument) : argument }
+        function.with(
+          parameters: function.parameters.map { |parameter| read_arguments(parameter, inferred, taken) },
+          return_type: ::Roupe::TypeChecker::Types.substitute(function.return_type, given)
+        )
+      end
+
+      # Whether the type says an object of the representation, itself or in a type argument
+      private def represented?(subject)
+        ::Roupe::TypeChecker::Types.read(subject) != subject
+      end
+
+      # The types of the elements of `*pair` of a tuple, which are the arguments in their order. It is nil for the
+      # other types, whose number of elements is not known.
+      private def splat_elements(subject)
+        found = members(subject)
+        only = found.size == 1 ? found[0] : nil
+        only.is_a?(::Roupe::TypeChecker::Types::Tuple) ? only.types : nil
+      end
+
+      # The type of the elements of `*xs` of an array, any of which can be an argument. The elements of another value
+      # are not known.
+      private def splat_element(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).map do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::Tuple
+            ::Roupe::TypeChecker::Types.union(member.types)
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            member.name == [:Array].freeze ? member.arguments[0] || unknown_type : unknown_type
+          else
+            unknown_type
+          end
+        end)
+      end
+
+      # The type of the values of `**options` of a hash, any of which can be the argument of a keyword
+      private def hash_value(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).map do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Hash].freeze ? member.arguments[1] || unknown_type : unknown_type
+        end)
+      end
+
+      # Checks a value of the type against the parameters that it can be the argument of: an element of a splat whose
+      # number of elements is not known, and an argument after it. The first error is reported.
+      private def check_spread(argument, given, candidates, free, inferred, locals, context)
+        candidates.each do |parameter|
+          reported = @diagnostics.size
+          check_argument(argument, given, parameter, free, inferred, locals, context)
+          if @diagnostics.size > reported
+            return
+          end
+        end
+      end
+
+      # Checks an argument, inferring the free type variables of the parameter. The value is of the argument.
+      private def check_argument(argument, given, parameter, free, inferred, locals, context)
+        substituted = ::Roupe::TypeChecker::Types.substitute(parameter, inferred)
+        open = ::Roupe::TypeChecker::Types.variables(substituted).any? { |variable| free.include?(variable) }
+        if given
+          infer(substituted, given, free, inferred)
+          unless subtype?(given, ::Roupe::TypeChecker::Types.substitute(substituted, inferred))
+            error("expected `#{::Roupe::TypeChecker::Types.substitute(substituted, inferred)}`, but `#{given}`", argument.location)
+          end
+          return ::Roupe::TypeChecker::Typed.new(type: given, locals: locals)
+        end
+        unless open
+          return check(argument, substituted, locals, context)
+        end
+        # The variable of a new object that a parameter that freezes it takes is frozen from then on, as where the type
+        # has no type parameter
+        frozen_parameter = members(substituted).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :freezing }
+        read = frozen_parameter && argument.is_a?(::Roupe::AST::LocalVariableReadNode) ? local_read(argument, locals) : nil
+        synthesized = read && new?(read.type) ? read : synthesize(argument, locals, context)
+        infer(substituted, widen(synthesized.type), free, inferred)
+        bound = ::Roupe::TypeChecker::Types.substitute(substituted, inferred)
+        typed = frozen_given(synthesized, bound)
+        unless subtype?(typed.type, bound)
+          error("expected `#{bound}`, but `#{typed.type}`", argument.location)
+        end
+        if argument.is_a?(::Roupe::AST::LocalVariableReadNode) && synthesized.equal?(read)
+          return typed.with(locals: typed.locals.narrow(argument.name, transfer(read.type, bound)), variable: argument.name)
+        end
+        typed
+      end
+
+      # A new object, or one that nothing else changes, that goes to a place that freezes what it takes, `:freezing`,
+      # is frozen there, as Ruby freezes it, and from then on: the variable that has it is `frozen T` too. Its state is
+      # the state of its version `frozen`, which is the state where it goes there. It stays as it is where a type that
+      # does not freeze it takes it too, as a `view`.
+      private def frozen_given(typed, expected)
+        targets = members(expected).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        changed = false
+        ty = ::Roupe::TypeChecker::Types.union(members(typed.type).map do |member|
+          accepting = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : [].freeze
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.ownership == :freezing }
+            changed = true
+            member.with(ownership: :frozen)
+          else
+            member
+          end
+        end)
+        changed ? typed.with(type: ty, locals: frozen_state(typed.locals, ty, typed.value)) : typed
+      end
+
+      # A frozen object has the state of its version `frozen` in every state. The contract of a method whose parameter
+      # is not `frozen`, as a `view`, reads the state of the argument where the method is called, which is so the state
+      # that the caller reads.
+      private def frozen_state(locals, ty, value)
+        classes = members(ty)
+        unless value && !classes.empty? && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen && @verifier.observed?(member.name) }
+          return locals
+        end
+        current = locals
+        classes.map { |member| @verifier.state_family(member.name) }.uniq.each do |family|
+          current = current.assume(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply(@values.frozen_version(family), [value].freeze), current.read(family, value)))
+        end
+        current
+      end
+
+      # Binds the free variables in `parameter` to make `argument` its subtype
+      private def infer(parameter, argument, free, inferred)
+        case parameter
+        when ::Roupe::TypeChecker::Types::Variable
+          if free.include?(parameter.name)
+            existing = inferred[parameter.name]
+            inferred[parameter.name] =
+              if existing.nil?
+                argument
+              elsif subtype?(argument, existing)
+                existing
+              elsif subtype?(existing, argument)
+                argument
+              else
+                ::Roupe::TypeChecker::Types.union([existing, argument].freeze)
+              end
+          end
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          instances = members(argument).filter_map do |member|
+            case member
+            when ::Roupe::TypeChecker::Types::ClassInstance
+              @subtyping.ancestors(member).find { |ancestor| ancestor.name == parameter.name }
+            when ::Roupe::TypeChecker::Types::Tuple
+              parameter.name == [:Array].freeze ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Roupe::TypeChecker::Types.union(member.types)].freeze) : nil
+            else
+              nil
+            end
+          end
+          instances.each do |ancestor|
+            parameter.arguments.each_with_index do |parameter_argument, index|
+              argument_argument = ancestor.arguments[index]
+              if argument_argument
+                infer(parameter_argument, argument_argument, free, inferred)
+              end
+            end
+          end
+        when ::Roupe::TypeChecker::Types::Union
+          # `T | nil` against `String | nil` binds `T` to `String`
+          open = parameter.types.select { |member| ::Roupe::TypeChecker::Types.variables(member).any? { |variable| free.include?(variable) } }
+          closed = parameter.types - open
+          rest = ::Roupe::TypeChecker::Types.union(members(argument).reject { |member| closed.any? { |closed_member| subtype?(member, closed_member) } })
+          if open.size == 1 && !rest.is_a?(::Roupe::TypeChecker::Types::Bottom)
+            infer(open.fetch(0), rest, free, inferred)
+          end
+        when ::Roupe::TypeChecker::Types::Tuple
+          if argument.is_a?(::Roupe::TypeChecker::Types::Tuple) && argument.types.size == parameter.types.size
+            parameter.types.each_with_index { |member, index| infer(member, argument.types.fetch(index), free, inferred) }
+          end
+        when ::Roupe::TypeChecker::Types::Function
+          if argument.is_a?(::Roupe::TypeChecker::Types::Function)
+            parameter.parameters.each_with_index do |member, index|
+              argument_parameter = argument.parameters[index]
+              if argument_parameter
+                infer(member, argument_parameter, free, inferred)
+              end
+            end
+            infer(parameter.return_type, argument.return_type, free, inferred)
+          end
+        end
+      end
+
+      # Binds the free variables in the return type to the members of the expected type
+      private def infer_expected(return_type, expected, free, inferred)
+        case return_type
+        when ::Roupe::TypeChecker::Types::Variable
+          if free.include?(return_type.name) && !inferred.key?(return_type.name)
+            inferred[return_type.name] = expected
+          end
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          target = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == return_type.name }
+          if target.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            return_type.arguments.each_with_index do |argument, index|
+              target_argument = target.arguments[index]
+              if target_argument
+                infer_expected(argument, target_argument, free, inferred)
+              end
+            end
+          end
+        when ::Roupe::TypeChecker::Types::Union
+          open = return_type.types.select { |member| ::Roupe::TypeChecker::Types.variables(member).any? { |variable| free.include?(variable) } }
+          if open.size == 1
+            closed = return_type.types - open
+            rest = ::Roupe::TypeChecker::Types.union(members(expected).reject { |member| closed.any? { |closed_member| subtype?(member, closed_member) } })
+            infer_expected(open.fetch(0), rest, free, inferred)
+          end
+        end
+      end
+
+      # The parameters of a block come from the function of the method, and its value decides the free type variables
+      # of the return type. The variables the block assigns have their declared types after it.
+      #
+      # The block of a call. `in_use` is the instance variable of `unique T` whose object the method changes in place:
+      # the method has the object while the block runs, so the instance variable has none in the block.
+      private def used_block(node, function, escapes, free, inferred, breaks, locals, context, in_use, during)
+        unless in_use && !escapes
+          return block_node(node, function, escapes, free, inferred, breaks, locals, context, during)
+        end
+        block_node(node, function, escapes, free, inferred, breaks, locals.lend(in_use), context, during).return_lent(in_use)
+      end
+
+      # A block that does not escape raises its exceptions in the method, and collects the values of `break` in `breaks`.
+      # An escaping block raises only the exceptions of its function, and cannot assign the variables outside it.
+      #
+      # The method calls the block where it has changed what `during` says, and goes on after it: a method that needs
+      # the invariants of the class, which are proved before the call, has them where a round of the block ends.
+      private def block_node(node, function, escapes, free, inferred, breaks, locals, context, during)
+        parameter_types = function.parameters.map { |parameter| ::Roupe::TypeChecker::Types.substitute(parameter, inferred) }
+        # A block runs any number of times: the variables and the instance variables that it assigns have unknown values
+        # in it and after it. An escaping block runs after the method, which may have changed anything.
+        assigned = assigned_names(node.body)
+        fields = escapes ? [].freeze : assigned_fields(node.body, context)
+        families = escapes ? [].freeze : changed_families(node.body, locals, context)
+        # A new object that a round gives is shared, and an escaping block has the new objects that it reads
+        read = ::Array.new()
+        collect_read(node.body, escapes, read)
+        released = release(locals, read, nil)
+        needed = !escapes && !during.nil? && during.keeps
+        keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block".freeze, node.location, context))
+        changed = during ? (families + during.families).uniq : families
+        inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
+        unless escapes
+          inner = held_rounds(inner, released, node, fields, during, context)
+        end
+        takes = escapes ? [].freeze : taken_names(node.body, context)
+        parameters = node.parameters
+        if parameters
+          requireds = parameters.requireds
+          first = parameter_types[0]
+          # `|key, value|` takes the members of a tuple
+          types = requireds.size > 1 && parameter_types.size == 1 && first.is_a?(::Roupe::TypeChecker::Types::Tuple) ? first.types : parameter_types
+          requireds.each_with_index do |parameter, index|
+            given = types[index] || nil_type
+            parameter_type = closed_type(given, free)
+            case parameter
+            when ::Roupe::AST::RequiredParameterNode
+              annotation = parameter.type
+              declared = annotation ? resolve(annotation, context) : parameter_type
+              inner = declare_local(parameter.name, :let, handed(declared), inner, parameter.name_location)
+              known = during ? during.given[index] : nil
+              local = inner.get(parameter.name)
+              if known && local && local.value
+                inner = inner.assume(known.fact ? ::Roupe::TypeChecker::SMT.conjunction([known.fact, ::Roupe::TypeChecker::SMT.equality(local.value, known.term)].freeze) : ::Roupe::TypeChecker::SMT.equality(local.value, known.term))
+              end
+            when ::Roupe::AST::MultiTargetNode
+              inner = declare_targets(parameter.lefts, parameter.rest, parameter.rights, :let, parameter_type, inner)
+            end
+          end
+        end
+        return_type = ::Roupe::TypeChecker::Types.substitute(function.return_type, inferred)
+        open = ::Roupe::TypeChecker::Types.variables(return_type).any? { |variable| free.include?(variable) }
+        closed = !open && !return_type.is_a?(::Roupe::TypeChecker::Types::Void)
+        nexts = ::Array.new()
+        raised = [].freeze
+        block_context =
+          if escapes
+            context.with(
+              raised: raised, breaks: nil, nexts: nexts, next_type: closed ? return_type : nil, escaping: :block,
+              outer: locals.variables.keys, frame: nil, rescues: [].freeze, cleanup: [].freeze, round_cleanup: [].freeze, loop_invariants: nil,
+              loop_decreasing: nil, keeping: [].freeze, held: context.held + locals.variables.keys, takes: [].freeze, keeps: false, unending: false
+            )
+          else
+            # The code that leaves the block leaves the method that runs it
+            running = during && (needed || !during.families.empty?) ? [::Roupe::TypeChecker::Running.new(context: context, families: during.families, keeps: needed)].freeze : [].freeze
+            context.with(
+              breaks: breaks, nexts: nexts, next_type: closed ? return_type : nil, cleanup: context.cleanup + running, round_cleanup: [].freeze,
+              loop_invariants: nil, loop_decreasing: nil, keeping: keeping_round(node, fields, families, inner, context, during),
+              held: context.held + locals.variables.keys, takes: takes, keeps: keeps
+            )
+          end
+        raised_count = context.raised.size
+        body = body_statements(node.body, inner, block_context, closed ? return_type : nil)
+        unless escapes
+          # An exception leaves the block through the method that calls it, which can have changed what it changes
+          forget_states(context.raised, raised_count)
+        end
+        unless body.type.is_a?(::Roupe::TypeChecker::Types::Bottom)
+          check_round(body.locals, block_context, "at the end of the block".freeze, node.location)
+          check_keeping(body.locals, block_context, "at the end of the block".freeze, node.location)
+        end
+        if open
+          infer(return_type, widen(::Roupe::TypeChecker::Types.union([body.type].freeze + nexts)), free, inferred)
+        end
+        raised.each do |exception|
+          unless function.raises.any? { |declared| subtype?(exception.type, declared) }
+            error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
+          end
+        end
+        after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        escapes ? after : kept_after(after, released, during)
+      end
+
+      # What the block of a call keeps is as it was before the call after its rounds, as each round keeps it
+      private def kept_after(after, before, during)
+        unless during
+          return after
+        end
+        during.kept.reduce(after) do |current, keeping|
+          kept_state(keeping.bound, before).reduce(current) do |state, (family, object)|
+            state.assume(::Roupe::TypeChecker::SMT.equality(state.read(family, object), before.read(family, object)))
+          end
+        end
+      end
+
+      # The free variables that are not inferred yet are `unknown`
+      private def closed_type(subject, free)
+        mapping = ::Hash.new()
+        ::Roupe::TypeChecker::Types.variables(subject).each do |variable|
+          if free.include?(variable)
+            mapping[variable] = unknown_type
+          end
+        end
+        ::Roupe::TypeChecker::Types.substitute(subject, mapping)
+      end
+
+      # The method of the receiver type, searched in the ancestors
+      private def lookup(receiver_type, name)
+        case receiver_type
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          @subtyping.ancestors(receiver_type).each do |ancestor|
+            definition = @definitions.class_definition(ancestor.name)
+            method = definition ? definition.methods[name] : nil
+            if definition && method
+              return ::Roupe::TypeChecker::Found.new(method: method, mapping: @subtyping.mapping(definition.type_parameters, ancestor.arguments))
+            end
+          end
+          nil
+        when ::Roupe::TypeChecker::Types::ClassSingleton
+          singleton_lookup(receiver_type.name, name) || lookup(class_type(:Class), name)
+        when ::Roupe::TypeChecker::Types::Interface
+          definition = @definitions.class_definition(receiver_type.name)
+          method = definition ? definition.methods[name] : nil
+          if definition && method
+            ::Roupe::TypeChecker::Found.new(method: method, mapping: @subtyping.mapping(definition.type_parameters, receiver_type.arguments))
+          else
+            lookup(class_type(:Object), name)
+          end
+        when ::Roupe::TypeChecker::Types::Nil
+          lookup(class_type(:NilClass), name)
+        when ::Roupe::TypeChecker::Types::Literal
+          lookup(@subtyping.literal_class(receiver_type), name)
+        when ::Roupe::TypeChecker::Types::Bool
+          lookup(class_type(:TrueClass), name)
+        when ::Roupe::TypeChecker::Types::Tuple
+          lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Roupe::TypeChecker::Types.union(receiver_type.types)].freeze), name)
+        when ::Roupe::TypeChecker::Types::Record
+          lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [class_type(:Symbol), ::Roupe::TypeChecker::Types.union(receiver_type.fields.values)].freeze), name)
+        when ::Roupe::TypeChecker::Types::Function
+          function_method(receiver_type, name) || lookup(class_type(:Proc), name)
+        when ::Roupe::TypeChecker::Types::Variable
+          lookup(class_type(:Object), name)
+        else
+          nil
+        end
+      end
+
+      # The singleton methods of a class and its superclasses
+      private def singleton_lookup(class_name, name)
+        current = class_name
+        seen = ::Array.new()
+        while current && !seen.include?(current)
+          seen << current
+          definition = @definitions.class_definition(current)
+          method = definition ? definition.singleton_methods[name] : nil
+          if method
+            return ::Roupe::TypeChecker::Found.new(method: method, mapping: {}.freeze)
+          end
+          superclass = definition ? definition.superclass : nil
+          current = superclass ? superclass.name : nil
+        end
+        nil
+      end
+
+      # Whether `self` is an object of the module, which a protected method of it is called in
+      private def protected_caller?(owner, context)
+        self_type = context.self_type
+        self_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && @subtyping.ancestors(self_type).any? { |ancestor| ancestor.name == owner }
+      end
+
+      # `call` of a function value
+      private def function_method(function, name)
+        unless name == :call || name == :[] || name == :===
+          return nil
+        end
+        parameters = ::Roupe::TypeChecker::Parameters.new(
+          requireds: function.parameters, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil
+        )
+        method_type = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: function.return_type, raises: function.raises)
+        ::Roupe::TypeChecker::Found.new(method: ::Roupe::TypeChecker::MethodDefinition.new(name: name, owner: [:Proc].freeze, singleton: false, visibility: :public, overloads: [method_type].freeze, node: nil), mapping: {}.freeze)
+      end
+
+      # `new C(...)` calls `initialize`. The type arguments of the class are inferred from the arguments when they are
+      # not written.
+      private def new_instance(node, locals, context, expected)
+        type_node = node.type
+        instance_type = nil
+        case type_node
+        when ::Roupe::AST::Types::Self
+          self_type = context.self_type
+          instance_type = self_type.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) ? @definitions.class_definition(self_type.name)&.self_type : (self_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? self_type : nil)
+        else
+          resolved = resolve(type_node, context)
+          if resolved.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            instance_type = resolved
+          else
+            unless resolved.is_a?(::Roupe::TypeChecker::Types::Invalid)
+              error("`new` needs a class, but `#{resolved}`", type_node.location)
+            end
+          end
+        end
+        resolved_instance = instance_type
+        definition = resolved_instance ? @definitions.class_definition(resolved_instance.name) : nil
+        unless resolved_instance && definition
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        if definition.kind == :module || definition.kind == :interface
+          error("`#{resolved_instance}` is a #{definition.kind}, which has no instances", type_node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        if resolved_instance.name == [:Ractor].freeze
+          error("a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists".freeze, type_node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        if definition.private_new && context.class_name != definition.name
+          error("`#{resolved_instance}` has `private new`, and is created only in its methods", type_node.location)
+        end
+        if stop_iteration?(resolved_instance)
+          error("`#{resolved_instance}` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`", type_node.location)
+        end
+        abstract_names = abstract_methods(resolved_instance)
+        unless abstract_names.empty?
+          error("`#{resolved_instance}` has abstract methods, and cannot be created: #{abstract_names.map { |name| "`#{name}`" }.join(", ".freeze)}", type_node.location)
+        end
+        # The type arguments that are not written are inferred as the type parameters of `initialize`
+        receiver = resolved_instance
+        inferring = ::Array.new()
+        if resolved_instance.arguments.empty? && !definition.type_parameters.empty?
+          definition.type_parameters.each { |parameter| inferring << parameter }
+          receiver = ::Roupe::TypeChecker::Types::ClassInstance.new(name: resolved_instance.name, arguments: definition.type_parameters.map { |parameter| ::Roupe::TypeChecker::Types::Variable.new(name: parameter.name) })
+        end
+        # The object is of the type as it is written, with its `own`, which is not the representation of another object
+        # that the caller reads: it is of the type with the type parameters only where they are inferred
+        created = inferring.empty? ? ::Roupe::TypeChecker::Types::SelfType.new : receiver
+        found = lookup(receiver, :initialize)
+        if type_node.is_a?(::Roupe::AST::Types::Self)
+          check_initializers(definition, found, type_node.location, context)
+        end
+        unless found
+          # What `new` of a class of `extern` takes is not known until its `initialize` is declared
+          undeclared = undeclared_initialize(receiver)
+          if undeclared
+            error("`#{undeclared.join("::".freeze)}` does not declare `initialize`, which `new` calls: declare it in `extern`", type_node.location)
+            return ::Roupe::TypeChecker::Typed.new(type: receiver.with(ownership: :fresh), locals: synthesize_arguments(node.arguments, node.block, locals, context))
+          end
+          # A class without `initialize` has the one of `BasicObject`, which takes no arguments
+          parameters = ::Roupe::TypeChecker::Parameters.new(requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil)
+          implicit = ::Roupe::TypeChecker::MethodType.new(type_parameters: inferring, parameters: parameters, block: nil, return_type: created, raises: [].freeze)
+          called = check_arguments(:new, implicit, {}.freeze, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals, context, expected, true, true)
+          called_type = called.type
+          created_type = called_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? called_type.with(ownership: :fresh) : called_type
+          name = @values.fresh("new".freeze, created_type)
+          unless definition.kind == :data
+            @values.declare_created(name)
+          end
+          return ::Roupe::TypeChecker::Typed.new(type: created_type, locals: called.locals.created(name), value: ::Roupe::TypeChecker::SMT.name(name))
+        end
+        overload = found.method.overloads.fetch(0)
+        constructor = overload.with(type_parameters: overload.type_parameters + inferring, return_type: created)
+        # The block runs while `initialize` does
+        during = node.block ? during_call([[receiver, found.method].freeze].freeze, nil, nil, locals, context).with(keeps: creation_reads_self?(found.method, context)) : nil
+        called = check_arguments(
+          :new, constructor, found.mapping, receiver, node.arguments, nil, node.block, type_node.location, node.location, locals,
+          during ? context.with(during: during) : context, expected, true, true, freezing: freezing_method?(found.method)
+        )
+        new_object(
+          found.method, definition, node.arguments, called.values, ::Roupe::TypeChecker::Typed.new(type: called.type, locals: called.locals), called.entry, type_node.location, locals, context,
+          dispatch: type_node.is_a?(::Roupe::AST::Types::Self), call: node.location
+        )
+      end
+
+      # `ractor [n, xs] { ... }` runs its body in another Ractor, which shares no object with this one: Ruby gives it a
+      # copy of each variable, or the object itself where it does not change, as a frozen value, and runs it with the
+      # Ractor as `self`. The body is read as an escaping block whose variables are those copies, of the types of the
+      # variables: it changes only the objects that it creates, calls only `pure` methods of the others, as `send` of
+      # a `Ractor::Port`, and `puts` and the other methods of `Kernel` on `self`, and raises no checked exception, which
+      # `value` would give as a `Ractor::RemoteError`. The object is a `Ractor⟨T⟩` of what the body returns, which
+      # `value` waits for, and so `diverges`: the body may not end, as it can wait for messages, which a code that ends
+      # does not wait for.
+      private def ractor_node(node, locals, context, expected)
+        listed = ::Array.new()
+        node.variables.each do |variable|
+          if listed.any? { |name, _type| name == variable.name }
+            error("`#{variable.name}` is listed twice", variable.location)
+            next
+          end
+          read = local_read(variable, locals)
+          if members(read.type).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Function) }
+            error("a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda".freeze, variable.location)
+          end
+          listed << [variable.name, copied(read.type)].freeze
+        end
+        given = ractor_result(expected)
+        # The variables of the body are its own: it uses none of those outside it, which Ruby would not copy
+        names = listed.map { |name, _type| name }
+        found = ::Array.new()
+        outer_variables(node.body, locals.variables.keys, names, found)
+        outside = found.uniq { |variable| variable.name }
+        outside.each do |variable|
+          error("the body of `ractor` runs in another Ractor, and cannot use `#{variable.name}`, which is outside it: list it in `ractor […]`", variable.location)
+        end
+        # The Ractor is `self`, an object of its own, on which the body calls the methods of `Kernel`
+        receiver = @values.fresh("ractor".freeze, class_type(:Object))
+        @values.declare_created(receiver)
+        inner = locals.with(
+          variables: {}.freeze, heap: {}.freeze, facts: [].freeze, fresh: [receiver].freeze, receiver: receiver, owner: nil, taken: [].freeze, lent: [].freeze, written: [].freeze,
+          unassigned: [].freeze, began: nil
+        )
+        listed.each { |name, ty| inner = inner.declare(name, :let, ty) }
+        # A variable from outside is read as one with an error, which the body does not declare again
+        outside.each do |variable|
+          unless variable.is_a?(::Roupe::AST::LocalVariableTargetNode)
+            inner = inner.declare(variable.name, :var, invalid)
+          end
+        end
+        nexts = [].freeze
+        raised = ::Array.new()
+        body_context = context.with(
+          class_name: nil, self_type: class_type(:Object), method_name: nil, return_type: nil, block: nil, raised: raised,
+          rescued: nil, breaks: nil, nexts: nexts, next_type: given, escaping: :block, outer: [].freeze, frame: nil, rescues: [].freeze,
+          cleanup: [].freeze, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, held: [].freeze, takes: [].freeze, in_use: nil,
+          keeps: false, during: nil, isolated: true, unending: true
+        )
+        body = body_statements(node.body, inner, body_context, given)
+        raised.each do |exception|
+          error("`#{exception.type}` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there", exception.location)
+        end
+        value_type = given || widen(::Roupe::TypeChecker::Types.union([body.type].freeze + nexts))
+        created_type = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Ractor].freeze, arguments: [value_type].freeze, ownership: :fresh)
+        name = @values.fresh("ractor".freeze, created_type)
+        @values.declare_created(name)
+        ::Roupe::TypeChecker::Typed.new(type: created_type, locals: locals.created(name), value: ::Roupe::TypeChecker::SMT.name(name))
+      end
+
+      # What the body of `ractor` is given for a variable of the type: a copy, which nothing else has, or the object
+      # itself where it does not change. Its variable is of the type, shared, or frozen where the variable is.
+      private def copied(subject)
+        ::Roupe::TypeChecker::Types.union(members(subject).map do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership != :frozen ? member.with(ownership: nil) : member
+        end)
+      end
+
+      # The type of what the body of `ractor` returns, where the expected type says it
+      private def ractor_result(expected)
+        unless expected
+          return nil
+        end
+        ractor_type = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Ractor].freeze }
+        ractor_type ? ractor_type.arguments.fetch(0, nil) : nil
+      end
+
+      # The names of the parameters of a block or a lambda
+      private def block_parameter_names(parameters)
+        names = [].freeze
+        collect_parameter_names(parameters, names)
+        names
+      end
+
+      private def collect_parameter_names(value, names)
+        case value
+        when ::Roupe::AST::RequiredParameterNode, ::Roupe::AST::OptionalParameterNode, ::Roupe::AST::RestParameterNode, ::Roupe::AST::RequiredKeywordParameterNode,
+          ::Roupe::AST::OptionalKeywordParameterNode, ::Roupe::AST::KeywordRestParameterNode, ::Roupe::AST::BlockParameterNode, ::Roupe::AST::LocalVariableTargetNode
+          names << value.name
+        when ::Roupe::AST::ParametersNode, ::Roupe::AST::MultiTargetNode
+          value.to_h.each_value { |field| collect_parameter_names(field, names) }
+        when ::Array
+          value.each { |element| collect_parameter_names(element, names) }
+        end
+      end
+
+      # The variables of `outer` that the code reads or assigns, without the parameters of the blocks and the lambdas in
+      # it, which are their own
+      private def outer_variables(value, outer, shadowed, found)
+        case value
+        when ::Roupe::AST::LocalVariableReadNode, ::Roupe::AST::LocalVariableWriteNode, ::Roupe::AST::LocalVariableTargetNode
+          if outer.include?(value.name) && !shadowed.include?(value.name)
+            found << value
+          end
+          if value.is_a?(::Roupe::AST::LocalVariableWriteNode)
+            outer_variables(value.value, outer, shadowed, found)
+          end
+        when ::Roupe::AST::BlockNode, ::Roupe::AST::LambdaNode
+          inner = shadowed + block_parameter_names(value.parameters)
+          value.to_h.each_value { |field| outer_variables(field, outer, inner, found) }
+        when ::Roupe::AST::RactorNode
+          outer_variables(value.variables, outer, shadowed, found)
+          outer_variables(value.body, outer, shadowed + value.variables.map { |variable| variable.name }, found)
+        when ::Array
+          value.each { |element| outer_variables(element, outer, shadowed, found) }
+        when ::Roupe::Location
+          nil
+        when ::Data
+          value.to_h.each_value { |field| outer_variables(field, outer, shadowed, found) }
+        end
+      end
+
+      # `new self` creates an object of the class of `self`, which can be a class of the program that inherits the class,
+      # and runs the `initialize` of that class. That one takes the place of the `initialize` that the call reads, as a
+      # method that overrides another does: it takes the arguments of that one, needs no more, changes no more, and
+      # ensures what that one does, of the object as its own callers know it. Each `initialize` that a class that
+      # inherits the class declares, or inherits from a class between them, is compared once. A class without
+      # `initialize` has the one of `BasicObject`, which takes nothing and says nothing.
+      private def check_initializers(definition, found, location, context)
+        parent = found ? found.method : implicit_initialize
+        parent_name = "#{parent.owner.join("::".freeze)}#initialize"
+        compared = ::Array.new()
+        @definitions.class_definitions.each do |other|
+          running = inherits?(other, definition.name) ? lookup(other.self_type, :initialize) : nil
+          owner = running ? running.method.owner : nil
+          if owner.nil? || owner == parent.owner || compared.include?(owner)
+            next
+          end
+          compared << owner
+          method = running.method
+          # The `initialize` that the call reads, with the type arguments that the class of the object gives it
+          ancestor = @subtyping.ancestors(other.self_type).find { |found_ancestor| found_ancestor.name == definition.name }
+          seen = found && ancestor ? lookup(ancestor, :initialize) : nil
+          prefix = "`new self` can run `#{owner.join("::".freeze)}#initialize`, which is not compatible with `#{parent_name}`"
+          reason = incompatibility(method.overloads.fetch(0), running.mapping, parent.overloads.fetch(0), seen ? seen.mapping : {}.freeze)
+          if reason
+            error("#{prefix}: #{reason}", location)
+          else
+            check_contract(@definitions.class_definition(owner), method, parent, prefix, location, method.type_context || type_context(context))
+          end
+        end
+      end
+
+      # The `initialize` of `BasicObject`, which a class without one has
+      private def implicit_initialize
+        parameters = ::Roupe::TypeChecker::Parameters.new(requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil)
+        method_type = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new, raises: [].freeze)
+        ::Roupe::TypeChecker::MethodDefinition.new(name: :initialize, owner: [:BasicObject].freeze, singleton: false, visibility: :private, overloads: [method_type].freeze)
+      end
+
+      # The first class of `extern` among the class and its superclasses, which declare no `initialize`: what its
+      # `initialize` takes is not known. `Object` and `BasicObject` have the one without parameters.
+      private def undeclared_initialize(receiver)
+        @subtyping.ancestors(receiver).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          declaration = @definitions.environment.declaration(ancestor.name)
+          if definition && declaration && definition.kind == :class && declaration.extern && ancestor.name != [:Object].freeze && ancestor.name != [:BasicObject].freeze
+            return ancestor.name
+          end
+        end
+        nil
+      end
+
+      # A new object, whose `var` instance variables `initialize` assigns, with its postconditions. The fields of a
+      # `data` are the values of its keywords. `entry` is the state where `initialize` begins, before its block.
+      #
+      # `dispatch` is whether the class of the object is that of `self`, which can be a class that inherits the class and
+      # runs its own `initialize`, and `call` the location of `new`.
+      private def new_object(method, definition, arguments, values, created, entry, location, before, context, dispatch: false, call: nil)
+        # `initialize` with `modifies` changes the objects that it is given, which can be `self` or have it, as another
+        # method, and one that takes an object can change it where it reads `self`. Without them, it changes only the
+        # new object and what it creates.
+        trust(method, context)
+        declaration = @definitions.environment.declaration(method.owner)
+        initializer = method.node
+        changing = initializer.nil? || initializer.contract.any? { |clause| clause.is_a?(::Roupe::AST::ModifiesNode) }
+        parameters = method.overloads.fetch(0).parameters
+        declared = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
+        declared += [parameters.rest, parameters.keyword_rest].freeze.compact
+        if (changing || declared.any? { |parameter| takes?(parameter) }) && definition.kind != :data && !(declaration && declaration.extern)
+          check_taken(created.locals, "before `new` of `#{definition.name.join("::".freeze)}`, whose `initialize` has `modifies` or takes an object", location)
+        end
+        created_type = created.type
+        typed = created_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? created.with(type: created_type.with(ownership: :fresh)) : created
+        name = @values.fresh("new".freeze, typed.type)
+        # Two values of a `data` with the same fields are equal, and the proofs do not tell them apart
+        unless definition.kind == :data
+          @values.declare_created(name)
+        end
+        object = ::Roupe::TypeChecker::SMT.name(name)
+        # The code of `initialize` can read `self` with the invariants of its class, as that of a call does
+        frame = context.frame
+        if frame && creation_reads_self?(method, context)
+          check_invariants(frame, entry, "before `new` of `#{definition.name.join("::".freeze)}`", location)
+        end
+        pre = entry.created(name)
+        bound = ::Roupe::TypeChecker::Bound.new(term: object, type: typed.type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? typed.type : definition.self_type)
+        parameters = parameter_bounds(method, arguments, before, values)
+        check_requires(method, bound, parameters, pre, location)
+        check_call_decreases(method, bound, bound.type, arguments, values, before, pre, dispatch, call || location, context)
+        current = typed.locals.created(name)
+        definition.instance_variables.each do |field_name, variable|
+          family = @verifier.instance_family(definition.name, field_name)
+          if family && variable.kind == :var
+            current = current.update(family, object, variable.type)
+          end
+        end
+        last = arguments[-1]
+        if definition.kind == :data && (arguments.empty? || last.is_a?(::Roupe::AST::KeywordHashNode))
+          elements = last.is_a?(::Roupe::AST::KeywordHashNode) ? last.elements : [].freeze
+          given = ::Array.new()
+          elements.each do |element|
+            key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
+            if key.is_a?(::Roupe::AST::SymbolNode)
+              given << key.value
+            end
+            value = element.is_a?(::Roupe::AST::AssocNode) ? values[element.value] || simple_value(element.value, before) : nil
+            field = key.is_a?(::Roupe::AST::SymbolNode) ? @verifier.accessor(bound.type, key.value) : nil
+            if field && value
+              current = current.assume(::Roupe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+            end
+          end
+          # A field that `new` does not give has its default value, or nil
+          if elements.all? { |element| element.is_a?(::Roupe::AST::AssocNode) && element.key.is_a?(::Roupe::AST::SymbolNode) }
+            definition.fields.each do |data_field|
+              unless given.include?(data_field.name)
+                default = data_field.default
+                value =
+                  if default
+                    simple_value(default, before)
+                  elsif data_field.optional
+                    @verifier.nil_value
+                  end
+                field = @verifier.accessor(bound.type, data_field.name)
+                if field && value
+                  current = current.assume(::Roupe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+                end
+              end
+            end
+          end
+        end
+        current = initialized(method, bound, parameters, pre, current, location, context)
+        # An exception leaves `initialize` without its postconditions
+        current = call_exits(method, bound, parameters, pre, current, location, context, true)
+        node = method.node
+        type_context = method.type_context
+        if node && type_context
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: nil, type_context: type_context, narrowed: {}.freeze)
+          node.contract.each do |clause|
+            if clause.is_a?(::Roupe::AST::EnsuresNode)
+              term = translate(clause.formula, scope, ::Hash.new(), false)
+              if term
+                current = current.assume(term)
+              end
+            end
+          end
+        end
+        ::Roupe::TypeChecker::Typed.new(type: typed.type, locals: current, value: object)
+      end
+
+      # Whether `new` runs code that can read `self` with the invariants of its class: an `initialize` of the program,
+      # which calls the `pure def` methods of the objects that it reaches, as a `pure def` of the program does. No other
+      # object has `self` in an `initialize` that does not give it, and the invariants hold all through a `pure def`.
+      private def creation_reads_self?(method, context)
+        frame = context.frame
+        unless frame && method.node && !extern_method?(method)
+          return false
+        end
+        if frame.initializer
+          return gives_self?(frame.node, context)
+        end
+        !(frame.node.pure && !frame.node.trusted)
+      end
+
+      # The state after `initialize` has changed the objects of its `modifies`, which are those that it is given: the
+      # method that creates the object changes them, as with a call
+      private def initialized(method, created, parameters, pre, locals, location, context)
+        frame = context.frame
+        current = locals
+        changes = footprint(method, created, parameters, pre).reject { |_family, changed| changed == created.term }
+        wholes = changed_objects(method, created, parameters, pre).reject { |whole| whole.term == created.term }
+        outside = (changes.map { |_family, changed| changed } + wholes.map { |whole| whole.term }).reject do |changed|
+          changed.is_a?(::Roupe::TypeChecker::SMT::Name) && pre.fresh.include?(changed.name)
+        end
+        node = frame ? frame.node : nil
+        place = context.escaping
+        owner = method.owner.join("::".freeze)
+        if place && !outside.empty?
+          error("#{escaping_place(context)} cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        elsif node && node.pure && !node.trusted && !outside.empty?
+          error("`#{node.name}` is `pure`, and cannot create `#{owner}`, whose `initialize` changes what it is given", location)
+        end
+        checked = frame && place.nil? && !frame.node.pure
+        changes.each do |family, changed|
+          if frame && checked
+            check_covered(frame, current, family, changed, method, location)
+          end
+          found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
+        end
+        wholes.each do |whole|
+          whole_families = owned_families(whole.type)
+          unless whole_families.empty?
+            if frame && checked
+              check_object_covered(frame, current, whole.term, method, location)
+            end
+            current = current.forget_families(whole_families, @verifier.kept(whole.term, false, current))
+          end
+        end
+        current
+      end
+
+      private def super_node(node, locals, context)
+        class_name = context.class_name
+        method_name = context.method_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        superclass = definition ? definition.superclass : nil
+        found = nil
+        if superclass && method_name
+          # `super` of a method of the class calls the method of the superclass, not one of its objects
+          found = context.self_type.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) ? singleton_lookup(superclass.name, method_name) : lookup(superclass, method_name)
+        end
+        unless found && method_name
+          error("`super` has no method to call".freeze, node.location)
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, node.block, locals, context))
+        end
+        block = node.block || given_block(found.method, node, context)
+        # The block runs while the method of the superclass does
+        during = block ? during_call([[context.self_type, found.method].freeze].freeze, nil, nil, locals, context) : nil
+        called = call_overloads(context.self_type, found, node.arguments, nil, block, node.location, node.location, locals, during ? context.with(during: during) : context, nil)
+        # The method of the superclass is called on `self`, with its contract
+        chosen = found.method.overload(called.overload)
+        contracted = call_contract(
+          chosen, nil, context.self_type, nil, node.arguments, called.values, ::Roupe::TypeChecker::Typed.new(type: called.type, locals: called.locals), called.entry, node.location,
+          locals, context, true, called.block, unknown_return?(called, chosen), exact: true, inferred: called.type_arguments
+        )
+        unless method_name == :initialize
+          return ::Roupe::TypeChecker::Typed.new(type: contracted.type, locals: contracted.locals, value: contracted.value)
+        end
+        # The `initialize` of the superclass can call the methods of `self` that the class overrides, which read its
+        # instance variables
+        fields = called.locals.unassigned.reject { |name| name == :super }
+        overriding = definition.methods.values.find { |method| method.owner == class_name && !method.singleton && method.node && [:override, :redefine].freeze.include?(method.node.modifier) }
+        if !fields.empty? && overriding && !extern_method?(found.method)
+          error("`super` is called before `initialize` #{unassigned_text(fields)}, which `#{overriding.name}` can read when the superclass calls it", node.location)
+        end
+        ::Roupe::TypeChecker::Typed.new(type: contracted.type, locals: contracted.locals.assigned(:super), value: contracted.value)
+      end
+
+      # `super` without a block gives the method of the superclass the block of the method, as Ruby does: it is
+      # `super(&blk)` where both methods have a block parameter
+      private def given_block(method, node, context)
+        own_block = context.block
+        unless own_block && method.overloads.fetch(0).block
+          return nil
+        end
+        # A block that does not escape is not given after the method
+        if context.escaping && !own_block.escaping
+          error("`super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda".freeze, node.location)
+        end
+        frame = context.frame
+        parameters = frame ? frame.node.parameters : nil
+        parameter = parameters ? parameters.block : nil
+        unless parameter
+          return nil
+        end
+        ::Roupe::AST::BlockArgumentNode.new(
+          expression: ::Roupe::AST::LocalVariableReadNode.new(name: parameter.name, location: node.location), location: node.location
+        )
+      end
+
+      # --- Overriding
+
+      # `override` overrides a method of an ancestor that can be overridden, with a compatible type, and a method that
+      # overrides one needs `override`. `initialize` and the methods of `extern` are not checked.
+      private def check_override(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        declaration = class_name ? @definitions.environment.declaration(class_name) : nil
+        if definition.nil? || node.name == :initialize || (declaration && declaration.extern)
+          return
+        end
+        if node.modifier == :redefine
+          check_redefine(node, definition)
+          return
+        end
+        if node.singleton
+          check_class_override(node, definition, context)
+          return
+        end
+        parent = inherited_method(definition, node.name)
+        unless parent
+          if node.modifier == :override
+            error("`#{node.name}` overrides no method: remove `override`", node.name_location)
+          end
+          return
+        end
+        parent_name = "#{parent.method.owner.join("::".freeze)}##{node.name}"
+        unless overridable?(parent.method)
+          error("`#{parent_name}` cannot be overridden", node.name_location)
+          return
+        end
+        unless node.modifier == :override
+          error("`#{node.name}` overrides `#{parent_name}`: write `override`", node.name_location)
+          return
+        end
+        method = definition.methods[node.name]
+        if method
+          # The types are compared with the type parameters of the method
+          scope(context, method.overloads.fetch(0).type_parameters)
+          reason = incompatibility(method.overloads.fetch(0), {}.freeze, parent.method.overloads.fetch(0), parent.mapping)
+          prefix = "`#{node.name}` is not compatible with `#{parent_name}`"
+          if reason
+            error("#{prefix}: #{reason}", node.name_location)
+          else
+            check_contract(definition, method, parent.method, prefix, node.name_location, type_context(context))
+          end
+        end
+      end
+
+      # `redefine` makes the class not a subtype of its superclass, where it takes the place of a method that the methods
+      # that it inherits call, which the proofs trust: a method of a module that the class mixes in, whose objects the
+      # class is still, is overridden instead
+      private def check_redefine(node, definition)
+        parent = node.singleton ? nil : inherited_method(definition, node.name)
+        owner = parent ? parent.method.owner : nil
+        if owner && @subtyping.supertypes(definition.self_type).any? { |ancestor| ancestor.name == owner }
+          error("`#{node.name}` redefines `#{owner.join("::".freeze)}##{node.name}`, but `#{definition.name.join("::".freeze)}` is still a `#{owner.join("::".freeze)}`: write `override`", node.name_location)
+        end
+      end
+
+      # A method of a class with the name of one of a superclass takes its place where a method of the superclass calls
+      # it on `self`, which is the class that the method is called on: `Sub.build` runs `make` of `Sub` in the `build`
+      # that `Sub` inherits. So it overrides that method as a method of the objects overrides another: the method of
+      # the superclass is one that can be overridden, it is written with `override`, and its type and its contract are
+      # those that the callers of that method can call it with.
+      private def check_class_override(node, definition, context)
+        if node.modifier == :abstract
+          # No object is of a class with an `abstract` method, but the class itself is there, and is called
+          error("`self.#{node.name}` is a method of the class, which is not `abstract`", node.name_location)
+          return
+        end
+        superclass = definition.superclass
+        parent = superclass ? singleton_lookup(superclass.name, node.name) : nil
+        # The class is a `Class`, and the module a `Module`: a method of it takes the place of their public method of the
+        # name, which is called on a value of `Class` or `Module` too
+        object = parent ? nil : lookup(class_type(definition.kind == :module ? :Module : :Class), node.name)
+        if object && object.method.visibility != :private
+          parent = object
+        end
+        unless parent
+          if node.modifier == :override
+            error("`self.#{node.name}` overrides no method: remove `override`", node.name_location)
+          end
+          return
+        end
+        parent_name = "#{parent.method.owner.join("::".freeze)}#{parent.method.singleton ? ".".freeze : "#".freeze}#{node.name}"
+        unless overridable?(parent.method)
+          error("`#{parent_name}` cannot be overridden", node.name_location)
+          return
+        end
+        unless node.modifier == :override
+          error("`self.#{node.name}` overrides `#{parent_name}`: write `override`", node.name_location)
+          return
+        end
+        method = definition.singleton_methods[node.name]
+        if method
+          scope(context, method.overloads.fetch(0).type_parameters)
+          reason = incompatibility(method.overloads.fetch(0), {}.freeze, parent.method.overloads.fetch(0), parent.mapping)
+          prefix = "`self.#{node.name}` is not compatible with `#{parent_name}`"
+          if reason
+            error("#{prefix}: #{reason}", node.name_location)
+          else
+            check_contract(definition, method, parent.method, prefix, node.name_location, type_context(context))
+          end
+        end
+      end
+
+      # The methods of a module that a class mixes in take the place of the methods that the class has from the
+      # ancestors after the module, its superclass and its other modules, as the methods that override them do: such a
+      # method is one that can be overridden, and the method of the module has a compatible type and contract, for the
+      # objects of the class. An `abstract def` of the module is checked so too, as the method that implements it is
+      # checked with its contract only. Of the modules that the module mixes in itself, the first method of a name is
+      # the one that takes the place. A method of `extern` that takes the place of one of `extern` is trusted.
+      private def check_mixin(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        mixed = resolve(node.type, context)
+        unless definition && mixed.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return
+        end
+        ancestors = @subtyping.ancestors(definition.self_type)
+        brought = @subtyping.ancestors(mixed).map { |ancestor| ancestor.name }
+        seen = [:initialize].freeze.dup
+        ancestors.each_with_index do |ancestor, index|
+          module_definition = brought.include?(ancestor.name) ? @definitions.class_definition(ancestor.name) : nil
+          methods = module_definition ? module_definition.methods.values : [].freeze
+          later = ancestors.drop(index + 1).reject { |other| brought.include?(other.name) }
+          methods.each do |method|
+            parent = seen.include?(method.name) ? nil : method_of(later, method.name)
+            seen << method.name
+            if module_definition && parent && !(extern_method?(method) && extern_method?(parent.method))
+              mapping = @subtyping.mapping(module_definition.type_parameters, ancestor.arguments)
+              check_replaced(definition, ::Roupe::TypeChecker::Found.new(method: method, mapping: mapping), parent, node.location, context)
+            end
+          end
+        end
+      end
+
+      # The reader or the writer of an attribute with the name of a method of an ancestor takes the place of that
+      # method, as a method that overrides it does, without `override`
+      private def check_attributes(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        if definition.nil? || node.name == :private_constant
+          return
+        end
+        node.arguments.each do |argument|
+          names = argument.is_a?(::Roupe::AST::SymbolNode) ? [argument.value, :"#{argument.value}="].freeze : [].freeze
+          names.each do |name|
+            method = definition.methods[name]
+            parent = method && method.attribute ? inherited_method(definition, name) : nil
+            if method && parent
+              check_replaced(definition, ::Roupe::TypeChecker::Found.new(method: method, mapping: {}.freeze), parent, argument.location, context)
+            end
+          end
+        end
+      end
+
+      # The method of a module, or of an attribute, takes the place of `parent` in the objects of the class
+      private def check_replaced(definition, found, parent, location, context)
+        method = found.method
+        name = "`#{method.name}` of `#{method.owner.join("::".freeze)}`"
+        parent_name = "#{parent.method.owner.join("::".freeze)}##{method.name}"
+        unless overridable?(parent.method)
+          error("#{name} overrides `#{parent_name}`, which cannot be overridden", location)
+          return
+        end
+        scope(context, method.overloads.fetch(0).type_parameters)
+        reason = incompatibility(method.overloads.fetch(0), found.mapping, parent.method.overloads.fetch(0), parent.mapping)
+        prefix = "#{name} is not compatible with `#{parent_name}`"
+        if reason
+          error("#{prefix}: #{reason}", location)
+        else
+          check_contract(definition, method, parent.method, prefix, location, type_context(context))
+        end
+      end
+
+      # The first method of the name in the ancestors
+      private def method_of(ancestors, name)
+        ancestors.each do |ancestor|
+          ancestor_definition = @definitions.class_definition(ancestor.name)
+          method = ancestor_definition ? ancestor_definition.methods[name] : nil
+          if ancestor_definition && method
+            return ::Roupe::TypeChecker::Found.new(method: method, mapping: @subtyping.mapping(ancestor_definition.type_parameters, ancestor.arguments))
+          end
+        end
+        nil
+      end
+
+      # The method of the ancestors after the class, which the method of the class overrides
+      private def inherited_method(definition, name)
+        ancestors = @subtyping.ancestors(definition.self_type)
+        index = ancestors.index { |ancestor| ancestor.name == definition.name } || 0
+        method_of(ancestors.drop(index + 1), name)
+      end
+
+      # A method of `extern` can be overridden unless it is `final`, and a method of Roupe when it is `overridable`,
+      # `abstract`, or `override`
+      private def overridable?(method)
+        node = method.node
+        declaration = @definitions.environment.declaration(method.owner)
+        if declaration && declaration.extern
+          return !(node && node.final)
+        end
+        node ? [:overridable, :abstract, :override].freeze.include?(node.modifier) : false
+      end
+
+      # Why a method of `child` cannot be used as one of `parent`, or nil when it can: it takes the same parameters, which
+      # accept the types of the parent's, it returns the parent's type, and it raises the parent's exceptions.
+      private def incompatibility(child, child_mapping, parent, parent_mapping)
+        if child.type_parameters.size != parent.type_parameters.size
+          return "the type parameters are different".freeze
+        end
+        renaming = parent_mapping.dup
+        parent.type_parameters.each_with_index do |parameter, index|
+          renaming[parameter.name] = ::Roupe::TypeChecker::Types::Variable.new(name: child.type_parameters.fetch(index).name)
+        end
+        parent.type_parameters.each_with_index do |parameter, index|
+          parent_bound = parameter.upper_bound
+          child_bound = child.type_parameters.fetch(index).upper_bound
+          expected_bound = parent_bound ? ::Roupe::TypeChecker::Types.substitute(parent_bound, renaming) : nil
+          if (child_bound ? ::Roupe::TypeChecker::Types.substitute(child_bound, child_mapping) : nil) != expected_bound
+            return "the upper bounds of the type parameters are different".freeze
+          end
+        end
+        parent_parameters = parent.parameters
+        child_parameters = child.parameters
+        parent_positional = parent_parameters.requireds + parent_parameters.optionals
+        child_positional = child_parameters.requireds + child_parameters.optionals
+        if child_parameters.requireds.size != parent_parameters.requireds.size || child_positional.size != parent_positional.size ||
+            child_parameters.rest.nil? != parent_parameters.rest.nil? ||
+            child_parameters.required_keywords.keys.sort != parent_parameters.required_keywords.keys.sort
+          return "the parameters are different".freeze
+        end
+        reasons = ::Array.new()
+        parent_positional.each_with_index do |parameter, index|
+          parent_type = ::Roupe::TypeChecker::Types.substitute(parameter, renaming)
+          child_type = ::Roupe::TypeChecker::Types.substitute(child_positional.fetch(index), child_mapping)
+          if !subtype?(parent_type, child_type)
+            reasons << "the parameter #{index + 1} takes `#{child_type}`, not `#{parent_type}`"
+          elsif freezes?(parent_type) && !freezes?(child_type)
+            reasons << "the parameter #{index + 1} is `#{child_type}`, which does not freeze what the callers give as `#{parent_type}`"
+          end
+        end
+        parent_keywords = parent_parameters.required_keywords.merge(parent_parameters.optional_keywords)
+        child_keywords = child_parameters.required_keywords.merge(child_parameters.optional_keywords)
+        parent_keywords.each do |keyword, parameter|
+          child_keyword = child_keywords[keyword]
+          if child_keyword.nil?
+            reasons << "it has no keyword `#{keyword}`"
+          else
+            parent_type = ::Roupe::TypeChecker::Types.substitute(parameter, renaming)
+            child_type = ::Roupe::TypeChecker::Types.substitute(child_keyword, child_mapping)
+            if !subtype?(parent_type, child_type)
+              reasons << "the keyword `#{keyword}` takes `#{child_type}`, not `#{parent_type}`"
+            elsif freezes?(parent_type) && !freezes?(child_type)
+              reasons << "the keyword `#{keyword}` is `#{child_type}`, which does not freeze what the callers give as `#{parent_type}`"
+            end
+          end
+        end
+        parent_return = ::Roupe::TypeChecker::Types.substitute(parent.return_type, renaming)
+        child_return = ::Roupe::TypeChecker::Types.substitute(child.return_type, child_mapping)
+        unless subtype?(child_return, parent_return)
+          reasons << "it returns `#{child_return}`, not `#{parent_return}`"
+        end
+        child.raises.each do |exception|
+          child_exception = ::Roupe::TypeChecker::Types.substitute(exception, child_mapping)
+          unless parent.raises.any? { |parent_exception| subtype?(child_exception, ::Roupe::TypeChecker::Types.substitute(parent_exception, renaming)) }
+            reasons << "it raises `#{child_exception}`, which the parent does not"
+          end
+        end
+        reasons.concat(block_incompatibility(child.block, child_mapping, parent.block, renaming))
+        reasons.empty? ? nil : reasons.join(", ".freeze)
+      end
+
+      # Why the method of the block `child` cannot be given the block of a call of the method of the block `parent`: it
+      # needs a block where the call can have none, it calls the block as a function that the block is not, or it keeps
+      # the block, which the caller wrote as one that runs while the method does
+      private def block_incompatibility(child, child_mapping, parent, renaming)
+        child_function = child ? child.function : nil
+        parent_function = parent ? parent.function : nil
+        unless child && child_function
+          return [].freeze
+        end
+        unless parent && parent_function
+          return child.required ? ["it needs a block, which the parent does not take".freeze].freeze : [].freeze
+        end
+        reasons = ::Array.new()
+        given = ::Roupe::TypeChecker::Types.substitute(parent_function, renaming)
+        taken = ::Roupe::TypeChecker::Types.substitute(child_function, child_mapping)
+        unless subtype?(given, taken)
+          reasons << "its block is `#{taken}`, not `#{given}`"
+        end
+        if child.required && !parent.required
+          reasons << "it needs a block, which the parent does not".freeze
+        end
+        if child.escaping && !parent.escaping
+          reasons << "its block is `escaping`, which the block of the parent is not".freeze
+        end
+        # The callers of the parent give it a block that keeps what the parent says only
+        child.kept.each do |object|
+          unless parent.kept.any? { |found| object.index ? object.index == found.index : found.index.nil? && found.name == object.name }
+            reasons << "its block keeps `#{object.name}`, which the block of the parent does not"
+          end
+        end
+        reasons
+      end
+
+      # A method that overrides or implements `other` is called where `other` is, by a caller that reads the contract of
+      # `other` and has an object of the class. So it is `pure` where `other` is; its preconditions hold where those of
+      # `other` do; what its `modifies` says that a call changes is what that of `other` says; and the postconditions
+      # of `other` hold after a call of it as its callers know the call, with its `modifies` and its postconditions,
+      # where the block that it takes, the code of the caller, has changed any field before. The invariants of the class
+      # hold where the method begins and where it returns. A field of `self` that the class of `other` does not have is
+      # not one that the `modifies` of `other` can name.
+      private def check_contract(definition, method, other, prefix, location, types)
+        # A method of the class is called on the class, which has no invariants and no constraints
+        self_type = method.singleton ? ::Roupe::TypeChecker::Types::ClassSingleton.new(name: definition.name) : definition.self_type
+        invariants = method.singleton ? [].freeze : definition.invariants
+        if pure_call?(other, self_type) && !pure_call?(method, self_type)
+          error("#{prefix}: it is not `pure`, which the parent is", location)
+          return
+        end
+        if diverges?(method) && !diverges?(other)
+          error("#{prefix}: it `diverges`, which the parent does not", location)
+          return
+        end
+        bound = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("object".freeze, self_type), type: self_type)
+        # `initialize` makes the object, which has the invariants where it returns
+        before = assume_class_invariants(method.name == :initialize ? [].freeze : invariants, bound, ::Roupe::TypeChecker::Locals.empty(@values), types)
+        given = parameter_bounds(other, nil, before, {}.freeze)
+        pre = assume_requires(other, bound, given, before)
+        parameters = same_parameters(method, other, given, pre)
+        node = method.node
+        method_types = method.type_context
+        if node && method_types
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: pre, post: nil, result: nil, type_context: method_types, narrowed: {}.freeze)
+          node.contract.each do |clause|
+            if clause.is_a?(::Roupe::AST::RequiresNode)
+              prove_compatible(pre, clause.formula, scope, "#{prefix}: it requires `#{text_of(clause.formula)}`, which the parent does not", location)
+            end
+          end
+        end
+        check_modified(method, other, bound, parameters, given, pre, prefix, location)
+        block = method.overloads.fetch(0).block
+        changed = block && block.function ? pre.havoc_families(@verifier.changing_families) : pre
+        # The method is proved to keep the constraints of its own class, which bind it
+        constraints = [].freeze
+        if constrained?(method)
+          ancestor = @subtyping.ancestors(definition.self_type).find { |found| found.name == method.owner } || definition.self_type
+          constraints = class_constraints(ancestor)
+        end
+        call = called(method, constraints, bound, parameters, pre, changed)
+        returned = assume_class_invariants(invariants, bound, call.returned, types)
+        other_node = other.node
+        other_types = other.type_context
+        unless other_node && other_types
+          return
+        end
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: given, receiver: bound, state: pre, post: returned, result: call.result, type_context: other_types, narrowed: {}.freeze)
+        other_node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::EnsuresNode)
+            prove_compatible(returned, clause.formula, scope, "#{prefix}: it does not ensure `#{text_of(clause.formula)}`, which the parent does", location)
+          end
+        end
+      end
+
+      # Reports `message` unless the facts imply the formula. A formula that is not read here, as one of the block of a
+      # method of `extern`, is not known to hold.
+      private def prove_compatible(locals, node, scope, message, location)
+        labels = ::Hash.new()
+        term = translate(node, scope, labels, false)
+        if term
+          @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
+        else
+          error(message, location)
+        end
+      end
+
+      # What the `modifies` of the method says that a call changes is what that of `other`, which it overrides, says: the
+      # callers of `other` know nothing else to change. An instance variable of `self` that the class of `other` does not
+      # have is one that `modifies self` of `other` says, with every other one.
+      private def check_modified(method, other, bound, parameters, given, pre, prefix, location)
+        allowed = footprint(other, bound, given, pre)
+        node = method.node
+        attribute = method.attribute
+        unless node
+          # A writer assigns its instance variable
+          unless attribute.nil? || footprint(method, bound, parameters, pre).all? { |change| allowed.include?(change) }
+            error("#{prefix}: it modifies `#{attribute}`, which the parent does not", location)
+          end
+          return
+        end
+        wholes = changed_objects(other, bound, given, pre).map { |whole| whole.term }
+        modifies_targets(node).each do |written|
+          changes = target_changes(written, method, bound, parameters, pre)
+          objects = target_objects(written, method, bound, parameters, pre)
+          unless changes.all? { |change| allowed.include?(change) } && objects.all? { |whole| wholes.include?(whole.term) }
+            error("#{prefix}: it modifies `#{written.location.text}`, which the parent does not", location)
+          end
+        end
+      end
+
+      # The values of the parameters of the method, which are those of the parameters of `other`, which it overrides: by
+      # the order of the parameters, and by the names of the keywords
+      private def same_parameters(method, other, given, locals)
+        own_parameters = parameter_bounds(method, nil, locals, {}.freeze)
+        names = positional_names(method)
+        other_names = positional_names(other)
+        shared = ::Hash.new()
+        own_parameters.each do |name, parameter|
+          index = names.index(name)
+          other_name = index ? other_names[index] : name
+          value = other_name ? given[other_name] : nil
+          shared[name] = value ? parameter.with(term: value.term) : parameter
+        end
+        shared
+      end
+
+      # The names of the parameters of the method that are given by their order, with nil for one without a name
+      private def positional_names(method)
+        node = method.node
+        parameters = node ? node.parameters : nil
+        unless parameters
+          return [].freeze
+        end
+        requireds = parameters.requireds.map { |parameter| parameter.is_a?(::Roupe::AST::RequiredParameterNode) ? parameter.name : nil }
+        requireds + parameters.optionals.map { |parameter| parameter.name }
+      end
+
+      # The state with the invariants of a class for the object
+      private def assume_class_invariants(invariants, bound, locals, types)
+        current = locals
+        invariants.each do |invariant_definition|
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: current, post: nil, result: nil, type_context: types, narrowed: {}.freeze)
+          term = translate(invariant_definition.node.formula, scope, ::Hash.new(), false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        current
+      end
+
+      # The abstract methods that the class does not implement
+      private def abstract_methods(subject)
+        seen = ::Array.new()
+        abstract_names = ::Array.new()
+        @subtyping.ancestors(subject).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          if definition
+            definition.methods.each_value do |method|
+              unless seen.include?(method.name)
+                seen << method.name
+                node = method.node
+                if node && node.modifier == :abstract && node.body.nil?
+                  abstract_names << method.name
+                end
+              end
+            end
+          end
+        end
+        abstract_names
+      end
+
+      # `implements I` needs the methods of the interface, with compatible types
+      private def check_implements(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        implemented = resolve(node.type, context)
+        interface_definition = implemented.is_a?(::Roupe::TypeChecker::Types::Interface) ? @definitions.class_definition(implemented.name) : nil
+        unless definition && interface_definition && implemented.is_a?(::Roupe::TypeChecker::Types::Interface)
+          return
+        end
+        mapping = @subtyping.mapping(interface_definition.type_parameters, implemented.arguments)
+        interface_definition.methods.each_value do |required|
+          found = lookup(definition.self_type, required.name)
+          if found
+            reason = incompatibility(found.method.overloads.fetch(0), found.mapping, required.overloads.fetch(0), mapping)
+            prefix = "`#{required.name}` is not compatible with `#{implemented}`"
+            if reason
+              error("#{prefix}: #{reason}", node.location)
+            else
+              check_contract(definition, found.method, required, prefix, node.location, type_context(context))
+            end
+          else
+            error("`#{definition.name.join("::".freeze)}` needs `#{required.name}` of `#{implemented}`", node.location)
+          end
+        end
+      end
+
+      # `yield` calls the block of the method
+      private def yield_node(node, locals, context)
+        block = context.block
+        if block.nil? && context.isolated
+          error("the body of `ractor` runs in another Ractor, which does not have the block of the method".freeze, node.location)
+        elsif block.nil?
+          error("`yield` needs a block parameter in the method".freeze, node.location)
+        end
+        unless block
+          return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(node.arguments, nil, locals, context))
+        end
+        # A block that does not escape is not called after the method, as the block parameter is not
+        if context.escaping && !block.escaping
+          error("`yield` calls the block of the method, which does not escape, and cannot be used in an escaping block or a lambda".freeze, node.location)
+        end
+        function = block.function
+        found = function_method(function, :call)
+        unless found
+          return ::Roupe::TypeChecker::Typed.new(type: unknown_type, locals: locals)
+        end
+        called = check_arguments(:yield, found.method.overloads.fetch(0), {}.freeze, function, node.arguments, nil, nil, node.location, node.location, locals, context, nil)
+        frame = context.frame
+        if frame
+          check_invariants(frame, called.locals, "before `yield`".freeze, node.location)
+        end
+        check_taken(called.locals, "before `yield`".freeze, node.location)
+        after = after_block(called.locals, node.location, context)
+        function.raises.each do |exception|
+          if exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(exception)
+            exceptional_exit(exception, after, node.location, context)
+          end
+        end
+        ::Roupe::TypeChecker::Typed.new(type: called.type, locals: after)
+      end
+
+      # The state after the block of the method has run. A block that does not escape is the code of the caller, which
+      # changes what the caller can: the fields of any object, of `self` and of what it owns too, as the block can call
+      # the methods of `self`. The invariants of the class, which hold before the block is called, hold after it: the
+      # methods that the block calls keep them, and a block that assigns the fields of `self` is given to a call of a
+      # method of the program or of `new`, where each round of the block ends with them, however it ends. The block can
+      # leave the method too, by an exception, `break`, or `return` of the caller: the `ensure` clauses run then, from
+      # the state after the block, and the method is left with the invariants after them.
+      private def after_block(locals, location, context)
+        held = held_state(locals, context)
+        forgotten = held.reduce(locals.call_block(@verifier.changing_families)) do |current, (family, object, value)|
+          current.assume(::Roupe::TypeChecker::SMT.equality(current.read(family, object), value))
+        end
+        frame = context.frame
+        after = frame ? assume_invariants(frame, forgotten) : forgotten
+        if context.cleanup.any? { |cleanup| cleanup.is_a?(::Roupe::TypeChecker::Cleanup) }
+          left = after_cleanup(after, context.cleanup, "the block of the method leaves it".freeze, location)
+          if left && frame
+            check_invariants(frame, left, "when the block of `#{frame.method.name}` leaves it", location)
+          end
+        end
+        after
+      end
+
+      # Whether the code calls the block of the method: by `yield`, or with the block parameter, which it calls or
+      # gives to a call, as `super` without a block does
+      private def calls_block?(value, locals)
+        case value
+        when ::Roupe::AST::YieldNode
+          true
+        when ::Roupe::AST::LocalVariableReadNode
+          noescape_local?(value, locals)
+        when ::Roupe::AST::SuperNode
+          # `super` without a block gives the method of the superclass the block of the method
+          given = value.block.nil? && locals.variables.each_value.any? { |local| local.noescape }
+          given || value.to_h.each_value.any? { |field| calls_block?(field, locals) }
+        when ::Array
+          value.any? { |element| calls_block?(element, locals) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          false
+        when ::Data
+          value.to_h.each_value.any? { |field| calls_block?(field, locals) }
+        else
+          false
+        end
+      end
+
+      # --- Contracts
+      #
+      # The facts in the state are proved by Z3. A method assumes its precondition and the invariants of its class at
+      # its entry, and proves its postconditions and the invariants where it returns or raises. A call proves the
+      # precondition of the method and assumes its postconditions, and the fields in its `modifies` change. The calls
+      # of the methods of `extern` on `self` are assumed not to change the instance variables of `self`.
+
+      # The state at the entry of a method: `self`, whose `var` instance variables are nil in `initialize`
+      private def entry_fields(definition, node, self_type)
+        empty = ::Roupe::TypeChecker::Locals.empty(@values)
+        if node.singleton
+          return empty
+        end
+        receiver = @values.fresh("self".freeze, self_type)
+        @values.declare_entry(receiver)
+        current = empty.with(receiver: receiver, owner: definition.name)
+        definition.instance_variables.each do |name, variable|
+          family = @verifier.instance_family(definition.name, name)
+          if family && node.name == :initialize && variable.kind == :var
+            current = current.assign_field(name, @verifier.nil_value, nil_type)
+          end
+        end
+        current
+      end
+
+      # The locations in `modifies`: the `var` instance variables of `self`, and the objects and their instance
+      # variables of the parameters and of the instance variables. `whole` is of `modifies self`: every instance
+      # variable of `self`, those of the classes that inherit the class too.
+      private def declared_modifies(node, definition, locals)
+        fields = ::Array.new()
+        objects = ::Array.new()
+        object_fields = ::Array.new()
+        field_paths = ::Array.new()
+        held = ::Array.new()
+        whole = false
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::ModifiesNode)
+            clause.targets.each do |written|
+              target = model_target(written, definition.name, ->(name) { local_type(locals, name) })
+              case target
+              when ::Roupe::AST::Spec::Self
+                if node.singleton
+                  error("`self` is the class in a method of the class, which `modifies` does not name".freeze, target.location)
+                else
+                  whole = true
+                end
+              when ::Roupe::AST::Spec::Call
+                error("`#{target.location.text}` is not a model of a parameter", target.location)
+              when ::Roupe::AST::Spec::InstanceVariable
+                receiver = target.receiver
+                case receiver
+                when nil
+                  # A `var` instance variable is assigned, and the object in a `let` instance variable is changed. One
+                  # of a superclass is changed by its methods.
+                  variable = inherited_instance_variable(definition, target.name)
+                  if variable.nil?
+                    error("`#{target.name}` is not declared in the class", target.location)
+                  elsif variable.kind == :var
+                    fields << target.name
+                  elsif changeable?(variable.type)
+                    held << target.name
+                  else
+                    error("`#{target.name}` is `let`, which `modifies` does not need", target.location)
+                  end
+                when ::Roupe::AST::Spec::Variable
+                  local = locals.get(receiver.name)
+                  if local && var_field?(@subtyping.bounded(local.declared), target.name)
+                    object_fields << [receiver.name, target.name].freeze
+                  else
+                    error("`#{target.location.text}` is not a `var` instance variable of a parameter", target.location)
+                  end
+                when ::Roupe::AST::Spec::InstanceVariable
+                  variable = definition.instance_variables[receiver.name]
+                  if variable && var_field?(variable.type, target.name)
+                    field_paths << [receiver.name, target.name].freeze
+                  else
+                    error("`#{target.location.text}` is not a `var` instance variable of an instance variable", target.location)
+                  end
+                end
+              when ::Roupe::AST::Spec::Variable
+                local = locals.get(target.name)
+                if local && named?(@subtyping.bounded(local.declared))
+                  objects << target.name
+                else
+                  error("`#{target.name}` is not a parameter of a class", target.location)
+                end
+              end
+            end
+          end
+        end
+        ::Roupe::TypeChecker::Footprint.new(fields: fields, objects: objects, object_fields: object_fields, field_paths: field_paths, held: held, whole: whole)
+      end
+
+      # The names of the parameters of the method, which are not its models
+      private def parameter_names(node)
+        parameters = node.parameters
+        unless parameters
+          return [].freeze
+        end
+        named = parameters.requireds + parameters.optionals + parameters.keywords + [parameters.rest, parameters.keyword_rest, parameters.block].freeze
+        named.filter_map { |parameter| parameter.is_a?(::Roupe::AST::MultiTargetNode) || parameter.nil? ? nil : parameter.name }
+      end
+
+      private def local_type(locals, name)
+        local = locals.get(name)
+        local ? @subtyping.bounded(local.declared) : nil
+      end
+
+      private def parameter_type(parameters, name)
+        parameter = parameters[name]
+        parameter ? parameter.type : nil
+      end
+
+      # The target of `modifies` with a model as its instance variable: `state` is `@state` of the class at `owner`, and
+      # `cart.state` is `cart.@state`. `type_of` gives the type of a parameter, or nil.
+      private def model_target(target, owner, type_of)
+        case target
+        when ::Roupe::AST::Spec::Variable
+          variable = type_of.call(target.name).nil? ? @definitions.model_variable(owner, target.name) : nil
+          variable ? ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: variable, location: target.location) : target
+        when ::Roupe::AST::Spec::Call
+          receiver = target.receiver
+          receiver_type = receiver.is_a?(::Roupe::AST::Spec::Variable) ? type_of.call(receiver.name) : nil
+          variable = receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.model_variable(receiver_type.name, target.name) : nil
+          variable ? ::Roupe::AST::Spec::InstanceVariable.new(receiver: receiver, name: variable, location: target.location) : target
+        else
+          target
+        end
+      end
+
+      # Whether the objects of the type have fields or a state that change, or own objects that have
+      private def changeable?(subject)
+        members(subject).any? { |member| named?(member) && !(object_families(member.name).empty? && represented(member.name).empty?) }
+      end
+
+      # Whether the objects of the type have the `var` instance variable
+      private def var_field?(subject, name)
+        definition = subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(subject.name) : nil
+        variable = definition ? definition.instance_variables[name] : nil
+        variable ? variable.kind == :var : false
+      end
+
+      # The state at the entry of the method, with its precondition and the invariants. The formulas of the contract
+      # are read here, which reports their errors once.
+      private def enter(frame, locals)
+        current = locals
+        entry_scope = state_scope(locals, frame.type_context)
+        returned = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("result".freeze, frame.return_type), type: @subtyping.bounded(frame.return_type))
+        @verifier.check_method_formula(frame.method, entry_scope, returned.type)
+        frame.node.contract.each do |clause|
+          case clause
+          when ::Roupe::AST::RequiresNode
+            term = translate(clause.formula, entry_scope, ::Hash.new(), true)
+            if term
+              current = current.assume(term)
+            end
+          when ::Roupe::AST::EnsuresNode
+            translate(clause.formula, exit_scope(frame, locals, returned), ::Hash.new(), true)
+          when ::Roupe::AST::RaisesNode
+            formula = clause.formula
+            if formula
+              translate(formula, exit_scope(frame, locals, nil), ::Hash.new(), true)
+            end
+            # The condition of `raises … when` is of the state where the method begins
+            condition = clause.condition
+            if condition
+              translate(condition, entry_scope, ::Hash.new(), true)
+            end
+          end
+        end
+        frame.initializer ? assume_subclass_invariants(frame, current, true) : assume_invariants(frame, current)
+      end
+
+      # The postconditions and the invariants hold where the method returns
+      private def check_exit(frame, current, value, location)
+        returned = ::Roupe::TypeChecker::Bound.new(term: value || @verifier.fresh("result".freeze, frame.return_type), type: @subtyping.bounded(frame.return_type))
+        scope = exit_scope(frame, current, returned)
+        left = leaving(frame, current)
+        # The result is what the formula of the method is
+        defined = @verifier.result_formula(frame.node, returned.type)
+        formula = frame.node.formula
+        if defined && formula
+          prove_left(frame, left, defined, scope, "`#{frame.method.name}` does not return `#{text_of(formula)}`", location)
+        end
+        frame.node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::EnsuresNode)
+            prove_left(frame, left, clause.formula, scope, "the postcondition `#{text_of(clause.formula)}` of `#{frame.method.name}` does not hold", location)
+          end
+          # A method raises when the condition of `raises … when` holds where it begins, so it returns without it
+          condition = clause.is_a?(::Roupe::AST::RaisesNode) ? clause.condition : nil
+          if condition
+            labels = ::Hash.new()
+            term = translate(condition, condition_scope(frame), labels, false)
+            if term
+              raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ".freeze)
+              message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
+              @verifier.report(@verifier.prove(current.facts, ::Roupe::TypeChecker::SMT.negation(term), labels), message, location, labels)
+            end
+          end
+        end
+        check_own_invariants(frame, current, "when `#{frame.method.name}` returns", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` returns", location)
+        check_taken(current, "when `#{frame.method.name}` returns", location)
+        unless current.unassigned.empty?
+          error("`initialize` returns before it #{unassigned_text(current.unassigned)}", location)
+        end
+      end
+
+      # A checked exception leaves through the `ensure` clauses inside the `rescue` clause that takes it. One that leaves
+      # the method keeps the postconditions of its `raises` and the invariants, after the clauses, unless one of them
+      # leaves.
+      private def exceptional_exit(exception, locals, location, context)
+        current = after_cleanup(locals, left_through(exception, context), "`#{exception}` is raised", location)
+        frame = context.frame
+        if current.nil? || frame.nil? || context.escaping || context.rescues.any? { |rescued| subtype?(exception, rescued) }
+          return
+        end
+        scope = exit_scope(frame, current, nil)
+        left = leaving(frame, current)
+        frame.node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RaisesNode)
+            formula = clause.formula
+            declared_here = clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, frame.type_context)) }
+            if formula && declared_here
+              prove_left(frame, left, formula, scope, "the postcondition `#{text_of(formula)}` of `#{frame.method.name}` does not hold when it raises `#{exception}`", location)
+            end
+            condition = clause.condition
+            if condition && declared_here
+              prove_formula(current, condition, condition_scope(frame), "`#{frame.method.name}` raises `#{exception}` only when `#{text_of(condition)}`", location)
+              check_unchanged(frame, current, exception, location)
+            end
+          end
+        end
+        check_own_invariants(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_constraints(frame, current, "when `#{frame.method.name}` raises `#{exception}`", location)
+        check_taken(current, "when `#{frame.method.name}` raises `#{exception}`", location)
+      end
+
+      # A method that raises by `raises … when` has changed nothing that was there where it began: a caller reads the
+      # state before the call after it. The fields that the method changed have the values that they had, and the
+      # objects that it created are its own.
+      private def check_unchanged(frame, locals, exception, location)
+        entry = frame.entry
+        own_receiver = locals.receiver
+        (locals.written - entry.written).each do |family, object|
+          if object.is_a?(::Roupe::TypeChecker::SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own_receiver))
+            next
+          end
+          path, name = family.split("@".freeze, 2)
+          changed =
+            if family == "yield".freeze
+              "what its block changes".freeze
+            else
+              name ? "`@#{name}`" : "an object of `#{path.delete_suffix("#".freeze)}`"
+            end
+          message = "`#{frame.method.name}` changes #{changed} before it raises `#{exception}`, and `raises … when` is of a method that changes nothing where it raises"
+          if object.nil?
+            error(message, location)
+          else
+            same = ::Roupe::TypeChecker::SMT.equality(locals.read(family, object), entry.read(family, object))
+            @verifier.report(@verifier.prove(locals.facts, same, {}.freeze), message, location, {}.freeze)
+          end
+        end
+      end
+
+      # The names of the condition of `raises … when`: the parameters and the state at the entry
+      private def condition_scope(frame)
+        ::Roupe::TypeChecker::SpecScope.new(
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: frame.entry, post: nil, result: nil,
+          type_context: frame.type_context,
+          narrowed: {}.freeze
+        )
+      end
+
+      # The last statement of the body, or the name of the method
+      private def exit_location(node, body)
+        statements = body.is_a?(::Roupe::AST::BeginNode) ? body.statements : body
+        last = statements.body[-1]
+        last ? last.location : node.name_location
+      end
+
+      # The names of the postconditions: the parameters and the state at the entry, and the state and `result` after
+      # the method
+      private def exit_scope(frame, locals, returned)
+        ::Roupe::TypeChecker::SpecScope.new(
+          variables: variable_bounds(frame.entry), receiver: receiver_bound(frame.entry), state: began(frame, locals), post: locals, result: returned,
+          type_context: frame.type_context,
+          narrowed: {}.freeze
+        )
+      end
+
+      # The fields that have changed since the method began
+      private def changed_since(frame, locals)
+        entry = frame.entry
+        locals.heap.keys.select { |family| locals.version(family) != entry.version(family) }
+      end
+
+      # The state where the method began, as the formulas of the state where it leaves with `locals` read it without
+      # `′`. An object that the method creates is not there where it begins: its state is read as it is where the method
+      # leaves, which is what a caller reads of it after the call. So a field that has changed since is read by the
+      # object, as `Locals#read` says: the others have the values that they had for every object.
+      private def began(frame, locals)
+        entry = frame.entry
+        unknowns = ::Hash.new()
+        left = ::Hash.new()
+        changed_since(frame, locals).each do |family|
+          before = @values.version(entry.version(family))
+          after = @values.version(locals.version(family))
+          unknowns[family] = @values.old_version(family, ::Roupe::TypeChecker::Types.union([before, after].freeze.filter_map { |version| version ? version.type : nil }))
+          left[family] = locals.version(family)
+        end
+        entry.with(began: ::Roupe::TypeChecker::Began.new(unknown: unknowns, left: left, making: frame.initializer))
+      end
+
+      # The state where the method leaves, with what the versions of `began` for the objects that are not known are: a
+      # proof finds that such an object is one that was there, or one that the method created, by what it is equal to
+      private def leaving(frame, locals)
+        entry = frame.entry
+        beginning = began(frame, locals).began
+        current = locals
+        if beginning
+          beginning.unknown.each do |family, unknown_function|
+            versions = [unknown_function, entry.version(family), locals.version(family)].freeze
+            current = current.assume(::Roupe::TypeChecker::SMT.apply("=old".freeze, versions.map { |version| ::Roupe::TypeChecker::SMT.name(version) }))
+          end
+        end
+        current
+      end
+
+      # The invariants hold where the code calls what can read `self` with them: those of the class of the method, and of
+      # an object of a class that inherits it those of that class too, as the methods of that class are what a call can
+      # run, and they begin with them. Where the method returns or raises, the invariants of those classes are proved of
+      # its contract, where they are written.
+      #
+      # `making` is where `super` calls the `initialize` of the superclass, on an object that is being made: of the
+      # classes that inherit the class, those with an `initialize` of their own have their invariants there, as that
+      # `initialize` proved them before its `super`, and the others get theirs from the `initialize` that they inherit.
+      private def check_invariants(frame, locals, place, location, making = false)
+        check_own_invariants(frame, locals, place, location)
+        receiver = locals.receiver
+        unless receiver
+          return
+        end
+        frame.subclass_invariants.each do |invariant_definition, definition|
+          if making && !definition.methods.key?(:initialize)
+            next
+          end
+          bound = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: definition.self_type)
+          inside = locals.assume(@verifier.instance_of(definition.name, bound.term))
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {}.freeze)
+          formula = invariant_definition.node.formula
+          message = "the invariant `#{text_of(formula)}` of `#{definition.name.join("::".freeze)}` does not hold #{place}"
+          prove_formula(inside, formula, scope, message, location)
+        end
+      end
+
+      private def check_own_invariants(frame, locals, place, location)
+        frame.invariants.each do |invariant_definition|
+          formula = invariant_definition.node.formula
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context, narrowed: {}.freeze)
+          prove_formula(locals, formula, scope, "the invariant `#{text_of(formula)}` does not hold #{place}", location)
+        end
+      end
+
+      # The invariants of the classes of the program that inherit the class, each with its class: an object of the class
+      # can be one of theirs
+      private def subclass_invariants(definition)
+        known = @subclass_invariants[definition.name]
+        if known
+          return known
+        end
+        found = ::Array.new()
+        @definitions.class_definitions.each do |other|
+          if inherits?(other, definition.name)
+            other.invariants.each { |invariant_definition| found << [invariant_definition, other].freeze }
+          end
+        end
+        @subclass_invariants[definition.name] = found
+        found
+      end
+
+      # Whether the class has the other among its superclasses
+      private def inherits?(definition, path)
+        current = definition.superclass
+        seen = ::Array.new()
+        while current && !seen.include?(current.name)
+          if current.name == path
+            return true
+          end
+          seen << current.name
+          found = @definitions.class_definition(current.name)
+          current = found ? found.superclass : nil
+        end
+        false
+      end
+
+      private def check_loop_invariants(invariants, locals, place, context)
+        invariants.each do |clause|
+          prove_formula(locals, clause.formula, state_scope(locals, type_context(context)), "the loop invariant `#{text_of(clause.formula)}` does not hold #{place}", clause.location)
+        end
+      end
+
+      # The state with the facts of the invariants of the class
+      private def assume_invariants(frame, locals)
+        current = locals
+        frame.invariants.each do |invariant_definition|
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver_bound(current), state: current, post: nil, result: nil, type_context: frame.type_context, narrowed: {}.freeze)
+          term = translate(invariant_definition.node.formula, scope, ::Hash.new(), false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        assume_subclass_invariants(frame, current, false)
+      end
+
+      # The state with the invariants of the classes that inherit the class, each of an object of its class. `making` is
+      # where `initialize` begins: they hold of the classes with an `initialize` of their own, which calls this one by
+      # `super`, with its invariants.
+      private def assume_subclass_invariants(frame, locals, making)
+        current = locals
+        receiver = current.receiver
+        unless receiver
+          return current
+        end
+        frame.subclass_invariants.each do |invariant_definition, definition|
+          if making && !definition.methods.key?(:initialize)
+            next
+          end
+          bound = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: definition.self_type)
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: current, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {}.freeze)
+          term = translate(invariant_definition.node.formula, scope, ::Hash.new(), false)
+          if term
+            current = current.assume(::Roupe::TypeChecker::SMT.implication(@verifier.instance_of(definition.name, bound.term), term))
+          end
+        end
+        current
+      end
+
+      # An invariant in a class body is read once, which reports its errors
+      private def check_invariant_formula(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class
+          error("an invariant is in the body of a class".freeze, node.location)
+          return
+        end
+        state = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: @values.fresh("self".freeze, definition.self_type), owner: definition.name)
+        types = type_context(context)
+        if translate(node.formula, state_scope(state, types), ::Hash.new(), true)
+          check_inherited_invariant(node, definition, types)
+        end
+      end
+
+      # The methods that the class inherits keep the invariant by their contracts, as they keep a constraint: their bodies
+      # are proved with the invariants of their own classes, and a method of the class or of a class that inherits it
+      # calls them on `self`. The `initialize` that the class inherits gives the object its first state.
+      private def check_inherited_invariant(node, definition, types)
+        seen = ::Array.new()
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}.freeze
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && changing?(method)
+              check_invariant_after(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_invariant_after(node, definition, method, ancestor, types)
+        receiver = @values.fresh("self".freeze, definition.self_type)
+        bound = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: definition.self_type)
+        before = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+        created = method.name == :initialize
+        unless created
+          # The invariants of the class hold where the method begins
+          definition.invariants.each do |invariant_definition|
+            term = translate(invariant_definition.node.formula, state_scope(before, types), ::Hash.new(), false)
+            if term
+              before = before.assume(term)
+            end
+          end
+        end
+        call = inherited_call(method, ancestor, bound, before)
+        formula = node.formula
+        place = "the invariant `#{text_of(formula)}` does not hold after `#{method.name}`, which `#{definition.name.join("::".freeze)}` inherits from `#{ancestor.name.join("::".freeze)}`"
+        prove_formula(call.returned, formula, state_scope(call.returned, types), place, node.location)
+        unless created
+          call.raised.each do |exception, raising|
+            prove_formula(raising, formula, state_scope(raising, types), "#{place}, where it raises `#{exception}`", node.location)
+          end
+        end
+      end
+
+      # Whether a call of the method can change what an invariant reads: a method of the objects that is not `pure` and
+      # not a reader. The methods of `extern` read and assign no instance variable of the program.
+      private def changing?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=".freeze)
+        !method.singleton && !(node && node.pure) && !reader && !extern_method?(method)
+      end
+
+      # A constraint reads the state where a method begins, and with `′` the state where it leaves. It holds of a method
+      # that changes nothing, so the `pure` methods, which it does not bind, keep it.
+      private def check_constraint_formula(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class
+          error("a constraint is in the body of a class".freeze, node.location)
+          return
+        end
+        state = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: @values.fresh("self".freeze, definition.self_type), owner: definition.name)
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver_bound(state), state: state, post: state, result: nil, type_context: type_context(context), narrowed: {}.freeze)
+        labels = ::Hash.new()
+        term = translate(node.formula, scope, labels, true)
+        if term
+          message = "the constraint `#{text_of(node.formula)}` does not hold of a method that changes nothing"
+          @verifier.report(@verifier.prove(state.facts, term, labels), message, node.location, labels)
+          check_inherited(node, definition, type_context(context))
+        end
+      end
+
+      # The methods that the class inherits, from its superclasses and its modules, keep the constraint by their
+      # contracts, which is what a method that calls one knows: the state after a call of it on an object of the class
+      # has what its `modifies` says it changed and what the object owns changed, and what the constraints of its own
+      # class and its postconditions say, where it returns and where it raises
+      private def check_inherited(node, definition, types)
+        seen = ::Array.new()
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          inherited = @definitions.class_definition(ancestor.name)
+          methods = inherited ? inherited.methods : {}.freeze
+          methods.each do |name, method|
+            if !seen.include?(name) && ancestor.name != definition.name && constrained?(method)
+              check_inherited_method(node, definition, method, ancestor, types)
+            end
+            seen << name
+          end
+        end
+      end
+
+      private def check_inherited_method(node, definition, method, ancestor, types)
+        self_type = definition.self_type
+        object = @verifier.fresh("object".freeze, self_type)
+        bound = ::Roupe::TypeChecker::Bound.new(term: object, type: self_type)
+        call = inherited_call(method, ancestor, bound, ::Roupe::TypeChecker::Locals.empty(@values))
+        formula = node.formula
+        place = "the constraint `#{text_of(formula)}` does not hold of `#{method.name}`, which `#{definition.name.join("::".freeze)}` inherits from `#{ancestor.name.join("::".freeze)}`"
+        prove_formula(call.returned, formula, ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: call.pre, post: call.returned, result: nil, type_context: types, narrowed: {}.freeze), place, node.location)
+        call.raised.each do |exception, raising|
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: call.pre, post: raising, result: nil, type_context: types, narrowed: {}.freeze)
+          prove_formula(raising, formula, scope, "#{place}, where it raises `#{exception}`", node.location)
+        end
+      end
+
+      # The states of a call of the method of the ancestor on the object, as a method that calls it knows them: the state
+      # where it begins, `before` with its preconditions, the state where it returns, and the states where it raises the
+      # exceptions that it declares without a condition. A method that raises by `raises … when` has changed nothing.
+      private def inherited_call(method, ancestor, bound, before)
+        parameters = parameter_bounds(method, nil, before, {}.freeze)
+        pre = assume_requires(method, bound, parameters, before)
+        called(method, class_constraints(ancestor), bound, parameters, pre, pre)
+      end
+
+      # The state with the preconditions of the method, for the object and the values of the parameters
+      private def assume_requires(method, bound, parameters, locals)
+        node = method.node
+        method_types = method.type_context
+        unless node && method_types
+          return locals
+        end
+        current = locals
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: locals, post: nil, result: nil, type_context: method_types, narrowed: {}.freeze)
+        node.contract.each do |clause|
+          term = clause.is_a?(::Roupe::AST::RequiresNode) ? translate(clause.formula, scope, ::Hash.new(), false) : nil
+          if term
+            current = current.assume(term)
+          end
+        end
+        current
+      end
+
+      # The states of a call of the method that begins in `pre`, on the object and with the values of the parameters.
+      # From `changed`, which is `pre` or what the block of the call has made of it, what the `modifies` of the method
+      # says has changed, and what the object owns unless the method is `pure`; and the result is what the constraints,
+      # those of the class of the method that it is proved to keep, and its postconditions say, and the field of a
+      # reader.
+      private def called(method, constraints, bound, parameters, pre, changed)
+        object = bound.term
+        node = method.node
+        contract = node ? node.contract : [].freeze
+        method_types = method.type_context
+        method_type = method.overloads.fetch(0)
+        current = changed
+        footprint(method, bound, parameters, pre).each do |family, written|
+          found = @values.family(family)
+          current = current.update(family, written, found ? found.type : unknown_type)
+        end
+        changed_objects(method, bound, parameters, pre).each do |whole|
+          current = current.forget_families(owned_families(whole.type), @verifier.kept(whole.term, false, current))
+        end
+        unless pure_call?(method, bound.type)
+          current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
+        end
+        constraints.each do |constraint_definition, constraint_type|
+          kept_scope = ::Roupe::TypeChecker::SpecScope.new(
+            variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
+            type_context: constraint_definition.type_context,
+            narrowed: {}.freeze
+          )
+          term = translate(constraint_definition.node.formula, kept_scope, ::Hash.new(), false)
+          if term
+            current = current.assume(term)
+          end
+        end
+        returned = current
+        read = parameters.empty? ? @verifier.accessor(bound.type, method.name) : nil
+        value = read ? read.read(current, object) : @verifier.fresh(method.name.to_s, method_type.return_type)
+        result_bound = ::Roupe::TypeChecker::Bound.new(term: value, type: @subtyping.bounded(method_type.return_type))
+        if method_types
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result_bound, type_context: method_types, narrowed: {}.freeze)
+          contract.each do |clause|
+            term = clause.is_a?(::Roupe::AST::EnsuresNode) ? translate(clause.formula, scope, ::Hash.new(), false) : nil
+            if term
+              returned = returned.assume(term)
+            end
+          end
+        end
+        raised = ::Array.new()
+        contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RaisesNode) && clause.condition.nil? && method_types
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, method_types)
+              if exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(exception)
+                raised << [exception, raise_postconditions(method, bound, parameters, pre, current, exception)].freeze
+              end
+            end
+          end
+        end
+        ::Roupe::TypeChecker::InheritedCall.new(pre: pre, returned: returned, raised: raised, result: result_bound)
+      end
+
+      # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
+      # `initialize`, whose object has no state before it
+      private def constrained?(method)
+        node = method.node
+        reader = method.attribute && !method.name.to_s.end_with?("=".freeze)
+        !method.singleton && method.name != :initialize && method.visibility != :private && !(node && node.pure) && !reader
+      end
+
+      # The constraints of the class of the type and of its ancestors, each with the type of `self` that its formula
+      # reads
+      private def class_constraints(receiver_type)
+        found = ::Array.new()
+        @subtyping.ancestors(receiver_type).each do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          if definition
+            definition.constraints.each { |constraint_definition| found << [constraint_definition, ancestor].freeze }
+          end
+        end
+        found
+      end
+
+      # The constraints hold of the state where the method began and the state where it leaves
+      private def check_constraints(frame, locals, place, location)
+        receiver = locals.receiver
+        unless receiver
+          return
+        end
+        old = began(frame, locals)
+        left = leaving(frame, locals)
+        frame.constraints.each do |constraint_definition, self_type|
+          scope = ::Roupe::TypeChecker::SpecScope.new(
+            variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: self_type), state: old, post: locals, result: nil,
+            type_context: constraint_definition.type_context,
+            narrowed: {}.freeze
+          )
+          formula = constraint_definition.node.formula
+          prove_left(frame, left, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
+        end
+      end
+
+      # The state after a call of a method that the constraints of the class of the object bind, where it returns and
+      # where it raises
+      private def assume_constraints(method, object, object_type, pre, current)
+        unless constrained?(method)
+          return current
+        end
+        after = current
+        class_constraints(object_type).each do |constraint_definition, self_type|
+          scope = ::Roupe::TypeChecker::SpecScope.new(
+            variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: object, type: self_type), state: pre, post: current, result: nil,
+            type_context: constraint_definition.type_context,
+            narrowed: {}.freeze
+          )
+          term = keeps?(method, self_type) ? translate(constraint_definition.node.formula, scope, ::Hash.new(), false) : nil
+          if term
+            after = after.assume(term)
+          end
+        end
+        after
+      end
+
+      # Whether the body of the method is proved to keep the constraints that the class declares: a method of the class
+      # or of a class that inherits it. What the class inherits says what it keeps by its contract, and a method of a
+      # module of a class that inherits the class is not proved to keep them.
+      private def keeps?(method, declaring)
+        owner = @definitions.class_definition(method.owner)
+        !owner.nil? && @subtyping.ancestors(owner.self_type).any? { |ancestor| ancestor.name == declaring.name }
+      end
+
+      # An attribute writer that is not private assigns any value of the type of its instance variable where the
+      # invariants hold: the invariants and the constraints of the class hold after it
+      private def check_writers(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        unless definition && definition.kind == :class && (node.name == :attr_writer || node.name == :attr_accessor)
+          return
+        end
+        constraints = class_constraints(definition.self_type)
+        if definition.invariants.empty? && constraints.empty?
+          return
+        end
+        types = type_context(context)
+        node.arguments.each do |argument|
+          writer = argument.is_a?(::Roupe::AST::SymbolNode) ? definition.methods[:"#{argument.value}="] : nil
+          if argument.is_a?(::Roupe::AST::SymbolNode) && writer && writer.visibility != :private
+            field = :"@#{argument.value}"
+            receiver = @values.fresh("self".freeze, definition.self_type)
+            before = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+            definition.invariants.each do |invariant_definition|
+              term = translate(invariant_definition.node.formula, state_scope(before, types), ::Hash.new(), false)
+              if term
+                before = before.assume(term)
+              end
+            end
+            after = before.havoc_fields([field].freeze)
+            place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
+            definition.invariants.each do |invariant_definition|
+              formula = invariant_definition.node.formula
+              prove_formula(after, formula, state_scope(after, types), "the invariant `#{text_of(formula)}` does not hold #{place}", argument.location)
+            end
+            constraints.each do |constraint_definition, self_type|
+              scope = ::Roupe::TypeChecker::SpecScope.new(
+                variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: self_type), state: before, post: after, result: nil,
+                type_context: constraint_definition.type_context,
+                narrowed: {}.freeze
+              )
+              formula = constraint_definition.node.formula
+              prove_formula(after, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", argument.location)
+            end
+          end
+        end
+      end
+
+      # The invariant before a call that is not pure or that runs a `pure def` of the program, the precondition, the
+      # fields in the `modifies` of the method, and the postconditions, whose `result` is the value of the call. The value of a reader is its field. `known` is
+      # whether the method is the one that the call runs: a receiver of a union runs one of several, whose
+      # preconditions are proved before, and what each can change is not known after the call.
+      #
+      # `entry` is the state where the method begins, after the arguments and before the block of the call, which the
+      # method calls: the invariant and the precondition are proved there, and it is what the postconditions read
+      # without `′`. `typed` has the state after the block, which the changes of the method are made to.
+      #
+      # `call` is the location of the whole call, and `exact` whether it runs the method, as `super` does, and not one
+      # that the class of the receiver chooses.
+      private def call_contract(
+        method, receiver, receiver_type, receiver_value, arguments, values, typed, entry, location, before, context, known = true, block = nil, broken = false,
+        call: nil, exact: false, inferred: {}.freeze
+      )
+        frame = context.frame
+        trust(method, context)
+        current = typed.locals
+        reads = pure_call?(method, receiver_type)
+        self_value = current.receiver
+        on_self = receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)
+        if frame && needs_invariants?(method, receiver, receiver_type, receiver_value, entry, context)
+          # A call of `initialize` is `super` of an `initialize`
+          check_invariants(frame, entry, "before calling `#{method.name}`", location, frame.initializer && method.name == :initialize)
+        end
+        unless reads
+          check_taken(current, "before calling `#{method.name}`", location)
+        end
+        unless reads
+          # A call without a receiver is of `self`
+          check_impure_call(method, receiver_type, receiver_value || (receiver.nil? && self_value ? ::Roupe::TypeChecker::SMT.name(self_value) : nil), current, location, context)
+        end
+        object =
+          if on_self && self_value
+            ::Roupe::TypeChecker::SMT.name(self_value)
+          else
+            receiver_value || @verifier.fresh("receiver".freeze, receiver_type)
+          end
+        # The class of the receiver, also of a refinement, with its ownership
+        receiver_classes = members(receiver_type).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
+        object_type = only_class.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? only_class : ::Roupe::TypeChecker::Types::ClassInstance.new(name: method.owner, arguments: [].freeze)
+        bound = ::Roupe::TypeChecker::Bound.new(term: object, type: object_type)
+        parameters = parameter_bounds(method, arguments, before, values)
+        if known
+          check_requires(method, bound, parameters, entry, location)
+          # A method of a class that its constant names is that of the class itself
+          named = (receiver.is_a?(::Roupe::AST::ConstantReadNode) || receiver.is_a?(::Roupe::AST::ConstantPathNode)) && receiver_type.is_a?(::Roupe::TypeChecker::Types::ClassSingleton)
+          check_call_decreases(method, bound, receiver_type, arguments, values, before, entry, !exact && !named, call || location, context)
+          check_callbacks(method, bound, arguments, values, before, entry, call || location, context, inferred)
+        end
+        pre = entry
+        changes = footprint(method, bound, parameters, pre)
+        # The methods of `extern` on `self` do not change its instance variables. Those of a superclass change the
+        # instance variables of the superclass, and keep the invariants of that class only.
+        other_class = on_self && method.owner != context.class_name && extern_method?(method)
+        inherited = on_self && method.owner != context.class_name
+        owned = members(receiver_type).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
+        # The object of an instance variable of `unique T` is of the representation while it is there
+        owned ||= !handing_variable(receiver, context).nil?
+        # What another object owns changes with it, as the object of the model in its `modifies`, which the `modifies`
+        # of the caller says of the object below
+        parts = on_self ? [].freeze : owned_parts(object_type, object, pre)
+        # `modifies self` of the method is of its receiver as a whole, with the instance variables of the classes
+        # that inherit its class, which the method of the call says of the object as a whole too
+        whole = !other_class && modifies_self?(method)
+        if whole && frame && !owned && !frame.node.pure
+          check_whole_covered(frame, current, object, method, location)
+        end
+        unless other_class
+          changes.each do |family, changed|
+            # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
+            # `pure` method, which changes only what it creates, has the errors of its calls
+            if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.pure
+              check_covered(frame, current, family, changed, method, location)
+            end
+            found = @values.family(family)
+            current = current.update(family, changed, found ? found.type : unknown_type)
+          end
+        end
+        # The objects in the `modifies` of the method as wholes change with what they own, as the receiver does below
+        wholes = other_class ? [].freeze : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }
+        wholes.each do |changed|
+          whole_families = owned_families(changed.type)
+          unless whole_families.empty?
+            if frame && !frame.node.pure
+              check_object_covered(frame, current, changed.term, method, location)
+            end
+            current = current.forget_families(whole_families, @verifier.kept(changed.term, false, current))
+          end
+        end
+        unless reads
+          # The method can change the representation of its receiver, and not the objects that the receiver does not
+          # own. A receiver that is `self`, of its representation, or new does not own `self`.
+          classes = members(receiver_type).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+          inside = on_self || (!classes.empty? && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || sole?(member.ownership)) })
+          # A method of a class itself changes no object of the class
+          receiver_families = method.singleton ? [].freeze : represented(object_type.name)
+          # A shared receiver changes with what it owns, which the `modifies` of the caller says
+          if frame && !frame.node.pure && !inside && !owned && !whole && !receiver_families.empty?
+            check_object_covered(frame, current, object, method, location)
+          end
+          current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
+        end
+        if frame && on_self && !changes.empty? && !inherited
+          # The method keeps the invariants
+          current = assume_invariants(frame, current)
+        end
+        # A method raises by `raises … when` with its condition, before it changes anything: the state where the
+        # exception leaves is the state before the call, a call without the condition does not raise, and one that
+        # returns did not have it
+        # A `break` in the block leaves the method where it calls the block: the method has not returned, so what it
+        # says of the state where it returns is not known, as after a method that is not the one that the call runs.
+        # `broken` says so, and of a method of `extern` whose block changes what its contract can read too.
+        returns = known && !broken
+        if returns
+          # The method keeps the constraints of its class, where it returns and where it raises
+          current = assume_constraints(method, object, object_type, pre, current)
+        end
+        current = call_exits(method, bound, parameters, pre, current, location, context, returns)
+        unless returns
+          return typed.with(locals: current)
+        end
+        read = arguments.empty? ? @verifier.accessor(object_type, method.name) : nil
+        if read
+          return typed.with(locals: current, value: read.read(current, object))
+        end
+        node = method.node
+        postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(::Roupe::AST::EnsuresNode) ? clause.formula : nil } : [].freeze
+        # The result of a method with a formula is what its formula is
+        defined = node ? @verifier.result_formula(node, @subtyping.bounded(typed.type)) : nil
+        if defined
+          postconditions = [defined].freeze + postconditions
+        end
+        type_context = method.type_context
+        if postconditions.empty? || type_context.nil?
+          return typed.with(locals: current)
+        end
+        returned = @verifier.fresh(method.name.to_s, typed.type)
+        current = created_state(method, returned, typed.type, pre, current)
+        scope = ::Roupe::TypeChecker::SpecScope.new(
+          variables: parameters, receiver: bound, state: pre, post: current, result: ::Roupe::TypeChecker::Bound.new(term: returned, type: @subtyping.bounded(typed.type)),
+          type_context: type_context,
+          narrowed: {}.freeze,
+          blocks: block_functions(method, block, reads, pre, context)
+        )
+        # The type arguments of the receiver, for the type parameters of the class of the method
+        owner = @subtyping.ancestors(object_type).find { |ancestor| ancestor.name == method.owner }
+        owner_definition = @definitions.class_definition(method.owner)
+        arguments_of = owner && owner_definition ? @subtyping.mapping(owner_definition.type_parameters, owner.arguments) : {}.freeze
+        postconditions.each do |postcondition|
+          compared = @verifier.block_compared.size
+          hashed = @verifier.hash_keys.size
+          term = translate_given(postcondition, scope)
+          # The formula of a block says what the block gives where `=` is `==` of what it compares, and a contract of
+          # `extern` says what the entries of a `Hash` are where its keys are compared by identity
+          keyed = !extern_method?(method) || @verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(::Roupe::TypeChecker::Types.substitute(key, arguments_of)) }
+          if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
+            current = current.assume(term)
+          end
+        end
+        typed.with(locals: current, value: returned)
+      end
+
+      # The result of a method that returns `fresh T` is an object that the method created, which was not there before
+      # the call: what the postconditions read of it without `′` is its state where the method returned, as the proof
+      # of the method reads it. So the fields that the call changed have for it, in the state before the call, the
+      # values that they have after it.
+      private def created_state(method, returned, returned_type, pre, current)
+        declared = method.overloads.fetch(0).return_type
+        unless declared.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && declared.ownership == :fresh
+          return current
+        end
+        after = current
+        members(returned_type).each do |member|
+          state_families(member).each do |family|
+            after = after.assume(::Roupe::TypeChecker::SMT.equality(current.read(family, returned), pre.read(family, returned)))
+          end
+        end
+        after
+      end
+
+      # The fields of the objects of the type that change: the state of an object of a class of `extern` that has one,
+      # and the `var` instance variables of a class of the program
+      private def state_families(subject)
+        unless subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return [].freeze
+        end
+        if @verifier.observed?(subject.name)
+          return [@verifier.state_family(subject.name)].freeze
+        end
+        definition = @definitions.class_definition(subject.name)
+        fields = definition ? instance_fields(definition) : [].freeze
+        fields.select { |field| field.variable.kind == :var }.map { |field| field.family }
+      end
+
+      # A method of `extern` that the body of a method calls is one that its proof trusts. The code at the top of a file
+      # has no specification, and what it calls is not for a proof of one.
+      private def trust(method, context)
+        node = method.node
+        declaration = @definitions.environment.declaration(method.owner)
+        if node && context.frame && declaration && declaration.extern
+          @trusted[node] = method
+        end
+      end
+
+      # The block of a call for the postconditions of a method of `extern`, which call it by the name of the parameter,
+      # `blk(x)`. A block of one expression that a formula says too is that formula, in the state of the call, where a
+      # `pure` method, which changes nothing, calls it. Another block is not known, so what the postconditions say with
+      # it is not either. It is nil for a method that declares no block, or that is not of `extern`.
+      private def block_functions(method, block, pure_method, locals, context)
+        function = block_declaration(method)
+        unless function
+          return nil
+        end
+        node = method.node
+        parameters = node ? node.parameters : nil
+        declared = parameters ? parameters.block : nil
+        unless declared
+          return nil
+        end
+        names = block && pure_method ? ::Roupe::TypeChecker::BlockFormula.parameters(block) : nil
+        read = names ? ::Roupe::TypeChecker::BlockFormula.new(locals.variables.keys + names) : nil
+        body = block && read ? read.term(block.body) : nil
+        text = block && read ? read.text(block.body) : nil
+        unless names && (body || text)
+          return { declared.name => ::Roupe::TypeChecker::BlockFunction.new(type: function) }.freeze
+        end
+        { declared.name => ::Roupe::TypeChecker::BlockFunction.new(type: function, parameters: names, body: body, text: text, scope: state_scope(locals, type_context(context))) }.freeze
+      end
+
+      # The type of the block of a method of `extern`, as it is declared, whose contract calls the block, or nil
+      private def block_declaration(method)
+        declaration = @definitions.environment.declaration(method.owner)
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        declaration && declaration.extern && function.is_a?(::Roupe::TypeChecker::Types::Function) ? function : nil
+      end
+
+      # The exceptions of the method leave the method that calls it, where they are not rescued: one of
+      # `raises … when` with the state before the call and its condition, and another with the state after it. The
+      # state after a call that returns is `current` without the conditions. A `rescue` clause starts with the state
+      # where the exception leaves the method that the call runs, which is `method` when no class overrides it.
+      private def call_exits(method, receiver, parameters, pre, current, location, context, known)
+        conditional = known ? raise_conditions(method, receiver, parameters, pre) : [].freeze
+        exact = known && exact?(method)
+        after = current
+        conditional.each do |exception, condition|
+          if @verifier.prove(pre.facts, ::Roupe::TypeChecker::SMT.negation(condition), {}.freeze).status == :unsat
+            recorded = recorded_exception(exception, location, context)
+            if recorded
+              context.raised.delete_at(recorded)
+            end
+          else
+            raising = pre.assume(condition)
+            exceptional_exit(exception, raising, location, context)
+            raise_state(exception, raising, location, context)
+          end
+          after = after.assume(::Roupe::TypeChecker::SMT.negation(condition))
+        end
+        method.overloads.fetch(0).raises.each do |exception|
+          if exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(exception) && conditional.none? { |raised, _| raised == exception }
+            exceptional_exit(exception, current, location, context)
+            if exact
+              raise_state(exception, raise_postconditions(method, receiver, parameters, pre, current, exception), location, context)
+            end
+          end
+        end
+        after
+      end
+
+      # The exception of the call at the location is raised with the state
+      private def raise_state(exception, locals, location, context)
+        recorded = recorded_exception(exception, location, context)
+        if recorded
+          context.raised[recorded] = context.raised.fetch(recorded).with(locals: locals)
+        end
+      end
+
+      # The index of the exception that the call at the location has recorded last, without its state yet: two calls
+      # have the same location in `a.b += 1`, which reads and writes
+      private def recorded_exception(exception, location, context)
+        context.raised.rindex { |raised| raised.location.equal?(location) && raised.type == exception && raised.locals.nil? }
+      end
+
+      # The state after a call that raises the exception, with what `raises … ensures` of the method says of it
+      private def raise_postconditions(method, receiver, parameters, pre, current, exception)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return current
+        end
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: receiver, state: pre, post: current, result: nil, type_context: type_context, narrowed: {}.freeze)
+        raising = current
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RaisesNode)
+            formula = clause.formula
+            if formula && clause.types.any? { |declared| subtype?(exception, @definitions.resolve(declared, type_context)) }
+              term = translate(formula, scope, ::Hash.new(), false)
+              if term
+                raising = raising.assume(term)
+              end
+            end
+          end
+        end
+        raising
+      end
+
+      # Whether the method is the one that a call of it runs: one of the program or of `extern` that no class overrides
+      private def exact?(method)
+        node = method.node
+        !node.nil? && !method.type_context.nil? && node.modifier != :overridable && node.modifier != :abstract && node.modifier != :override
+      end
+
+      # The checked exceptions that the method raises by `raises … when` only, each with its condition at the call
+      private def raise_conditions(method, receiver, parameters, locals)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return [].freeze
+        end
+        # The method that a call runs is the one that it finds when no class overrides it
+        if node.modifier == :overridable || node.modifier == :abstract || node.modifier == :override
+          return [].freeze
+        end
+        clauses = node.contract.select { |clause| clause.is_a?(::Roupe::AST::RaisesNode) }
+        # An exception of a `raises` without a condition can be raised anywhere
+        always = clauses.reject { |clause| clause.condition }.flat_map { |clause| clause.types.map { |declared| @definitions.resolve(declared, type_context) } }
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
+        conditions = ::Array.new()
+        clauses.each do |clause|
+          condition = clause.condition
+          term = condition ? translate(condition, scope, ::Hash.new(), false) : nil
+          if term
+            clause.types.each do |declared|
+              exception = @definitions.resolve(declared, type_context)
+              if exception.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && checked?(exception) && always.none? { |other| subtype?(exception, other) || subtype?(other, exception) }
+                conditions << [exception, term].freeze
+              end
+            end
+          end
+        end
+        conditions
+      end
+
+      # A view is only read, a frozen object and a tuple or a record, which the Ruby freezes, do not change, and a `pure`
+      # method changes only the objects that it creates
+      private def check_impure_call(method, receiver_type, receiver_value, locals, location, context)
+        read_only = members(receiver_type).find do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            (member.ownership == :view || member.ownership == :frozen) && !@subtyping.immutable?(member.name)
+          when ::Roupe::TypeChecker::Types::Tuple, ::Roupe::TypeChecker::Types::Record
+            true
+          else
+            false
+          end
+        end
+        if read_only
+          reason = read_only.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && read_only.ownership == :view ? "which is only read".freeze : "which does not change".freeze
+          error("`#{method.name}` is not pure, and cannot be called on `#{receiver_type}`, #{reason}", location)
+          return
+        end
+        created = receiver_value.is_a?(::Roupe::TypeChecker::SMT::Name) && locals.fresh.include?(receiver_value.name)
+        # A lambda and an escaping block run later, where no `modifies` says what they change: they change only the
+        # objects that they create
+        place = context.escaping
+        if place
+          unless created
+            error("#{escaping_place(context)} cannot call `#{method.name}`, which is not pure", location)
+          end
+          return
+        end
+        frame = context.frame
+        node = frame ? frame.node : nil
+        if node && node.pure && !node.trusted
+          unless created
+            error("`#{node.name}` is `pure`, and cannot call `#{method.name}`, which is not pure", location)
+          end
+        end
+      end
+
+      # The fields of the objects that the objects of the class own, which change when the object changes
+      private def represented(path)
+        known = @represented[path]
+        if known
+          return known
+        end
+        @represented[path] = [].freeze
+        families = ::Array.new()
+        field_classes(path).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              ::Roupe::TypeChecker::Types.names(variable.type).each do |owned_path|
+                if owns?(variable.type, owned_path)
+                  # The object can be of a class that inherits the class of the type
+                  families.concat(object_families(owned_path))
+                  families.concat(represented(owned_path))
+                end
+              end
+            end
+          end
+        end
+        result_families = families.uniq
+        @represented[path] = result_families
+        result_families
+      end
+
+      # The fields of the objects that an object of the type owns, of a class, a module, or an interface
+      private def owned_families(subject)
+        members(subject).flat_map { |member| named?(member) ? represented(member.name) : [].freeze }.uniq
+      end
+
+      # The class with its ancestors and the classes that inherit it, and an interface with the classes that implement
+      # it and those that inherit them: an object of the type is of one of them
+      private def related_classes(path)
+        known = @related[path]
+        if known
+          return known
+        end
+        related = @subtyping.ancestors(::Roupe::TypeChecker::Types::ClassInstance.new(name: path, arguments: [].freeze)).map { |ancestor| ancestor.name }
+        @definitions.class_definitions.each do |definition|
+          if !related.include?(definition.name) && @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
+            related << definition.name
+          end
+        end
+        @related[path] = related
+        related
+      end
+
+      # Whether the class says `implements` of the interface
+      private def implements?(path, interface_name)
+        definition = @definitions.class_definition(path)
+        definition ? definition.implements.any? { |implemented| implemented.is_a?(::Roupe::TypeChecker::Types::Interface) && implemented.name == interface_name } : false
+      end
+
+      # The classes whose instance variables an object of the class, the module, or the interface can have: those of
+      # `related_classes`, with the superclasses of each, which a class that mixes a module or implements an interface
+      # has too
+      private def field_classes(path)
+        known = @field_classes[path]
+        if known
+          return known
+        end
+        classes = ::Array.new()
+        related_classes(path).each do |related|
+          current = related
+          while current && !classes.include?(current)
+            classes << current
+            definition = @definitions.class_definition(current)
+            superclass = definition ? definition.superclass : nil
+            current = superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? superclass.name : nil
+          end
+        end
+        @field_classes[path] = classes
+        classes
+      end
+
+      # The fields that change of an object of the class, the module, or the interface: its state, of a class of
+      # `extern` that has one, and the `var` instance variables that it can have
+      private def object_families(path)
+        families = ::Array.new()
+        field_classes(path).each do |related|
+          if @verifier.observed?(related)
+            families << @verifier.state_family(related)
+          end
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = variable.kind == :var ? @verifier.instance_family(related, name) : nil
+              if family
+                families << family
+              end
+            end
+          end
+        end
+        families.uniq
+      end
+
+      # Whether a value of the type can be an object of the representation: of `own T` or `unique T`, and not of a
+      # `data`, whose objects have no owners
+      private def owned?(subject)
+        members(subject).any? do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.ownership == :own || member.ownership == :unique) && !@subtyping.immutable?(member.name)
+        end
+      end
+
+      # Whether a parameter of the type can take an object that its method changes without `modifies`: one of
+      # `fresh T`, `unique T`, or `own T`, or of a type parameter, which can be one of them
+      private def takes?(subject)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          [:fresh, :unique, :own].freeze.include?(subject.ownership) || subject.arguments.any? { |argument| takes?(argument) }
+        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+          subject.types.any? { |member| takes?(member) }
+        when ::Roupe::TypeChecker::Types::Record
+          subject.fields.values.any? { |field| takes?(field) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          takes?(subject.base)
+        when ::Roupe::TypeChecker::Types::Variable
+          true
+        else
+          false
+        end
+      end
+
+      # Whether the type has `own` of the class
+      private def owns?(subject, path)
+        case subject
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          (subject.name == path && (subject.ownership == :own || subject.ownership == :unique)) || subject.arguments.any? { |argument| owns?(argument, path) }
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.any? { |member| owns?(member, path) }
+        when ::Roupe::TypeChecker::Types::Tuple
+          subject.types.any? { |member| owns?(member, path) }
+        else
+          false
+        end
+      end
+
+      # The precondition of the called method holds
+      private def check_requires(method, receiver, parameters, locals, location)
+        node = method.node
+        type_context = method.type_context
+        unless node && type_context
+          return
+        end
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RequiresNode)
+            prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location)
+          end
+        end
+      end
+
+      # --- Termination
+      #
+      # A method that calls itself, directly or through other methods, through the blocks of its calls, or through the
+      # methods that take the place of those it calls, says in `decreases` what each of those calls makes smaller, as a
+      # measure does: of `decreases a, b`, a call makes `a` smaller, or keeps it and makes `b` smaller. A term is an
+      # integer, which is not negative where the method begins, a set, of which a smaller one is a subset that is not
+      # the set, or a value of a `data`, of which a smaller one is the value of a field of it, as `Verifier` says. The
+      # terms of the method that is called are read where it begins, with the arguments, and those of the method that
+      # calls where it began.
+
+      # `decreases` of the method where it begins
+      private def method_decreasing(frame)
+        clauses = frame.node.contract.select { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) }
+        if clauses.size > 1
+          error("a method has one `decreases`".freeze, clauses.fetch(1).location)
+        end
+        clause = clauses[0]
+        unless clause && !clause.trusted && !diverges?(frame.method)
+          return nil
+        end
+        labels = ::Hash.new()
+        terms = @verifier.decreases_terms(clause.terms, condition_scope(frame), "a method".freeze, labels)
+        terms ? ::Roupe::TypeChecker::Decreasing.new(clause: clause, terms: terms, labels: labels) : nil
+      end
+
+      # The first `decreases` of the method
+      private def decreases_clause(node)
+        node.contract.find { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) }
+      end
+
+      # Whether the method says `decreases trusted`: that it ends is not proved. Its calls that make it call itself and
+      # the loops of its body, without a lambda or an escaping block, which end, are taken to end.
+      private def trusted_end?(method)
+        node = method.node
+        clause = node ? decreases_clause(node) : nil
+        clause ? clause.trusted : false
+      end
+
+      # Whether the code is of a method that says `decreases trusted`, and not of a lambda or an escaping block in it
+      private def trusting?(context)
+        frame = context.frame
+        frame && context.escaping.nil? ? trusted_end?(frame.method) : false
+      end
+
+      # A call in a method, or in a block of a call there, is of the method: it calls the methods of the program that it
+      # can run, and where the two have `decreases`, that the call makes it smaller is proved, which is reported where
+      # they call each other. `dispatch` is whether the class of the receiver chooses the method that runs, and `call`
+      # is the location of the call, whose text the error says.
+      #
+      # `running` is the methods that a method of `extern` calls back, as its `calls` says, of the receiver.
+      private def check_call_decreases(method, receiver, receiver_type, arguments, values, before, state, dispatch, call, context, running: nil)
+        if method
+          check_diverging_call(method, call, context)
+        end
+        if running
+          running.each { |callback| check_diverging_call(callback, call, context) }
+        end
+        frame = context.frame
+        # The code of a lambda or an escaping block runs where it is called, and calls only `pure` methods
+        unless frame && context.escaping.nil?
+          return
+        end
+        decreasing = frame.decreasing
+        (running || running_methods(method, receiver_type, dispatch)).each do |running|
+          diagnostics = [].freeze
+          clause = decreases_clause(running.node)
+          # A method that says `decreases trusted` is taken to end, and so are the calls of it
+          if decreasing && clause && !clause.trusted && clause.terms.size == decreasing.terms.size && running.type_context
+            owner = @definitions.class_definition(running.owner)
+            # A method of a class that inherits the class of the receiver reads its object as one of its own class
+            object = owner && !running.singleton && !(method && running.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
+            parameters = parameter_bounds(running, arguments, before, values)
+            scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: running.type_context, narrowed: {}.freeze)
+            # The values shown are of the method that calls
+            labels = decreasing.labels
+            count = @diagnostics.size
+            called = @verifier.decreases_terms(clause.terms, scope, "a method".freeze)
+            # The errors of the terms are reported where they are written
+            @diagnostics.slice!(count..)
+            terms = decreasing.clause.terms.map { |term| term.location.text }.join(", ".freeze)
+            runs = method && running.node.equal?(method.node) ? "".freeze : ", which can run `#{method_label(running)}`"
+            text = call.text.gsub(/\s+/, " ".freeze).gsub("( ".freeze, "(".freeze).gsub(" )".freeze, ")".freeze)
+            message = "`decreases #{terms}` of `#{frame.node.name}` does not decrease at the call `#{text}`#{runs}"
+            goal = called ? @verifier.decreasing(called, decreasing.terms) : nil
+            if goal
+              @verifier.report(@verifier.prove(state.facts, goal, labels), message, call, labels)
+            elsif called
+              other = clause.terms.map { |term| term.location.text }.join(", ".freeze)
+              error("`decreases #{terms}` of `#{frame.node.name}` and `decreases #{other}` of `#{method_label(running)}` have terms of different kinds, at the call `#{text}`", call)
+            else
+              error("#{message}: `decreases` of `#{method_label(running)}` is not read there", call)
+            end
+            diagnostics = @diagnostics.slice!(count..)
+          end
+          @method_calls.add(frame.method, running, diagnostics)
+        end
+      end
+
+      # The methods of the program with bodies that a call of the method can run: the method, and where the class of the
+      # receiver chooses, those of its name that the classes that inherit the class of the receiver, mix its module in,
+      # or implement its interface run in its place, as an override or a method that redefines it
+      private def running_methods(method, receiver_type, dispatch)
+        found = ::Array.new()
+        node = method.node
+        if node && node.body
+          found << method
+        end
+        unless dispatch
+          return found
+        end
+        paths = members(receiver_type).filter_map do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::ClassSingleton
+            member.name
+          end
+        end
+        if paths.empty?
+          paths = [method.owner].freeze
+        end
+        paths.uniq.each do |path|
+          dispatched(method, path).each do |running|
+            unless found.any? { |known| known.node.equal?(running.node) }
+              found << running
+            end
+          end
+        end
+        found
+      end
+
+      # The methods of the program with bodies of the name of the method that the class or the module of the path, and
+      # the classes that inherit it, mix it in, or implement it, run
+      private def dispatched(method, path)
+        dispatched_name(method.name, method.singleton, path)
+      end
+
+      private def dispatched_name(name, singleton, path)
+        key = [name, singleton, path].freeze
+        known = @dispatched[key]
+        if known
+          return known
+        end
+        found = ::Array.new()
+        @definitions.class_definitions.each do |definition|
+          related =
+            if singleton
+              definition.name == path || inherits?(definition, path)
+            else
+              @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
+            end
+          unless related
+            next
+          end
+          running = singleton ? singleton_lookup(definition.name, name) : lookup(definition.self_type, name)
+          node = running ? running.method.node : nil
+          if node && node.body && found.none? { |other| other.node.equal?(node) }
+            found << running.method
+          end
+        end
+        @dispatched[key] = found
+        found
+      end
+
+      # The methods of the program with bodies of the name that a method of `extern` calls of a value of the type: those
+      # of the classes of its members and of the classes that inherit them, mix them in, or implement them, and those of
+      # every class of a value that can be any object
+      private def callback_methods(name, subject, having = nil)
+        paths = ::Array.new()
+        members(subject).each do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface
+            paths << [member.name, false].freeze
+          when ::Roupe::TypeChecker::Types::ClassSingleton
+            paths << [member.name, true].freeze
+          when ::Roupe::TypeChecker::Types::Unknown, ::Roupe::TypeChecker::Types::Variable
+            paths << [[:Object].freeze, false].freeze
+          end
+        end
+        found = ::Array.new()
+        paths.uniq.each do |path, singleton|
+          dispatched_name(name, singleton, path).each do |method|
+            if (having.nil? || responding?(method.owner, having)) && found.none? { |known| known.node.equal?(method.node) }
+              found << method
+            end
+          end
+        end
+        found
+      end
+
+      # Whether an object of the class, of the module, or of a class that inherits it or mixes it in has the method:
+      # `with to_str` of `calls`
+      private def responding?(path, name)
+        related_classes(path).any? do |related|
+          definition = @definitions.class_definition(related)
+          below = definition && (related == path || @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path })
+          below && !lookup(definition.self_type, name).nil?
+        end
+      end
+
+      # The calls of the methods of the program that a method of `extern` makes, as its `calls` says, from the state where
+      # it begins: of each element of a sequence, of each member of a set, of each value of a map, of the value of
+      # another term, and of the values of a type. `==`, `eql?`, `hash`, `inspect`, and `to_s` of a `data` that does not
+      # define them call those of its fields, `inspect` for `to_s`, and `inspect` of `Object` calls those of the instance
+      # variables of an object of the program.
+      #
+      # `inferred` has the type arguments of the method that the call takes, as the type of what its block gives.
+      private def check_callbacks(method, receiver, arguments, values, before, state, call, context, inferred, depth = 0)
+        (data_fields(method.name, receiver) + object_fields(method, receiver)).each do |name, field|
+          callback(name, field, before, state, call, context, depth)
+        end
+        node = method.node
+        clauses = node && extern_method?(method) ? node.contract.select { |clause| clause.is_a?(::Roupe::AST::CallsNode) } : [].freeze
+        if clauses.empty? || method.type_context.nil?
+          return
+        end
+        scope = ::Roupe::TypeChecker::SpecScope.new(
+          variables: parameter_bounds(method, arguments, before, values), receiver: receiver, state: state, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}.freeze
+        )
+        clauses.each do |clause|
+          given = clause.type ? callback_type(method, clause.type, receiver, inferred) : block_values(method, clause.target)
+          given &&= ::Roupe::TypeChecker::Types.substitute(given, inferred)
+          rest = given ? nil : rest_arguments(method, clause.target, arguments, values)
+          receivers =
+            if given
+              [[given, @verifier.fresh("given".freeze, given), nil].freeze].freeze
+            elsif rest
+              rest
+            else
+              # The errors of the term are reported where it is written
+              count = @diagnostics.size
+              found = @verifier.callback_receiver(clause.target, scope)
+              @diagnostics.slice!(count..)
+              found ? [found].freeze : [].freeze
+            end
+          receivers.each do |subject, term, fact|
+            known = fact ? state.assume(fact) : state
+            clause.names.each { |name| callback(name, ::Roupe::TypeChecker::Bound.new(term: term, type: subject), before, known, call, context, depth, clause.having) }
+          end
+        end
+      end
+
+      # What a method of `extern` gives its block, as `blk takes elements, object` says, by the indexes of the
+      # parameters of the block: of the state where it begins, which is the state after the arguments, an element of a
+      # sequence, a member of a set, a value of a map, or the value of another term. The method says what the block
+      # keeps, as `blk keeps self`, so that they are of each round.
+      private def given_values(method, during, receiver_type, arguments, values, locals)
+        node = method.node
+        clause = node && extern_method?(method) ? node.contract.find { |found| found.is_a?(::Roupe::AST::TakesNode) } : nil
+        unless clause && method.type_context
+          return {}.freeze
+        end
+        receiver = ::Roupe::TypeChecker::Bound.new(term: during.receiver.bound.term, type: receiver_type)
+        scope = ::Roupe::TypeChecker::SpecScope.new(
+          variables: parameter_bounds(method, arguments, locals, values), receiver: receiver, state: locals, post: nil, result: nil,
+          type_context: method.type_context, narrowed: {}.freeze
+        )
+        given = ::Hash.new()
+        clause.targets.each_with_index do |target, index|
+          # The errors of the term are reported where it is written
+          count = @diagnostics.size
+          found = @verifier.callback_receiver(target, scope)
+          @diagnostics.slice!(count..)
+          if found
+            _type, term, fact = found
+            given[index] = ::Roupe::TypeChecker::Given.new(term: term, fact: fact)
+          end
+        end
+        given
+      end
+
+      # The methods that a call of `name` of the value can run, which a method of `extern` or the syntax calls: those of
+      # the program, and those that a method of `extern` or of a `data` that it runs calls in turn, to a depth
+      private def callback(name, bound, before, state, call, context, depth, having = nil)
+        running = callback_methods(name, bound.type, having)
+        unless running.empty?
+          check_call_decreases(nil, bound, bound.type, [].freeze, {}.freeze, before, state, false, call, context, running: running)
+        end
+        unless depth < 3
+          return
+        end
+        members(bound.type).each do |member|
+          found = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (having.nil? || !lookup(member, having).nil?) ? lookup(member, name) : nil
+          if found && found.method.node && found.method.node.body.nil?
+            check_callbacks(found.method, bound.with(type: member), [].freeze, {}.freeze, before, state, call, context, {}.freeze, depth + 1)
+          end
+        end
+      end
+
+      # The methods of a `data` that call those of its fields, by the names of what they call
+      DATA_CALLBACKS = { "==": :==, "!=": :==, eql?: :eql?, hash: :hash, inspect: :inspect, to_s: :inspect }.freeze
+
+      # The fields of a value of a `data`, with the methods that the method of the name calls of them, where the `data`
+      # does not define it
+      private def data_fields(name, receiver)
+        called = ::Roupe::TypeChecker::Checker::DATA_CALLBACKS[name]
+        unless called
+          return [].freeze
+        end
+        found = ::Array.new()
+        members(receiver.type).each do |member|
+          definition = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
+          defined = definition ? lookup(member, name) : nil
+          unless definition && definition.kind == :data && (defined.nil? || defined.method.node.nil? || defined.method.node.body.nil?)
+            next
+          end
+          mapping = @subtyping.mapping(definition.type_parameters, member.arguments)
+          definition.fields.each do |field|
+            subject = ::Roupe::TypeChecker::Types.substitute(field.type, mapping)
+            reader = @verifier.accessor(member, field.name)
+            term = reader ? reader.read(::Roupe::TypeChecker::Locals.empty(@values), receiver.term) : @verifier.fresh(field.name.to_s, subject)
+            found << [called, ::Roupe::TypeChecker::Bound.new(term: term, type: subject)].freeze
+          end
+        end
+        found
+      end
+
+      # The instance variables of an object of the program whose `inspect` is that of `Object`, which calls `inspect` of
+      # each: those of the class of the receiver and of the classes that inherit it without an `inspect` of their own, with
+      # the type arguments of the receiver, and unknown ones of those classes
+      private def object_fields(method, receiver)
+        unless method.name == :inspect && method.owner == [:Object].freeze && !method.singleton && receiver
+          return [].freeze
+        end
+        found = ::Array.new()
+        members(receiver.type).each do |member|
+          unless member.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            next
+          end
+          related_classes(member.name).each do |related|
+            definition = @definitions.class_definition(related)
+            below = definition && (related == member.name || @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == member.name })
+            instance_type = related == member.name ? member : definition && definition.self_type
+            inspected = below ? lookup(instance_type, :inspect) : nil
+            unless inspected && inspected.method.owner == [:Object].freeze
+              next
+            end
+            unknowns = related == member.name ? {}.freeze : @subtyping.mapping(definition.type_parameters, [].freeze)
+            @subtyping.ancestors(instance_type).each do |ancestor|
+              declared = @definitions.class_definition(ancestor.name)
+              mapping = declared ? @subtyping.mapping(declared.type_parameters, ancestor.arguments) : {}.freeze
+              (declared ? declared.instance_variables.values : [].freeze).each do |variable|
+                subject = ::Roupe::TypeChecker::Types.substitute(::Roupe::TypeChecker::Types.substitute(variable.type, mapping), unknowns)
+                unless found.any? { |_, field| field.type == subject }
+                  found << [:inspect, ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh(variable.name.to_s.delete_prefix("@".freeze), subject), type: subject)].freeze
+                end
+              end
+            end
+          end
+        end
+        found
+      end
+
+      # The type of the values of `calls m of T`, with the type arguments of the receiver and of the call
+      private def callback_type(method, ty, receiver, inferred)
+        subject = ::Roupe::TypeChecker::Types.substitute(@definitions.resolve(ty, method.type_context), inferred)
+        definition = @definitions.class_definition(method.owner)
+        unless definition && receiver
+          return subject
+        end
+        owner = members(receiver.type).filter_map do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @subtyping.ancestors(member).find { |ancestor| ancestor.name == method.owner } : nil
+        end.first
+        ::Roupe::TypeChecker::Types.substitute(subject, @subtyping.mapping(definition.type_parameters, owner ? owner.arguments : [].freeze))
+      end
+
+      # The arguments of a call that the rest parameter of the method takes, where `calls m of objects.elements` names
+      # its elements: those after the parameters before it, and those of a splat, which can be of any parameter
+      private def rest_arguments(method, target, arguments, values)
+        node = method.node
+        rest = node && node.parameters ? node.parameters.rest : nil
+        variable = target.is_a?(::Roupe::AST::Spec::Call) && target.name == :elements && target.arguments.empty? ? target.receiver : nil
+        unless rest.is_a?(::Roupe::AST::RestParameterNode) && variable.is_a?(::Roupe::AST::Spec::Variable) && variable.name == rest.name
+          return nil
+        end
+        before = node.parameters.requireds.size + node.parameters.optionals.size
+        positional = arguments.reject { |argument| argument.is_a?(::Roupe::AST::KeywordHashNode) || argument.is_a?(::Roupe::AST::BlockArgumentNode) }
+        spread = positional.index { |argument| argument.is_a?(::Roupe::AST::SplatNode) }
+        positional.each_with_index.filter_map do |argument, index|
+          if index >= before || (spread && index >= spread)
+            subject = @argument_types[argument] || unknown_type
+            [subject, values[argument] || @verifier.fresh("argument".freeze, subject), nil].freeze
+          end
+        end
+      end
+
+      # The type of the values that the block of the method gives, where `calls m of blk` names the block
+      private def block_values(method, target)
+        node = method.node
+        parameter = node && node.parameters ? node.parameters.block : nil
+        block = method.overloads.fetch(0).block
+        function = block ? block.function : nil
+        if parameter && function.is_a?(::Roupe::TypeChecker::Types::Function) && target.is_a?(::Roupe::AST::Spec::Variable) && target.name == parameter.name
+          function.return_type
+        end
+      end
+
+      # `Cart#add`, or `Cart.create` of a method of the class
+      private def method_label(method)
+        "#{method.owner.join("::".freeze)}#{method.singleton ? ".".freeze : "#".freeze}#{method.name}"
+      end
+
+      # Whether the method may not end: `diverges`
+      private def diverges?(method)
+        node = method.node
+        node ? node.contract.any? { |clause| clause.is_a?(::Roupe::AST::DivergesNode) } : false
+      end
+
+      # Whether the code may not end: a method that `diverges`, the code at the top of a file or in the body of a class,
+      # which runs where the program is loaded, and the body of `ractor`, which no code waits for but by `value`, which
+      # `diverges`, and the blocks of the calls there, but not a lambda or an escaping block, which another method calls
+      private def diverging?(context)
+        frame = context.frame
+        context.unending || (context.escaping.nil? && (frame.nil? || diverges?(frame.method)))
+      end
+
+      # A method that `diverges` has one `diverges`, and no `decreases`, and a method with a formula ends
+      private def check_divergence(method)
+        node = method.node
+        unless node
+          return
+        end
+        clauses = node.contract.select { |clause| clause.is_a?(::Roupe::AST::DivergesNode) }
+        if clauses.empty?
+          return
+        end
+        if clauses.size > 1
+          error("a method has one `diverges`".freeze, clauses.fetch(1).location)
+        end
+        decreasing = decreases_clause(node)
+        if decreasing
+          error("`#{node.name}` `diverges`, and has no `decreases`", decreasing.location)
+        end
+        if node.formula
+          error("`#{node.name}` has a formula, which it returns, so it ends and is not `diverges`", clauses.fetch(0).location)
+        end
+      end
+
+      # A method of `Range` with a block calls it for each element, which does not end where the range has no end, as
+      # `1..` and `1..n` of an `Integer?`, whose type argument has nil. Whether it reports so.
+      private def check_endless(member, method, location, context)
+        unless member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Range].freeze && extern_method?(method) && !method.overloads.fetch(0).block.nil?
+          return false
+        end
+        argument = member.arguments[0]
+        unless argument && subtype?(nil_type, argument) && !diverging?(context)
+          return false
+        end
+        frame = context.frame
+        diverges_hint = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : "".freeze
+        error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges_hint}", location)
+        true
+      end
+
+      # A method of `extern` that calls `succ` of the values of a type until it reaches the end, as `each` of a range does,
+      # may not end where `succ` is of a class of the program, which is not known to reach it, or of a value that is not
+      # known. The classes of the core with `succ`, `Integer`, `String`, and `Symbol`, reach it, and the others raise.
+      private def check_succeeding(member, method, location, context)
+        node = method.node
+        unless node && extern_method?(method) && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && !diverging?(context)
+          return
+        end
+        node.contract.each do |clause|
+          unless clause.is_a?(::Roupe::AST::CallsNode) && clause.type && clause.names.include?(:succ)
+            next
+          end
+          subject = callback_type(method, clause.type, ::Roupe::TypeChecker::Bound.new(term: nil, type: member), {}.freeze)
+          unknown_function = members(subject).find do |value|
+            case value
+            when ::Roupe::TypeChecker::Types::Nil, ::Roupe::TypeChecker::Types::Literal, ::Roupe::TypeChecker::Types::Bool, ::Roupe::TypeChecker::Types::Bottom
+              false
+            when ::Roupe::TypeChecker::Types::ClassInstance
+              declaration = @definitions.environment.declaration(value.name)
+              !(declaration && declaration.extern)
+            else
+              true
+            end
+          end
+          if unknown_function
+            frame = context.frame
+            diverges_hint = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : "".freeze
+            error("`#{method.name}` of `#{member}` calls `succ` of `#{unknown_function}` until it reaches the end, which is not known to come#{diverges_hint}", location)
+            return
+          end
+        end
+      end
+
+      # The objects that the block of a call keeps, as the method says: the receiver, and the arguments of the
+      # parameters, of the types of the parameters
+      private def keeping_targets(name, kept, during, positional, keywords, parameters, values, splat, locals, typing)
+        positional_parameters = parameters.requireds + parameters.optionals
+        kept.filter_map do |object|
+          if object.name == :self
+            next during ? during.receiver.with(method_name: name) : nil
+          end
+          argument = nil
+          if object.index
+            declared = positional_parameters[object.index]
+            argument = splat ? nil : positional[object.index]
+          else
+            declared = parameters.required_keywords[object.name] || parameters.optional_keywords[object.name]
+            if keywords
+              keywords.elements.each do |element|
+                key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
+                if key.is_a?(::Roupe::AST::SymbolNode) && key.value == object.name
+                  argument = element.value
+                end
+              end
+            end
+          end
+          ty = declared ? prepared(declared, typing) : unknown_type
+          term = argument ? values[argument] || simple_value(argument, locals) : nil
+          ::Roupe::TypeChecker::Keeping.new(
+            bound: ::Roupe::TypeChecker::Bound.new(term: term || @verifier.fresh(object.name.to_s, ty), type: ty),
+            label: argument ? "`#{text_of(argument)}`" : "`#{object.name}`", method_name: name
+          )
+        end
+      end
+
+      # The objects that the block keeps, with their states where a round begins, where it changes a field or calls a
+      # method that can. The block of the method, which the block can call, keeps what the method says only.
+      private def keeping_round(node, fields, families, locals, context, during)
+        unless during && !during.kept.empty? && (!fields.empty? || !families.empty?)
+          return [].freeze
+        end
+        hint = "".freeze
+        frame = context.frame
+        parameter = frame && frame.node.parameters ? frame.node.parameters.block : nil
+        if parameter && calls_block?(node.body, locals)
+          hint = ": it calls the block of `#{frame.method.name}`, which keeps what `#{frame.method.name}` says, as `#{parameter.name} keeps self`"
+        end
+        during.kept.map do |keeping|
+          pairs = kept_state(keeping.bound, locals).map { |family, object| [family, object, locals.read(family, object)].freeze }
+          keeping.with(pairs: pairs, hint: hint)
+        end
+      end
+
+      # The fields and the states of an object that a block keeps: its state, of a class of `extern` that has one, its
+      # `var` instance variables, and those of the objects in its instance variables of `own T` and `unique T`, which
+      # are of its representation, to a depth that does not depend on the classes, so that a caller keeps what a method
+      # of a class that inherits the class of its receiver reads. An enumerator, as that of `each_with_index`, reads an
+      # array that is not known, and a frozen object does not change.
+      private def kept_state(bound, locals, depth = 2)
+        pairs = ::Array.new()
+        members(bound.type).each do |member|
+          # A frozen object does not change
+          unless named?(member) && !(member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen)
+            next
+          end
+          if [[:Enumerator].freeze, [:IndexedEnumerator].freeze].freeze.include?(member.name)
+            array = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [unknown_type].freeze)
+            pairs << [@verifier.state_family([:Array].freeze), @verifier.fresh("array".freeze, array)].freeze
+            next
+          end
+          object_families(member.name).each { |family| pairs << [family, bound.term].freeze }
+          unless depth > 0
+            next
+          end
+          field_classes(member.name).each do |related|
+            definition = @definitions.class_definition(related)
+            unless definition
+              next
+            end
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owned?(variable.type)
+                pairs.concat(kept_state(::Roupe::TypeChecker::Bound.new(term: locals.read(family, bound.term), type: variable.type), locals, depth - 1))
+              end
+            end
+          end
+        end
+        pairs.uniq
+      end
+
+      # That a round of the block has not changed the objects that the method of its call says it keeps, where the
+      # round ends and at `next`
+      private def check_keeping(locals, context, place, location)
+        context.keeping.each do |keeping|
+          if keeping.pairs.empty?
+            next
+          end
+          goal = ::Roupe::TypeChecker::SMT.conjunction(keeping.pairs.map { |family, object, start| ::Roupe::TypeChecker::SMT.equality(locals.read(family, object), start) })
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}.freeze),
+            "the block of `#{keeping.method_name}` can change #{keeping.label} #{place}, and `#{keeping.method_name}` says that its block keeps it#{keeping.hint}",
+            location, {}.freeze
+          )
+        end
+      end
+
+      # What the block of the method keeps where it is called, as `blk keeps self` says, with the values in the state:
+      # it is the code of the caller, which shows that it does not change them
+      private def held_state(locals, context)
+        frame = context.frame
+        block = frame ? frame.method.overloads.fetch(0).block : nil
+        unless block
+          return [].freeze
+        end
+        state = ::Array.new()
+        block.kept.each do |object|
+          bound = held_object(object, frame, context)
+          if bound
+            kept_state(bound, locals).each { |family, term| state << [family, term, locals.read(family, term)].freeze }
+          end
+        end
+        state
+      end
+
+      # Where a round of a block that calls the block of the method begins, what the method keeps is as it was before
+      # the call, where the rounds before changed it only by the block of the method, which keeps it
+      private def held_rounds(inner, before, node, fields, during, context)
+        held = held_state(before, context)
+        if held.empty? || !calls_block?(node.body, before)
+          return inner
+        end
+        changed = changed_families(node.body, before, context, false) + fields.filter_map { |field| before.own_family(field) }
+        if during
+          changed += during.families
+        end
+        held.reduce(inner) do |current, (family, object, value)|
+          changed.include?(family) ? current : current.assume(::Roupe::TypeChecker::SMT.equality(current.read(family, object), value))
+        end
+      end
+
+      # The object of `self` or of a parameter of the method, as it was where the method began
+      private def held_object(object, frame, context)
+        entry = frame.entry
+        if object.name == :self
+          return entry.receiver ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(entry.receiver), type: context.self_type) : nil
+        end
+        local = entry.variables[object.name]
+        local && local.value ? ::Roupe::TypeChecker::Bound.new(term: local.value, type: local.declared || local.current) : nil
+      end
+
+      # A block of the method given to a call whose method keeps objects keeps them only where the method says that its
+      # block keeps them too
+      private def check_kept_given(targets, callee, given, locals, context, location)
+        held = held_state(locals, context)
+        frame = context.frame
+        targets.each do |target|
+          pairs = kept_state(target.bound, locals)
+          if pairs.empty?
+            next
+          end
+          goal = ::Roupe::TypeChecker::SMT.conjunction(pairs.map do |family, object|
+            ::Roupe::TypeChecker::SMT.disjunction(held.filter_map { |held_family, held_object, value| held_family == family ? ::Roupe::TypeChecker::SMT.equality(object, held_object) : nil })
+          end)
+          described = frame ? "`#{frame.method.name}` does not say that `#{given}` keeps it" : "nothing says that `#{given}` keeps it"
+          @verifier.report(
+            @verifier.prove(locals.facts, goal, {}.freeze), "`#{given}` is given to `#{callee}`, whose block keeps #{target.label}, and #{described}", location, {}.freeze
+          )
+        end
+      end
+
+      # A method that `diverges` is called where the code may not end
+      private def check_diverging_call(method, call, context)
+        unless diverges?(method) && !diverging?(context)
+          return
+        end
+        frame = context.frame
+        text = "`#{method_label(method)}` may not end (`diverges`)"
+        if frame && context.escaping.nil?
+          error("#{text}, so `#{frame.node.name}`, which calls it, says `diverges` too", call)
+        else
+          error("#{text}, and a lambda or an escaping block ends", call)
+        end
+      end
+
+      # The terms of `decreases` of a loop where a round begins, which the round makes smaller. A loop without one may
+      # not end, where the code may not.
+      private def loop_decreasing(contract, round, location, context)
+        clauses = contract.select { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) }
+        if clauses.size > 1
+          error("a loop has one `decreases`".freeze, clauses.fetch(1).location)
+        end
+        clause = clauses[0]
+        frame = context.frame
+        unless clause
+          if trusting?(context)
+            # A round is read as a call of the method itself, which its `decreases trusted` takes to end
+            @method_calls.add(frame.method, frame.method, [].freeze)
+          elsif !diverging?(context)
+            if frame && context.escaping.nil?
+              error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
+            else
+              error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends".freeze, location)
+            end
+          end
+          return nil
+        end
+        if clause.trusted
+          @trusted_loops << location
+          return nil
+        end
+        terms = @verifier.decreases_terms(clause.terms, state_scope(round, type_context(context)), "a loop".freeze)
+        terms ? ::Roupe::TypeChecker::Decreasing.new(clause: clause, terms: terms, labels: {}.freeze) : nil
+      end
+
+      # That the round of a loop has made its terms of `decreases` smaller, where it ends and at `next`
+      private def check_loop_decreases(locals, context, place)
+        decreasing = context.loop_decreasing
+        unless decreasing
+          return
+        end
+        clause = decreasing.clause
+        labels = ::Hash.new()
+        count = @diagnostics.size
+        terms = @verifier.decreases_terms(clause.terms, state_scope(locals, type_context(context)), "a loop".freeze, labels)
+        # The errors of the terms are reported where the round begins
+        @diagnostics.slice!(count..)
+        goal = terms ? @verifier.decreasing(terms, decreasing.terms) : nil
+        if goal
+          text = clause.terms.map { |term| term.location.text }.join(", ".freeze)
+          @verifier.report(@verifier.prove(locals.facts, goal, labels), "`decreases #{text}` of the loop does not decrease #{place}", clause.location, labels)
+        end
+      end
+
+      # The methods that call each other have `decreases`, with as many terms, which each call between them makes
+      # smaller, and a method that does not call itself has no `decreases`. The calls are those that the checks of the
+      # tasks have read, in `outcomes`, in the order of the tasks.
+      #
+      # A method that says `decreases trusted` is taken to end: the calls through it are not of methods that call each
+      # other. It calls itself, or has a loop without `decreases`, whose rounds are read as calls of itself.
+      def check_terminations(outcomes)
+        outcomes.each { |outcome| @method_calls.read(outcome.calls) }
+        all_grouped, all_alone = @method_calls.groups
+        all_alone.each do |method|
+          if trusted_end?(method) && !diverges?(method)
+            error(
+              "`#{method_label(method)}` does not call itself, and has no loop without `decreases`, so it has no `decreases trusted`",
+              decreases_clause(method.node).location
+            )
+          end
+        end
+        trusting = all_grouped.flat_map { |group| group.select { |method| trusted_end?(method) } }
+        grouped, alone = @method_calls.groups(trusting)
+        grouped.each do |group|
+          # A method that does not diverge and calls one that does is an error at the call, so a group with one is
+          # left to them
+          if group.any? { |method| diverges?(method) }
+            next
+          end
+          clauses = group.map { |method| decreases_clause(method.node) }
+          group.each_with_index do |method, index|
+            clause = clauses.fetch(index)
+            unless clause
+              others = group.reject { |member| member.node.equal?(method.node) }.map { |member| "`#{method_label(member)}`" }
+              through = others.empty? ? "".freeze : " through #{others.join(", ".freeze)}"
+              error("`#{method_label(method)}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", method.node.name_location)
+              next
+            end
+            if clauses.any? { |other| other && other.terms.size != clause.terms.size }
+              error("the methods that call each other have as many terms in `decreases`".freeze, clause.location)
+            end
+          end
+          @method_calls.sites(group).each do |site|
+            site.diagnostics.each do |diagnostic|
+              unless @diagnostics.include?(diagnostic)
+                @diagnostics << diagnostic
+              end
+            end
+          end
+        end
+        alone.each do |method|
+          clause = decreases_clause(method.node)
+          unless clause && !clause.trusted && !diverges?(method)
+            next
+          end
+          # It calls itself only through methods that are taken to end
+          group = all_grouped.find { |members| members.any? { |member| member.node.equal?(method.node) } }
+          through = group ? group.select { |member| trusted_end?(member) } : [].freeze
+          if through.empty?
+            error("`#{method_label(method)}` does not call itself, and has no `decreases`", clause.location)
+          else
+            names = through.map { |member| "`#{method_label(member)}`" }.join(", ".freeze)
+            error("`#{method_label(method)}` calls itself only through #{names}, which `decreases trusted` takes to end, so it has no `decreases`", clause.location)
+          end
+        end
+      end
+
+      # The fields and the objects that a call of the method changes: those of its `modifies`, and the one of a writer
+      private def footprint(method, receiver, parameters, locals)
+        changes = ::Array.new()
+        attribute = method.attribute
+        if attribute && method.name.to_s.end_with?("=".freeze)
+          # The instance variable is of the class that declares the writer, which the class of the receiver can inherit
+          family = @verifier.instance_family(method.owner, attribute)
+          if family
+            changes << [family, receiver.term].freeze
+          end
+          return changes
+        end
+        node = method.node
+        unless node
+          return changes
+        end
+        # `initialize`, which `super` calls, assigns the `var` instance variables of its class
+        definition = method.name == :initialize && !method.singleton ? @definitions.class_definition(method.owner) : nil
+        if definition
+          definition.instance_variables.each do |name, variable|
+            family = variable.kind == :var ? @verifier.instance_family(method.owner, name) : nil
+            if family
+              changes << [family, receiver.term].freeze
+            end
+          end
+        end
+        # A method of an observed class that is not `pure` changes the state of its receiver
+        if @verifier.observed?(method.owner) && !node.pure
+          changes << [@verifier.state_family(method.owner), receiver.term].freeze
+          return changes
+        end
+        modifies_targets(node).each { |written| changes.concat(target_changes(written, method, receiver, parameters, locals)) }
+        changes
+      end
+
+      # What the `modifies` of the method names
+      private def modifies_targets(node)
+        node.contract.flat_map { |clause| clause.is_a?(::Roupe::AST::ModifiesNode) ? clause.targets : [].freeze }
+      end
+
+      # Whether the method says `modifies self`: it changes its receiver as a whole
+      private def modifies_self?(method)
+        node = method.node
+        node ? modifies_targets(node).any? { |target| target.is_a?(::Roupe::AST::Spec::Self) } : false
+      end
+
+      # The fields and the objects that change by one target of the `modifies` of the method
+      private def target_changes(written, method, receiver, parameters, locals)
+        changes = ::Array.new()
+        target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
+        case target
+        when ::Roupe::AST::Spec::Self
+          # Every field of the receiver, which is an object of its class or of one that inherits it
+          changes.concat(object_changes(receiver.type, receiver.term))
+        when ::Roupe::AST::Spec::InstanceVariable
+          target_receiver = target.receiver
+          case target_receiver
+          when nil
+            family = @verifier.instance_family(method.owner, target.name)
+            found = family ? @values.family(family) : nil
+            if family && found
+              # A `var` instance variable is assigned, and the object in a `let` one changes
+              if found.mutable
+                changes << [family, receiver.term].freeze
+              else
+                changes.concat(object_changes(found.type, locals.read(family, receiver.term)))
+              end
+            end
+          when ::Roupe::AST::Spec::Variable
+            parameter = parameters[target_receiver.name]
+            parameter_type = parameter ? parameter.type : nil
+            family = parameter_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @verifier.instance_family(parameter_type.name, target.name) : nil
+            if parameter && family
+              changes << [family, parameter.term].freeze
+            end
+          when ::Roupe::AST::Spec::InstanceVariable
+            holder = @verifier.instance_family(method.owner, target_receiver.name)
+            found = holder ? @values.family(holder) : nil
+            held_type = found ? found.type : nil
+            family = held_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @verifier.instance_family(held_type.name, target.name) : nil
+            if holder && family
+              changes << [family, locals.read(holder, receiver.term)].freeze
+            end
+          end
+        when ::Roupe::AST::Spec::Variable
+          parameter = parameters[target.name]
+          if parameter
+            changes.concat(object_changes(parameter.type, parameter.term))
+          end
+        end
+        changes
+      end
+
+      # The fields of an object of the type, or its state, which change when the object changes: those of its class,
+      # of the classes that the class inherits, and of the classes that inherit it, which the object can be of
+      private def object_changes(subject, object)
+        changes = ::Array.new()
+        members(subject).each do |member|
+          if named?(member)
+            object_families(member.name).each { |family| changes << [family, object].freeze }
+          end
+        end
+        changes.uniq
+      end
+
+      # The objects that a call of the method changes as wholes, with what they own: the parameters and the objects in
+      # the `let` instance variables that its `modifies` names, and the receiver of `modifies self`
+      private def changed_objects(method, receiver, parameters, locals)
+        node = method.node
+        unless node
+          return [].freeze
+        end
+        modifies_targets(node).flat_map { |written| target_objects(written, method, receiver, parameters, locals) }
+      end
+
+      # The object that changes as a whole by one target of the `modifies` of the method
+      private def target_objects(written, method, receiver, parameters, locals)
+        objects = ::Array.new()
+        target = model_target(written, method.owner, ->(name) { parameter_type(parameters, name) })
+        case target
+        when ::Roupe::AST::Spec::Self
+          objects << receiver
+        when ::Roupe::AST::Spec::InstanceVariable
+          family = target.receiver.nil? ? @verifier.instance_family(method.owner, target.name) : nil
+          found = family ? @values.family(family) : nil
+          if family && found && !found.mutable
+            objects << ::Roupe::TypeChecker::Bound.new(term: locals.read(family, receiver.term), type: found.type)
+          end
+        when ::Roupe::AST::Spec::Variable
+          parameter = parameters[target.name]
+          if parameter
+            objects << parameter
+          end
+        end
+        objects
+      end
+
+      # A method changes what a shared object owns only when it creates the object, or has it in its `modifies` as a
+      # whole: a parameter, the object in a `let` instance variable, or `self`
+      private def check_object_covered(frame, locals, object, method, location)
+        described = uncovered_object(frame, locals, object)
+        if described
+          error("`#{method.name}` changes what #{described} owns, which is not in the `modifies` of `#{frame.method.name}`", location)
+        end
+      end
+
+      # A method calls a method with `modifies self` on `self` only when it says `modifies self` too, as the call
+      # changes the instance variables that the classes that inherit its class have, and on a shared object only when
+      # it creates the object, or has it in its `modifies` as a whole
+      private def check_whole_covered(frame, locals, object, method, location)
+        self_value = frame.entry.receiver
+        if self_value && object == ::Roupe::TypeChecker::SMT.name(self_value)
+          unless frame.footprint.whole
+            error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
+          end
+          return
+        end
+        described = uncovered_object(frame, locals, object)
+        if described
+          error("`#{method.name}` changes #{described}, which is not in the `modifies` of `#{frame.method.name}`", location)
+        end
+      end
+
+      # The words for a shared object that the method does not change as a whole, or nil for one that it does: one
+      # that it creates, or that it has in its `modifies` as a whole, a parameter, the object in a `let` instance
+      # variable, or `self`
+      private def uncovered_object(frame, locals, object)
+        if object.is_a?(::Roupe::TypeChecker::SMT::Name) && locals.fresh.include?(object.name)
+          return nil
+        end
+        entry = frame.entry
+        footprint = frame.footprint
+        own_receiver = entry.receiver
+        if own_receiver && object == ::Roupe::TypeChecker::SMT.name(own_receiver) && footprint.whole
+          return nil
+        end
+        named = nil
+        entry.variables.each do |variable, local|
+          if local.value == object
+            if footprint.objects.include?(variable)
+              return nil
+            end
+            named = named || variable.to_s
+          end
+        end
+        self_value = entry.receiver
+        definition = @definitions.class_definition(frame.method.owner)
+        if self_value && definition
+          instance_fields(definition).each do |field|
+            if field.variable.kind == :let && object == entry.read(field.family, ::Roupe::TypeChecker::SMT.name(self_value))
+              if footprint.held.include?(field.name) || owns_all?(field.variable.type)
+                return nil
+              end
+              named = named || field.name.to_s
+            end
+          end
+        end
+        named ? "`#{named}`" : "a shared object".freeze
+      end
+
+      # The method changes only `self`, the objects created in it, and the objects in its `modifies`
+      private def check_covered(frame, locals, family, object, method, location)
+        state = @verifier.state_class(family)
+        field = family.split("@".freeze).fetch(-1)
+        name = :"@#{field}"
+        entry = frame.entry
+        self_value = entry.receiver
+        if self_value && object == ::Roupe::TypeChecker::SMT.name(self_value) && frame.footprint.whole
+          return
+        end
+        if state.nil? && self_value && object == ::Roupe::TypeChecker::SMT.name(self_value)
+          owner = @definitions.class_definition(frame.method.owner)
+          declared = owner ? instance_fields(owner).any? { |field| field.family == family } : false
+          if declared && (frame.initializer || frame.footprint.fields.any? { |field| @verifier.instance_family(frame.method.owner, field) == family })
+            return
+          end
+          if declared
+            error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
+          else
+            # An instance variable of a class that inherits the class of the method
+            error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
+          end
+          return
+        end
+        if object.is_a?(::Roupe::TypeChecker::SMT::Name) && locals.fresh.include?(object.name)
+          return
+        end
+        footprint = frame.footprint
+        entry.variables.each do |variable, local|
+          if local.value == object && (footprint.objects.include?(variable) || (state.nil? && footprint.object_fields.include?([variable, name].freeze)))
+            return
+          end
+        end
+        footprint.field_paths.each do |holder, held|
+          holder_family = entry.own_family(holder)
+          if state.nil? && self_value && holder_family && held == name && object == entry.read(holder_family, ::Roupe::TypeChecker::SMT.name(self_value))
+            return
+          end
+        end
+        class_name = frame.method.owner
+        definition = @definitions.class_definition(class_name)
+        if self_value && definition
+          receiver = ::Roupe::TypeChecker::SMT.name(self_value)
+          covered = instance_fields(definition).any? do |field|
+            in_field = object == entry.read(field.family, receiver) || object == locals.read(field.family, receiver)
+            # The object in an instance variable of `modifies`, or of the representation of `self`
+            in_field && (footprint.held.include?(field.name) || owns_all?(field.variable.type))
+          end
+          if covered
+            return
+          end
+        end
+        # The parameter or the instance variable of `self` that has the object, which `modifies` can name
+        named = nil
+        entry.variables.each do |variable, local|
+          if named.nil? && local.value == object && local.declared.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            named = variable.to_s
+          end
+        end
+        if named.nil? && self_value && definition
+          instance_fields(definition).each do |field|
+            if named.nil? && field.variable.kind == :let && object == entry.read(field.family, ::Roupe::TypeChecker::SMT.name(self_value))
+              named = field.name.to_s
+            end
+          end
+        end
+        if state
+          described = named ? "`#{named}`" : "an object of `#{state.join("::".freeze)}`"
+          error("`#{method.name}` changes #{described}, which is not in the `modifies` of `#{frame.method.name}`", location)
+        else
+          error("`#{method.name}` modifies `#{name}` of an object that is not in the `modifies` of `#{frame.method.name}`", location)
+        end
+      end
+
+      # The objects in the instance variables of the object that are of its representation
+      private def owned_parts(subject, object, locals)
+        parts = ::Array.new()
+        related_classes(subject.name).each do |related|
+          definition = @definitions.class_definition(related)
+          if definition
+            definition.instance_variables.each do |name, variable|
+              family = @verifier.instance_family(related, name)
+              if family && owns_all?(variable.type)
+                parts << locals.read(family, object)
+              end
+            end
+          end
+        end
+        parts
+      end
+
+      # The instance variables of the objects of the class, each with its field: those that the class declares, and those
+      # of its superclasses, whose methods the objects have
+      private def instance_fields(definition)
+        fields = ::Array.new()
+        seen = ::Array.new()
+        current = definition
+        while current && !seen.include?(current.name)
+          seen << current.name
+          current.instance_variables.each do |name, variable|
+            family = @verifier.instance_family(current.name, name)
+            if family
+              fields << ::Roupe::TypeChecker::InstanceField.new(name: name, variable: variable, family: family)
+            end
+          end
+          superclass = current.superclass
+          current = superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        end
+        fields
+      end
+
+      # Whether the objects of the type are of the representation
+      private def owns_all?(subject)
+        classes = members(subject).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        !classes.empty? && classes.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :own }
+      end
+
+      # Whether a call of the method needs the invariants of the class where it begins: one that is not `pure`, or that
+      # can run a `pure def` of `self`
+      private def needs_invariants?(method, receiver, receiver_type, receiver_value, locals, context)
+        frame = context.frame
+        unless frame
+          return false
+        end
+        unless pure_call?(method, receiver_type)
+          return true
+        end
+        self_value = locals.receiver
+        on_self = receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode) || (!self_value.nil? && receiver_value == ::Roupe::TypeChecker::SMT.name(self_value))
+        reads_self?(method, on_self, frame, context)
+      end
+
+      # What the methods that a call with a block can run do while the block runs: the fields that a call of them can
+      # change, as `changed_by` says, and whether one of them needs the invariants of the class
+      private def during_call(found, receiver, receiver_value, locals, context)
+        families = ::Array.new()
+        keeps = false
+        found.each do |member, method|
+          # What the receiver owns is of its class, which can inherit the method
+          definition = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(member.name) : nil
+          definition ||= @definitions.class_definition(method.owner)
+          if definition && !pure_call?(method, member)
+            families.concat(changed_by(definition, method))
+          end
+          keeps ||= needs_invariants?(method, receiver, member, receiver_value, locals, context)
+        end
+        types = found.map { |member, method| member }
+        self_value = receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode) ? locals.receiver : nil
+        term = receiver_value || (self_value ? ::Roupe::TypeChecker::SMT.name(self_value) : nil)
+        bound = ::Roupe::TypeChecker::Bound.new(term: term || @verifier.fresh("receiver".freeze, ::Roupe::TypeChecker::Types.union(types)), type: ::Roupe::TypeChecker::Types.union(types))
+        label = receiver ? "`#{text_of(receiver)}`" : "`self`".freeze
+        ::Roupe::TypeChecker::During.new(
+          families: families.uniq, keeps: keeps, receiver: ::Roupe::TypeChecker::Keeping.new(bound: bound, label: label), callee: method_label(found.fetch(0)[1])
+        )
+      end
+
+      # A reader, a method of `extern` marked `pure`, and the methods of the values that do not change
+      # Whether the call of the method that changes nothing can run a `pure def` of `self`, which reads the fields with
+      # the invariants, as every method does where it begins: a `pure def` of the program, which reads `self` from any
+      # object that has it, and one without a body too, as an `abstract def` and a method of an interface, whose bodies
+      # are in other classes. No other object has `self` in an `initialize` that does not give it, where it is a method of
+      # `self` only. The invariants hold all through a `pure def` that is checked, which changes nothing.
+      private def reads_self?(method, on_self, frame, context)
+        called = method.node
+        unless called && called.pure && !extern_method?(method)
+          return false
+        end
+        if frame.initializer
+          return on_self || gives_self?(frame.node, context) ? true : false
+        end
+        !(frame.node.pure && !frame.node.trusted)
+      end
+
+      # Whether `initialize` can give `self` to another object, which is known once for its body
+      private def gives_self?(node, context)
+        unless @giving.key?(node)
+          class_name = context.class_name
+          definition = class_name ? @definitions.class_definition(class_name) : nil
+          @giving[node] = definition ? given?(node.body, definition.self_type) : true
+        end
+        @giving.fetch(node)
+      end
+
+      # Whether the code reads `self` as a value, calls a method of `self` that is of the program or that returns `self`,
+      # calls `super`, or has a block or a lambda, which reads `self` where it runs
+      private def given?(value, self_type)
+        case value
+        when ::Roupe::AST::SelfNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::BlockNode, ::Roupe::AST::BlockArgumentNode, ::Roupe::AST::SuperNode, ::Roupe::AST::YieldNode
+          true
+        when ::Roupe::AST::CallNode
+          if value.receiver.nil?
+            found = lookup(self_type, value.name)
+            method = found ? found.method : nil
+            declaration = method ? @definitions.environment.declaration(method.owner) : nil
+            # A reader, a writer, and a method of the core that returns another value, as `puts`, keep `self`
+            kept = method && (method.attribute || (declaration && declaration.extern && method.overloads.none? { |overload| overload.return_type.is_a?(::Roupe::TypeChecker::Types::SelfType) }))
+            unless kept
+              return true
+            end
+          end
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        when ::Array
+          value.any? { |element| given?(element, self_type) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::RactorNode
+          # The body of `ractor` has the Ractor as `self`
+          false
+        when ::Data
+          value.to_h.each_value.any? { |field| given?(field, self_type) }
+        else
+          false
+        end
+      end
+
+      private def pure_call?(method, receiver_type)
+        node = method.node
+        if node && node.pure
+          return true
+        end
+        if method.attribute && !method.name.to_s.end_with?("=".freeze)
+          return true
+        end
+        # `with` of `data` creates an object
+        if method.name == :with && @subtyping.immutable?(method.owner)
+          return true
+        end
+        members(receiver_type).all? do |member|
+          case member
+          when ::Roupe::TypeChecker::Types::Nil, ::Roupe::TypeChecker::Types::Bool, ::Roupe::TypeChecker::Types::Literal
+            true
+          when ::Roupe::TypeChecker::Types::ClassInstance
+            [[:Integer].freeze, [:Float].freeze, [:Symbol].freeze, [:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze].freeze.include?(member.name)
+          else
+            false
+          end
+        end
+      end
+
+      # The values of the parameters of the method: the values of the arguments that the checker knows, and new values
+      # of the types of the others. The arguments are those of a call, or nil where the method is read without one, of
+      # any arguments. A call that does not give an optional parameter gives it its default value, which is known where
+      # it is a literal of nil, a boolean, a symbol, or an integer.
+      private def parameter_bounds(method, arguments, locals, values)
+        bounds = ::Hash.new()
+        node = method.node
+        parameters = node ? node.parameters : nil
+        unless parameters
+          return bounds
+        end
+        method_type = method.overloads.fetch(0)
+        method_parameters = method_type.parameters
+        # The contract reads a value of a type parameter of the method or its class as one of its upper bound
+        owner = @definitions.class_definition(method.owner)
+        upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [].freeze, method_type.type_parameters)
+        given = arguments || [].freeze
+        last = given[-1]
+        keywords = last.is_a?(::Roupe::AST::KeywordHashNode) ? last : nil
+        positional = keywords ? given.take(given.size - 1) : given
+        splat = positional.any? { |argument| argument.is_a?(::Roupe::AST::SplatNode) }
+        types = method_parameters.requireds + method_parameters.optionals
+        names = ::Array.new()
+        parameters.requireds.each { |parameter| names << (parameter.is_a?(::Roupe::AST::RequiredParameterNode) ? parameter.name : nil) }
+        defaults = ::Hash.new()
+        parameters.optionals.each do |parameter|
+          names << parameter.name
+          defaults[parameter.name] = parameter.value
+        end
+        names.each_with_index do |name, index|
+          if name
+            declared = @subtyping.bounded_by(types[index] || unknown_type, upper_bounds)
+            argument = splat ? nil : positional[index]
+            value = argument ? values[argument] || simple_value(argument, locals) : nil
+            if arguments && !splat && index >= positional.size
+              value = literal_term(defaults[name])
+            end
+            bounds[name] = ::Roupe::TypeChecker::Bound.new(term: value || @verifier.fresh(name.to_s, declared), type: declared)
+          end
+        end
+        # An array of the arguments after those, which is not known
+        rest = parameters.rest
+        if rest.is_a?(::Roupe::AST::RestParameterNode) && rest.name
+          array = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)].freeze)
+          bounds[rest.name] = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh(rest.name.to_s, array), type: array)
+        end
+        # A keyword that `**options` can give is not known to be left out
+        spread = keywords ? keywords.elements.any? { |element| !element.is_a?(::Roupe::AST::AssocNode) } : false
+        parameters.keywords.each do |parameter|
+          declared = @subtyping.bounded_by(method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type, upper_bounds)
+          value = nil
+          written = false
+          if keywords
+            keywords.elements.each do |element|
+              key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
+              if element.is_a?(::Roupe::AST::AssocNode) && key.is_a?(::Roupe::AST::SymbolNode) && key.value == parameter.name
+                value = values[element.value] || simple_value(element.value, locals)
+                written = true
+              end
+            end
+          end
+          if arguments && !written && !spread && parameter.is_a?(::Roupe::AST::OptionalKeywordParameterNode)
+            value = literal_term(parameter.value)
+          end
+          bounds[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: value || @verifier.fresh(parameter.name.to_s, declared), type: declared)
+        end
+        bounds
+      end
+
+      # The term of a literal of nil, a boolean, a symbol, or an integer, which does not depend on the state where it is
+      # written, and nil of another expression
+      private def literal_term(node)
+        case node
+        when ::Roupe::AST::NilNode, ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode, ::Roupe::AST::SymbolNode, ::Roupe::AST::IntegerNode
+          simple_value(node, ::Roupe::TypeChecker::Locals.empty(@values))
+        end
+      end
+
+      # `self` of the state, whose instance variables `@x` are
+      private def receiver_bound(locals)
+        receiver = locals.receiver
+        owner = locals.owner
+        definition = owner ? @definitions.class_definition(owner) : nil
+        # `self` of a class with type parameters is of the class with them, so that a model of `T` is read as `T`
+        self_type = definition ? definition.self_type : nil
+        receiver && self_type ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.name(receiver), type: self_type) : nil
+      end
+
+      private def variable_bounds(locals)
+        bounds = ::Hash.new()
+        locals.variables.each do |name, local|
+          # The contract reads a value of a type parameter as one of its upper bound
+          bounds[name] = ::Roupe::TypeChecker::Bound.new(term: local.value, type: @subtyping.bounded(local.current))
+        end
+        bounds
+      end
+
+      private def type_context(context)
+        ::Roupe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: context.variables)
+      end
+
+      # The names of a formula in the code: the variables, `self`, and the state there
+      private def state_scope(locals, type_context)
+        ::Roupe::TypeChecker::SpecScope.new(variables: variable_bounds(locals), receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
+      end
+
+      # The term of a formula. With `report`, its errors are reported, and without it, a formula with errors is nil:
+      # its errors are reported where it is read first.
+      private def translate(node, scope, labels, report)
+        count = @diagnostics.size
+        term = @verifier.formula(node, scope, labels)
+        if !report && @diagnostics.size > count
+          @diagnostics.slice!(count..)
+          return nil
+        end
+        term
+      end
+
+      # The term of a postcondition of a method after a call of it, where it is a fact: it says what is known of the
+      # strings that the block of the call gives. A formula with errors is nil, as they are reported where it is declared.
+      private def translate_given(node, scope)
+        count = @diagnostics.size
+        term = @verifier.given_formula(node, scope, ::Hash.new())
+        if @diagnostics.size > count
+          @diagnostics.slice!(count..)
+          return nil
+        end
+        term
+      end
+
+      # Reports `message` unless the facts imply the formula
+      private def prove_formula(locals, node, scope, message, location)
+        labels = ::Hash.new()
+        term = translate(node, scope, labels, false)
+        if term
+          @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
+        end
+      end
+
+      # Reports `message` unless the facts where the method leaves imply the formula of the two states. What the formula
+      # reads without `′` of an object that is not known to have been there where the method began, or to be created by
+      # it, is not known: the message says it.
+      private def prove_left(frame, left, node, scope, message, location)
+        labels = ::Hash.new()
+        term = translate(node, scope, labels, false)
+        if term
+          answer = @verifier.prove(left.facts, term, labels)
+          reads = answer.status == :unsat ? [].freeze : @verifier.unknown_reads(labels)
+          unsettled = reads.find { |_, read| !settled?(left, scope.state, read) }
+          hint = unsettled ? "`#{unsettled.fetch(0)}` without `′` is not known, as its object is not known to be there where `#{frame.method.name}` begins, or to be created by it" : nil
+          @verifier.report(answer, hint ? "#{message}: #{hint}" : message, location, labels)
+        end
+      end
+
+      # Whether the facts where the method leaves say what the field of `read` was for its object in `old`, the state
+      # where the method began as `began` gives it: the object is equal to one that is known, in each case of the facts
+      private def settled?(left, old, read)
+        version = @values.version(read.function)
+        beginning = old.began
+        object = read.arguments[0]
+        unless version && beginning && object
+          return true
+        end
+        versions = [old.version(version.family), beginning.left[version.family]].freeze.compact
+        known = ::Roupe::TypeChecker::SMT.disjunction(versions.map { |found| ::Roupe::TypeChecker::SMT.equality(read, ::Roupe::TypeChecker::SMT.apply(found, [object].freeze)) })
+        @verifier.prove(left.facts, known, {}.freeze).status == :unsat
+      end
+
+      private def text_of(node)
+        node.location.text.gsub(/\s+/, " ".freeze)
+      end
+
+      # `assert φ` and `assert φ by L(a)` in the code, where `φ` is proved, with what the lemma states, and holds after
+      private def assert_node(node, locals, context)
+        term = @verifier.assertion(node, locals.facts, state_scope(locals, type_context(context)), ::Hash.new(), nil)
+        ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: term ? locals.assume(term) : locals)
+      end
+
+      # The instance variables of `self` that the code assigns, also by calling the methods of the class on `self`
+      private def assigned_fields(node, context)
+        names = ::Array.new()
+        collect_fields(node, names, context)
+        names.uniq
+      end
+
+      private def collect_fields(value, names, context)
+        case value
+        when ::Roupe::AST::InstanceVariableWriteNode
+          names << value.name
+          collect_fields(value.value, names, context)
+        when ::Roupe::AST::OperatorWriteNode
+          target = value.target
+          if target.is_a?(::Roupe::AST::InstanceVariableTargetNode)
+            names << target.name
+          end
+          collect_fields(value.value, names, context)
+        when ::Roupe::AST::CallNode
+          receiver = value.receiver
+          class_name = context.class_name
+          definition = class_name ? @definitions.class_definition(class_name) : nil
+          method = definition ? definition.methods[value.name] : nil
+          if (receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)) && method
+            names.concat(own_modifies(method))
+          end
+          value.to_h.each_value { |field| collect_fields(field, names, context) }
+        when ::Array
+          value.each { |element| collect_fields(element, names, context) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_fields(field, names, context) }
+        end
+      end
+
+      # The instance variables of `self` that a method of the class modifies
+      private def own_modifies(method)
+        attribute = method.attribute
+        if attribute && method.name.to_s.end_with?("=".freeze)
+          return [attribute].freeze
+        end
+        node = method.node
+        names = ::Array.new()
+        if node
+          node.contract.each do |clause|
+            if clause.is_a?(::Roupe::AST::ModifiesNode)
+              clause.targets.each do |written|
+                target = model_target(written, method.owner, ->(name) { parameter_names(node).include?(name) ? ::Roupe::TypeChecker::Types::Unknown.new : nil })
+                if target.is_a?(::Roupe::AST::Spec::InstanceVariable) && target.receiver.nil?
+                  names << target.name
+                end
+              end
+            end
+          end
+        end
+        names
+      end
+
+      # The fields of the other objects that the calls in the code can change: those of the methods with the names,
+      # and every field where the code calls the block of the method, unless `with_block` is false
+      private def changed_families(node, locals, context, with_block = true)
+        # The block of the method changes any field
+        if with_block && calls_block?(node, locals)
+          return @verifier.changing_families
+        end
+        names = ::Array.new()
+        self_names = ::Array.new()
+        collect_called(node, names, self_names, context.method_name)
+        families = ::Array.new()
+        names.uniq.each do |name|
+          known = @called[name]
+          if known
+            families.concat(known)
+          else
+            found = ::Array.new()
+            @definitions.class_definitions.each { |definition| found.concat(method_families(definition, name)) }
+            distinct = found.uniq
+            @called[name] = distinct
+            families.concat(distinct)
+          end
+        end
+        # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it
+        class_name = context.class_name
+        if class_name
+          related_classes(class_name).each do |related|
+            definition = @definitions.class_definition(related)
+            if definition
+              self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
+            end
+          end
+        end
+        families.uniq
+      end
+
+      # The fields that a call of the method of the class can change: those of its `modifies`, and those of what its
+      # receiver and the objects in its `modifies` own, when it is not `pure`
+      private def method_families(definition, name)
+        method = definition.methods[name]
+        method ? changed_by(definition, method) : [].freeze
+      end
+
+      # The fields that a call of the method, which is of the class or one that the class inherits, can change
+      private def changed_by(definition, method)
+        families = ::Array.new()
+        receiver = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("object".freeze, definition.self_type), type: definition.self_type)
+        parameters = parameter_bounds(method, nil, ::Roupe::TypeChecker::Locals.empty(@values), {}.freeze)
+        footprint(method, receiver, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |family, _changed|
+          families << family
+        end
+        node = method.node
+        if node && !node.pure
+          families.concat(represented(definition.name))
+        end
+        changed_objects(method, receiver, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |whole|
+          families.concat(owned_families(whole.type))
+        end
+        families
+      end
+
+      # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
+      # name, of the superclass, on `self`
+      private def collect_called(value, names, self_names, method_name)
+        case value
+        when ::Roupe::AST::CallNode
+          receiver = value.receiver
+          if receiver && !receiver.is_a?(::Roupe::AST::SelfNode)
+            names << value.name
+          else
+            self_names << value.name
+          end
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
+        when ::Roupe::AST::SuperNode
+          if method_name
+            self_names << method_name
+          end
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
+        when ::Array
+          value.each { |element| collect_called(element, names, self_names, method_name) }
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          nil
+        when ::Data
+          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name) }
+        end
+      end
+
+      # An escaping block and a lambda run after the method, which may have changed the `var` variables and the
+      # fields: they start without the facts
+      private def escaped(locals)
+        changed = ::Array.new()
+        locals.variables.each do |name, local|
+          if local.kind == :var
+            changed << name
+          end
+        end
+        locals.with(facts: [].freeze, heap: {}.freeze, fresh: [].freeze, taken: [].freeze, lent: [].freeze).havoc(changed)
+      end
+    end
+  end
+end

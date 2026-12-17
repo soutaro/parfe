@@ -1,0 +1,2 @@
+# The Ruby that `bundle exec rake compile` writes from src/
+/lib/roupe/**/*.rb linguist-generated=true

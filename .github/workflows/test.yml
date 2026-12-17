@@ -38,13 +38,29 @@ jobs:
         env:
           TASK: ${{ matrix.task }}
 
-  # One check that passes when all the groups pass
+  # lib/roupe is what the compiler of lib/ writes of src/: compiling again changes nothing
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Compile
+        run: bundle exec rake compile
+      - name: Nothing changed
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  # One check that passes when all the groups and the compile pass
   test:
     runs-on: ubuntu-latest
-    needs: group
+    needs: [group, compile]
     if: always()
     steps:
       - name: All groups passed
-        run: test "$RESULT" = success
+        run: test "$GROUP" = success && test "$COMPILE" = success
         env:
-          RESULT: ${{ needs.group.result }}
+          GROUP: ${{ needs.group.result }}
+          COMPILE: ${{ needs.compile.result }}

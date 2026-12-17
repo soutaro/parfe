@@ -1,0 +1,3 @@
+# Roupe itself: the compiler and the type checker, written in Roupe, compiled to lib/roupe by `bundle exec rake compile`
+source: src
+output: lib/roupe
