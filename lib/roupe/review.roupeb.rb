@@ -3,9 +3,9 @@
 module Roupe
   # What a person reads to review a project, which `roupe review` prints: the specifications; what their proofs trust,
   # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
-  # `pure` is not checked, and the `redefine` methods, which the methods that their classes inherit call unchecked; the
-  # public methods of the specifications that say nothing of what they return or change; and the code without a
-  # specification, at the top of the files.
+  # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
+  # methods and the loops with `decreases trusted`, whose end is not proved; the public methods of the specifications
+  # that say nothing of what they return or change; and the code without a specification, at the top of the files.
   class Review
     # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
@@ -69,9 +69,10 @@ module Roupe
       @loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::IMPLEMENTATION) }
     end
 
-    # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, and the `redefine`
+    # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, the `redefine`
     # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
-    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked
+    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; and the
+    # methods and the loops with `decreases trusted`, of the files where it is written
     private def trusted_methods
       called = @checked.trusted.map do |method|
         node = method.node
@@ -98,7 +99,32 @@ module Roupe
           end
         end
       end
+      (specifications + implementations).each do |unit|
+        declared_methods(unit.program.statements, [].freeze, false).each do |path, node|
+          if node.contract.any? { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) && clause.trusted }
+            declared << ::Roupe::Review::Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["decreases trusted, whose end is not proved".freeze].freeze)
+          end
+        end
+      end
+      @checked.loops.each do |location|
+        file = origin(location.source.name)
+        declared << ::Roupe::Review::Trusted.new(
+          origin: "#{file}:#{location.start_line}", name: loop_place(file, location),
+          clauses: ["a loop with decreases trusted, whose end is not proved".freeze].freeze
+        )
+      end
       declared + called.sort_by { |method| [method.origin == ::Roupe::Review::PRELUDE ? 1 : 0, method.origin, method.name].freeze }
+    end
+
+    # The method whose body has the loop, or the code outside the methods
+    private def loop_place(file, location)
+      unit = @loaded.units.find { |candidate| candidate.name == file }
+      found = unit ? declared_methods(unit.program.statements, [].freeze, false).find { |_, node| contains?(node.location, location) } : nil
+      found ? method_name(found.fetch(0), found.fetch(1)) : "code outside the methods".freeze
+    end
+
+    private def contains?(outer, inner)
+      outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
     end
 
     private def origin(path)

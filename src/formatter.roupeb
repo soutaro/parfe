@@ -1182,6 +1182,9 @@ module Roupe
           concat(keyword, types)
         end
       else
+        if node.trusted
+          return concat(keyword, "trusted")
+        end
         concat(keyword, join(node.terms.map { |term| spec_doc(term, ::Roupe::Formatter::SPEC_QUANTIFIER) }, ", "))
       end
     end

@@ -66,15 +66,26 @@ module Roupe
       end
 
       # The groups of the methods that call each other, each in the order the methods are read, and the methods that
-      # are in no group
-      def groups
-        state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(@calls)
-        @vertices.each_value { |vertex| state.visit(vertex) }
+      # are in no group. The methods of `left_out`, and the calls of them and in them, are not read: a method that
+      # says `decreases trusted` is taken to end, so the methods that call each other only through it do not.
+      def groups(left_out = [].freeze)
+        left = ::Hash.new().compare_by_identity
+        left_out.each { |method| left[method.node] = true }
+        calls = ::Hash.new()
+        @vertices.each_value do |vertex|
+          calls[vertex.name] = left.key?(vertex.method.node) ? [].freeze : @calls.fetch(vertex.name).reject { |callee| left.key?(callee.method.node) }
+        end
+        state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(calls)
+        @vertices.each_value do |vertex|
+          unless left.key?(vertex.method.node)
+            state.visit(vertex)
+          end
+        end
         grouped = ::Array.new()
         alone = ::Array.new()
         state.components.each do |component|
           first = component.fetch(0)
-          if component.size > 1 || @calls.fetch(first.name).include?(first)
+          if component.size > 1 || calls.fetch(first.name).include?(first)
             grouped << component.sort_by { |vertex| vertex.name }.map { |vertex| vertex.method }
           else
             alone << first.method

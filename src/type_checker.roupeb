@@ -4,9 +4,11 @@ module Roupe
   # Checks the types of Roupe programs
   module TypeChecker
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
-    # whose types and contracts the proofs take as they are declared. `tasks` is the number of the method bodies, the
-    # lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not checked.
-    Checked = Data.define(:diagnostics, :trusted, :tasks, :known)
+    # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
+    # `decreases trusted`, which are taken to end, by their files and their places. `tasks` is the number of the method bodies,
+    # the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
+    # checked.
+    Checked = Data.define(:diagnostics, :trusted, :loops, :tasks, :known)
 
     # The directory of the files of the checker, which a digest is of
     LIBRARY = File.dirname(__dir__).freeze
@@ -25,7 +27,7 @@ module Roupe
     end
 
     # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
-    # that the bodies of the tasks that it has call are not among them.
+    # that the bodies of the tasks that it has call, and their loops, are not among them.
     def self.run(environment, programs, sources, linkage, jobs: 1, cache: nil)
       # The tasks have the syntax trees themselves, in any Ractor
       Ractor.make_shareable(programs)
@@ -211,9 +213,15 @@ module Roupe
       called.each { |method| trusted_methods[method.node] = method }
       # Z3 did not run: one error says so, after the others
       unavailable = ([around] + outcomes).map { |outcome| outcome.unavailable }.compact.first(1)
+      # A loop is read again where the rounds of a loop around it are
+      loops = ([around] + outcomes).flat_map { |outcome| outcome.loops }
+      loops = loops.uniq { |location| [location.source.name, location.start_pos] }
+      loops = loops.sort_by { |location| [location.source.name, location.start_pos] }
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
-      Checked.new(diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, tasks: tasks.size, known: 0)
+      Checked.new(
+        diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: loops, tasks: tasks.size, known: 0
+      )
     end
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
