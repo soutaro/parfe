@@ -281,6 +281,7 @@ module Roupe
 
 
       while peek.type == :newline
+
         advance
       end
     end
@@ -289,6 +290,7 @@ module Roupe
 
 
       while separator?(peek)
+
         advance
       end
     end
@@ -408,6 +410,7 @@ module Roupe
       start = peek.location.start_pos
       body = ::Array.new()
       until terminators.include?(peek.type)
+
         if peek.type == :eof
           closing = terminators.last == :interpolation_end ? :"}" : terminators.last
           raise expected("`#{closing}`")
@@ -462,6 +465,7 @@ module Roupe
 
       rescue_clauses = ::Array.new()
       while peek.type == :rescue
+
         rescue_clauses << parse_rescue_clause
       end
       else_clause = nil
@@ -507,6 +511,7 @@ module Roupe
       expect(:rescue)
       exceptions = ::Array.new()
       until peek.type == :"=>" || peek.type == :then || peek.type == :newline || peek.type == :";"
+
         exception_start = peek.location.start_pos
         if accept(:"*")
           exceptions << ::Roupe::AST::SplatNode.new(expression: parse_arg, location: location_from(exception_start))
@@ -595,6 +600,7 @@ module Roupe
       node = parse_statement_body
 
       while true
+
         case peek.type
         when :if, :unless, :while, :until
           keyword = advance
@@ -731,6 +737,7 @@ module Roupe
     private def parse_targets(read, parameters)
 
 
+
       lefts = read.dup
       rest = nil
       rights = ::Array.new()
@@ -812,6 +819,7 @@ module Roupe
 
     private def declare_targets(node)
 
+
       case node
       when ::Roupe::AST::LocalVariableTargetNode
         declare(node.name)
@@ -835,6 +843,7 @@ module Roupe
       end
       values = [value].freeze.dup
       while accept(:",")
+
         skip_newlines
         values << parse_argument_value
       end
@@ -850,6 +859,7 @@ module Roupe
       start = peek.location.start_pos
       left = parse_not
       while peek.type == :and || peek.type == :or
+
         operator = advance.type
         skip_newlines
         right = parse_not
@@ -866,6 +876,7 @@ module Roupe
     private def parse_not
 
 
+
       unless peek.type == :not
         return parse_arg
       end
@@ -877,6 +888,7 @@ module Roupe
 
     # An expression with assignments: `x = 1`, `x += 1`, `a.b = c`
     private def parse_arg
+
 
 
       start = peek.location.start_pos
@@ -1035,6 +1047,7 @@ module Roupe
     private def parse_binary(min_precedence)
 
 
+
       start = peek.location.start_pos
       left = parse_unary_minus
       while true
@@ -1067,6 +1080,7 @@ module Roupe
 
     # `-x` binds less tightly than `**`: `-x ** 2` is `-(x ** 2)`, and so is `-2 ** 2`
     private def parse_unary_minus
+
 
 
       unless peek.type == :"-"
@@ -1109,6 +1123,7 @@ module Roupe
     private def parse_unary
 
 
+
       start = peek.location.start_pos
       case peek.type
       when :"!", :"~", :"+"
@@ -1143,6 +1158,7 @@ module Roupe
 
       node = operand
       while true
+
         case peek.type
         when :".", :"&."
           operator = advance
@@ -1302,6 +1318,7 @@ module Roupe
       block = nil
 
       until closing && peek.type == closing
+
         if block
           raise syntax_error("the block argument must be the last argument".freeze, peek)
         end
@@ -1661,6 +1678,7 @@ module Roupe
       allowing_do_block do
         skip_newlines
         until peek.type == :"}"
+
           element_start = peek.location.start_pos
           case peek.type
           when :"**"
@@ -1727,6 +1745,7 @@ module Roupe
       node = parse_string_literal
       # `"a" "b"`
       while peek.type == :string_begin && peek.space_before
+
         following = parse_string_literal
         parts = string_parts(node) + string_parts(following)
         node = ::Roupe::AST::InterpolatedStringNode.new(parts: parts, location: location_from(start))
@@ -1767,6 +1786,7 @@ module Roupe
       interpolating = !opening.value.include?("'".freeze)
       items = ::Array.new()
       while peek.type != :string_end
+
         token = peek
         case token.type
         when :string_content
@@ -1833,6 +1853,7 @@ module Roupe
       column = 0
       index = 0
       while index < line.size && column < width
+
         char = line[index]
         if char == " ".freeze
           column += 1
@@ -1872,6 +1893,7 @@ module Roupe
       opening = advance
       read = ::Array.new()
       while peek.type != :regexp_end
+
         read << parse_literal_part(opening, false)
       end
       closing = advance
@@ -1896,6 +1918,7 @@ module Roupe
       elements = ::Array.new()
       word = ::Array.new()
       while true
+
         if peek.type == :words_separator || peek.type == :string_end
           unless word.empty?
             word_start = word.fetch(0).location.start_pos
@@ -1932,6 +1955,7 @@ module Roupe
 
       parts = ::Array.new()
       while peek.type != :string_end
+
         parts << parse_literal_part(opening, true)
       end
       advance
@@ -1998,6 +2022,7 @@ module Roupe
       scanner = ::StringScanner.new(text)
       unescaped = ::String.new(encoding: ::Encoding::BINARY)
       until scanner.eos?
+
         plain = scanner.scan(/[^\\]+/)
         if plain
           unescaped << plain.b
@@ -2049,6 +2074,7 @@ module Roupe
     private def parse_if_rest(start)
 
 
+
       condition = parse_expression
       parse_then
       statements = parse_statements([:elsif, :else, :end].freeze)
@@ -2096,6 +2122,7 @@ module Roupe
       contract_location = nil
       contract_start = peek.location.start_pos
       while peek.type == :invariant || peek.type == :decreases
+
         contract << parse_loop_clause
         contract_location = location_from(contract_start)
         end_clause
@@ -2122,10 +2149,12 @@ module Roupe
       skip_separators
       conditions = ::Array.new()
       while peek.type == :when
+
         when_start = peek.location.start_pos
         advance
         values = ::Array.new()
         while true
+
           value_start = peek.location.start_pos
           if accept(:"*")
             values << ::Roupe::AST::SplatNode.new(expression: parse_arg, location: location_from(value_start))
@@ -2282,6 +2311,7 @@ module Roupe
       list_start = expect(:"[").location.start_pos
       skip_newlines
       until peek.type == :"]"
+
         token = expect(:identifier, :expr_end)
         variables << ::Roupe::AST::LocalVariableReadNode.new(name: token.value.to_sym, location: token.location)
         skip_newlines
@@ -2328,6 +2358,7 @@ module Roupe
       marked_trusted = false
 
       while true
+
         token = peek
         case token.type
         when :private, :protected
@@ -2460,6 +2491,7 @@ module Roupe
           skip_separators
           contract_start = peek.location.start_pos
           while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
+
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -2545,6 +2577,7 @@ module Roupe
 
       skip_newlines
       until peek.type == closing
+
         if block
           raise syntax_error("the block parameter must be the last parameter".freeze, peek)
         end
@@ -2796,6 +2829,7 @@ module Roupe
       constraints = ::Array.new()
       if accept(:where, :type)
         while true
+
           constraint_start = peek.location.start_pos
           name = expect(:constant, :type)
           unless peek.type == :"⟨" && peek.value == "<".freeze
@@ -2817,6 +2851,7 @@ module Roupe
     # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
     # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
     private def check_field_default(node)
+
 
       literal =
         case node
@@ -2855,6 +2890,7 @@ module Roupe
       advance
       skip_newlines
       until peek.type == :")"
+
         field_start = peek.location.start_pos
         field_visibility = :public
         if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
@@ -2902,6 +2938,7 @@ module Roupe
         outer = @declaration_body
         @declaration_body = true
         until peek.type == :end
+
           if peek.type == :private && peek_second(:expr_beg).type == :new
             private_start = peek.location.start_pos
             advance
@@ -2981,6 +3018,7 @@ module Roupe
       start = peek.location.start_pos
       types = [parse_optional_type(true)].freeze.dup
       while true
+
         if peek.type == :newline && bar_after_newlines?
           skip_type_newlines
         end
@@ -2992,6 +3030,7 @@ module Roupe
       end
       ty = types.size == 1 ? types[0] : ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
       while accept(:"∖", :type)
+
         removed = parse_union_type(true)
         ty = ::Roupe::AST::Types::Difference.new(type: ty, removed: removed, location: location_from(start))
       end
@@ -3002,6 +3041,7 @@ module Roupe
 
 
       while peek.type == :newline
+
         advance(:type)
       end
     end
@@ -3014,6 +3054,7 @@ module Roupe
       state = @lexer.save
       token = @lexer.next_token(:type)
       while token.type == :newline
+
         token = @lexer.next_token(:type)
       end
       @lexer.restore(state)
@@ -3039,6 +3080,7 @@ module Roupe
     private def parse_declaration_body
 
 
+
       with_scope(true) do
         outer = @declaration_body
         @declaration_body = true
@@ -3062,6 +3104,7 @@ module Roupe
       names = ::Array.new()
       path_start = peek.location.start_pos
       while true
+
         if namespace && peek.type == :identifier
           # A type alias or a measure
           names << parse_imported_name_rest(advance)
@@ -3079,6 +3122,7 @@ module Roupe
           advance
           if accept(:"{")
             while true
+
               names << parse_imported_name
               unless accept(:",")
                 break
@@ -3186,6 +3230,7 @@ module Roupe
     private def parse_type(union = true)
 
 
+
       start = peek.location.start_pos
       ty = parse_union_type(union)
       while accept(:"∖", :type)
@@ -3205,6 +3250,7 @@ module Roupe
       end
       types = [ty].freeze.dup
       while accept(:"|", :type)
+
         types << parse_optional_type(union)
       end
       ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
@@ -3216,6 +3262,7 @@ module Roupe
       start = peek.location.start_pos
       ty = parse_primary_type(union)
       while accept(:"?", :type)
+
         ty = ::Roupe::AST::Types::Optional.new(type: ty, location: location_from(start))
       end
       ty
@@ -3292,6 +3339,7 @@ module Roupe
         advance(:type)
         types = ::Array.new()
         until peek.type == :"]"
+
           types << parse_type
           unless accept(:",", :type)
             break
@@ -3316,6 +3364,7 @@ module Roupe
       absolute = !accept(:"::", :type).nil?
       path = ::Array.new()
       while true
+
         token = peek
         unless token.type == :constant || token.type == :identifier
           raise expected("a type name".freeze)
@@ -3338,6 +3387,7 @@ module Roupe
       advance(:type)
       arguments = ::Array.new()
       until peek.type == :"⟩"
+
         arguments << parse_type
         unless accept(:",", :type)
           break
@@ -3354,6 +3404,7 @@ module Roupe
       advance(:type)
       parameters = ::Array.new()
       until peek.type == :"⟩"
+
         start = peek.location.start_pos
         variance = nil
         if peek.type == :in
@@ -3390,6 +3441,7 @@ module Roupe
       end
       fields = ::Array.new()
       until peek.type == :"}"
+
         field_start = peek.location.start_pos
         label = expect(:label, :type)
         ty = parse_type
@@ -3440,6 +3492,7 @@ module Roupe
       expect(:"(", :type)
       parameters = ::Array.new()
       until peek.type == :")"
+
         parameters << parse_type
         unless accept(:",", :type)
           break
@@ -3464,6 +3517,7 @@ module Roupe
         # `raises E | F`, where `|` followed by something other than a name continues the enclosing union
         raised << parse_type_name
         while union && peek.type == :"|" && [:constant, :"::"].freeze.include?(peek_second(:type).type)
+
           advance(:type)
           raised << parse_type_name
         end
@@ -3479,6 +3533,7 @@ module Roupe
 
       types = [parse_raised_type].freeze.dup
       while accept(:",", :type)
+
         types << parse_raised_type
       end
       types
@@ -3513,6 +3568,7 @@ module Roupe
         advance(:spec)
         targets = [parse_modifies_target].freeze.dup
         while accept(:",", :spec)
+
           skip_spec_newlines
           targets << parse_modifies_target
         end
@@ -3590,6 +3646,7 @@ module Roupe
       advance(:expr_end)
       names = [parse_def_name].freeze.dup
       while accept(:",", :expr_end)
+
         names << parse_def_name
       end
       unless peek.type == :identifier && peek.value == "of".freeze
@@ -3624,6 +3681,7 @@ module Roupe
       advance(:spec)
       targets = [parse_keeps_target].freeze.dup
       while accept(:",", :spec)
+
         skip_spec_newlines
         targets << parse_keeps_target
       end
@@ -3639,6 +3697,7 @@ module Roupe
       advance(:spec)
       targets = [parse_term].freeze.dup
       while accept(:",", :spec)
+
         skip_spec_newlines
         targets << parse_term
       end
@@ -3693,6 +3752,7 @@ module Roupe
       advance(:spec)
       terms = [parse_term].freeze.dup
       while accept(:",", :spec)
+
         skip_spec_newlines
         terms << parse_term
       end
@@ -3829,6 +3889,7 @@ module Roupe
       end
       advance(:expr_end)
       until peek.type == :")"
+
         parameter_start = peek.location.start_pos
         parameter = expect(:identifier, :expr_end)
         unless peek.type == :annotation
@@ -3904,6 +3965,7 @@ module Roupe
       end
       rules = ::Array.new()
       while least_rule?
+
         rules << parse_rule(name.value.to_sym, function)
       end
       if rules.empty?
@@ -3996,6 +4058,7 @@ module Roupe
       if peek.type == :"("
         advance(:expr_end)
         until peek.type == :")"
+
           parameter_start = peek.location.start_pos
           parameter = expect(:identifier, :expr_end)
           ty = nil
@@ -4021,6 +4084,7 @@ module Roupe
       skip_separators
       contract = ::Array.new()
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
+
         if peek.type == :decreases && peek_second(:spec).type == :trusted
           raise syntax_error("a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops".freeze, peek)
         end
@@ -4050,6 +4114,7 @@ module Roupe
       skip_separators
       body = ::Array.new()
       until terminators.include?(peek.type)
+
         if peek.type == :eof
           raise expected("`end`".freeze)
         end
@@ -4099,6 +4164,7 @@ module Roupe
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
     private def parse_proof_branches
+
 
 
       start = peek.location.start_pos
@@ -4219,6 +4285,7 @@ module Roupe
 
 
       while peek.type == :newline
+
         advance(:spec)
       end
     end
@@ -4253,6 +4320,7 @@ module Roupe
     private def parse_implies
 
 
+
       start = peek.location.start_pos
       left = parse_disjunction
       unless peek.type == :"⇒"
@@ -4269,6 +4337,7 @@ module Roupe
       start = peek.location.start_pos
       left = parse_conjunction
       while peek.type == :"∨"
+
         advance_operator
         right = parse_conjunction
         left = ::Roupe::AST::Spec::Binary.new(operator: :"∨", left: left, right: right, location: location_from(start))
@@ -4282,6 +4351,7 @@ module Roupe
       start = peek.location.start_pos
       left = parse_negation
       while peek.type == :"∧"
+
         advance_operator
         right = parse_negation
         left = ::Roupe::AST::Spec::Binary.new(operator: :"∧", left: left, right: right, location: location_from(start))
@@ -4290,6 +4360,7 @@ module Roupe
     end
 
     private def parse_negation
+
 
 
       unless peek.type == :"¬"
@@ -4312,6 +4383,7 @@ module Roupe
         operands = [left].freeze.dup
         operators = ::Array.new()
         while [:"=", :"≠", :<, :"≤", :>, :"≥"].freeze.include?(peek.type)
+
           operators << advance_operator.type
           operands << parse_term
         end
@@ -4337,6 +4409,7 @@ module Roupe
       start = peek.location.start_pos
       left = parse_product
       while peek.type == :+ || peek.type == :- || peek.type == :"∪"
+
         operator = advance_operator.type
         right = parse_product
         left = ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location_from(start))
@@ -4351,6 +4424,7 @@ module Roupe
       start = peek.location.start_pos
       left = parse_spec_unary
       while [:*, :/, :%, :"∩"].freeze.include?(peek.type)
+
         operator = advance_operator.type
         right = parse_spec_unary
         left = ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location_from(start))
@@ -4359,6 +4433,7 @@ module Roupe
     end
 
     private def parse_spec_unary
+
 
 
       unless peek.type == :-
@@ -4377,6 +4452,7 @@ module Roupe
       start = peek.location.start_pos
       node = parse_spec_primary
       while true
+
         if peek.type == :"." && !binder_end?
           advance(:spec)
           name = peek
@@ -4422,6 +4498,7 @@ module Roupe
       advance_operator
       arguments = ::Array.new()
       until peek.type == :")"
+
         arguments << parse_formula
         skip_spec_newlines
         unless accept(:",", :spec)
@@ -4524,6 +4601,7 @@ module Roupe
       advance_operator
       elements = ::Array.new()
       until peek.type == :"]"
+
         element = parse_term
         skip_spec_newlines
         if elements.empty? && peek.type == :"|"
@@ -4547,6 +4625,7 @@ module Roupe
       advance_operator
       entries = ::Array.new()
       until peek.type == :"}"
+
         entry_start = peek.location.start_pos
         key = parse_term
         skip_spec_newlines
@@ -4576,6 +4655,7 @@ module Roupe
       elements = ::Array.new()
       elements << first
       while accept(:",", :spec)
+
         skip_spec_newlines
         elements << parse_term
         skip_spec_newlines
@@ -4637,6 +4717,7 @@ module Roupe
 
       binders = ::Array.new()
       while true
+
         start = peek.location.start_pos
         name = expect(:identifier, :spec)
         unless peek.type == :"∈" || peek.type == :in

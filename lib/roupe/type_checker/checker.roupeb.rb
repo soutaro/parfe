@@ -529,6 +529,7 @@ module Roupe
 
       # The statements of a file or a class body, where `import` adds names for the statements after it
       private def body(statements, locals, context)
+
         current_context = context
         current_locals = locals
         statements.body.each do |statement|
@@ -1358,6 +1359,7 @@ module Roupe
       end
 
       private def check_node(node, expected, locals, context)
+
         case node
         when ::Roupe::AST::ArrayNode
           size = node.elements.size
@@ -1790,6 +1792,7 @@ module Roupe
       # --- Synthesizing types
 
       def synthesize(node, locals, context)
+
         case node
         when ::Roupe::AST::NilNode
           ::Roupe::TypeChecker::Typed.new(type: nil_type, locals: locals, value: @verifier.nil_value)
@@ -2935,6 +2938,7 @@ module Roupe
       # --- Control flow
 
       private def if_node(node, locals, context, expected)
+
         condition = condition(node.predicate, locals, context)
         then_typed = statements(node.statements, condition.truthy, context, expected)
         subsequent = node.subsequent
@@ -3484,6 +3488,7 @@ module Roupe
 
       # The variables when the condition is true and false
       private def condition(node, locals, context)
+
         case node
         when ::Roupe::AST::LocalVariableReadNode
           local = locals.get(node.name)
@@ -3631,6 +3636,7 @@ module Roupe
       # representation, new, or frozen as the member is. A value of a type parameter that is of `target` is what its
       # upper bound gives, and without a bound, as a value of `unknown`, it can be an object that is only read.
       private def intersect(subject, target)
+
         if subject.is_a?(::Roupe::TypeChecker::Types::Unknown)
           return read_only(target)
         end
@@ -3701,6 +3707,7 @@ module Roupe
       # --- Calls
 
       private def call(node, locals, context, expected)
+
         receiver = node.receiver
         if receiver.nil? && node.name == :raise
           return raise_call(node, locals, context)
@@ -4045,6 +4052,7 @@ module Roupe
       # `==` of the values of the type of a field of a `data` is `=`: of the values that the core compares by identity,
       # of the integers, and of the objects that are compared by identity
       private def field_equal?(subject, seen)
+
         members(subject).all? do |member|
           case member
           when ::Roupe::TypeChecker::Types::ClassInstance
@@ -7883,6 +7891,7 @@ module Roupe
       #
       # `inferred` has the type arguments of the method that the call takes, as the type of what its block gives.
       private def check_callbacks(method, receiver, arguments, values, before, state, call, context, inferred, depth = 0, argument_types: {}.freeze)
+
         (data_fields(method.name, receiver) + object_fields(method, receiver)).freeze.each do |name, field|
           callback(name, field, before, state, call, context, depth)
         end

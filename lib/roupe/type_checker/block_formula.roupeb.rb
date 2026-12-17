@@ -220,7 +220,6 @@ module Roupe
       end
 
       private def read(node)
-
         term = expression(node)
         term ? ::Roupe::TypeChecker::BlockFormula::Read.new(term: term) : nil
       end

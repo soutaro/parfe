@@ -53,6 +53,7 @@ module Roupe
 
     def run(argv)
 
+
       case argv.first
       when "build".freeze
         run_build(argv.drop(1))
@@ -128,6 +129,7 @@ module Roupe
     # and the same Z3, is not proved again: what is proved is kept in the files of the directory of the cache
     private def run_check(arguments)
 
+
       checking = checking(arguments)
       unless checking && checking.paths.size <= 1
         @stderr.puts "Usage: roupe check [-j N] [--no-cache] [CONFIG]".freeze
@@ -162,6 +164,7 @@ module Roupe
     # the command fails. It proves everything, and reads no proof of a check before, so what a person reviews is
     # proved whatever the files of the cache are.
     private def run_review(arguments)
+
 
       checking = checking(arguments)
       unless checking && checking.cached && checking.paths.size <= 1

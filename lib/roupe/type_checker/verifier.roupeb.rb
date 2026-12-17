@@ -278,6 +278,7 @@ module Roupe
 
       private def member_fact(value, member)
 
+
         case member
         when ::Roupe::TypeChecker::Types::Nil
           ::Roupe::TypeChecker::SMT.equality(value, nil_value)
@@ -656,6 +657,7 @@ module Roupe
       # them, with their SMT terms.
       def formula(node, scope, labels)
 
+
         # A formula that is given gives the formulas that it holds with, or by one of: both sides of `∧` and `∨`, the
         # right of `⇒`, the branches of `if`, and what `∀` and `∃` say. It gives no other, as the operand of `¬`, so
         # each formula is read as one that is not given unless the formula around it says so.
@@ -946,6 +948,7 @@ module Roupe
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
       private def value(node, scope, labels)
+
 
         found =
           case node
@@ -2661,6 +2664,7 @@ module Roupe
       # What each rule of a least predicate or function derives of the arguments, which are the variables of the scope:
       # the formula where it does, and the term of the value of a function, or nil
       private def least_rules(definition, scope)
+
 
         parameters = definition.node.parameters
         arguments = ::Hash.new()
@@ -4979,6 +4983,7 @@ module Roupe
       end
 
       private def expand_term(subject, objects, known, making, expanded)
+
 
         arguments = subject.arguments
         first = arguments[0]

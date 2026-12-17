@@ -220,7 +220,6 @@ module Roupe
       end
 
       private pure def read(node :: AST::node) → Read?
-        decreases node, 2
         let term = expression(node)
         term ? new Read(term: term) : nil
       end

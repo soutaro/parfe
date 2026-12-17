@@ -121,7 +121,6 @@ module Roupe
     end
 
     def emit(program :: AST::ProgramNode) → Result
-      diverges
       let top = new ::Roupe::Environment::Scope(namespace: [] :: frozen Array⟨Symbol⟩, imports: {} :: frozen Hash⟨Symbol, frozen Array⟨Symbol⟩⟩)
       body(program.statements, new ::Roupe::Emitter::Context(scopes: [top], singleton: false, load_time: true, frozen_fields: [] :: frozen Array⟨Symbol⟩))
       new ::Roupe::Emitter::Result(
@@ -138,7 +137,6 @@ module Roupe
 
     # The statements of a file or a declaration, where `import` adds names for the statements after it
     private def body(statements :: AST::StatementsNode, context :: Context) → void
-      diverges
       var current = context
       statements.body.each do |statement|
         if statement.is_a?(::Roupe::AST::ImportNode)
@@ -149,7 +147,7 @@ module Roupe
     end
 
     private def visit(node :: unknown, context :: Context) → void
-      diverges
+      decreases trusted
       case node
       when ::Roupe::AST::ConstantReadNode, ::Roupe::AST::ConstantPathNode
         constant(node, context)
@@ -295,7 +293,6 @@ module Roupe
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
     private def constant(node :: AST::ConstantPathNode | AST::ConstantReadNode, context :: Context) → void
-      diverges
       let names = new Array⟨Symbol⟩()
       var current = node :: AST::node?
       while current.is_a?(::Roupe::AST::ConstantPathNode)
@@ -321,7 +318,6 @@ module Roupe
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
     private def new_instance(node :: AST::NewNode, context :: Context) → void
-      diverges
       let ty = node.type
       let replacement =
         case ty
@@ -342,7 +338,6 @@ module Roupe
     end
 
     private def method_definition(node :: AST::DefNode, context :: Context) → void
-      diverges
       # An abstract method and a method of `extern` have no body
       if node.body.nil?
         erase_lines(node.location.start_pos, node.location.end_pos)
@@ -432,7 +427,6 @@ module Roupe
     # Visits what a literal has, without the strings that are parts of it: the literal parts of an interpolation, and
     # the words of `%w[a b]`, which `words_freeze` freezes
     private def literal_parts(node :: AST::node, context :: Context) → void
-      diverges
       case node
       when ::Roupe::AST::ArrayNode
         let words = words?(node)
@@ -583,7 +577,7 @@ module Roupe
 
     # Freezes the values of the `return`s of the method, which its blocks have too, but not its lambdas
     private def freeze_returns(node :: unknown) → void
-      diverges
+      decreases trusted
       case node
       when ::Roupe::AST::ReturnNode
         let value = node.value
@@ -605,7 +599,6 @@ module Roupe
 
     # The type of a parameter is erased from the end of its name or its default value
     private def visit_parameters(node :: AST::ParametersNode, context :: Context) → void
-      diverges
       node.requireds.each do |parameter|
         if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
           erase_annotation(parameter.name_location, parameter.type)
@@ -642,7 +635,6 @@ module Roupe
     end
 
     private def class_definition(node :: AST::ClassNode, context :: Context) → void
-      diverges
       if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ")
       end
@@ -660,7 +652,6 @@ module Roupe
     end
 
     private def namespace(name :: Symbol, statements :: AST::StatementsNode, context :: Context) → void
-      diverges
       let path = (context.scopes.fetch(0).namespace + [name]).freeze
       @namespaces << path
       body(statements, inner_context(path, context))
@@ -675,7 +666,6 @@ module Roupe
     # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node :: AST::DataNode, context :: Context) → void
-      diverges
       let path = (context.scopes.fetch(0).namespace + [node.name]).freeze
       let name = absolute(path)
       var header = "#{name} = ::Data.define(#{node.fields.map { |field| ":#{field.name}" }.join(", ")}); class #{name}"
@@ -715,7 +705,6 @@ module Roupe
 
     # An extension with methods reopens the class, and one without them is erased
     private def extension(node :: AST::ExtensionNode, context :: Context) → void
-      diverges
       unless node.body.body.any? { |statement| statement.is_a?(::Roupe::AST::DefNode) }
         erase_lines(node.location.start_pos, node.location.end_pos)
         return
@@ -734,7 +723,6 @@ module Roupe
 
     # `assert` is erased, unless it is the last statement, whose value is the value of the statements
     private def statements(node :: AST::StatementsNode, context :: Context) → void
-      diverges
       let last = node.body.size - 1
       node.body.each_with_index do |statement, index|
         if statement.is_a?(::Roupe::AST::AssertNode) && index < last
@@ -747,7 +735,6 @@ module Roupe
 
     # `check! φ` is `raise "check! failed: φ" unless φ` in Ruby
     private def check(node :: AST::CheckNode, context :: Context) → void
-      diverges
       let condition = ruby_formula(node.formula, context)
       unless condition
         return
@@ -758,7 +745,7 @@ module Roupe
 
     # The Ruby expression of a formula, or nil after reporting an error
     private def ruby_formula(node :: AST::Spec::node, context :: Context) → view String?
-      diverges
+      decreases trusted
       case node
       when ::Roupe::AST::Spec::Quantifier
         let body = ruby_formula(node.body, context)
@@ -836,7 +823,6 @@ module Roupe
 
     # `0...n` or a set
     private def ruby_domain(domain :: AST::Spec::node, context :: Context) → view String?
-      diverges
       unless domain.is_a?(::Roupe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -846,7 +832,6 @@ module Roupe
     end
 
     private def ruby_call(node :: AST::Spec::Call, context :: Context) → fresh String?
-      diverges
       let arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil
@@ -867,7 +852,6 @@ module Roupe
 
     # The Ruby of a node with its edits, which are applied to its text here and not to the whole output
     private def emitted_text(node :: AST::node, context :: Context) → fresh String
-      diverges
       let count = @edits.size
       visit(node, context)
       let edits = @edits.slice!(count, @edits.size - count) || new Array⟨Edit⟩()
@@ -886,7 +870,6 @@ module Roupe
 
     # `dynamic { ... }` is `begin ... end`
     private def dynamic(node :: AST::DynamicNode, context :: Context) → void
-      diverges
       replace(node.location.start_pos, node.opening_location.end_pos, "begin")
       let closing = node.closing_location
       if closing.text == "}"
@@ -900,7 +883,6 @@ module Roupe
     # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
     # this Ractor, and not the other Ractor only.
     private def ractor_node(node :: AST::RactorNode, context :: Context) → void
-      diverges
       let list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(")
       replace(list.end_pos - 1, list.end_pos, ")")

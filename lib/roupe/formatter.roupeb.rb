@@ -104,7 +104,6 @@ module Roupe
 
     def layout(program)
 
-
       doc = statements_doc(program.statements, program.location.end_pos)
       output = ::Roupe::Formatter::Doc::Renderer.new(::Roupe::Formatter::WIDTH).render(doc)
       output.empty? ? "".freeze : output + "\n".freeze
@@ -286,13 +285,11 @@ module Roupe
     # The statements one per line, with the comments before `limit`
     private def statements_doc(statements, limit)
 
-
       lines_doc(statements.body, limit) { |statement| statement_doc(statement) }
     end
 
     # The clauses of a contract and the statements after them
     private def contract_and_statements_doc(contract, statements, limit)
-
 
       width = clause_width(contract)
       lines_doc(contract + statements.body, limit) do |node|
@@ -302,7 +299,6 @@ module Roupe
 
     # The nodes one per line, with the comments before `limit`
     private def lines_doc(nodes, limit, &blk); nodes.freeze
-
 
       items = ::Array.new()
       last_line = nil
@@ -363,7 +359,6 @@ module Roupe
     # A declaration with its body and `end`
     private def declaration_body(header, statements, node)
 
-
       comment = header_comment(node.location.start_line, first_position(statements, node.location.end_pos))
       body_with_end(concat(header, comment), statements_doc(statements, node.location.end_pos))
     end
@@ -421,7 +416,6 @@ module Roupe
     # condition in the source, so moving it changes whether a name in the body is the variable or a method call.
     private def modifier_doc(keyword, condition_node, statements, location, &blk)
 
-
       body = statements.body
       first = body.first
       unless body.size == 1 && first && ::Roupe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
@@ -459,14 +453,12 @@ module Roupe
 
     # A call without parentheses at the start of a statement: `puts x`, `attr_reader :name`
     private def command_call?(node)
-
       node.receiver.nil? && !node.arguments.empty? && node.block.nil? && node.type_arguments.empty? &&
         ::Roupe::Formatter::COMMAND_METHODS.include?(node.name) && command_argument_safe?(node.arguments[0]) &&
         !contains_block?(node.arguments)
     end
 
     private def command_doc(name, arguments, limit)
-
 
       group(name, " ".freeze, nest(elements_doc(argument_nodes(arguments), limit) { |node| element_doc(node) }))
     end
@@ -515,12 +507,10 @@ module Roupe
     # The condition of `if`, `while`, and modifiers
     private def condition(node)
 
-
       expression(node, ::Roupe::Formatter::ASSIGNMENT)
     end
 
     private def argument_doc(node)
-
 
       case node
       when ::Roupe::AST::KeywordHashNode
@@ -537,7 +527,6 @@ module Roupe
     # The arguments in `( )`, with the comments before `limit`
     private def arguments_doc(arguments, limit)
 
-
       node_list("(".freeze, argument_nodes(arguments), ")".freeze, limit) { |node| element_doc(node) }
     end
 
@@ -547,7 +536,6 @@ module Roupe
     end
 
     private def element_doc(node)
-
 
       case node
       when ::Roupe::AST::AssocNode, ::Roupe::AST::AssocSplatNode
@@ -741,7 +729,6 @@ module Roupe
 
     private def interpolated_part(part)
 
-
       case part
       when ::Roupe::AST::StringNode
         text(part.value.inspect[1..-2] || "".freeze)
@@ -757,7 +744,6 @@ module Roupe
     # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the lines of the body. A line that would be read
     # as indentation or as the end of the body starts with an escape.
     private def heredoc_doc(opening, parts)
-
 
       found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
       identifier = (found && found[0]) || "".freeze
@@ -798,7 +784,6 @@ module Roupe
     # `/source/options`, or `%r{source}options` when the source has `/`
     private def regexp_doc(parts, options)
 
-
       slash = parts.any? { |part| part.is_a?(::Roupe::AST::StringNode) && part.value.match?(%r{(?<!\\)/}) }
       opening, closing = slash ? ["%r{".freeze, "}".freeze].freeze : ["/".freeze, "/".freeze].freeze
       body = parts.map do |part|
@@ -813,7 +798,6 @@ module Roupe
 
     # `a: 1`, `"a b": 1`, `"a" => 1`, `**h`
     private def assoc_doc(node)
-
 
       case node
       when ::Roupe::AST::AssocSplatNode
@@ -841,20 +825,17 @@ module Roupe
 
     private def assignment(target, operator, value, min)
 
-
       doc = concat(target, " #{operator} ", expression(value, ::Roupe::Formatter::RESCUE))
       parenthesize(doc, ::Roupe::Formatter::ASSIGNMENT, min)
     end
 
     private def binary(left, operator, right, precedence, min)
 
-
       doc = concat(expression(left, precedence), " #{operator} ", expression(right, precedence + 1))
       parenthesize(doc, precedence, min)
     end
 
     private def target_doc(node)
-
 
       case node
       when ::Roupe::AST::LocalVariableTargetNode, ::Roupe::AST::InstanceVariableTargetNode, ::Roupe::AST::RequiredParameterNode
@@ -882,7 +863,6 @@ module Roupe
     end
 
     private def call_doc(node, min)
-
 
       receiver = node.receiver
       name = node.name
@@ -951,14 +931,12 @@ module Roupe
 
     private def super_arguments_doc(node)
 
-
       block = node.block
       arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [block].freeze : node.arguments
       arguments.empty? ? text("()".freeze) : arguments_doc(arguments, arguments_limit(node))
     end
 
     private def new_doc(node)
-
 
       parts = [text("new ".freeze), type_doc(node.type, false)].freeze.dup
       block = node.block
@@ -974,14 +952,12 @@ module Roupe
 
     private def block_doc(block)
 
-
       parameters = block.parameters ? concat(" |".freeze, parameters_doc(block.parameters, :block), "|".freeze) : concat
       block_body_doc(block.body, block.location, true, parameters)
     end
 
     # ` { body }` when it fits, and ` do ... end` otherwise. Without `do_allowed`, the body is always in `{ }`.
     private def block_body_doc(body, location, do_allowed, parameters)
-
 
       limit = location.end_pos
       if body.is_a?(::Roupe::AST::BeginNode)
@@ -1007,7 +983,6 @@ module Roupe
 
     private def if_expression(node, min)
 
-
       subsequent = node.subsequent
       if min <= ::Roupe::Formatter::TERNARY && subsequent.is_a?(::Roupe::AST::ElseNode) &&
           node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
@@ -1024,7 +999,6 @@ module Roupe
     end
 
     private def if_doc(node)
-
 
       first_subsequent = node.subsequent
       first_limit = first_subsequent ? first_subsequent.location.start_pos : node.location.end_pos
@@ -1056,7 +1030,6 @@ module Roupe
 
     private def append_body(parts, statements, limit)
 
-
       body = statements_doc(statements, limit)
       unless empty?(body)
         parts << nest(hardline, body)
@@ -1066,14 +1039,12 @@ module Roupe
     # `else` or `ensure` on a new line, with the comment after it and the body
     private def append_clause(parts, keyword, clause, limit)
 
-
       parts << hardline
       parts << concat(keyword, header_comment(clause.location.start_line, first_position(clause.statements, limit)))
       append_body(parts, clause.statements, limit)
     end
 
     private def unless_doc(node)
-
 
       else_clause = node.else_clause
       first_limit = else_clause ? else_clause.location.start_pos : node.location.end_pos
@@ -1089,7 +1060,6 @@ module Roupe
 
     private def loop_doc(keyword, node)
 
-
       @brace_only += 1
       condition_doc = condition(node.predicate)
       @brace_only -= 1
@@ -1100,7 +1070,6 @@ module Roupe
     end
 
     private def case_doc(node)
-
 
       first = node.conditions[0]
       comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
@@ -1132,7 +1101,6 @@ module Roupe
     # `header`, the body with `rescue`, `else`, and `ensure`, and `end`. The clauses of `contract` come before the
     # statements.
     private def body_with_clauses(header, contract, node, limit, start_line)
-
 
       first_clause = node.rescue_clauses[0]
       statements_limit =
@@ -1182,7 +1150,6 @@ module Roupe
     # --- Declarations
 
     private def declaration_doc(node)
-
 
       case node
       when ::Roupe::AST::DefNode
@@ -1281,7 +1248,6 @@ module Roupe
     end
 
     private def clause_doc(node, width)
-
 
       # `diverges` is a clause of one word
       if node.is_a?(::Roupe::AST::DivergesNode)
@@ -1440,7 +1406,6 @@ module Roupe
     # `0...xs.size` or a set
     private def spec_domain_doc(domain)
 
-
       if domain.is_a?(::Roupe::AST::Spec::Range)
         operator = domain.exclude_end ? "...".freeze : "..".freeze
         concat(spec_doc(domain.left, ::Roupe::Formatter::SPEC_SUM), operator, spec_doc(domain.right, ::Roupe::Formatter::SPEC_SUM))
@@ -1451,7 +1416,6 @@ module Roupe
 
     # The logical operators break the line after them, and the operands of `∧` and `∨` are in one list
     private def spec_binary_doc(node, min)
-
 
       operator = node.operator
       arithmetic = ::Roupe::Formatter::SPEC_ARITHMETIC[operator]
@@ -1499,7 +1463,6 @@ module Roupe
 
     private def spec_call_doc(node)
 
-
       arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
       receiver = node.receiver
       if receiver.nil?
@@ -1517,7 +1480,6 @@ module Roupe
     end
 
     private def def_doc(node)
-
 
       header = [visibility_doc(node.visibility)].freeze.dup
       if node.modifier
@@ -1579,7 +1541,6 @@ module Roupe
     # A lemma with its clauses, and with its proof and `end` in an implementation
     private def lemma_doc(node)
 
-
       parameters = node.parameters.map do |parameter|
         ty = parameter.type
         ty ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, ty)) : text(parameter.name.to_s)
@@ -1608,7 +1569,6 @@ module Roupe
     # breaks its lines after the operators of the premises
     private def rule_doc(node)
 
-
       conclusion = spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_QUANTIFIER)
       value = node.value
       if value
@@ -1623,7 +1583,6 @@ module Roupe
 
     # A statement of the proof of a lemma
     private def proof_doc(node)
-
 
       if node.is_a?(::Roupe::AST::ProofIfNode)
         return concat(proof_branches_doc(node, "if".freeze), hardline, "end".freeze)
@@ -1667,7 +1626,6 @@ module Roupe
     # The parameters of `kind` (`:def`, `:lambda`, or `:block`)
     private def parameters_doc(node, kind)
 
-
       parameters = ::Array.new()
       parameters.concat(node.requireds)
       parameters.concat(node.optionals)
@@ -1694,7 +1652,6 @@ module Roupe
 
     private def parameter_doc(parameter, block)
 
-
       case parameter
       when ::Roupe::AST::MultiTargetNode
         target_doc(parameter)
@@ -1720,13 +1677,11 @@ module Roupe
 
     private def parameter_type_doc(ty, block)
 
-
       ty ? concat(" :: ".freeze, type_doc(ty, block)) : text("".freeze)
     end
 
     # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
     private def refined_parameter_type_doc(name, ty, block)
-
 
       ty && !block ? concat(" :: ".freeze, declared_type_doc(name, ty)) : parameter_type_doc(ty, block)
     end
@@ -1734,12 +1689,10 @@ module Roupe
     # A default value of a block parameter must not have `|`
     private def default_value_doc(value, block)
 
-
       expression(value, block ? ::Roupe::Formatter::BITAND : ::Roupe::Formatter::ASSIGNMENT)
     end
 
     private def data_doc(node)
-
 
       fields = node_list("(".freeze, node.fields, ")".freeze, node.fields_location.end_pos) do |field|
         unless field.is_a?(::Roupe::AST::DataFieldNode)
@@ -1759,7 +1712,6 @@ module Roupe
 
     private def type_parameters_doc(parameters)
 
-
       if parameters.empty?
         return text("".freeze)
       end
@@ -1776,7 +1728,6 @@ module Roupe
     # A function, a union, or a difference in a union needs parentheses
     private def union_member_docs(union)
 
-
       union.types.map do |member|
         doc = type_doc(member, false)
         member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) || member.is_a?(::Roupe::AST::Types::Difference) ? concat("(".freeze, doc, ")".freeze) : doc
@@ -1786,7 +1737,6 @@ module Roupe
     # A union and a function in a difference are in parentheses, and so is a difference that is taken away
     private def difference_operand_doc(ty, removed)
 
-
       doc = type_doc(ty, false)
       grouped = ty.is_a?(::Roupe::AST::Types::Union) || ty.is_a?(::Roupe::AST::Types::Function) ||
                 (removed && ty.is_a?(::Roupe::AST::Types::Difference))
@@ -1795,7 +1745,6 @@ module Roupe
 
     # The type of an instance variable or a field `name`, whose refinement is `T where φ`
     private def declared_type_doc(name, ty)
-
 
       if ty.is_a?(::Roupe::AST::Types::Refinement) && ty.name == name
         return concat(type_doc(ty.type, false), " where ".freeze, spec_doc(ty.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))

@@ -277,6 +277,7 @@ module Roupe
       end
 
       private def member_fact(value :: SMT::term, member :: Types::ty) → SMT::term
+        decreases trusted
         modifies self
         case member
         when Types::Nil
@@ -655,6 +656,7 @@ module Roupe
       # The term of a formula, or nil after reporting an error. `labels` gets the values in the formula as it writes
       # them, with their SMT terms.
       def formula(node :: AST::Spec::node, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → SMT::term?
+        decreases trusted
         modifies self
         # A formula that is given gives the formulas that it holds with, or by one of: both sides of `∧` and `∨`, the
         # right of `⇒`, the branches of `if`, and what `∀` and `∃` say. It gives no other, as the operand of `¬`, so
@@ -946,6 +948,7 @@ module Roupe
 
       # A variable, an instance variable, a path of readers, `self`, `result`, `x′`, `nil`, `true`, `false`, or a symbol
       private def value(node :: AST::Spec::node, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
+        decreases trusted
         modifies self
         let found =
           case node
@@ -2661,6 +2664,7 @@ module Roupe
       # What each rule of a least predicate or function derives of the arguments, which are the variables of the scope:
       # the formula where it does, and the term of the value of a function, or nil
       private def least_rules(definition :: MeasureDefinition, scope :: SpecScope) → fresh Array⟨[SMT::term, SMT::term?]⟩?
+        decreases trusted
         modifies self
         let parameters = definition.node.parameters
         let arguments = new Hash⟨Symbol, Bound⟩()
@@ -4979,6 +4983,7 @@ module Roupe
       end
 
       private def expand_term(subject :: SMT::Apply, objects :: view Hash⟨frozen String, Array⟨SMT::term⟩⟩, known :: Known?, making :: bool, expanded :: Hash⟨Integer, SMT::term⟩) → SMT::term
+        decreases trusted
         modifies self, expanded
         let arguments = subject.arguments
         let first = arguments[0]

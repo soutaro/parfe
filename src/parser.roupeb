@@ -281,6 +281,7 @@ module Roupe
       raises SyntaxError
       modifies self
       while peek.type == :newline
+        decreases trusted
         advance
       end
     end
@@ -289,6 +290,7 @@ module Roupe
       raises SyntaxError
       modifies self
       while separator?(peek)
+        decreases trusted
         advance
       end
     end
@@ -408,6 +410,7 @@ module Roupe
       let start = peek.location.start_pos
       let body = new Array⟨AST::node⟩()
       until terminators.include?(peek.type)
+        decreases trusted
         if peek.type == :eof
           let closing = terminators.last == :interpolation_end ? :"}" : terminators.last
           raise expected("`#{closing}`")
@@ -462,6 +465,7 @@ module Roupe
       modifies self
       let rescue_clauses = new Array⟨AST::RescueNode⟩()
       while peek.type == :rescue
+        decreases trusted
         rescue_clauses << parse_rescue_clause
       end
       var else_clause = nil :: AST::ElseNode?
@@ -507,6 +511,7 @@ module Roupe
       expect(:rescue)
       let exceptions = new Array⟨AST::node⟩()
       until peek.type == :"=>" || peek.type == :then || peek.type == :newline || peek.type == :";"
+        decreases trusted
         let exception_start = peek.location.start_pos
         if accept(:"*")
           exceptions << new ::Roupe::AST::SplatNode(expression: parse_arg, location: location_from(exception_start))
@@ -595,6 +600,7 @@ module Roupe
       var node = parse_statement_body
 
       while true
+        decreases trusted
         case peek.type
         when :if, :unless, :while, :until
           let keyword = advance
@@ -729,6 +735,7 @@ module Roupe
 
     # The targets of a multiple assignment until `=` or `)`. With `parameters`, the targets are block parameters.
     private def parse_targets(read :: view Array⟨AST::target⟩, parameters :: bool) → [frozen Array⟨AST::target⟩, AST::LocalVariableTargetNode | AST::RequiredParameterNode | nil, frozen Array⟨AST::target⟩]
+      decreases trusted
       raises SyntaxError
       modifies self
       let lefts = read.dup
@@ -811,6 +818,7 @@ module Roupe
     end
 
     private def declare_targets(node :: AST::target | AST::MultiWriteNode) → void
+      decreases trusted
       modifies self
       case node
       when ::Roupe::AST::LocalVariableTargetNode
@@ -835,6 +843,7 @@ module Roupe
       end
       let values = [value].dup
       while accept(:",")
+        decreases trusted
         skip_newlines
         values << parse_argument_value
       end
@@ -850,6 +859,7 @@ module Roupe
       let start = peek.location.start_pos
       var left = parse_not
       while peek.type == :and || peek.type == :or
+        decreases trusted
         let operator = advance.type
         skip_newlines
         let right = parse_not
@@ -864,6 +874,7 @@ module Roupe
     end
 
     private def parse_not → AST::node
+      decreases trusted
       raises SyntaxError
       modifies self
       unless peek.type == :not
@@ -877,6 +888,7 @@ module Roupe
 
     # An expression with assignments: `x = 1`, `x += 1`, `a.b = c`
     private def parse_arg → AST::node
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -1033,6 +1045,7 @@ module Roupe
     end
 
     private def parse_binary(min_precedence :: Integer) → AST::node
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -1067,6 +1080,7 @@ module Roupe
 
     # `-x` binds less tightly than `**`: `-x ** 2` is `-(x ** 2)`, and so is `-2 ** 2`
     private def parse_unary_minus → AST::node
+      decreases trusted
       raises SyntaxError
       modifies self
       unless peek.type == :"-"
@@ -1107,6 +1121,7 @@ module Roupe
     end
 
     private def parse_unary → AST::node
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -1143,6 +1158,7 @@ module Roupe
       modifies self
       var node = operand
       while true
+        decreases trusted
         case peek.type
         when :".", :"&."
           let operator = advance
@@ -1302,6 +1318,7 @@ module Roupe
       var block = nil :: AST::BlockArgumentNode?
 
       until closing && peek.type == closing
+        decreases trusted
         if block
           raise syntax_error("the block argument must be the last argument", peek)
         end
@@ -1661,6 +1678,7 @@ module Roupe
       allowing_do_block do
         skip_newlines
         until peek.type == :"}"
+          decreases trusted
           let element_start = peek.location.start_pos
           case peek.type
           when :"**"
@@ -1727,6 +1745,7 @@ module Roupe
       var node = parse_string_literal
       # `"a" "b"`
       while peek.type == :string_begin && peek.space_before
+        decreases trusted
         let following = parse_string_literal
         let parts = string_parts(node) + string_parts(following)
         node = new ::Roupe::AST::InterpolatedStringNode(parts: parts, location: location_from(start))
@@ -1767,6 +1786,7 @@ module Roupe
       let interpolating = !opening.value.include?("'")
       let items = new Array⟨string_part | Token⟩()
       while peek.type != :string_end
+        decreases trusted
         let token = peek
         case token.type
         when :string_content
@@ -1833,6 +1853,7 @@ module Roupe
       var column = 0
       var index = 0
       while index < line.size && column < width
+        decreases trusted
         let char = line[index]
         if char == " "
           column += 1
@@ -1872,6 +1893,7 @@ module Roupe
       let opening = advance
       let read = new Array⟨string_part⟩()
       while peek.type != :regexp_end
+        decreases trusted
         read << parse_literal_part(opening, false)
       end
       let closing = advance
@@ -1896,6 +1918,7 @@ module Roupe
       let elements = new Array⟨AST::node⟩()
       let word = new Array⟨string_part⟩()
       while true
+        decreases trusted
         if peek.type == :words_separator || peek.type == :string_end
           unless word.empty?
             let word_start = word.fetch(0).location.start_pos
@@ -1932,6 +1955,7 @@ module Roupe
       modifies self
       let parts = new Array⟨string_part⟩()
       while peek.type != :string_end
+        decreases trusted
         parts << parse_literal_part(opening, true)
       end
       advance
@@ -1998,6 +2022,7 @@ module Roupe
       let scanner = new ::StringScanner(text)
       let unescaped = new ::String(encoding: ::Encoding::BINARY)
       until scanner.eos?
+        decreases trusted
         let plain = scanner.scan(/[^\\]+/)
         if plain
           unescaped << plain.b
@@ -2047,6 +2072,7 @@ module Roupe
 
     # After `if` or `elsif`
     private def parse_if_rest(start :: Integer) → AST::IfNode
+      decreases trusted
       raises SyntaxError
       modifies self
       let condition = parse_expression
@@ -2096,6 +2122,7 @@ module Roupe
       var contract_location = nil :: Location?
       let contract_start = peek.location.start_pos
       while peek.type == :invariant || peek.type == :decreases
+        decreases trusted
         contract << parse_loop_clause
         contract_location = location_from(contract_start)
         end_clause
@@ -2122,10 +2149,12 @@ module Roupe
       skip_separators
       let conditions = new Array⟨AST::WhenNode⟩()
       while peek.type == :when
+        decreases trusted
         let when_start = peek.location.start_pos
         advance
         let values = new Array⟨AST::node⟩()
         while true
+          decreases trusted
           let value_start = peek.location.start_pos
           if accept(:"*")
             values << new ::Roupe::AST::SplatNode(expression: parse_arg, location: location_from(value_start))
@@ -2282,6 +2311,7 @@ module Roupe
       let list_start = expect(:"[").location.start_pos
       skip_newlines
       until peek.type == :"]"
+        decreases trusted
         let token = expect(:identifier, :expr_end)
         variables << new ::Roupe::AST::LocalVariableReadNode(name: token.value.to_sym, location: token.location)
         skip_newlines
@@ -2328,6 +2358,7 @@ module Roupe
       var marked_trusted = false
 
       while true
+        decreases trusted
         let token = peek
         case token.type
         when :private, :protected
@@ -2460,6 +2491,7 @@ module Roupe
           skip_separators
           let contract_start = peek.location.start_pos
           while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
+            decreases trusted
             contract << parse_method_clause
             contract_location = location_from(contract_start)
             signature_end = contract_location.end_pos
@@ -2545,6 +2577,7 @@ module Roupe
 
       skip_newlines
       until peek.type == closing
+        decreases trusted
         if block
           raise syntax_error("the block parameter must be the last parameter", peek)
         end
@@ -2796,6 +2829,7 @@ module Roupe
       let constraints = new Array⟨AST::TypeConstraintNode⟩()
       if accept(:where, :type)
         while true
+          decreases trusted
           let constraint_start = peek.location.start_pos
           let name = expect(:constant, :type)
           unless peek.type == :"⟨" && peek.value == "<"
@@ -2817,6 +2851,7 @@ module Roupe
     # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the
     # Ruby runs it where `new` does not give the field, outside the namespaces of the `data`
     private def check_field_default(node :: AST::node) → bool
+      decreases trusted
       raises SyntaxError
       let literal =
         case node
@@ -2855,6 +2890,7 @@ module Roupe
       advance
       skip_newlines
       until peek.type == :")"
+        decreases trusted
         let field_start = peek.location.start_pos
         var field_visibility = :public :: :private | :protected | :public
         if (peek.type == :private || peek.type == :protected) && peek_second(:expr_end).type != :annotation
@@ -2902,6 +2938,7 @@ module Roupe
         let outer = @declaration_body
         @declaration_body = true
         until peek.type == :end
+          decreases trusted
           if peek.type == :private && peek_second(:expr_beg).type == :new
             let private_start = peek.location.start_pos
             advance
@@ -2981,6 +3018,7 @@ module Roupe
       let start = peek.location.start_pos
       let types = [parse_optional_type(true)].dup
       while true
+        decreases trusted
         if peek.type == :newline && bar_after_newlines?
           skip_type_newlines
         end
@@ -2992,6 +3030,7 @@ module Roupe
       end
       var ty = types.size == 1 ? types[0] : new ::Roupe::AST::Types::Union(types: types, location: location_from(start))
       while accept(:"∖", :type)
+        decreases trusted
         let removed = parse_union_type(true)
         ty = new ::Roupe::AST::Types::Difference(type: ty, removed: removed, location: location_from(start))
       end
@@ -3002,6 +3041,7 @@ module Roupe
       raises SyntaxError
       modifies self
       while peek.type == :newline
+        decreases trusted
         advance(:type)
       end
     end
@@ -3014,6 +3054,7 @@ module Roupe
       let state = @lexer.save
       var token = @lexer.next_token(:type)
       while token.type == :newline
+        decreases trusted
         token = @lexer.next_token(:type)
       end
       @lexer.restore(state)
@@ -3037,6 +3078,7 @@ module Roupe
     end
 
     private def parse_declaration_body → AST::StatementsNode
+      decreases trusted
       raises SyntaxError
       modifies self
       with_scope(true) do
@@ -3062,6 +3104,7 @@ module Roupe
       let names = new Array⟨AST::ImportedNameNode⟩()
       let path_start = peek.location.start_pos
       while true
+        decreases trusted
         if namespace && peek.type == :identifier
           # A type alias or a measure
           names << parse_imported_name_rest(advance)
@@ -3079,6 +3122,7 @@ module Roupe
           advance
           if accept(:"{")
             while true
+              decreases trusted
               names << parse_imported_name
               unless accept(:",")
                 break
@@ -3184,6 +3228,7 @@ module Roupe
     # Parses a type in the `:type` mode. Without `union`, `|` ends the type, as in block parameters. `∖` takes the
     # members of a union away from the type before it, `ty ∖ Union | Bottom` the members of `Union | Bottom`.
     private def parse_type(union = true :: bool) → AST::Types::node
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -3205,6 +3250,7 @@ module Roupe
       end
       let types = [ty].dup
       while accept(:"|", :type)
+        decreases trusted
         types << parse_optional_type(union)
       end
       new ::Roupe::AST::Types::Union(types: types, location: location_from(start))
@@ -3216,6 +3262,7 @@ module Roupe
       let start = peek.location.start_pos
       var ty = parse_primary_type(union)
       while accept(:"?", :type)
+        decreases trusted
         ty = new ::Roupe::AST::Types::Optional(type: ty, location: location_from(start))
       end
       ty
@@ -3292,6 +3339,7 @@ module Roupe
         advance(:type)
         let types = new Array⟨AST::Types::node⟩()
         until peek.type == :"]"
+          decreases trusted
           types << parse_type
           unless accept(:",", :type)
             break
@@ -3316,6 +3364,7 @@ module Roupe
       let absolute = !accept(:"::", :type).nil?
       let path = new Array⟨Symbol⟩()
       while true
+        decreases trusted
         let token = peek
         unless token.type == :constant || token.type == :identifier
           raise expected("a type name")
@@ -3338,6 +3387,7 @@ module Roupe
       advance(:type)
       let arguments = new Array⟨AST::Types::node⟩()
       until peek.type == :"⟩"
+        decreases trusted
         arguments << parse_type
         unless accept(:",", :type)
           break
@@ -3354,6 +3404,7 @@ module Roupe
       advance(:type)
       let parameters = new Array⟨AST::TypeParameterNode⟩()
       until peek.type == :"⟩"
+        decreases trusted
         let start = peek.location.start_pos
         var variance = nil :: :in | :out | nil
         if peek.type == :in
@@ -3390,6 +3441,7 @@ module Roupe
       end
       let fields = new Array⟨AST::Types::RecordField⟩()
       until peek.type == :"}"
+        decreases trusted
         let field_start = peek.location.start_pos
         let label = expect(:label, :type)
         let ty = parse_type
@@ -3440,6 +3492,7 @@ module Roupe
       expect(:"(", :type)
       let parameters = new Array⟨AST::Types::node⟩()
       until peek.type == :")"
+        decreases trusted
         parameters << parse_type
         unless accept(:",", :type)
           break
@@ -3464,6 +3517,7 @@ module Roupe
         # `raises E | F`, where `|` followed by something other than a name continues the enclosing union
         raised << parse_type_name
         while union && peek.type == :"|" && [:constant, :"::"].include?(peek_second(:type).type)
+          decreases trusted
           advance(:type)
           raised << parse_type_name
         end
@@ -3479,6 +3533,7 @@ module Roupe
       modifies self
       let types = [parse_raised_type].dup
       while accept(:",", :type)
+        decreases trusted
         types << parse_raised_type
       end
       types
@@ -3513,6 +3568,7 @@ module Roupe
         advance(:spec)
         let targets = [parse_modifies_target].dup
         while accept(:",", :spec)
+          decreases trusted
           skip_spec_newlines
           targets << parse_modifies_target
         end
@@ -3590,6 +3646,7 @@ module Roupe
       advance(:expr_end)
       let names = [parse_def_name].dup
       while accept(:",", :expr_end)
+        decreases trusted
         names << parse_def_name
       end
       unless peek.type == :identifier && peek.value == "of"
@@ -3624,6 +3681,7 @@ module Roupe
       advance(:spec)
       let targets = [parse_keeps_target].dup
       while accept(:",", :spec)
+        decreases trusted
         skip_spec_newlines
         targets << parse_keeps_target
       end
@@ -3639,6 +3697,7 @@ module Roupe
       advance(:spec)
       let targets = [parse_term].dup
       while accept(:",", :spec)
+        decreases trusted
         skip_spec_newlines
         targets << parse_term
       end
@@ -3693,6 +3752,7 @@ module Roupe
       advance(:spec)
       let terms = [parse_term].dup
       while accept(:",", :spec)
+        decreases trusted
         skip_spec_newlines
         terms << parse_term
       end
@@ -3829,6 +3889,7 @@ module Roupe
       end
       advance(:expr_end)
       until peek.type == :")"
+        decreases trusted
         let parameter_start = peek.location.start_pos
         let parameter = expect(:identifier, :expr_end)
         unless peek.type == :annotation
@@ -3904,6 +3965,7 @@ module Roupe
       end
       let rules = new Array⟨AST::RuleNode⟩()
       while least_rule?
+        decreases trusted
         rules << parse_rule(name.value.to_sym, function)
       end
       if rules.empty?
@@ -3996,6 +4058,7 @@ module Roupe
       if peek.type == :"("
         advance(:expr_end)
         until peek.type == :")"
+          decreases trusted
           let parameter_start = peek.location.start_pos
           let parameter = expect(:identifier, :expr_end)
           var ty = nil :: AST::Types::node?
@@ -4021,6 +4084,7 @@ module Roupe
       skip_separators
       let contract = new Array⟨AST::clause⟩()
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
+        decreases trusted
         if peek.type == :decreases && peek_second(:spec).type == :trusted
           raise syntax_error("a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops", peek)
         end
@@ -4050,6 +4114,7 @@ module Roupe
       skip_separators
       let body = new Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩()
       until terminators.include?(peek.type)
+        decreases trusted
         if peek.type == :eof
           raise expected("`end`")
         end
@@ -4099,6 +4164,7 @@ module Roupe
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
     private def parse_proof_branches → AST::ProofIfNode
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -4219,6 +4285,7 @@ module Roupe
       raises SyntaxError
       modifies self
       while peek.type == :newline
+        decreases trusted
         advance(:spec)
       end
     end
@@ -4251,6 +4318,7 @@ module Roupe
 
     # `φ ⇒ ψ`, which is right associative
     private def parse_implies → AST::Spec::node
+      decreases trusted
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -4269,6 +4337,7 @@ module Roupe
       let start = peek.location.start_pos
       var left = parse_conjunction
       while peek.type == :"∨"
+        decreases trusted
         advance_operator
         let right = parse_conjunction
         left = new ::Roupe::AST::Spec::Binary(operator: :"∨", left: left, right: right, location: location_from(start))
@@ -4282,6 +4351,7 @@ module Roupe
       let start = peek.location.start_pos
       var left = parse_negation
       while peek.type == :"∧"
+        decreases trusted
         advance_operator
         let right = parse_negation
         left = new ::Roupe::AST::Spec::Binary(operator: :"∧", left: left, right: right, location: location_from(start))
@@ -4290,6 +4360,7 @@ module Roupe
     end
 
     private def parse_negation → AST::Spec::node
+      decreases trusted
       raises SyntaxError
       modifies self
       unless peek.type == :"¬"
@@ -4312,6 +4383,7 @@ module Roupe
         let operands = [left].dup
         let operators = new Array⟨Symbol⟩()
         while [:"=", :"≠", :<, :"≤", :>, :"≥"].include?(peek.type)
+          decreases trusted
           operators << advance_operator.type
           operands << parse_term
         end
@@ -4337,6 +4409,7 @@ module Roupe
       let start = peek.location.start_pos
       var left = parse_product
       while peek.type == :+ || peek.type == :- || peek.type == :"∪"
+        decreases trusted
         let operator = advance_operator.type
         let right = parse_product
         left = new ::Roupe::AST::Spec::Binary(operator: operator, left: left, right: right, location: location_from(start))
@@ -4351,6 +4424,7 @@ module Roupe
       let start = peek.location.start_pos
       var left = parse_spec_unary
       while [:*, :/, :%, :"∩"].include?(peek.type)
+        decreases trusted
         let operator = advance_operator.type
         let right = parse_spec_unary
         left = new ::Roupe::AST::Spec::Binary(operator: operator, left: left, right: right, location: location_from(start))
@@ -4359,6 +4433,7 @@ module Roupe
     end
 
     private def parse_spec_unary → AST::Spec::node
+      decreases trusted
       raises SyntaxError
       modifies self
       unless peek.type == :-
@@ -4377,6 +4452,7 @@ module Roupe
       let start = peek.location.start_pos
       var node = parse_spec_primary
       while true
+        decreases trusted
         if peek.type == :"." && !binder_end?
           advance(:spec)
           let name = peek
@@ -4422,6 +4498,7 @@ module Roupe
       advance_operator
       let arguments = new Array⟨AST::Spec::node⟩()
       until peek.type == :")"
+        decreases trusted
         arguments << parse_formula
         skip_spec_newlines
         unless accept(:",", :spec)
@@ -4524,6 +4601,7 @@ module Roupe
       advance_operator
       let elements = new Array⟨AST::Spec::node⟩()
       until peek.type == :"]"
+        decreases trusted
         let element = parse_term
         skip_spec_newlines
         if elements.empty? && peek.type == :"|"
@@ -4547,6 +4625,7 @@ module Roupe
       advance_operator
       let entries = new Array⟨AST::Spec::MapEntry⟩()
       until peek.type == :"}"
+        decreases trusted
         let entry_start = peek.location.start_pos
         let key = parse_term
         skip_spec_newlines
@@ -4576,6 +4655,7 @@ module Roupe
       let elements = new Array⟨AST::Spec::node⟩()
       elements << first
       while accept(:",", :spec)
+        decreases trusted
         skip_spec_newlines
         elements << parse_term
         skip_spec_newlines
@@ -4637,6 +4717,7 @@ module Roupe
       modifies self
       let binders = new Array⟨AST::Spec::Binder⟩()
       while true
+        decreases trusted
         let start = peek.location.start_pos
         let name = expect(:identifier, :spec)
         unless peek.type == :"∈" || peek.type == :in

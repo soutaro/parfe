@@ -53,6 +53,7 @@ module Roupe
 
     def run(argv :: view Array⟨String⟩) → Integer
       raises IOError, SystemCallError
+      diverges
       case argv.first
       when "build"
         run_build(argv.drop(1))
@@ -128,6 +129,7 @@ module Roupe
     # and the same Z3, is not proved again: what is proved is kept in the files of the directory of the cache
     private def run_check(arguments :: view Array⟨String⟩) → Integer
       raises IOError, SystemCallError
+      diverges
       let checking = checking(arguments)
       unless checking && checking.paths.size <= 1
         @stderr.puts "Usage: roupe check [-j N] [--no-cache] [CONFIG]"
@@ -163,6 +165,7 @@ module Roupe
     # proved whatever the files of the cache are.
     private def run_review(arguments :: view Array⟨String⟩) → Integer
       raises IOError, SystemCallError
+      diverges
       let checking = checking(arguments)
       unless checking && checking.cached && checking.paths.size <= 1
         @stderr.puts "Usage: roupe review [-j N] [CONFIG]"

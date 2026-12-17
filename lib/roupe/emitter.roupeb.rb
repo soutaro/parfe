@@ -121,7 +121,6 @@ module Roupe
     end
 
     def emit(program)
-
       top = ::Roupe::Environment::Scope.new(namespace: [].freeze, imports: {}.freeze)
       body(program.statements, ::Roupe::Emitter::Context.new(scopes: [top].freeze, singleton: false, load_time: true, frozen_fields: [].freeze))
       ::Roupe::Emitter::Result.new(
@@ -138,7 +137,6 @@ module Roupe
 
     # The statements of a file or a declaration, where `import` adds names for the statements after it
     private def body(statements, context)
-
       current = context
       statements.body.each do |statement|
         if statement.is_a?(::Roupe::AST::ImportNode)
@@ -295,7 +293,6 @@ module Roupe
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
     private def constant(node, context)
-
       names = ::Array.new()
       current = node
       while current.is_a?(::Roupe::AST::ConstantPathNode)
@@ -321,7 +318,6 @@ module Roupe
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
     private def new_instance(node, context)
-
       ty = node.type
       replacement =
         case ty
@@ -342,7 +338,6 @@ module Roupe
     end
 
     private def method_definition(node, context)
-
       # An abstract method and a method of `extern` have no body
       if node.body.nil?
         erase_lines(node.location.start_pos, node.location.end_pos)
@@ -432,7 +427,6 @@ module Roupe
     # Visits what a literal has, without the strings that are parts of it: the literal parts of an interpolation, and
     # the words of `%w[a b]`, which `words_freeze` freezes
     private def literal_parts(node, context)
-
       case node
       when ::Roupe::AST::ArrayNode
         words = words?(node)
@@ -605,7 +599,6 @@ module Roupe
 
     # The type of a parameter is erased from the end of its name or its default value
     private def visit_parameters(node, context)
-
       node.requireds.each do |parameter|
         if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
           erase_annotation(parameter.name_location, parameter.type)
@@ -642,7 +635,6 @@ module Roupe
     end
 
     private def class_definition(node, context)
-
       if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ".freeze)
       end
@@ -660,7 +652,6 @@ module Roupe
     end
 
     private def namespace(name, statements, context)
-
       path = (context.scopes.fetch(0).namespace + [name].freeze).freeze
       @namespaces << path
       body(statements, inner_context(path, context))
@@ -675,7 +666,6 @@ module Roupe
     # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node, context)
-
       path = (context.scopes.fetch(0).namespace + [node.name].freeze).freeze
       name = absolute(path)
       header = "#{name} = ::Data.define(#{node.fields.map { |field| ":#{field.name}" }.join(", ".freeze)}); class #{name}"
@@ -715,7 +705,6 @@ module Roupe
 
     # An extension with methods reopens the class, and one without them is erased
     private def extension(node, context)
-
       unless node.body.body.any? { |statement| statement.is_a?(::Roupe::AST::DefNode) }
         erase_lines(node.location.start_pos, node.location.end_pos)
         return
@@ -734,7 +723,6 @@ module Roupe
 
     # `assert` is erased, unless it is the last statement, whose value is the value of the statements
     private def statements(node, context)
-
       last = node.body.size - 1
       node.body.each_with_index do |statement, index|
         if statement.is_a?(::Roupe::AST::AssertNode) && index < last
@@ -747,7 +735,6 @@ module Roupe
 
     # `check! φ` is `raise "check! failed: φ" unless φ` in Ruby
     private def check(node, context)
-
       condition = ruby_formula(node.formula, context)
       unless condition
         return
@@ -836,7 +823,6 @@ module Roupe
 
     # `0...n` or a set
     private def ruby_domain(domain, context)
-
       unless domain.is_a?(::Roupe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -846,7 +832,6 @@ module Roupe
     end
 
     private def ruby_call(node, context)
-
       arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil
@@ -867,7 +852,6 @@ module Roupe
 
     # The Ruby of a node with its edits, which are applied to its text here and not to the whole output
     private def emitted_text(node, context)
-
       count = @edits.size
       visit(node, context)
       edits = @edits.slice!(count, @edits.size - count) || ::Array.new()
@@ -886,7 +870,6 @@ module Roupe
 
     # `dynamic { ... }` is `begin ... end`
     private def dynamic(node, context)
-
       replace(node.location.start_pos, node.opening_location.end_pos, "begin".freeze)
       closing = node.closing_location
       if closing.text == "}".freeze
@@ -900,7 +883,6 @@ module Roupe
     # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
     # this Ractor, and not the other Ractor only.
     private def ractor_node(node, context)
-
       list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(".freeze)
       replace(list.end_pos - 1, list.end_pos, ")".freeze)

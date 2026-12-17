@@ -285,6 +285,7 @@ module Roupe
       skipped = false
       start = @scanner.pos
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
+
         skipped = true
       end
       check_heredoc_line(start, @scanner.pos)

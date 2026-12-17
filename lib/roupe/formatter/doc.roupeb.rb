@@ -109,6 +109,7 @@ module Roupe
           stack.push([0, :break, doc].freeze)
 
           until stack.empty?
+
             top = stack.pop
             unless top
               break
@@ -192,6 +193,7 @@ module Roupe
           stack.push(first)
           rest_index = rest.size - 1
           while remaining >= 0
+
             if stack.empty?
               if rest_index < 0
                 return true
