@@ -37,12 +37,24 @@ module Roupe
       # The function of the comprehensions of a term: `body` is the term, with `VARIABLE` for the element, `elements`
       # is the type of the elements of its sequences, `type` the type of the term, and `origins` the elements
       # `(seq.nth s i)` of the term, as `SMT.substitute` gives them
-      Function = ::Data.define(:name, :body, :elements, :type, :origins)
+      ::Roupe::TypeChecker::Maps::Function = ::Data.define(:name, :body, :elements, :type, :origins); class ::Roupe::TypeChecker::Maps::Function; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, origins: fields.fetch(:origins).freeze); end
+
+
+
+
+
+
+      end
 
       # What is said of the functions: the assertions, the types of the elements `(seq.nth s i)` in them, as pairs of
       # the term in SMT-LIB and the type, and the elements that were written for the ones of the terms, as pairs of
       # the two terms in SMT-LIB, the new one and the one it is written for
-      Described = ::Data.define(:facts, :elements, :origins)
+      ::Roupe::TypeChecker::Maps::Described = ::Data.define(:facts, :elements, :origins); class ::Roupe::TypeChecker::Maps::Described; def initialize(**fields); super(**fields, facts: fields.fetch(:facts).freeze, elements: fields.fetch(:elements).freeze, origins: fields.fetch(:origins).freeze); end
+
+
+
+
+      end
 
       def initialize
         # The functions, by their terms

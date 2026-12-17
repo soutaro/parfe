@@ -6,7 +6,13 @@ module Roupe
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
     # whose types and contracts the proofs take as they are declared. `tasks` is the number of the method bodies, the
     # lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not checked.
-    Checked = ::Data.define(:diagnostics, :trusted, :tasks, :known)
+    ::Roupe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :tasks, :known); class ::Roupe::TypeChecker::Checked; def initialize(**fields); super(**fields, diagnostics: fields.fetch(:diagnostics).freeze, trusted: fields.fetch(:trusted).freeze); end
+
+
+
+
+
+    end
 
     # The directory of the files of the checker, which a digest is of
     LIBRARY = ::File.dirname(__dir__).freeze

@@ -33,7 +33,8 @@ module Roupe
 
       # A quantifier that is written for the indexes: `atom` is the formula that stands for it, and `holds` whether it
       # is written where the atom is true, or where it is false
-      Universal = ::Data.define(:atom, :quantifier, :holds)
+      ::Roupe::TypeChecker::Quantifiers::Universal = ::Data.define(:atom, :quantifier, :holds); class ::Roupe::TypeChecker::Quantifiers::Universal
+      end
 
       def initialize(values)
         @values = values

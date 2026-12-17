@@ -24,19 +24,28 @@ module Roupe
       ARITHMETIC = [:+, :-, :*, :/, :%]
 
       # The characters of a string literal
-      Characters = Data.define(:value)
+      data Characters(value :: frozen String)
+      end
 
       # `#{x}` and `x.to_s`: the digits of an integer, and the text of a string
-      Printed = Data.define(:term)
+      data Printed(term :: AST::Spec::node)
+      end
 
       # An expression that gives a string, whose text it is
-      Read = Data.define(:term)
+      data Read(term :: AST::Spec::node)
+      end
 
       # The texts, joined in their order
-      Joined = Data.define(:texts)
+      data Joined(texts :: frozen Array⟨Characters | Chosen | Joined | Printed | Read⟩)
+      end
 
       # One of two texts, by a condition
-      Chosen = Data.define(:condition, :then_text, :else_text)
+      data Chosen(
+        condition :: AST::Spec::Comparison,
+        then_text :: Characters | Joined | Read,
+        else_text :: Characters | Joined | Read
+      )
+      end
 
       # `names` are the variables that the expression reads: the parameters of the block and the variables of the
       # method

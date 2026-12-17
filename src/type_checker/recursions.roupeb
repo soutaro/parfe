@@ -37,27 +37,43 @@ module Roupe
       # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
       # height, which it implies, or nil.
-      Function = Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(**fields)
-          super(link: nil, **fields)
-        end
+      data Function(
+        name :: frozen String,
+        parameters :: frozen Array⟨frozen String⟩,
+        body :: SMT::term,
+        sort :: frozen String,
+        type :: Types::ty,
+        decreases :: frozen Array⟨SMT::term⟩ | nil,
+        link = nil :: frozen String | nil
+      )
       end
 
       # A term of a measure of a group, with the names of the functions of the measures of its group in the calls,
       # before it has its own name
-      Template = Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(**fields)
-          super(link: nil, **fields)
-        end
+      data Template(
+        measure :: frozen Array⟨Symbol⟩,
+        parameters :: frozen Array⟨frozen String⟩,
+        body :: SMT::term,
+        sort :: frozen String,
+        type :: Types::ty,
+        decreases :: frozen Array⟨SMT::term⟩ | nil,
+        link = nil :: frozen String | nil
+      )
       end
 
       # A term of the query whose calls are unfolded, with the numbers of `decreases` of the call whose term it is
-      Pending = Data.define(:term, :numbers)
+      data Pending(term :: SMT::term, numbers :: frozen Array⟨Integer⟩ | nil)
+      end
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
       # `defined` has the calls whose terms are written, by their texts, which `unfold` adds to, as it adds to `origins`.
-      Expanded = Data.define(:assertions, :origins, :defined)
+      data Expanded(
+        assertions :: frozen Array⟨SMT::term⟩,
+        origins :: frozen Array⟨frozen Array⟨frozen String⟩⟩,
+        defined :: Hash⟨String, bool⟩
+      )
+      end
 
       def initialize
         # The names of the functions of each group, by the terms of the group

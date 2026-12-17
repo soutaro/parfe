@@ -24,7 +24,8 @@ module Roupe
       VARIABLE = "?.0"
 
       # The function of the sums of a term: `body` is the term, with `VARIABLE` for the element
-      Summand = Data.define(:function, :body)
+      data Summand(function :: frozen String, body :: SMT::term)
+      end
 
       def initialize
         # The functions, by their terms

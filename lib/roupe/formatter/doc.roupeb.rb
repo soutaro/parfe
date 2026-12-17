@@ -6,23 +6,35 @@ module Roupe
     #
     # `hard` tells whether the document has a hard line break, which breaks every group around it.
     module Doc
-      Text = ::Data.define(:text, :hard)
+      ::Roupe::Formatter::Doc::Text = ::Data.define(:text, :hard); class ::Roupe::Formatter::Doc::Text; def initialize(**fields); super(**fields, text: fields.fetch(:text).freeze); end
+      end
 
       # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      Line = ::Data.define(:kind, :hard)
+      ::Roupe::Formatter::Doc::Line = ::Data.define(:kind, :hard); class ::Roupe::Formatter::Doc::Line
+      end
 
-      Concat = ::Data.define(:parts, :hard)
+      ::Roupe::Formatter::Doc::Concat = ::Data.define(:parts, :hard); class ::Roupe::Formatter::Doc::Concat; def initialize(**fields); super(**fields, parts: fields.fetch(:parts).freeze); end
+      end
 
-      Nest = ::Data.define(:indent, :doc, :hard)
+      ::Roupe::Formatter::Doc::Nest = ::Data.define(:indent, :doc, :hard); class ::Roupe::Formatter::Doc::Nest
+      end
 
       # Its lines break together, if the document does not fit in the rest of the line
-      Group = ::Data.define(:doc, :hard)
+      ::Roupe::Formatter::Doc::Group = ::Data.define(:doc, :hard); class ::Roupe::Formatter::Doc::Group
+      end
 
       # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
-      Choice = ::Data.define(:flat, :broken, :hard)
+      ::Roupe::Formatter::Doc::Choice = ::Data.define(:flat, :broken, :hard); class ::Roupe::Formatter::Doc::Choice
+      end
 
       # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      Heredoc = ::Data.define(:opening, :identifier, :lines, :hard)
+      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines, :hard); class ::Roupe::Formatter::Doc::Heredoc; def initialize(**fields); super(**fields, opening: fields.fetch(:opening).freeze, identifier: fields.fetch(:identifier).freeze, lines: fields.fetch(:lines).freeze); end
+
+
+
+
+
+      end
 
       def self.text(text)
         ::Roupe::Formatter::Doc::Text.new(text: text, hard: false)

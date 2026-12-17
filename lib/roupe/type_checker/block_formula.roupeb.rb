@@ -24,19 +24,28 @@ module Roupe
       ARITHMETIC = [:+, :-, :*, :/, :%].freeze
 
       # The characters of a string literal
-      Characters = ::Data.define(:value)
+      ::Roupe::TypeChecker::BlockFormula::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::BlockFormula::Characters; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
+      end
 
       # `#{x}` and `x.to_s`: the digits of an integer, and the text of a string
-      Printed = ::Data.define(:term)
+      ::Roupe::TypeChecker::BlockFormula::Printed = ::Data.define(:term); class ::Roupe::TypeChecker::BlockFormula::Printed
+      end
 
       # An expression that gives a string, whose text it is
-      Read = ::Data.define(:term)
+      ::Roupe::TypeChecker::BlockFormula::Read = ::Data.define(:term); class ::Roupe::TypeChecker::BlockFormula::Read
+      end
 
       # The texts, joined in their order
-      Joined = ::Data.define(:texts)
+      ::Roupe::TypeChecker::BlockFormula::Joined = ::Data.define(:texts); class ::Roupe::TypeChecker::BlockFormula::Joined; def initialize(**fields); super(**fields, texts: fields.fetch(:texts).freeze); end
+      end
 
       # One of two texts, by a condition
-      Chosen = ::Data.define(:condition, :then_text, :else_text)
+      ::Roupe::TypeChecker::BlockFormula::Chosen = ::Data.define(:condition, :then_text, :else_text); class ::Roupe::TypeChecker::BlockFormula::Chosen
+
+
+
+
+      end
 
       # `names` are the variables that the expression reads: the parameters of the block and the variables of the
       # method

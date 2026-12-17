@@ -22,7 +22,8 @@ module Roupe
 
     # What `check` and `review` are given: the number of the Ractors that check, whether the proofs of the checks
     # before are read, and the other arguments
-    Checking = ::Data.define(:jobs, :cached, :paths)
+    ::Roupe::CLI::Checking = ::Data.define(:jobs, :cached, :paths); class ::Roupe::CLI::Checking; def initialize(**fields); super(**fields, paths: fields.fetch(:paths).freeze); end
+    end
 
     # The directory where `check` keeps what it has proved, for the checks after it: `roupe` in the directory of
     # `XDG_CACHE_HOME`, or in `.cache` of the home directory. `variables` are those of the environment. It is nil

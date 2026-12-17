@@ -9,19 +9,29 @@ module Roupe
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
-    Edit = ::Data.define(:start_pos, :end_pos, :text)
+    data Edit(start_pos :: Integer, end_pos :: Integer, text :: frozen String)
+    end
 
     # `scopes` are the namespaces from the innermost. `singleton` is true in `def self.foo`, and `load_time` is true
     # outside methods, where the code runs when the file is loaded. `frozen_fields` are the instance variables of
     # `frozen T` of the class of the code.
-    Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields)
+    data Context(
+      scopes :: frozen Array⟨Environment::Scope⟩,
+      singleton :: bool,
+      load_time :: bool,
+      frozen_fields :: frozen Array⟨Symbol⟩
+    )
+    end
 
     # Where the Ruby freezes what a place of `frozen T` takes, as the type checker reads it: a parameter of a method
     # freezes its value where the body begins, an instance variable what is assigned to it, a method what it returns,
     # a field of a `data` its value, and an annotation the value of its expression. `declarations` are the
     # declarations of the methods of the specifications, with the types, by the methods of the implementations that
     # are linked to them, and `fields` the instance variables of `frozen T` of the classes by their paths.
-    Freezing = ::Data.define(:declarations, :fields) do
+    data Freezing(
+      declarations :: frozen Hash⟨AST::DefNode | AST::LemmaNode, AST::DefNode | AST::LemmaNode⟩,
+      fields :: frozen Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨Symbol⟩⟩
+    )
       # The declaration of a method with its types: the one of a specification, or the method itself
       def declaration(node)
         declarations[node] || node
@@ -31,7 +41,15 @@ module Roupe
     # The Ruby program, the absolute paths of the constants it refers to, the ones it uses when it is loaded, the
     # namespaces it opens, the classes and modules that it creates the classes and modules with, as pairs of the
     # paths of the class and of its superclass or of a module that it mixes in, and the errors
-    Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics)
+    data Result(
+      ruby :: frozen String,
+      references :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+      load_references :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+      namespaces :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
+      ancestors :: frozen Array⟨frozen Array⟨Array⟩⟩,
+      diagnostics :: frozen Array⟨Diagnostic⟩
+    )
+    end
 
     # The declarations that do not exist at runtime
     ERASED = [

@@ -13,16 +13,43 @@ module Roupe
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
-    LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content)
-    InterpolationFrame = ::Data.define(:start_pos, :depth)
-    RubyExprFrame = ::Data.define(:start_pos)
+    ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(**fields); super(**fields, opener: fields.fetch(:opener).freeze, terminator: fields.fetch(:terminator).freeze); end
+
+
+
+
+
+
+
+
+
+    end
+    ::Roupe::Lexer::InterpolationFrame = ::Data.define(:start_pos, :depth); class ::Roupe::Lexer::InterpolationFrame
+    end
+    ::Roupe::Lexer::RubyExprFrame = ::Data.define(:start_pos); class ::Roupe::Lexer::RubyExprFrame
+    end
     # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
     # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
     # body ends.
-    HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos)
+    ::Roupe::Lexer::HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos); class ::Roupe::Lexer::HeredocFrame; def initialize(**fields); super(**fields, identifier: fields.fetch(:identifier).freeze); end
+
+
+
+
+
+
+    end
 
     # What `save` returns, so that the parser can lex a token again in another mode
-    State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip)
+    ::Roupe::Lexer::State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip); class ::Roupe::Lexer::State; def initialize(**fields); fields = { last_type: nil, heredoc_line_end: nil, heredoc_skip: nil, **fields }; super(**fields, frames: fields.fetch(:frames).freeze); end
+
+
+
+
+
+
+
+    end
 
     MODES = [:expr_beg, :expr_end, :type, :spec].freeze
 

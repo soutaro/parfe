@@ -37,27 +37,43 @@ module Roupe
       # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
       # height, which it implies, or nil.
-      Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(**fields)
-          super(link: nil, **fields)
-        end
+      ::Roupe::TypeChecker::Recursions::Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Function; def initialize(**fields); fields = { decreases: nil, link: nil, **fields }; super(**fields, name: fields.fetch(:name).freeze, parameters: fields.fetch(:parameters).freeze, sort: fields.fetch(:sort).freeze, decreases: fields.fetch(:decreases).freeze, link: fields.fetch(:link).freeze); end
+
+
+
+
+
+
+
+
       end
 
       # A term of a measure of a group, with the names of the functions of the measures of its group in the calls,
       # before it has its own name
-      Template = ::Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(**fields)
-          super(link: nil, **fields)
-        end
+      ::Roupe::TypeChecker::Recursions::Template = ::Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Template; def initialize(**fields); fields = { decreases: nil, link: nil, **fields }; super(**fields, measure: fields.fetch(:measure).freeze, parameters: fields.fetch(:parameters).freeze, sort: fields.fetch(:sort).freeze, decreases: fields.fetch(:decreases).freeze, link: fields.fetch(:link).freeze); end
+
+
+
+
+
+
+
+
       end
 
       # A term of the query whose calls are unfolded, with the numbers of `decreases` of the call whose term it is
-      Pending = ::Data.define(:term, :numbers)
+      ::Roupe::TypeChecker::Recursions::Pending = ::Data.define(:term, :numbers); class ::Roupe::TypeChecker::Recursions::Pending; def initialize(**fields); fields = { numbers: nil, **fields }; super(**fields, numbers: fields.fetch(:numbers).freeze); end
+      end
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
       # `defined` has the calls whose terms are written, by their texts, which `unfold` adds to, as it adds to `origins`.
-      Expanded = ::Data.define(:assertions, :origins, :defined)
+      ::Roupe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined); class ::Roupe::TypeChecker::Recursions::Expanded; def initialize(**fields); super(**fields, assertions: fields.fetch(:assertions).freeze, origins: fields.fetch(:origins).freeze); end
+
+
+
+
+      end
 
       def initialize
         # The names of the functions of each group, by the terms of the group

@@ -12,11 +12,23 @@ module Roupe
       # A call of a measure of the group in the term of a measure: `node` is the `Spec::Call`, or the `Spec::Variable` of
       # a measure without parameters. `conditions` are the `Condition`s where it is called, `lets` the `Spec::Let`s
       # around it, outermost first, and `quantified` is whether a quantifier, a sum, or a comprehension is around it.
-      Site = ::Data.define(:callee, :node, :conditions, :lets, :quantified)
+      ::Roupe::TypeChecker::MeasureCalls::Site = ::Data.define(:callee, :node, :conditions, :lets, :quantified); class ::Roupe::TypeChecker::MeasureCalls::Site; def initialize(**fields); super(**fields, conditions: fields.fetch(:conditions).freeze, lets: fields.fetch(:lets).freeze); end
+
+
+
+
+
+
+      end
 
       # `formula` holds where the call is, or does not when `holds` is false. `lets` is the number of the `Spec::Let`s
       # of the site around it.
-      Condition = ::Data.define(:formula, :holds, :lets)
+      ::Roupe::TypeChecker::MeasureCalls::Condition = ::Data.define(:formula, :holds, :lets); class ::Roupe::TypeChecker::MeasureCalls::Condition
+
+
+
+
+      end
 
       def initialize(definitions)
         @definitions = definitions

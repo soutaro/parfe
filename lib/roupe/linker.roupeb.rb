@@ -13,7 +13,12 @@ module Roupe
   class Linker
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
     # implementation for its declaration in a specification
-    Result = ::Data.define(:implementations, :linkage, :diagnostics)
+    ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(**fields); super(**fields, implementations: fields.fetch(:implementations).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+
+
+
+
+    end
 
     # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
     # compared by identity.
@@ -47,7 +52,14 @@ module Roupe
 
     # A class or a module of a specification, with the declarations of its methods by `[name, singleton]`, and of its
     # models by their names
-    Specified = ::Data.define(:path, :methods, :implemented, :models, :modeled)
+    ::Roupe::Linker::Specified = ::Data.define(:path, :methods, :implemented, :models, :modeled); class ::Roupe::Linker::Specified; def initialize(**fields); super(**fields, path: fields.fetch(:path).freeze); end
+
+
+
+
+
+
+    end
 
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor].freeze
 

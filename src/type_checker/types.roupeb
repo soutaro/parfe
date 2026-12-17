@@ -5,16 +5,21 @@ module Roupe
     # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are
     # absolute paths.
     module Types
+      # A type
+      type ty = ClassInstance | ClassSingleton | Interface | Alias | Union | Tuple | Record | Refinement | Function
+        | Literal | Variable | Nil | Bool | Void | Unknown | Bottom | Invalid | SelfType | InstanceType
+
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
       # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
       # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
       # the representation or shared, and `:frozen` for one that does not change. `:freezing` is the type of a place
       # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
       # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
-      ClassInstance = Data.define(:name, :arguments, :ownership) do
-        def initialize(**fields)
-          super(ownership: nil, **fields)
-        end
+      data ClassInstance(
+        name :: frozen Array⟨Symbol⟩,
+        arguments :: frozen Array⟨ty⟩,
+        ownership = nil :: :freezing | :fresh | :frozen | :own | :unique | :view | nil
+      )
 
         def to_s
           let ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
@@ -23,14 +28,14 @@ module Roupe
       end
 
       # The class itself, as the value of the constant `Array`
-      ClassSingleton = Data.define(:name) do
+      data ClassSingleton(name :: frozen Array⟨Symbol⟩)
         def to_s
           "singleton(#{name.join("::")})"
         end
       end
 
       # `Each⟨Integer⟩`
-      Interface = Data.define(:name, :arguments) do
+      data Interface(name :: frozen Array⟨Symbol⟩, arguments :: frozen Array⟨ty⟩)
         def to_s
           Types.name_with_arguments(name, arguments)
         end
@@ -38,7 +43,7 @@ module Roupe
 
       # A type alias, which is expanded where its structure matters. One named `DIFFERENCE` is `ty ∖ (Union | Bottom)`,
       # of its two arguments, which the definitions expand once they know the classes.
-      Alias = Data.define(:name, :arguments) do
+      data Alias(name :: frozen Array⟨Symbol⟩, arguments :: frozen Array⟨ty⟩)
         def to_s
           if name == DIFFERENCE
             let ty = arguments.fetch(0)
@@ -63,19 +68,19 @@ module Roupe
       end
 
       # Its members are not unions, and are different
-      Union = Data.define(:types) do
+      data Union(types :: frozen Array⟨ty⟩)
         def to_s
           types.map { |member| member.is_a?(Function) ? "(#{member})" : member.to_s }.join(" | ")
         end
       end
 
-      Tuple = Data.define(:types) do
+      data Tuple(types :: frozen Array⟨ty⟩)
         def to_s
           "[#{types.map { |member| member.to_s }.join(", ")}]"
         end
       end
 
-      Record = Data.define(:fields) do
+      data Record(fields :: frozen Hash⟨Symbol, ClassInstance⟩)
         def to_s
           "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ")} }"
         end
@@ -83,17 +88,24 @@ module Roupe
 
       # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
       # formula is read in `context`.
-      Refinement = Data.define(:base, :name, :formula, :context) do
+      data Refinement(
+        base :: ClassInstance | Union,
+        name :: Symbol,
+        formula :: AST::Spec::Binary | AST::Spec::Comparison,
+        context :: TypeContext
+      )
         def to_s
           "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ")} }"
         end
       end
 
       # `λ(T) [self: B] → U raises E`
-      Function = Data.define(:parameters, :self_type, :return_type, :raises) do
-        def initialize(**fields)
-          super(self_type: nil, **fields)
-        end
+      data Function(
+        parameters :: frozen Array⟨ty⟩,
+        self_type = nil :: ty?,
+        return_type :: ty,
+        raises :: frozen Array⟨ClassInstance⟩
+      )
 
         def to_s
           let binding = self_type ? " [self: #{self_type}]" : ""
@@ -103,7 +115,7 @@ module Roupe
       end
 
       # `:paid`, `"a"`, `1`, `true`
-      Literal = Data.define(:value) do
+      data Literal(value :: Symbol | Integer | bool)
         def to_s
           value.inspect
         end
@@ -111,43 +123,40 @@ module Roupe
 
       # A type parameter. `view T`, whose `ownership` is `:view`, is a value of `T` that is only read: of `T` where an
       # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
-      Variable = Data.define(:name, :ownership) do
-        def initialize(**fields)
-          super(ownership: nil, **fields)
-        end
+      data Variable(name :: Symbol, ownership = nil :: :view | nil)
 
         def to_s
           ownership ? "#{ownership} #{name}" : name.to_s
         end
       end
 
-      Nil = Data.define do
+      data Nil()
         def to_s
           "nil"
         end
       end
 
-      Bool = Data.define do
+      data Bool()
         def to_s
           "bool"
         end
       end
 
-      Void = Data.define do
+      data Void()
         def to_s
           "void"
         end
       end
 
       # The top type, whose values must be narrowed before they are used
-      Unknown = Data.define do
+      data Unknown()
         def to_s
           "unknown"
         end
       end
 
       # The type of the expressions that do not return, as `return` and `raise`
-      Bottom = Data.define do
+      data Bottom()
         def to_s
           "bottom"
         end
@@ -155,21 +164,21 @@ module Roupe
 
       # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
       # does not cause more
-      Invalid = Data.define do
+      data Invalid()
         def to_s
           "unknown"
         end
       end
 
       # The type of the receiver
-      SelfType = Data.define do
+      data SelfType()
         def to_s
           "self"
         end
       end
 
       # The instance of the class of the receiver
-      InstanceType = Data.define do
+      data InstanceType()
         def to_s
           "instance"
         end

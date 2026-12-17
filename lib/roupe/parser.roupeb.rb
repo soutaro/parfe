@@ -1,7 +1,8 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ParseResult = ::Data.define(:program, :comments)
+  ::Roupe::ParseResult = ::Data.define(:program, :comments); class ::Roupe::ParseResult; def initialize(**fields); super(**fields, comments: fields.fetch(:comments).freeze); end
+  end
 
   # A recursive descent parser.
   #

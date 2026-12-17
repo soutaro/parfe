@@ -10,7 +10,8 @@ module Roupe
     # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
     # nothing, and the clauses of its contract, as they are written
-    Trusted = ::Data.define(:origin, :name, :clauses)
+    ::Roupe::Review::Trusted = ::Data.define(:origin, :name, :clauses); class ::Roupe::Review::Trusted; def initialize(**fields); super(**fields, origin: fields.fetch(:origin).freeze, name: fields.fetch(:name).freeze, clauses: fields.fetch(:clauses).freeze); end
+    end
 
     PRELUDE = "prelude".freeze
 

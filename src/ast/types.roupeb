@@ -4,46 +4,83 @@ module Roupe
   module AST
     # The syntax of types
     module Types
+      # A type
+      type node = Name | Optional | Union | Difference | Tuple | Record | Refinement | Function | Literal | Bool | Void
+        | Unknown | Nil | Self | Instance
+
       # `Integer`, `::Shop::Order`, `Array⟨T⟩`, `cents`, and type variables. `path` is the Symbols of the names, and
       # `ownership` is `:own`, `:view`, `:fresh`, `:unique`, or `:frozen` of `own Counter`, `view ClassDefinition`,
       # `fresh Definitions`, `unique Buffer`, and `frozen Array⟨Symbol⟩`.
-      Name = ::Data.define(:path, :absolute, :arguments, :ownership, :location)
+      data Name(
+        path :: frozen Array⟨Symbol⟩,
+        absolute :: bool,
+        arguments :: frozen Array⟨node⟩,
+        ownership :: :fresh | :frozen | :own | :unique | :view | nil,
+        location :: Location
+      )
+      end
 
       # `String?`
-      Optional = ::Data.define(:type, :location)
+      data Optional(type :: node, location :: Location)
+      end
 
       # `Circle | Rect`
-      Union = ::Data.define(:types, :location)
+      data Union(types :: frozen Array⟨node⟩, location :: Location)
+      end
 
       # `ty ∖ (Union | Bottom)`: the members of `type` without those of `removed`
-      Difference = ::Data.define(:type, :removed, :location)
+      data Difference(type :: node, removed :: node, location :: Location)
+      end
 
       # `[A, B]`
-      Tuple = ::Data.define(:types, :location)
+      data Tuple(types :: frozen Array⟨Name | Optional⟩, location :: Location)
+      end
 
       # `{ name: String, age: Integer }`
-      Record = ::Data.define(:fields, :location)
+      data Record(fields :: frozen Array⟨RecordField⟩, location :: Location)
+      end
 
       # `name: String` in a record type
-      RecordField = ::Data.define(:name, :type, :location)
+      data RecordField(name :: Symbol, type :: Name, location :: Location)
+      end
 
       # `{ n :: Integer where n ≥ 0 }`, the values of `type` of which `formula` holds. `@balance :: Integer where
       # @balance ≥ 0` of an instance variable and `price :: Integer where price ≥ 0` of a field of `data` have the
       # refinement as their type, whose `name` is the instance variable or the field.
-      Refinement = ::Data.define(:name, :type, :formula, :location)
+      data Refinement(
+        name :: Symbol,
+        type :: Name | Optional,
+        formula :: Spec::Binary | Spec::Comparison,
+        location :: Location
+      )
+      end
 
       # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
-      Function = ::Data.define(:parameters, :self_type, :return_type, :raises, :location)
+      data Function(
+        parameters :: frozen Array⟨node⟩,
+        self_type :: Name?,
+        return_type :: node,
+        raises :: frozen Array⟨Name⟩,
+        location :: Location
+      )
+      end
 
       # `:paid`, `"foo"`, `1`, `true`, `false`
-      Literal = ::Data.define(:value, :location)
+      data Literal(value :: Symbol | Integer | frozen String | bool, location :: Location)
+      end
 
-      Bool = ::Data.define(:location)
-      Void = ::Data.define(:location)
-      Unknown = ::Data.define(:location)
-      Nil = ::Data.define(:location)
-      Self = ::Data.define(:location)
-      Instance = ::Data.define(:location)
+      data Bool(location :: Location)
+      end
+      data Void(location :: Location)
+      end
+      data Unknown(location :: Location)
+      end
+      data Nil(location :: Location)
+      end
+      data Self(location :: Location)
+      end
+      data Instance(location :: Location)
+      end
 
       # Whether `frozen` is written in the type, of a class, of a member of a union, or of the base of a refinement,
       # without its aliases: a parameter, an instance variable, a field, the value of a method, or an annotation of the

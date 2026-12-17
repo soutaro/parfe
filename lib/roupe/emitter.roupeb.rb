@@ -9,19 +9,29 @@ module Roupe
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
-    Edit = ::Data.define(:start_pos, :end_pos, :text)
+    ::Roupe::Emitter::Edit = ::Data.define(:start_pos, :end_pos, :text); class ::Roupe::Emitter::Edit; def initialize(**fields); super(**fields, text: fields.fetch(:text).freeze); end
+    end
 
     # `scopes` are the namespaces from the innermost. `singleton` is true in `def self.foo`, and `load_time` is true
     # outside methods, where the code runs when the file is loaded. `frozen_fields` are the instance variables of
     # `frozen T` of the class of the code.
-    Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields)
+    ::Roupe::Emitter::Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields); class ::Roupe::Emitter::Context; def initialize(**fields); super(**fields, scopes: fields.fetch(:scopes).freeze, frozen_fields: fields.fetch(:frozen_fields).freeze); end
+
+
+
+
+
+    end
 
     # Where the Ruby freezes what a place of `frozen T` takes, as the type checker reads it: a parameter of a method
     # freezes its value where the body begins, an instance variable what is assigned to it, a method what it returns,
     # a field of a `data` its value, and an annotation the value of its expression. `declarations` are the
     # declarations of the methods of the specifications, with the types, by the methods of the implementations that
     # are linked to them, and `fields` the instance variables of `frozen T` of the classes by their paths.
-    Freezing = ::Data.define(:declarations, :fields) do
+    ::Roupe::Emitter::Freezing = ::Data.define(:declarations, :fields); class ::Roupe::Emitter::Freezing; def initialize(**fields); super(**fields, declarations: fields.fetch(:declarations).freeze, fields: fields.fetch(:fields).freeze); end
+
+
+
       # The declaration of a method with its types: the one of a specification, or the method itself
       def declaration(node)
         declarations[node] || node
@@ -31,7 +41,15 @@ module Roupe
     # The Ruby program, the absolute paths of the constants it refers to, the ones it uses when it is loaded, the
     # namespaces it opens, the classes and modules that it creates the classes and modules with, as pairs of the
     # paths of the class and of its superclass or of a module that it mixes in, and the errors
-    Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics)
+    ::Roupe::Emitter::Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics); class ::Roupe::Emitter::Result; def initialize(**fields); super(**fields, ruby: fields.fetch(:ruby).freeze, references: fields.fetch(:references).freeze, load_references: fields.fetch(:load_references).freeze, namespaces: fields.fetch(:namespaces).freeze, ancestors: fields.fetch(:ancestors).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+
+
+
+
+
+
+
+    end
 
     # The declarations that do not exist at runtime
     ERASED = [

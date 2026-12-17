@@ -25,11 +25,14 @@ module Roupe
     # tasks, which sends the numbers of the tasks to the port of the worker.
     class Workers
       # The worker of the number has started, and receives the numbers of the tasks at `inbox`
-      Ready = ::Data.define(:worker, :inbox)
+      ::Roupe::TypeChecker::Workers::Ready = ::Data.define(:worker, :inbox); class ::Roupe::TypeChecker::Workers::Ready
+      end
       # The task of the number is checked by the worker of the number, with the outcome
-      Done = ::Data.define(:worker, :index, :outcome)
+      ::Roupe::TypeChecker::Workers::Done = ::Data.define(:worker, :index, :outcome); class ::Roupe::TypeChecker::Workers::Done
+      end
       # The worker of the number has stopped with the exception
-      Failed = ::Data.define(:worker, :error)
+      ::Roupe::TypeChecker::Workers::Failed = ::Data.define(:worker, :error); class ::Roupe::TypeChecker::Workers::Failed
+      end
 
       # `definitions` are of the declarations of the program, which are read. `count` is the number of the Ractors.
       def initialize(definitions, count)

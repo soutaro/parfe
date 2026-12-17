@@ -4,12 +4,18 @@ module Roupe
   module TypeChecker
     # A local variable: its declared type, the type it has where it is read, which branches narrow, and the SMT term of
     # its value. A block parameter that does not escape is `noescape`.
-    Local = ::Data.define(:kind, :declared, :current, :noescape, :value)
+    ::Roupe::TypeChecker::Local = ::Data.define(:kind, :declared, :current, :noescape, :value); class ::Roupe::TypeChecker::Local
+    end
 
     # The fields that a method has changed where it leaves, by their names: `left` has the versions that they have
     # there, and `unknown` the versions of what they were where the method began for the objects that are not known to
     # have been there or to be created by the method. `making` is whether the method is `initialize`.
-    Began = ::Data.define(:unknown, :left, :making)
+    ::Roupe::TypeChecker::Began = ::Data.define(:unknown, :left, :making); class ::Roupe::TypeChecker::Began; def initialize(**fields); super(**fields, unknown: fields.fetch(:unknown).freeze, left: fields.fetch(:left).freeze); end
+
+
+
+
+    end
 
     # The state at a point of a method: the local variables, the versions of the fields, and the facts that hold there.
     #
@@ -24,10 +30,20 @@ module Roupe
     # - `values` names the new values.
     # - `began` is of the state where a method began as the formulas of the state where it leaves read it, and nil of
     #   another state.
-    Locals = ::Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began) do
-      def initialize(**fields)
-        super(receiver: nil, owner: nil, taken: [].freeze, lent: [].freeze, written: [].freeze, unassigned: [].freeze, began: nil, **fields)
-      end
+    ::Roupe::TypeChecker::Locals = ::Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began); class ::Roupe::TypeChecker::Locals; def initialize(**fields); fields = { receiver: nil, owner: nil, taken: [].freeze, lent: [].freeze, written: [].freeze, unassigned: [].freeze, began: nil, **fields }; super(**fields, variables: fields.fetch(:variables).freeze, heap: fields.fetch(:heap).freeze, facts: fields.fetch(:facts).freeze, receiver: fields.fetch(:receiver).freeze, owner: fields.fetch(:owner).freeze, fresh: fields.fetch(:fresh).freeze, taken: fields.fetch(:taken).freeze, lent: fields.fetch(:lent).freeze, written: fields.fetch(:written).freeze, unassigned: fields.fetch(:unassigned).freeze); end
+
+
+
+
+
+
+
+
+
+
+
+
+
 
       def self.empty(values)
         ::Roupe::TypeChecker::Locals.new(variables: {}.freeze, heap: {}.freeze, facts: [].freeze, values: values, receiver: nil, owner: nil, fresh: [].freeze)
@@ -314,22 +330,17 @@ module Roupe
     # The type of an expression, the variables after it, and the SMT term of its value when the checker knows it.
     # `variable` is the local variable of a new object that the value is: the variable where it is read, and the
     # result of a method that returns `self` of it, which is not another new object.
-    Typed = ::Data.define(:type, :locals, :value, :variable) do
-      def initialize(**fields)
-        super(value: nil, variable: nil, **fields)
-      end
+    ::Roupe::TypeChecker::Typed = ::Data.define(:type, :locals, :value, :variable); class ::Roupe::TypeChecker::Typed; def initialize(**fields) = super(value: nil, variable: nil, **fields)
     end
 
     # The type of a condition, the variables after it is true and after it is false, and the SMT term of its value when
     # the checker knows it
-    Condition = ::Data.define(:type, :truthy, :falsy, :value) do
-      def initialize(**fields)
-        super(value: nil, **fields)
-      end
+    ::Roupe::TypeChecker::Condition = ::Data.define(:type, :truthy, :falsy, :value); class ::Roupe::TypeChecker::Condition; def initialize(**fields) = super(value: nil, **fields)
     end
 
     # The parts of an interpolation, as `"a#{b}c"`: the variables after them, and for each part the characters that are
     # written or what the expression gives, nil of a part that is neither
-    Interpolated = ::Data.define(:locals, :pieces)
+    ::Roupe::TypeChecker::Interpolated = ::Data.define(:locals, :pieces); class ::Roupe::TypeChecker::Interpolated; def initialize(**fields); super(**fields, pieces: fields.fetch(:pieces).freeze); end
+    end
   end
 end

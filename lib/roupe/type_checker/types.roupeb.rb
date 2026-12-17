@@ -5,16 +5,21 @@ module Roupe
     # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are
     # absolute paths.
     module Types
+      # A type
+
+
+
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
       # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
       # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
       # the representation or shared, and `:frozen` for one that does not change. `:freezing` is the type of a place
       # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
       # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
-      ClassInstance = ::Data.define(:name, :arguments, :ownership) do
-        def initialize(**fields)
-          super(ownership: nil, **fields)
-        end
+      ::Roupe::TypeChecker::Types::ClassInstance = ::Data.define(:name, :arguments, :ownership); class ::Roupe::TypeChecker::Types::ClassInstance; def initialize(**fields); fields = { ownership: nil, **fields }; super(**fields, name: fields.fetch(:name).freeze, arguments: fields.fetch(:arguments).freeze); end
+
+
+
+
 
         def to_s
           ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : "".freeze
@@ -23,14 +28,14 @@ module Roupe
       end
 
       # The class itself, as the value of the constant `Array`
-      ClassSingleton = ::Data.define(:name) do
+      ::Roupe::TypeChecker::Types::ClassSingleton = ::Data.define(:name); class ::Roupe::TypeChecker::Types::ClassSingleton; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze); end
         def to_s
           "singleton(#{name.join("::".freeze)})"
         end
       end
 
       # `Each⟨Integer⟩`
-      Interface = ::Data.define(:name, :arguments) do
+      ::Roupe::TypeChecker::Types::Interface = ::Data.define(:name, :arguments); class ::Roupe::TypeChecker::Types::Interface; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
           ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)
         end
@@ -38,7 +43,7 @@ module Roupe
 
       # A type alias, which is expanded where its structure matters. One named `DIFFERENCE` is `ty ∖ (Union | Bottom)`,
       # of its two arguments, which the definitions expand once they know the classes.
-      Alias = ::Data.define(:name, :arguments) do
+      ::Roupe::TypeChecker::Types::Alias = ::Data.define(:name, :arguments); class ::Roupe::TypeChecker::Types::Alias; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
           if name == ::Roupe::TypeChecker::Types::DIFFERENCE
             ty = arguments.fetch(0)
@@ -63,19 +68,19 @@ module Roupe
       end
 
       # Its members are not unions, and are different
-      Union = ::Data.define(:types) do
+      ::Roupe::TypeChecker::Types::Union = ::Data.define(:types); class ::Roupe::TypeChecker::Types::Union; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
         def to_s
           types.map { |member| member.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{member})" : member.to_s }.join(" | ".freeze)
         end
       end
 
-      Tuple = ::Data.define(:types) do
+      ::Roupe::TypeChecker::Types::Tuple = ::Data.define(:types); class ::Roupe::TypeChecker::Types::Tuple; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
         def to_s
           "[#{types.map { |member| member.to_s }.join(", ".freeze)}]"
         end
       end
 
-      Record = ::Data.define(:fields) do
+      ::Roupe::TypeChecker::Types::Record = ::Data.define(:fields); class ::Roupe::TypeChecker::Types::Record; def initialize(**fields); super(**fields, fields: fields.fetch(:fields).freeze); end
         def to_s
           "{ #{fields.map { |name, field| "#{name}: #{field}" }.join(", ".freeze)} }"
         end
@@ -83,17 +88,24 @@ module Roupe
 
       # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
       # formula is read in `context`.
-      Refinement = ::Data.define(:base, :name, :formula, :context) do
+      ::Roupe::TypeChecker::Types::Refinement = ::Data.define(:base, :name, :formula, :context); class ::Roupe::TypeChecker::Types::Refinement
+
+
+
+
+
         def to_s
           "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ".freeze)} }"
         end
       end
 
       # `λ(T) [self: B] → U raises E`
-      Function = ::Data.define(:parameters, :self_type, :return_type, :raises) do
-        def initialize(**fields)
-          super(self_type: nil, **fields)
-        end
+      ::Roupe::TypeChecker::Types::Function = ::Data.define(:parameters, :self_type, :return_type, :raises); class ::Roupe::TypeChecker::Types::Function; def initialize(**fields); fields = { self_type: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, raises: fields.fetch(:raises).freeze); end
+
+
+
+
+
 
         def to_s
           binding = self_type ? " [self: #{self_type}]" : "".freeze
@@ -103,7 +115,7 @@ module Roupe
       end
 
       # `:paid`, `"a"`, `1`, `true`
-      Literal = ::Data.define(:value) do
+      ::Roupe::TypeChecker::Types::Literal = ::Data.define(:value); class ::Roupe::TypeChecker::Types::Literal
         def to_s
           value.inspect
         end
@@ -111,43 +123,40 @@ module Roupe
 
       # A type parameter. `view T`, whose `ownership` is `:view`, is a value of `T` that is only read: of `T` where an
       # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
-      Variable = ::Data.define(:name, :ownership) do
-        def initialize(**fields)
-          super(ownership: nil, **fields)
-        end
+      ::Roupe::TypeChecker::Types::Variable = ::Data.define(:name, :ownership); class ::Roupe::TypeChecker::Types::Variable; def initialize(**fields) = super(ownership: nil, **fields)
 
         def to_s
           ownership ? "#{ownership} #{name}" : name.to_s
         end
       end
 
-      Nil = ::Data.define do
+      ::Roupe::TypeChecker::Types::Nil = ::Data.define(); class ::Roupe::TypeChecker::Types::Nil
         def to_s
           "nil".freeze
         end
       end
 
-      Bool = ::Data.define do
+      ::Roupe::TypeChecker::Types::Bool = ::Data.define(); class ::Roupe::TypeChecker::Types::Bool
         def to_s
           "bool".freeze
         end
       end
 
-      Void = ::Data.define do
+      ::Roupe::TypeChecker::Types::Void = ::Data.define(); class ::Roupe::TypeChecker::Types::Void
         def to_s
           "void".freeze
         end
       end
 
       # The top type, whose values must be narrowed before they are used
-      Unknown = ::Data.define do
+      ::Roupe::TypeChecker::Types::Unknown = ::Data.define(); class ::Roupe::TypeChecker::Types::Unknown
         def to_s
           "unknown".freeze
         end
       end
 
       # The type of the expressions that do not return, as `return` and `raise`
-      Bottom = ::Data.define do
+      ::Roupe::TypeChecker::Types::Bottom = ::Data.define(); class ::Roupe::TypeChecker::Types::Bottom
         def to_s
           "bottom".freeze
         end
@@ -155,21 +164,21 @@ module Roupe
 
       # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
       # does not cause more
-      Invalid = ::Data.define do
+      ::Roupe::TypeChecker::Types::Invalid = ::Data.define(); class ::Roupe::TypeChecker::Types::Invalid
         def to_s
           "unknown".freeze
         end
       end
 
       # The type of the receiver
-      SelfType = ::Data.define do
+      ::Roupe::TypeChecker::Types::SelfType = ::Data.define(); class ::Roupe::TypeChecker::Types::SelfType
         def to_s
           "self".freeze
         end
       end
 
       # The instance of the class of the receiver
-      InstanceType = ::Data.define do
+      ::Roupe::TypeChecker::Types::InstanceType = ::Data.define(); class ::Roupe::TypeChecker::Types::InstanceType
         def to_s
           "instance".freeze
         end

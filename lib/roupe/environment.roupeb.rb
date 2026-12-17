@@ -14,10 +14,19 @@ module Roupe
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`, and `kind` is `:class`, `:module`, `:data`,
     # `:interface`, or `:constant`. `extern` tells whether it is declared in `extern`, whose `feature` is the name to
     # `require` (nil for core). `definition` is false when the declaration only opens the namespace.
-    Declaration = ::Data.define(:path, :kind, :extern, :feature, :definition, :location)
+    ::Roupe::Environment::Declaration = ::Data.define(:path, :kind, :extern, :feature, :definition, :location); class ::Roupe::Environment::Declaration; def initialize(**fields); fields = { feature: nil, **fields }; super(**fields, path: fields.fetch(:path).freeze, feature: fields.fetch(:feature).freeze); end
+
+
+
+
+
+
+
+    end
 
     # The namespace of a class or module body, with the names its `import`s add
-    Scope = ::Data.define(:namespace, :imports)
+    ::Roupe::Environment::Scope = ::Data.define(:namespace, :imports); class ::Roupe::Environment::Scope; def initialize(**fields); super(**fields, namespace: fields.fetch(:namespace).freeze, imports: fields.fetch(:imports).freeze); end
+    end
 
     # The statements in a body that nest declarations, and are not members
     NESTED = [

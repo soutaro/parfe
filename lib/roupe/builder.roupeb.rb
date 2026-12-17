@@ -14,10 +14,12 @@ module Roupe
   # found, and files that need each other when they are loaded stop the build.
   class Builder
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
-    Unit = ::Data.define(:name, :output, :program)
+    ::Roupe::Builder::Unit = ::Data.define(:name, :output, :program); class ::Roupe::Builder::Unit; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, output: fields.fetch(:output).freeze); end
+    end
 
     # The paths of the files written, and the errors
-    Result = ::Data.define(:files, :diagnostics)
+    ::Roupe::Builder::Result = ::Data.define(:files, :diagnostics); class ::Roupe::Builder::Result; def initialize(**fields); super(**fields, files: fields.fetch(:files).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+    end
 
     LOADER = "loader.rb".freeze
 
@@ -113,7 +115,15 @@ module Roupe
     # which are compiled. `programs` are the `extern` declarations, the specifications, and then the implementations
     # with their methods linked to the specifications by `linkage`, which the type checker reads, and `sources` are
     # the ones of the files of the project.
-    Loaded = ::Data.define(:environment, :programs, :sources, :linkage, :units, :diagnostics)
+    ::Roupe::Builder::Loaded = ::Data.define(:environment, :programs, :sources, :linkage, :units, :diagnostics); class ::Roupe::Builder::Loaded; def initialize(**fields); super(**fields, programs: fields.fetch(:programs).freeze, sources: fields.fetch(:sources).freeze, units: fields.fetch(:units).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+
+
+
+
+
+
+
+    end
 
     SPECIFICATION = ".roupe".freeze
     IMPLEMENTATION = ".roupeb".freeze

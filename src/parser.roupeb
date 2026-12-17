@@ -1,7 +1,8 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ParseResult = ::Data.define(:program, :comments)
+  data ParseResult(program :: AST::ProgramNode, comments :: frozen Array⟨Location⟩)
+  end
 
   # A recursive descent parser.
   #

@@ -12,22 +12,25 @@ module Roupe
     #
     # A term is a `Name`, an `Apply`, a `Number`, a `Characters`, a `Quantifier`, or a `Sum`.
     module SMT
+      # A term of SMT-LIB
+
+
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
-      Name = ::Data.define(:name) do
+      ::Roupe::TypeChecker::SMT::Name = ::Data.define(:name); class ::Roupe::TypeChecker::SMT::Name; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze); end
         def to_s
           ::Roupe::TypeChecker::SMT.quote(name)
         end
       end
 
       # `(f a b)`
-      Apply = ::Data.define(:function, :arguments) do
+      ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
           ::Roupe::TypeChecker::SMT.write(self, +"".freeze)
         end
       end
 
       # A number of the sort `Int`
-      Number = ::Data.define(:value) do
+      ::Roupe::TypeChecker::SMT::Number = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Number
         def to_s
           value < 0 ? "(- #{-value})" : value.to_s
         end
@@ -36,7 +39,7 @@ module Roupe
       # The characters of a text, of the sort `String`, as a literal of SMT-LIB: `"` is written twice, and `\` and the
       # characters that are not printable ones of ASCII as `\u{…}` with their numbers, so that the literal is on one
       # line, of ASCII, and Z3 reads no escape that the text does not have
-      Characters = ::Data.define(:value) do
+      ::Roupe::TypeChecker::SMT::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Characters; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
         def to_s
           parts = value.each_char.map do |character|
             number = character.ord
@@ -57,10 +60,14 @@ module Roupe
       # set, `set` is its members, of the sort `(Array Value Bool)`, and the variable is of the sort `Value`, without
       # `low` and `high`: `∀ x. (select set x) ⇒ body`. A query is written without it, with the numbers and the values
       # that it has for the variable, so Z3 does not read it.
-      Quantifier = ::Data.define(:kind, :variable, :low, :high, :body, :set) do
-        def initialize(**fields)
-          super(low: nil, high: nil, set: nil, **fields)
-        end
+      ::Roupe::TypeChecker::SMT::Quantifier = ::Data.define(:kind, :variable, :low, :high, :body, :set); class ::Roupe::TypeChecker::SMT::Quantifier; def initialize(**fields) = super(low: nil, high: nil, set: nil, **fields)
+
+
+
+
+
+
+
 
         def to_s
           set ? "(#{kind} #{variable} #{set} #{body})" : "(#{kind} #{variable} #{low} #{high} #{body})"
@@ -70,7 +77,7 @@ module Roupe
       # `Σ x ∈ s. t`: the numbers `body`, of the sort `Int`, of the elements of `sequence`, of the sort `(Seq Value)`,
       # added up, which is of the sort `Int`. `variable` is the `Name` of the element in `body`, which is of the sort
       # `Value`. A query is written without it, with a function of the sequences for `body`, so Z3 does not read it.
-      Sum = ::Data.define(:variable, :sequence, :body) do
+      ::Roupe::TypeChecker::SMT::Sum = ::Data.define(:variable, :sequence, :body); class ::Roupe::TypeChecker::SMT::Sum
         def to_s
           "(sum #{variable} #{sequence} #{body})"
         end
@@ -424,10 +431,11 @@ module Roupe
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
       # has what it answers, or why it does not run.
-      Answer = ::Data.define(:status, :values, :message) do
-        def initialize(**fields)
-          super(message: nil, **fields)
-        end
+      ::Roupe::TypeChecker::SMT::Answer = ::Data.define(:status, :values, :message); class ::Roupe::TypeChecker::SMT::Answer; def initialize(**fields); fields = { message: nil, **fields }; super(**fields, values: fields.fetch(:values).freeze, message: fields.fetch(:message).freeze); end
+
+
+
+
       end
 
       # `z3 -in`, which starts at the first query and runs until `close`. A query is between `(push 1)` and `(pop 1)`,

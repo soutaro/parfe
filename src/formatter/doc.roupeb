@@ -6,23 +6,35 @@ module Roupe
     #
     # `hard` tells whether the document has a hard line break, which breaks every group around it.
     module Doc
-      Text = ::Data.define(:text, :hard)
+      data Text(text :: frozen String, hard :: bool)
+      end
 
       # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      Line = ::Data.define(:kind, :hard)
+      data Line(kind :: :hard | :soft | :space, hard :: bool)
+      end
 
-      Concat = ::Data.define(:parts, :hard)
+      data Concat(parts :: frozen Array⟨Choice | Concat | Group | Heredoc | Line | Nest | Text⟩, hard :: bool)
+      end
 
-      Nest = ::Data.define(:indent, :doc, :hard)
+      data Nest(indent :: Integer, doc :: Concat, hard :: bool)
+      end
 
       # Its lines break together, if the document does not fit in the rest of the line
-      Group = ::Data.define(:doc, :hard)
+      data Group(doc :: Concat, hard :: bool)
+      end
 
       # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
-      Choice = ::Data.define(:flat, :broken, :hard)
+      data Choice(flat :: Concat, broken :: Concat, hard :: bool)
+      end
 
       # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      Heredoc = ::Data.define(:opening, :identifier, :lines, :hard)
+      data Heredoc(
+        opening :: frozen String,
+        identifier :: frozen String,
+        lines :: frozen Array⟨frozen String⟩,
+        hard :: bool
+      )
+      end
 
       def self.text(text)
         new ::Roupe::Formatter::Doc::Text(text: text, hard: false)

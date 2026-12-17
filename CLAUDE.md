@@ -69,7 +69,7 @@ In Roupe, the keywords are reserved except as method names and keyword names, so
 Write the code of `src/` as Ruby that maps directly onto Roupe and onto Roupe's Ruby output:
 
 - No metaprogramming: no `send`, `define_method`, `method_missing`, `instance_variable_get`, `eval`, or monkey patching.
-- AST nodes and other immutable values are `Data.define`.
+- AST nodes and other immutable values are `data`, with the types of their fields. A field whose collection changes after the value is made is of `Array⟨T⟩` or `Hash⟨K, V⟩`, and the others of `frozen T`, which the value freezes. `AST::node`, `AST::Types::node`, `AST::Spec::node`, `TypeChecker::Types::ty`, and `TypeChecker::SMT::term` are the unions of the classes of a module.
 - Refer to constants by the shortest name that resolves to them from the enclosing `module` / `class` declarations: `Types::Union` and `Diagnostic` in `module Roupe; module TypeChecker`.
 - Nest `module` / `class` declarations; don't write `class A::B`.
 - Class methods are `def self.foo`; don't use `class << self`.

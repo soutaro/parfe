@@ -13,16 +13,43 @@ module Roupe
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
-    LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content)
-    InterpolationFrame = ::Data.define(:start_pos, :depth)
-    RubyExprFrame = ::Data.define(:start_pos)
+    data LiteralFrame(
+      start_pos :: Integer,
+      opener :: frozen String,
+      terminator :: frozen String,
+      interpolate :: bool,
+      regexp :: bool,
+      words :: bool,
+      depth :: Integer,
+      content :: Regexp
+    )
+    end
+    data InterpolationFrame(start_pos :: Integer, depth :: Integer)
+    end
+    data RubyExprFrame(start_pos :: Integer)
+    end
     # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
     # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
     # body ends.
-    HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos)
+    data HeredocFrame(
+      start_pos :: Integer,
+      identifier :: frozen String,
+      interpolate :: bool,
+      body_start :: Integer,
+      resume_pos :: Integer
+    )
+    end
 
     # What `save` returns, so that the parser can lex a token again in another mode
-    State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip)
+    data State(
+      pos :: Integer,
+      frames :: frozen Array⟨HeredocFrame | InterpolationFrame | LiteralFrame | RubyExprFrame⟩,
+      last_type :: Symbol?,
+      comment_count :: Integer,
+      heredoc_line_end :: Integer?,
+      heredoc_skip :: Integer?
+    )
+    end
 
     MODES = [:expr_beg, :expr_end, :type, :spec]
 

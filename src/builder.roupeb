@@ -14,10 +14,12 @@ module Roupe
   # found, and files that need each other when they are loaded stop the build.
   class Builder
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
-    Unit = ::Data.define(:name, :output, :program)
+    data Unit(name :: frozen String, output :: frozen String, program :: AST::ProgramNode)
+    end
 
     # The paths of the files written, and the errors
-    Result = ::Data.define(:files, :diagnostics)
+    data Result(files :: frozen Array⟨frozen String⟩, diagnostics :: frozen Array⟨Diagnostic⟩)
+    end
 
     LOADER = "loader.rb"
 
@@ -113,7 +115,15 @@ module Roupe
     # which are compiled. `programs` are the `extern` declarations, the specifications, and then the implementations
     # with their methods linked to the specifications by `linkage`, which the type checker reads, and `sources` are
     # the ones of the files of the project.
-    Loaded = ::Data.define(:environment, :programs, :sources, :linkage, :units, :diagnostics)
+    data Loaded(
+      environment :: Environment,
+      programs :: frozen Array⟨AST::ProgramNode⟩,
+      sources :: frozen Array⟨AST::ProgramNode⟩,
+      linkage :: Linker::Linkage,
+      units :: frozen Array⟨Unit⟩,
+      diagnostics :: frozen Array⟨Diagnostic⟩
+    )
+    end
 
     SPECIFICATION = ".roupe"
     IMPLEMENTATION = ".roupeb"

@@ -3,45 +3,60 @@
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
-    TypeParameter = ::Data.define(:name, :variance, :upper_bound) do
-      def initialize(**fields)
-        super(variance: nil, upper_bound: nil, **fields)
-      end
+    ::Roupe::TypeChecker::TypeParameter = ::Data.define(:name, :variance, :upper_bound); class ::Roupe::TypeChecker::TypeParameter; def initialize(**fields) = super(variance: nil, upper_bound: nil, **fields)
     end
 
     # The parameters of a method
-    Parameters = ::Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest) do
-      def initialize(**fields)
-        super(rest: nil, keyword_rest: nil, **fields)
-      end
+    ::Roupe::TypeChecker::Parameters = ::Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest); class ::Roupe::TypeChecker::Parameters; def initialize(**fields); fields = { rest: nil, keyword_rest: nil, **fields }; super(**fields, requireds: fields.fetch(:requireds).freeze, optionals: fields.fetch(:optionals).freeze, required_keywords: fields.fetch(:required_keywords).freeze, optional_keywords: fields.fetch(:optional_keywords).freeze); end
+
+
+
+
+
+
+
     end
 
     # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
     # does not change each time it is called, as `blk keeps self, xs` says.
-    Block = ::Data.define(:function, :required, :escaping, :kept) do
-      def initialize(**fields)
-        super(kept: [].freeze, **fields)
-      end
+    ::Roupe::TypeChecker::Block = ::Data.define(:function, :required, :escaping, :kept); class ::Roupe::TypeChecker::Block; def initialize(**fields); fields = { kept: [].freeze, **fields }; super(**fields, kept: fields.fetch(:kept).freeze); end
     end
 
     # An object that the block of a method keeps: `self`, of the name `:self` and no index, a positional parameter, of
     # its index in the required and the optional parameters, or a keyword parameter, of its name and no index
-    KeptObject = ::Data.define(:name, :index)
+    ::Roupe::TypeChecker::KeptObject = ::Data.define(:name, :index); class ::Roupe::TypeChecker::KeptObject; def initialize(**fields) = super(index: nil, **fields)
+    end
 
-    MethodType = ::Data.define(:type_parameters, :parameters, :block, :return_type, :raises) do
-      def initialize(**fields)
-        super(block: nil, **fields)
-      end
+    ::Roupe::TypeChecker::MethodType = ::Data.define(:type_parameters, :parameters, :block, :return_type, :raises); class ::Roupe::TypeChecker::MethodType; def initialize(**fields); fields = { block: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, raises: fields.fetch(:raises).freeze); end
+
+
+
+
+
+
+
+
+
+
+
+
     end
 
     # A method of a class or a module. `overloads` has one type, and more only in `extern`, where `overload_nodes` are
     # their declarations, with their contracts. A method of `def` has the context of its types, where its contract is
     # read. The methods of `attr_reader` and `attr_writer` have their instance variable in `attribute`, and the readers
     # of the fields of `data` their fields.
-    MethodDefinition = ::Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes) do
-      def initialize(**fields)
-        super(node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields)
-      end
+    ::Roupe::TypeChecker::MethodDefinition = ::Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes); class ::Roupe::TypeChecker::MethodDefinition; def initialize(**fields); fields = { node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields }; super(**fields, owner: fields.fetch(:owner).freeze, overloads: fields.fetch(:overloads).freeze, overload_nodes: fields.fetch(:overload_nodes).freeze); end
+
+
+
+
+
+
+
+
+
+
 
       # The method of one of the overloads, with its declaration
       def overload(index)
@@ -63,31 +78,50 @@ module Roupe
       end
     end
 
-    InstanceVariable = ::Data.define(:name, :kind, :type)
+    ::Roupe::TypeChecker::InstanceVariable = ::Data.define(:name, :kind, :type); class ::Roupe::TypeChecker::InstanceVariable
+    end
 
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
     # variable. `type` is nil without the declaration, and `variable` without the instance variable.
-    Model = ::Data.define(:name, :type, :variable, :location) do
-      def initialize(**fields)
-        super(type: nil, variable: nil, **fields)
-      end
+    ::Roupe::TypeChecker::Model = ::Data.define(:name, :type, :variable, :location); class ::Roupe::TypeChecker::Model; def initialize(**fields) = super(type: nil, variable: nil, **fields)
+
+
+
+
+
     end
 
-    Mixin = ::Data.define(:kind, :type)
+    ::Roupe::TypeChecker::Mixin = ::Data.define(:kind, :type); class ::Roupe::TypeChecker::Mixin
+    end
 
     # `type pair⟨A, B⟩ = [A, B]`, resolved when it is used.
     #
     # `scopes`, here and elsewhere, are the namespaces where a name is resolved (`Environment::Scope`s), from the
     # innermost, which is first. The last is of the top of a file, so they are never empty, and they do not change: an
     # inner namespace and an `import` make new ones.
-    AliasDefinition = ::Data.define(:name, :type_parameters, :node, :scopes)
+    ::Roupe::TypeChecker::AliasDefinition = ::Data.define(:name, :type_parameters, :node, :scopes); class ::Roupe::TypeChecker::AliasDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, type_parameters: fields.fetch(:type_parameters).freeze, scopes: fields.fetch(:scopes).freeze); end
+
+
+
+
+
+    end
 
     # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
-    MeasureDefinition = ::Data.define(:name, :node, :scopes)
+    ::Roupe::TypeChecker::MeasureDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::MeasureDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, scopes: fields.fetch(:scopes).freeze); end
+
+
+
+
+    end
 
     # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
-    LemmaDefinition = ::Data.define(:name, :node, :scopes) do
+    ::Roupe::TypeChecker::LemmaDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::LemmaDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, scopes: fields.fetch(:scopes).freeze); end
+
+
+
+
       # The lemma as it is stated, without its proof
       def outline
         node.body ? with(node: node.with(body: ::Roupe::AST::ElidedNode.new(location: node.location))) : self
@@ -95,20 +129,26 @@ module Roupe
     end
 
     # Where a type is written: the namespaces for the names, and the type parameters
-    TypeContext = ::Data.define(:scopes, :variables)
+    ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(**fields); super(**fields, scopes: fields.fetch(:scopes).freeze, variables: fields.fetch(:variables).freeze); end
+    end
 
     # A constraint of a class, with the context of the types and the measures of its formula
-    Constraint = ::Data.define(:node, :type_context)
+    ::Roupe::TypeChecker::Constraint = ::Data.define(:node, :type_context); class ::Roupe::TypeChecker::Constraint
+    end
 
     # An invariant of a class, with the context of the types and the measures of its formula
-    Invariant = ::Data.define(:node, :type_context)
+    ::Roupe::TypeChecker::Invariant = ::Data.define(:node, :type_context); class ::Roupe::TypeChecker::Invariant
+    end
 
     # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
     # optional keyword
-    FieldDefinition = ::Data.define(:name, :type, :visibility, :default, :optional) do
-      def initialize(**fields)
-        super(default: nil, optional: false, **fields)
-      end
+    ::Roupe::TypeChecker::FieldDefinition = ::Data.define(:name, :type, :visibility, :default, :optional); class ::Roupe::TypeChecker::FieldDefinition; def initialize(**fields) = super(default: nil, optional: false, **fields)
+
+
+
+
+
+
     end
 
     # A class, a module, a data, or an interface, collected from its declarations

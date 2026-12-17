@@ -3,45 +3,60 @@
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
-    TypeParameter = Data.define(:name, :variance, :upper_bound) do
-      def initialize(**fields)
-        super(variance: nil, upper_bound: nil, **fields)
-      end
+    data TypeParameter(name :: Symbol, variance = nil :: :in | :out | nil, upper_bound = nil :: Types::ty?)
     end
 
     # The parameters of a method
-    Parameters = Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest) do
-      def initialize(**fields)
-        super(rest: nil, keyword_rest: nil, **fields)
-      end
+    data Parameters(
+      requireds :: frozen Array⟨Types::ty⟩,
+      optionals :: frozen Array⟨Types::ty⟩,
+      rest = nil :: Types::ty?,
+      required_keywords :: frozen Hash⟨Symbol, Types::ty⟩,
+      optional_keywords :: frozen Hash⟨Symbol, Types::ty⟩,
+      keyword_rest = nil :: Types::ty?
+    )
     end
 
     # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
     # does not change each time it is called, as `blk keeps self, xs` says.
-    Block = Data.define(:function, :required, :escaping, :kept) do
-      def initialize(**fields)
-        super(kept: [], **fields)
-      end
+    data Block(function :: Types::Function, required :: bool, escaping :: bool, kept = [] :: frozen Array⟨KeptObject⟩)
     end
 
     # An object that the block of a method keeps: `self`, of the name `:self` and no index, a positional parameter, of
     # its index in the required and the optional parameters, or a keyword parameter, of its name and no index
-    KeptObject = Data.define(:name, :index)
+    data KeptObject(name :: Symbol, index :: Integer?)
+    end
 
-    MethodType = Data.define(:type_parameters, :parameters, :block, :return_type, :raises) do
-      def initialize(**fields)
-        super(block: nil, **fields)
-      end
+    data MethodType(
+
+      type_parameters :: frozen Array⟨TypeParameter⟩,
+
+      parameters :: Parameters,
+
+      block = nil :: Block?,
+
+      return_type :: Types::ty,
+
+      raises :: frozen Array⟨Types::ClassInstance⟩
+
+    )
     end
 
     # A method of a class or a module. `overloads` has one type, and more only in `extern`, where `overload_nodes` are
     # their declarations, with their contracts. A method of `def` has the context of its types, where its contract is
     # read. The methods of `attr_reader` and `attr_writer` have their instance variable in `attribute`, and the readers
     # of the fields of `data` their fields.
-    MethodDefinition = Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes) do
-      def initialize(**fields)
-        super(node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields)
-      end
+    data MethodDefinition(
+      name :: Symbol,
+      owner :: frozen Array⟨Symbol⟩,
+      singleton :: bool,
+      visibility :: :private | :protected | :public,
+      overloads :: frozen Array⟨MethodType⟩,
+      node = nil :: AST::DefNode?,
+      type_context = nil :: TypeContext?,
+      attribute = nil :: Symbol?,
+      overload_nodes = nil :: frozen Array⟨AST::DefNode⟩ | nil
+    )
 
       # The method of one of the overloads, with its declaration
       def overload(index)
@@ -63,31 +78,50 @@ module Roupe
       end
     end
 
-    InstanceVariable = Data.define(:name, :kind, :type)
+    data InstanceVariable(name :: Symbol, kind :: :let | :var, type :: Types::ty)
+    end
 
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
     # variable. `type` is nil without the declaration, and `variable` without the instance variable.
-    Model = Data.define(:name, :type, :variable, :location) do
-      def initialize(**fields)
-        super(type: nil, variable: nil, **fields)
-      end
+    data Model(
+      name :: Symbol,
+      type = nil :: Types::ClassInstance | Types::Union | nil,
+      variable = nil :: Symbol?,
+      location :: Location
+    )
     end
 
-    Mixin = Data.define(:kind, :type)
+    data Mixin(kind :: :mix | :prepend, type :: Types::ClassInstance)
+    end
 
     # `type pair⟨A, B⟩ = [A, B]`, resolved when it is used.
     #
     # `scopes`, here and elsewhere, are the namespaces where a name is resolved (`Environment::Scope`s), from the
     # innermost, which is first. The last is of the top of a file, so they are never empty, and they do not change: an
     # inner namespace and an `import` make new ones.
-    AliasDefinition = Data.define(:name, :type_parameters, :node, :scopes)
+    data AliasDefinition(
+      name :: frozen Array⟨Symbol⟩,
+      type_parameters :: frozen Array⟨Symbol⟩,
+      node :: AST::TypeAliasNode,
+      scopes :: frozen Array⟨Environment::Scope⟩
+    )
+    end
 
     # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
-    MeasureDefinition = Data.define(:name, :node, :scopes)
+    data MeasureDefinition(
+      name :: frozen Array⟨Symbol⟩,
+      node :: AST::MeasureNode,
+      scopes :: frozen Array⟨Environment::Scope⟩
+    )
+    end
 
     # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
-    LemmaDefinition = Data.define(:name, :node, :scopes) do
+    data LemmaDefinition(
+      name :: frozen Array⟨Symbol⟩,
+      node :: AST::LemmaNode,
+      scopes :: frozen Array⟨Environment::Scope⟩
+    )
       # The lemma as it is stated, without its proof
       def outline
         node.body ? with(node: node.with(body: new AST::ElidedNode(location: node.location))) : self
@@ -95,20 +129,26 @@ module Roupe
     end
 
     # Where a type is written: the namespaces for the names, and the type parameters
-    TypeContext = Data.define(:scopes, :variables)
+    data TypeContext(scopes :: frozen Array⟨Environment::Scope⟩, variables :: frozen Array⟨Symbol⟩)
+    end
 
     # A constraint of a class, with the context of the types and the measures of its formula
-    Constraint = Data.define(:node, :type_context)
+    data Constraint(node :: AST::ConstraintNode, type_context :: TypeContext)
+    end
 
     # An invariant of a class, with the context of the types and the measures of its formula
-    Invariant = Data.define(:node, :type_context)
+    data Invariant(node :: AST::InvariantNode, type_context :: TypeContext)
+    end
 
     # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
     # optional keyword
-    FieldDefinition = Data.define(:name, :type, :visibility, :default, :optional) do
-      def initialize(**fields)
-        super(default: nil, optional: false, **fields)
-      end
+    data FieldDefinition(
+      name :: Symbol,
+      type :: Types::ty,
+      visibility :: :private | :public,
+      default = nil :: AST::node?,
+      optional = false :: bool
+    )
     end
 
     # A class, a module, a data, or an interface, collected from its declarations
