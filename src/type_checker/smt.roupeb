@@ -628,9 +628,7 @@ module Roupe
       # after it fail without it.
       class Solver
         let @limit :: Integer
-        var @io :: IO?
-        var @failure :: frozen String?
-        var @asked :: bool
+        let @pipe :: Shared::Pipe
 
         OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n" :: frozen String
 
@@ -647,120 +645,56 @@ module Roupe
 
         def initialize(limit: LIMIT :: Integer) → void
           @limit = limit
-          @io = nil
-          @failure = nil
-          # Whether Z3 has answered a query since it started or forgot the ones before
-          @asked = false
+          @pipe = new Shared::Pipe(["z3", "-in"], OPTIONS)
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
-        # written in SMT-LIB, when they are. Z3 is read until it answers, so this may not end where it does not.
-        def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
-          modifies self
-          diverges
-          let io = start
-          unless io
-            return new Answer(status: :failed, values: {}, message: @failure)
+        # written in SMT-LIB, when they are
+        pure def check(commands :: view Array⟨view String⟩, terms :: view Array⟨view String⟩) → Answer
+          let problem = "(push 1)\n#{commands.join("\n")}\n"
+          # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
+          var lines = @pipe.ask("#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end")
+          unless lines
+            return failed
           end
-          begin
-            let problem = "(push 1)\n#{commands.join("\n")}\n"
-            var lines = new Array⟨String⟩()
-            # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
-            unless ask(io, "#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n", lines)
-              return stopped(io, lines.join("\n"))
+          var status = status_of(lines) :: :rejected | :sat | :unknown | :unsat
+          let again = status == :unknown
+          if again
+            lines = @pipe.ask("(reset)\n#{OPTIONS}#{problem}(check-sat)\n(echo \"end\")\n", "end")
+            unless lines
+              return failed
             end
-            var status = status_of(lines) :: :rejected | :sat | :unknown | :unsat
-            let again = status == :unknown
-            if again
-              lines = new Array⟨String⟩()
-              unless ask(io, "(reset)\n#{OPTIONS}#{problem}(check-sat)\n", lines)
-                return stopped(io, lines.join("\n"))
-              end
-              status = status_of(lines)
-            end
-            let values = new Hash⟨frozen String, frozen String⟩()
-            if status == :sat
-              terms.each do |term|
-                let answered = new Array⟨String⟩()
-                unless ask(io, "(get-value (#{term}))\n", answered)
-                  return stopped(io, answered.join("\n"))
-                end
-                values[-term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip.freeze
-              end
-            end
-            io.write(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
-            io.flush
-            @asked = !again
-            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n").freeze : nil)
-          rescue IOError, SystemCallError => error
-            stopped(io, error.message)
+            status = status_of(lines)
           end
+          let values = new Hash⟨frozen String, frozen String⟩()
+          if status == :sat
+            let asked = terms.dup.freeze
+            asked.each do |term|
+              let answered = @pipe.ask("(get-value (#{term}))\n(echo \"end\")\n", "end")
+              unless answered
+                return failed
+              end
+              values[-term] = answered.join(" ").strip.delete_prefix("((#{term} ").delete_suffix("))").strip.freeze
+            end
+          end
+          @pipe.tell(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
+          new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n").freeze : nil)
         end
 
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
-        def forget → void
-          modifies self
-          let io = @io
-          if io && @asked
-            @asked = false
-            begin
-              io.write("(reset)\n#{OPTIONS}")
-            rescue IOError, SystemCallError => error
-              stopped(io, error.message)
-            end
-          end
+        pure def forget → void
+          @pipe.tell("(reset)\n#{OPTIONS}")
         end
 
-        def close → void
-          modifies self
-          let io = @io
-          @io = nil
-          if io
-            begin
-              io.write("(exit)\n")
-              io.flush
-              io.close
-            rescue IOError, SystemCallError
-              # Z3 has stopped
-              nil
-            end
-          end
+        pure def close → void
+          @pipe.tell("(exit)\n")
+          @pipe.close
         end
 
-        private def start → IO?
-          modifies self
-          let current = @io
-          if current || @failure
-            return current
-          end
-          begin
-            let io = IO.popen(["z3", "-in"], "r+")
-            io.write(OPTIONS)
-            @io = io
-            @asked = false
-            io
-          rescue IOError, SystemCallError => error
-            @failure = "cannot run `z3 -in`: #{error.message}".freeze
-            nil
-          end
-        end
-
-        # Z3 does not answer any more, after `output`
-        private def stopped(io :: IO, output :: view String) → Answer
-          modifies self
-          @io = nil
-          var failure = "`z3 -in` stopped" :: frozen String
-          unless output.empty?
-            failure = "`z3 -in` stopped: #{output}".freeze
-          end
-          @failure = failure
-          begin
-            io.close
-          rescue IOError, SystemCallError
-            nil
-          end
-          new Answer(status: :failed, values: {}, message: failure)
+        # Z3 does not run, or does not answer any more
+        private pure def failed → Answer
+          new Answer(status: :failed, values: {}, message: @pipe.failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
@@ -774,30 +708,6 @@ module Roupe
           when "unknown" then :unknown
           else :rejected
           end
-        end
-
-        # Gives the commands to Z3 and reads what it answers into `lines`. It is false when Z3 stops before the end.
-        private def ask(io :: IO, commands :: view String, lines :: Array⟨String⟩) → bool
-          modifies lines
-          raises IOError, SystemCallError
-          diverges
-          io.write("#{commands}(echo \"end\")\n")
-          io.flush
-          read_lines(io, lines)
-        end
-
-        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it, and it does not end while Z3
-        # writes lines without it.
-        private def read_lines(io :: IO, lines :: Array⟨String⟩) → bool
-          modifies lines
-          raises IOError, SystemCallError
-          diverges
-          var line = io.gets
-          while line && line.chomp != "end"
-            lines << line.chomp
-            line = io.gets
-          end
-          !line.nil?
         end
       end
     end

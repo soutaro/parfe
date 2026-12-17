@@ -13,7 +13,8 @@ module Roupe
     end
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
-    # that errors show
+    # that errors show. The objects of a check share it, and what it adds is not seen by the contracts: its tables
+    # are shared tables, so its methods are `pure`.
     class Values
 
 
@@ -31,35 +32,33 @@ module Roupe
 
 
       def initialize
-        @counter = 0
-        @types = ::Hash.new()
-        @labels = ::Hash.new()
-        @families = ::Hash.new()
-        @versions = ::Hash.new()
-        @observers = ::Hash.new()
+        @counter = ::Roupe::Shared::Counter.new()
+        @types = ::Roupe::Shared::Table.new()
+        @labels = ::Roupe::Shared::Table.new()
+        @families = ::Roupe::Shared::Table.new()
+        @versions = ::Roupe::Shared::Table.new()
+        @observers = ::Roupe::Shared::Table.new()
         # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
         # new objects
-        @stamps = ::Hash.new()
-        @created = ::Hash.new()
-        @literals = ::Hash.new()
+        @stamps = ::Roupe::Shared::Table.new()
+        @created = ::Roupe::Shared::Table.new()
+        @literals = ::Roupe::Shared::Table.new()
         # The names of `self` in `initialize`
-        @initializing = ::Hash.new()
+        @initializing = ::Roupe::Shared::Table.new()
         # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
         # fields that the values of the names are taken from
-        @history = ::Hash.new()
-        @entered = 0
-        @taken = ::Hash.new()
+        @history = ::Roupe::Shared::Table.new()
+        @entered = ::Roupe::Shared::Counter.new()
+        @taken = ::Roupe::Shared::Table.new()
         # The versions that are made while a local variable has the object of their instance variable of `self`
-        @stale = ::Hash.new()
+        @stale = ::Roupe::Shared::Table.new()
       end
 
       # A method is checked from here: the names and the versions before are of other methods
       def enter
-
-        @entered = @counter
+        @entered.set(@counter.value)
       end
 
-      # The registry is shared, and what it adds is not seen by the contracts
       def declare_family(family)
         unless @families.key?(family.name)
           @families[family.name] = family
@@ -120,12 +119,11 @@ module Roupe
 
       # A new version of a field
       def fresh_version(name, subject)
-
-        @counter += 1
-        version = "#{name}.#{@counter}".freeze
+        number = @counter.count_up
+        version = "#{name}.#{number}".freeze
         @versions[version] = ::Roupe::TypeChecker::Version.new(family: name.dup.freeze, type: subject)
-        @stamps[version] = @counter
-        @history[name] = ((@history[name] || ([].freeze)) + [@counter].freeze).freeze
+        @stamps[version] = number
+        @history[name] = ((@history[name] || ([].freeze)) + [number].freeze).freeze
         (version).freeze
       end
 
@@ -138,7 +136,8 @@ module Roupe
         unless found && made
           return false
         end
-        from = made > @entered ? made : @entered
+        entered = @entered.value
+        from = made > entered ? made : entered
         stamps = @history[found.family] || ([].freeze)
         made < time && stamps.none? { |stamp| from < stamp && stamp < time }
       end
@@ -159,12 +158,11 @@ module Roupe
 
       # A new name of a value of the type
       def fresh(label, subject)
-
-        @counter += 1
-        name = "#{label}.#{@counter}".freeze
+        number = @counter.count_up
+        name = "#{label}.#{number}".freeze
         @types[name] = subject
         @labels[name] = label.dup.freeze
-        @stamps[name] = @counter
+        @stamps[name] = number
         (name).freeze
       end
 

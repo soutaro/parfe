@@ -3,7 +3,8 @@
 module Roupe
   module TypeChecker
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
-    # implements
+    # implements. What it keeps, the bounds of the scope and the ancestors that it has found, is in shared tables, so
+    # its methods are `pure`.
     class Subtyping
 
 
@@ -17,12 +18,12 @@ module Roupe
       def initialize(definitions)
         @definitions = definitions
         # The upper bounds of the type parameters where the checked code is, which `scope` sets
-        @bounds = ::Hash.new()
+        @bounds = ::Roupe::Shared::Table.new()
         # The ancestors of the classes, which do not change after the definitions are read
-        @ancestors = ::Hash.new()
-        @supertypes = ::Hash.new()
+        @ancestors = ::Roupe::Shared::Table.new()
+        @supertypes = ::Roupe::Shared::Table.new()
         # The pairs of types with an alias whose subtyping is being decided, which hold where they are met again
-        @assumed = ::Array.new()
+        @assumed = ::Roupe::Shared::Log.new()
       end
 
       # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
@@ -61,7 +62,7 @@ module Roupe
       # The type of the values of `subject` where a type parameter of the scope is its upper bound: a value of `N < Node`
       # is a `Node`
       def bounded(subject)
-        bounded_by(subject, @bounds)
+        bounded_by(subject, @bounds.to_h)
       end
 
       # The same with the upper bounds of `bounds`
@@ -141,9 +142,9 @@ module Roupe
         end
         ancestors = found.dup.freeze
         if subtyping
-          @supertypes.store(subject, ancestors)
+          @supertypes[subject] = ancestors
         else
-          @ancestors.store(subject, ancestors)
+          @ancestors[subject] = ancestors
         end
         (ancestors).freeze
       end
@@ -219,14 +220,15 @@ module Roupe
       # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
       # read, and fails only where a part of them that is not an alias does
       private def assuming(sub, sup, &blk)
-        if @assumed.any? { |assumed_sub, assumed_sup| assumed_sub == sub && assumed_sup == sup }
+        if @assumed.include?([sub, sup].freeze)
           return true
         end
-        @assumed.push([sub, sup].freeze)
+        count = @assumed.size
+        @assumed << [sub, sup].freeze
         begin
           yield
         ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-          @assumed.pop
+          @assumed.truncate(count)
         end
       end
 

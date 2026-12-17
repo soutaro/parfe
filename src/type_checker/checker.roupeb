@@ -251,7 +251,7 @@ module Roupe
     class Checker
       let @definitions :: Definitions
       let @subtyping :: Subtyping
-      let @diagnostics :: own Array⟨Diagnostic⟩
+      let @diagnostics :: Shared::Log⟨Diagnostic⟩
       var @counter :: Integer
       let @values :: Values
       let @verifier :: Verifier
@@ -280,7 +280,7 @@ module Roupe
         @definitions = definitions
         # The subtyping with the type parameters where the checked code is
         @subtyping = new Subtyping(definitions)
-        @diagnostics = new Array()
+        @diagnostics = new Shared::Log⟨Diagnostic⟩()
         @counter = 0
         @values = new Values()
         # The contracts are read without the type parameters of the code
@@ -320,7 +320,7 @@ module Roupe
       # they are declared.
       def outcome → Outcome
         new Outcome(
-          declared: @definitions.diagnostics.dup, reported: @diagnostics.dup, trusted: @trusted.values, unavailable: @verifier.unavailable,
+          declared: @definitions.diagnostics.to_a, reported: @diagnostics.to_a, trusted: @trusted.values, unavailable: @verifier.unavailable,
           calls: @method_calls.calls
         )
       end
@@ -629,7 +629,7 @@ module Roupe
         let count = @definitions.diagnostics.size
         let resolved = @definitions.resolve(node, type_context)
         if defined
-          @definitions.diagnostics.slice!(count..)
+          @definitions.diagnostics.truncate(count)
         end
         check_type_arguments(resolved, node.location)
         check_new_types(resolved, node.location, !kept, handing)
@@ -3264,7 +3264,7 @@ module Roupe
               let count = @diagnostics.size
               let typed = statements(cleanup.clause.statements, visible, cleanup.context, nil)
               let by = "#{how} in line #{location.start_line}"
-              (@diagnostics.slice!(count..) || []).each { |diagnostic| cleanup.found << new Left(diagnostic: diagnostic, by: by) }
+              @diagnostics.truncate(count).each { |diagnostic| cleanup.found << new Left(diagnostic: diagnostic, by: by) }
               current = typed.type.is_a?(Types::Bottom) ? nil : typed.locals
             when Running
               let frame = cleanup.context.frame
@@ -3292,7 +3292,7 @@ module Roupe
         cleanup.found.each do |left|
           let diagnostic = left.diagnostic
           let failed_part = failed_proof(diagnostic.message)
-          let known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == failed_part }
+          let known = @diagnostics.to_a.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == failed_part }
           unless known
             # How the code has left is said once, before the values
             let failed, values = diagnostic.message.split(Verifier::VALUES_MARK, 2)
@@ -4239,7 +4239,7 @@ module Roupe
             if @diagnostics.size == count
               return called.with(overload: index)
             end
-            @diagnostics.slice!(count..)
+            @diagnostics.truncate(count)
             context.raised.slice!(raised_count..)
           end
         end
@@ -7555,7 +7555,7 @@ module Roupe
             let count = @diagnostics.size
             let called = @verifier.decreases_terms(clause.terms, scope, "a method")
             # The errors of the terms are reported where they are written
-            @diagnostics.slice!(count..)
+            @diagnostics.truncate(count)
             let terms = decreasing.clause.terms.map { |term| term.location.text }.join(", ")
             let runs = method && running.node.equal?(method.node) ? "" : ", which can run `#{method_label(running)}`"
             let text = call.text.gsub(/\s+/, " ").gsub("( ", "(").gsub(" )", ")")
@@ -7569,7 +7569,7 @@ module Roupe
             else
               error("#{message}: `decreases` of `#{method_label(running)}` is not read there", call)
             end
-            diagnostics = @diagnostics.slice!(count..)
+            diagnostics = @diagnostics.truncate(count)
           end
           @method_calls.add(frame.method, running, diagnostics)
         end
@@ -7708,7 +7708,7 @@ module Roupe
               # The errors of the term are reported where it is written
               let count = @diagnostics.size
               let found = @verifier.callback_receiver(clause.target, scope)
-              @diagnostics.slice!(count..)
+              @diagnostics.truncate(count)
               found ? [found] : []
             end
           receivers.each do |subject, term, fact|
@@ -7738,7 +7738,7 @@ module Roupe
           # The errors of the term are reported where it is written
           let count = @diagnostics.size
           let found = @verifier.callback_receiver(target, scope)
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           if found
             let _type, term, fact = found
             given[index] = new Given(term: term, fact: fact)
@@ -8178,7 +8178,7 @@ module Roupe
         let count = @diagnostics.size
         let terms = @verifier.decreases_terms(clause.terms, state_scope(locals, type_context(context)), "a loop", labels)
         # The errors of the terms are reported where the round begins
-        @diagnostics.slice!(count..)
+        @diagnostics.truncate(count)
         let goal = terms ? @verifier.decreasing(terms, decreasing.terms) : nil
         if goal
           let text = clause.terms.map { |term| term.location.text }.join(", ")
@@ -8777,7 +8777,7 @@ module Roupe
         let count = @diagnostics.size
         let term = @verifier.formula(node, scope, labels)
         if !report && @diagnostics.size > count
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           return nil
         end
         term
@@ -8789,7 +8789,7 @@ module Roupe
         let count = @diagnostics.size
         let term = @verifier.given_formula(node, scope, new Hash())
         if @diagnostics.size > count
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           return nil
         end
         term

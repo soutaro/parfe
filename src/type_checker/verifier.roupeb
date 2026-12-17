@@ -121,7 +121,7 @@ module Roupe
       let @subtyping :: Subtyping
       let @values :: Values
       let @solver :: SMT::Solver
-      let @diagnostics :: Array⟨Diagnostic⟩
+      let @diagnostics :: Shared::Log⟨Diagnostic⟩
       var @unavailable :: Diagnostic?
       let @checked :: own Hash⟨frozen String, bool⟩
       let @gives :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
@@ -159,7 +159,7 @@ module Roupe
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"] :: frozen Array⟨frozen String⟩
 
-      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: view Array⟨unknown⟩, solver :: SMT::Solver) → void
+      def initialize(definitions :: Definitions, subtyping :: Subtyping, values :: Values, diagnostics :: Shared::Log⟨Diagnostic⟩, solver :: SMT::Solver) → void
         @definitions = definitions
         @subtyping = subtyping
         @values = values
@@ -310,7 +310,7 @@ module Roupe
         let count = @diagnostics.size
         let term = refinement_formula(refinement, value)
         if @diagnostics.size > count
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           return nil
         end
         term
@@ -1313,7 +1313,7 @@ module Roupe
         # What a formula says of the value is said first: an expression can be read as both, as `a + b`, which adds
         # integers and joins strings
         let known = function.body ? block_value(function, node, scope, new Hash()) : nil
-        @diagnostics.slice!(count..)
+        @diagnostics.truncate(count)
         let arguments = written && known.nil? ? block_arguments(function, node, scope, labels) : nil
         let inner = arguments ? block_scope(function, arguments) : nil
         unless written && inner
@@ -4124,7 +4124,7 @@ module Roupe
                     let count = @diagnostics.size
                     let term = formula(clause.formula, scope, new Hash())
                     if @diagnostics.size > count
-                      @diagnostics.slice!(count..)
+                      @diagnostics.truncate(count)
                     elsif term
                       facts << term
                     end

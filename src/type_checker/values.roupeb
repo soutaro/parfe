@@ -13,54 +13,53 @@ module Roupe
     end
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
-    # that errors show
+    # that errors show. The objects of a check share it, and what it adds is not seen by the contracts: its tables
+    # are shared tables, so its methods are `pure`.
     class Values
-      var @counter :: Integer
-      let @types :: own Hash⟨view String, Types::ty⟩
-      let @labels :: own Hash⟨view String, frozen String⟩
-      let @families :: own Hash⟨view String, Family⟩
-      let @versions :: own Hash⟨view String, Version⟩
-      let @observers :: own Hash⟨view String, Types::Bool | Types::ClassInstance⟩
-      let @stamps :: own Hash⟨view String, Integer⟩
-      let @created :: own Hash⟨view String, bool⟩
-      let @literals :: own Hash⟨view String, bool⟩
-      let @initializing :: own Hash⟨view String, bool⟩
-      let @history :: own Hash⟨view String, frozen Array⟨Integer⟩⟩
-      var @entered :: Integer
-      let @taken :: own Hash⟨view String, frozen String⟩
-      let @stale :: own Hash⟨view String, bool⟩
+      let @counter :: Shared::Counter
+      let @types :: Shared::Table⟨view String, Types::ty⟩
+      let @labels :: Shared::Table⟨view String, frozen String⟩
+      let @families :: Shared::Table⟨view String, Family⟩
+      let @versions :: Shared::Table⟨view String, Version⟩
+      let @observers :: Shared::Table⟨view String, Types::Bool | Types::ClassInstance⟩
+      let @stamps :: Shared::Table⟨view String, Integer⟩
+      let @created :: Shared::Table⟨view String, bool⟩
+      let @literals :: Shared::Table⟨view String, bool⟩
+      let @initializing :: Shared::Table⟨view String, bool⟩
+      let @history :: Shared::Table⟨view String, frozen Array⟨Integer⟩⟩
+      let @entered :: Shared::Counter
+      let @taken :: Shared::Table⟨view String, frozen String⟩
+      let @stale :: Shared::Table⟨view String, bool⟩
 
       def initialize → void
-        @counter = 0
-        @types = new Hash()
-        @labels = new Hash()
-        @families = new Hash()
-        @versions = new Hash()
-        @observers = new Hash()
+        @counter = new Shared::Counter()
+        @types = new Shared::Table⟨view String, Types::ty⟩()
+        @labels = new Shared::Table⟨view String, frozen String⟩()
+        @families = new Shared::Table⟨view String, Family⟩()
+        @versions = new Shared::Table⟨view String, Version⟩()
+        @observers = new Shared::Table⟨view String, Types::Bool | Types::ClassInstance⟩()
         # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
         # new objects
-        @stamps = new Hash()
-        @created = new Hash()
-        @literals = new Hash()
+        @stamps = new Shared::Table⟨view String, Integer⟩()
+        @created = new Shared::Table⟨view String, bool⟩()
+        @literals = new Shared::Table⟨view String, bool⟩()
         # The names of `self` in `initialize`
-        @initializing = new Hash()
+        @initializing = new Shared::Table⟨view String, bool⟩()
         # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
         # fields that the values of the names are taken from
-        @history = new Hash()
-        @entered = 0
-        @taken = new Hash()
+        @history = new Shared::Table⟨view String, frozen Array⟨Integer⟩⟩()
+        @entered = new Shared::Counter()
+        @taken = new Shared::Table⟨view String, frozen String⟩()
         # The versions that are made while a local variable has the object of their instance variable of `self`
-        @stale = new Hash()
+        @stale = new Shared::Table⟨view String, bool⟩()
       end
 
       # A method is checked from here: the names and the versions before are of other methods
-      def enter → void
-        modifies @entered
-        @entered = @counter
+      pure def enter → void
+        @entered.set(@counter.value)
       end
 
-      # The registry is shared, and what it adds is not seen by the contracts
-      def declare_family(family :: Family) → void
+      pure def declare_family(family :: Family) → void
         unless @families.key?(family.name)
           @families[family.name] = family
           @versions[base(family.name)] = new Version(family: family.name, type: family.type)
@@ -73,7 +72,7 @@ module Roupe
       end
 
       # The version of the states of the frozen objects of the class, which is one, as they do not change
-      def frozen_version(family :: view String) → frozen String
+      pure def frozen_version(family :: view String) → frozen String
         let version = "#{family}frozen".freeze
         unless @versions.key?(version)
           @versions[version] = new Version(family: family.dup.freeze, type: new Types::Unknown())
@@ -87,7 +86,7 @@ module Roupe
 
       # The version of the field where a method began, as the formulas of the state where it leaves read it without
       # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
-      def old_version(family :: view String, subject :: Types::ty) → frozen String
+      pure def old_version(family :: view String, subject :: Types::ty) → frozen String
         let version = "#{family}.old".freeze
         @versions[version] = new Version(family: family.dup.freeze, type: subject)
         version
@@ -104,7 +103,7 @@ module Roupe
 
       # An observer of the state of an object, as `Array#size`, which is a function from the states to the values of
       # the type
-      def declare_observer(name :: view String, subject :: Types::Bool | Types::ClassInstance) → void
+      pure def declare_observer(name :: view String, subject :: Types::Bool | Types::ClassInstance) → void
         @observers[name] = subject
       end
 
@@ -119,13 +118,12 @@ module Roupe
       end
 
       # A new version of a field
-      def fresh_version(name :: view String, subject :: Types::ty) → frozen String
-        modifies @counter
-        @counter += 1
-        let version = "#{name}.#{@counter}".freeze
+      pure def fresh_version(name :: view String, subject :: Types::ty) → frozen String
+        let number = @counter.count_up
+        let version = "#{name}.#{number}".freeze
         @versions[version] = new Version(family: name.dup.freeze, type: subject)
-        @stamps[version] = @counter
-        @history[name] = ((@history[name] || ([] :: frozen Array⟨Integer⟩)) + [@counter]).freeze
+        @stamps[version] = number
+        @history[name] = ((@history[name] || ([] :: frozen Array⟨Integer⟩)) + [number]).freeze
         version
       end
 
@@ -138,14 +136,15 @@ module Roupe
         unless found && made
           return false
         end
-        let from = made > @entered ? made : @entered
+        let entered = @entered.value
+        let from = made > entered ? made : entered
         let stamps = @history[found.family] || ([] :: frozen Array⟨Integer⟩)
         made < time && stamps.none? { |stamp| from < stamp && stamp < time }
       end
 
       # The version is made while a local variable has the object of its instance variable of `self`, which the
       # instance variable does not have then: the local variable can have given it to another place
-      def declare_stale(name :: view String) → void
+      pure def declare_stale(name :: view String) → void
         @stale[name] = true
       end
 
@@ -158,13 +157,12 @@ module Roupe
       end
 
       # A new name of a value of the type
-      def fresh(label :: view String, subject :: Types::ty) → frozen String
-        modifies @counter
-        @counter += 1
-        let name = "#{label}.#{@counter}".freeze
+      pure def fresh(label :: view String, subject :: Types::ty) → frozen String
+        let number = @counter.count_up
+        let name = "#{label}.#{number}".freeze
         @types[name] = subject
         @labels[name] = label.dup.freeze
-        @stamps[name] = @counter
+        @stamps[name] = number
         name
       end
 
@@ -177,12 +175,12 @@ module Roupe
 
       # The name is of a value that is there at the entry of the method, as the versions of the fields there: `self`
       # and the parameters
-      def declare_entry(name :: view String) → void
+      pure def declare_entry(name :: view String) → void
         @stamps[name] = 0
       end
 
       # The name is of the object that a variable takes from the instance variable of `unique T` of the field
-      def declare_taken(name :: view String, family :: view String) → void
+      pure def declare_taken(name :: view String, family :: view String) → void
         @taken[name] = family.dup.freeze
       end
 
@@ -192,7 +190,7 @@ module Roupe
 
       # The name is of a new object: one that the code creates where the name is made, which is not any value that was
       # there before it
-      def declare_created(name :: view String) → void
+      pure def declare_created(name :: view String) → void
         @created[name] = true
       end
 
@@ -202,12 +200,12 @@ module Roupe
 
       # The object of the name can be one that was there before, as a literal that is frozen where it is written, which
       # Ruby makes once
-      def forget_created(name :: view String) → void
+      pure def forget_created(name :: view String) → void
         @created.delete(name)
       end
 
       # The name is of the string of a literal, which is a new object or one that does not change
-      def declare_literal(name :: view String) → void
+      pure def declare_literal(name :: view String) → void
         @literals[name] = true
       end
 
@@ -254,7 +252,7 @@ module Roupe
 
       # The name is of `self` in `initialize`, which is making the object: its fields that do not change get their
       # values in the method
-      def declare_initializing(name :: view String) → void
+      pure def declare_initializing(name :: view String) → void
         @initializing[name] = true
       end
 

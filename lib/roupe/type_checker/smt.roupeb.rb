@@ -630,8 +630,6 @@ module Roupe
 
 
 
-
-
         OPTIONS = "(set-option :produce-models true)\n(set-option :random-seed 0)\n(set-option :timeout 10000)\n".freeze
 
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
@@ -647,120 +645,56 @@ module Roupe
 
         def initialize(limit: ::Roupe::TypeChecker::SMT::Solver::LIMIT)
           @limit = limit
-          @io = nil
-          @failure = (nil).freeze
-          # Whether Z3 has answered a query since it started or forgot the ones before
-          @asked = false
+          @pipe = ::Roupe::Shared::Pipe.new(["z3".freeze, "-in".freeze].freeze, ::Roupe::TypeChecker::SMT::Solver::OPTIONS)
         end
 
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
-        # written in SMT-LIB, when they are. Z3 is read until it answers, so this may not end where it does not.
+        # written in SMT-LIB, when they are
         def check(commands, terms)
-
-
-          io = start
-          unless io
-            return ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}.freeze, message: @failure)
+          problem = "(push 1)\n#{commands.join("\n".freeze)}\n"
+          # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
+          lines = @pipe.ask("#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
+          unless lines
+            return failed
           end
-          begin
-            problem = "(push 1)\n#{commands.join("\n".freeze)}\n"
-            lines = ::Array.new()
-            # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
-            unless ask(io, "#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n", lines)
-              return stopped(io, lines.join("\n".freeze))
+          status = status_of(lines)
+          again = status == :unknown
+          if again
+            lines = @pipe.ask("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}#{problem}(check-sat)\n(echo \"end\")\n", "end".freeze)
+            unless lines
+              return failed
             end
             status = status_of(lines)
-            again = status == :unknown
-            if again
-              lines = ::Array.new()
-              unless ask(io, "(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}#{problem}(check-sat)\n", lines)
-                return stopped(io, lines.join("\n".freeze))
-              end
-              status = status_of(lines)
-            end
-            values = ::Hash.new()
-            if status == :sat
-              terms.each do |term|
-                answered = ::Array.new()
-                unless ask(io, "(get-value (#{term}))\n", answered)
-                  return stopped(io, answered.join("\n".freeze))
-                end
-                values[-term] = answered.join(" ".freeze).strip.delete_prefix("((#{term} ").delete_suffix("))".freeze).strip.freeze
-              end
-            end
-            io.write(again ? "(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}" : "(pop 1)\n".freeze)
-            io.flush
-            @asked = !again
-            ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze).freeze : nil)
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
-            stopped(io, error.message)
           end
+          values = ::Hash.new()
+          if status == :sat
+            asked = terms.dup.freeze
+            asked.each do |term|
+              answered = @pipe.ask("(get-value (#{term}))\n(echo \"end\")\n", "end".freeze)
+              unless answered
+                return failed
+              end
+              values[-term] = answered.join(" ".freeze).strip.delete_prefix("((#{term} ").delete_suffix("))".freeze).strip.freeze
+            end
+          end
+          @pipe.tell(again ? "(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}" : "(pop 1)\n".freeze)
+          ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze).freeze : nil)
         end
 
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
         def forget
-
-          io = @io
-          if io && @asked
-            @asked = false
-            begin
-              io.write("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}")
-            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
-              stopped(io, error.message)
-            end
-          end
+          @pipe.tell("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}")
         end
 
         def close
-
-          io = @io
-          @io = nil
-          if io
-            begin
-              io.write("(exit)\n".freeze)
-              io.flush
-              io.close
-            rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError
-              # Z3 has stopped
-              nil
-            end
-          end
+          @pipe.tell("(exit)\n".freeze)
+          @pipe.close
         end
 
-        private def start
-
-          current = @io
-          if current || @failure
-            return current
-          end
-          begin
-            io = ::IO.popen(["z3".freeze, "-in".freeze].freeze, "r+".freeze)
-            io.write(::Roupe::TypeChecker::SMT::Solver::OPTIONS)
-            @io = io
-            @asked = false
-            io
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError => error
-            @failure = ("cannot run `z3 -in`: #{error.message}".freeze).freeze
-            nil
-          end
-        end
-
-        # Z3 does not answer any more, after `output`
-        private def stopped(io, output)
-
-          @io = nil
-          failure = "`z3 -in` stopped".freeze
-          unless output.empty?
-            failure = "`z3 -in` stopped: #{output}".freeze
-          end
-          @failure = (failure).freeze
-          begin
-            io.close
-          rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::IOError, ::SystemCallError
-            nil
-          end
-          ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}.freeze, message: failure)
+        # Z3 does not run, or does not answer any more
+        private def failed
+          ::Roupe::TypeChecker::SMT::Answer.new(status: :failed, values: {}.freeze, message: @pipe.failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
@@ -774,30 +708,6 @@ module Roupe
           when "unknown".freeze then :unknown
           else :rejected
           end
-        end
-
-        # Gives the commands to Z3 and reads what it answers into `lines`. It is false when Z3 stops before the end.
-        private def ask(io, commands, lines)
-
-
-
-          io.write("#{commands}(echo \"end\")\n")
-          io.flush
-          read_lines(io, lines)
-        end
-
-        # Reads the lines until `end` into `lines`. It is false when Z3 stops before it, and it does not end while Z3
-        # writes lines without it.
-        private def read_lines(io, lines)
-
-
-
-          line = io.gets
-          while line && line.chomp != "end".freeze
-            lines << line.chomp
-            line = io.gets
-          end
-          !line.nil?
         end
       end
     end

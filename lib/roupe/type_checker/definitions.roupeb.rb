@@ -320,9 +320,9 @@ module Roupe
         @self_givers = [].freeze
         # The types of the aliases, with their type parameters, which are resolved once the names are declared
         @alias_types = ::Hash.new()
-        @diagnostics = ::Array.new()
+        @diagnostics = ::Roupe::Shared::Log.new()
         # The differences of the declarations with their locations, which are checked once the classes are known
-        @differences = ::Array.new()
+        @differences = ::Roupe::Shared::Log.new()
         # The names of the classes that each class is a subtype of, and that are subtypes of it, which the
         # differences read, once the classes are known
         @supertype_names = ::Hash.new()
@@ -429,7 +429,8 @@ module Roupe
 
       # No error is reported
       def restart
-        @diagnostics = ::Array.new()
+
+        @diagnostics = ::Roupe::Shared::Log.new()
       end
 
       # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
@@ -839,9 +840,7 @@ module Roupe
         end
         below.each { |name, found| @subtype_names[name] = found.dup.freeze }
         @differences_checked = true
-        differences = @differences.dup.freeze
-        @differences.clear
-        differences.each { |difference, location| check_difference(difference, location) }
+        @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
 
       private def check_difference(difference, location)

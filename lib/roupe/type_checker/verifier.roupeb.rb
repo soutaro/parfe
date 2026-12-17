@@ -310,7 +310,7 @@ module Roupe
         count = @diagnostics.size
         term = refinement_formula(refinement, value)
         if @diagnostics.size > count
-          @diagnostics.slice!(count..)
+          @diagnostics.truncate(count)
           return nil
         end
         term
@@ -1313,7 +1313,7 @@ module Roupe
         # What a formula says of the value is said first: an expression can be read as both, as `a + b`, which adds
         # integers and joins strings
         known = function.body ? block_value(function, node, scope, ::Hash.new()) : nil
-        @diagnostics.slice!(count..)
+        @diagnostics.truncate(count)
         arguments = written && known.nil? ? block_arguments(function, node, scope, labels) : nil
         inner = arguments ? block_scope(function, arguments) : nil
         unless written && inner
@@ -4124,7 +4124,7 @@ module Roupe
                     count = @diagnostics.size
                     term = formula(clause.formula, scope, ::Hash.new())
                     if @diagnostics.size > count
-                      @diagnostics.slice!(count..)
+                      @diagnostics.truncate(count)
                     elsif term
                       facts << term
                     end

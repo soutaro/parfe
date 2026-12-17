@@ -283,8 +283,8 @@ module Roupe
       let @private_types :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
       var @self_givers :: Array⟨frozen Array⟨Symbol⟩⟩
       let @alias_types :: own Hash⟨frozen Array⟨Symbol⟩, Types::ty⟩
-      var @diagnostics :: own Array⟨Diagnostic⟩
-      let @differences :: own Array⟨[Types::Alias, Location]⟩
+      var @diagnostics :: Shared::Log⟨Diagnostic⟩
+      let @differences :: Shared::Log⟨[Types::Alias, Location]⟩
       let @supertype_names :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @subtype_names :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       var @differences_checked :: bool
@@ -320,9 +320,9 @@ module Roupe
         @self_givers = []
         # The types of the aliases, with their type parameters, which are resolved once the names are declared
         @alias_types = new Hash()
-        @diagnostics = new Array()
+        @diagnostics = new Shared::Log⟨Diagnostic⟩()
         # The differences of the declarations with their locations, which are checked once the classes are known
-        @differences = new Array()
+        @differences = new Shared::Log⟨[Types::Alias, Location]⟩()
         # The names of the classes that each class is a subtype of, and that are subtypes of it, which the
         # differences read, once the classes are known
         @supertype_names = new Hash()
@@ -414,7 +414,7 @@ module Roupe
         [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
-      def error(message :: frozen String, location :: Location) → void
+      pure def error(message :: frozen String, location :: Location) → void
         @diagnostics << new Diagnostic(message: message, location: location)
       end
 
@@ -429,7 +429,8 @@ module Roupe
 
       # No error is reported
       def restart → void
-        @diagnostics = new Array()
+        modifies @diagnostics
+        @diagnostics = new Shared::Log⟨Diagnostic⟩()
       end
 
       # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
@@ -839,12 +840,10 @@ module Roupe
         end
         below.each { |name, found| @subtype_names[name] = found.dup.freeze }
         @differences_checked = true
-        let differences = @differences.dup.freeze
-        @differences.clear
-        differences.each { |difference, location| check_difference(difference, location) }
+        @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
 
-      private def check_difference(difference :: Types::Alias, location :: Location) → void
+      private pure def check_difference(difference :: Types::Alias, location :: Location) → void
         let message = difference(difference, [difference], DEPTH).message
         if message
           error(message, location)
@@ -1392,7 +1391,7 @@ module Roupe
       # --- Types
 
       # The type of the syntax, with the names resolved
-      def resolve(node :: AST::Types::node, context :: TypeContext) → Types::ty
+      pure def resolve(node :: AST::Types::node, context :: TypeContext) → Types::ty
         case node
         when AST::Types::Name
           resolve_name(node, context)
@@ -1439,7 +1438,7 @@ module Roupe
         end
       end
 
-      private def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::ClassInstance | Types::Variable
+      private pure def resolve_name(node :: AST::Types::Name, context :: TypeContext) → Types::ClassInstance | Types::Variable
         let resolved = resolve_plain_name(node, context)
         let ownership = node.ownership
         if ownership.nil?
@@ -1461,7 +1460,7 @@ module Roupe
         resolved.with(ownership: ownership)
       end
 
-      private def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::ClassInstance | Types::Variable
+      private pure def resolve_plain_name(node :: AST::Types::Name, context :: TypeContext) → Types::ClassInstance | Types::Variable
         let path = node.path
         let arguments = node.arguments.map { |argument| resolve(argument, context) }
         if !node.absolute && path.size == 1 && context.variables.include?(path[0])
@@ -1505,7 +1504,7 @@ module Roupe
         end
       end
 
-      def check_visible(name :: view Array⟨Symbol⟩, location :: Location, scopes :: view Array⟨Environment::Scope⟩) → void
+      pure def check_visible(name :: view Array⟨Symbol⟩, location :: Location, scopes :: view Array⟨Environment::Scope⟩) → void
         unless visible?(name, scopes)
           error("`#{name.join("::")}` is private in `#{name.take(name.size - 1).join("::")}`", location)
         end
@@ -1533,7 +1532,7 @@ module Roupe
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
-      private def resolve_alias(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → fresh Array⟨Symbol⟩
+      private pure def resolve_alias(path :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Environment::Scope⟩) → fresh Array⟨Symbol⟩
         if path.size > 1
           let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           let name = namespace ? namespace + [path.fetch(-1)] : nil
