@@ -1,4 +1,4 @@
-require_relative "lib/roupe/version"
+require_relative "lib/roupe/version.roupeb"
 
 Gem::Specification.new do |spec|
   spec.name          = "roupe"

@@ -24,4 +24,17 @@ Rake::TestTask.new("test:others") do |t|
   t.test_files = FileList["test/**/*_test.rb"].exclude(EXAMPLES)
 end
 
+# Roupe is written in Roupe: src/ is compiled to lib/roupe by the compiler of lib/, the Ruby that the last compile
+# wrote, which is committed. Run it again where a change of src/ changes what the compiler writes, until lib/ does not
+# change: lib/ is then what it writes of src/.
+desc "Compile src/ into lib/roupe with the compiler in lib/"
+task :compile do
+  ruby "exe/roupe", "build", "roupe.yml"
+  # The Ruby of a file that src/ no longer has
+  sources = Dir.glob("**/*.{roupe,roupeb}", base: "src").map { |name| "#{name}.rb" }
+  Dir.glob("**/*.roupe{,b}.rb", base: "lib/roupe").each do |name|
+    rm File.join("lib/roupe", name) unless sources.include?(name)
+  end
+end
+
 task default: :test
