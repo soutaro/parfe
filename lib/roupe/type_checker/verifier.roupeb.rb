@@ -12,7 +12,7 @@ module Roupe
     #
     # A model is `model`, which the code does not read. `inner` is of a model of a sequence whose instance variable is
     # an `Array`: it reads the elements of the object of the field.
-    ::Roupe::TypeChecker::Accessor = ::Data.define(:family, :type, :observer, :fixed, :model, :inner); class ::Roupe::TypeChecker::Accessor; def initialize(**fields); fields = { observer: nil, fixed: nil, model: false, inner: nil, **fields }; super(**fields, family: fields.fetch(:family).freeze, observer: fields.fetch(:observer).freeze, fixed: fields.fetch(:fixed).freeze); end
+    ::Roupe::TypeChecker::Accessor = ::Data.define(:family, :type, :observer, :fixed, :model, :inner); class ::Roupe::TypeChecker::Accessor; def initialize(family:, type:, observer: nil, fixed: nil, model: false, inner: nil) = super(family: family.freeze, type: type, observer: observer.freeze, fixed: fixed.freeze, model: model, inner: inner)
 
 
 
@@ -36,7 +36,7 @@ module Roupe
     # and `inside` says that the receiver is `self`, of its representation, or new, so that it does not own `self`.
     # `unowned` and `owned` are the objects of the local variables that are shared or new, and of the representation of
     # `self`, by the types of the variables at the call.
-    ::Roupe::TypeChecker::Kept = ::Data.define(:receiver, :self_term, :inside, :unowned, :owned); class ::Roupe::TypeChecker::Kept; def initialize(**fields); fields = { self_term: nil, **fields }; super(**fields, unowned: fields.fetch(:unowned).freeze, owned: fields.fetch(:owned).freeze); end
+    ::Roupe::TypeChecker::Kept = ::Data.define(:receiver, :self_term, :inside, :unowned, :owned); class ::Roupe::TypeChecker::Kept; def initialize(receiver:, self_term: nil, inside:, unowned:, owned:) = super(receiver: receiver, self_term: self_term, inside: inside, unowned: unowned.freeze, owned: owned.freeze)
 
 
 
@@ -46,7 +46,7 @@ module Roupe
     end
 
     # The objects of a query that were there where the method began, `old`, and those that the method created, `made`
-    ::Roupe::TypeChecker::Known = ::Data.define(:old, :made); class ::Roupe::TypeChecker::Known; def initialize(**fields); super(**fields, old: fields.fetch(:old).freeze, made: fields.fetch(:made).freeze); end
+    ::Roupe::TypeChecker::Known = ::Data.define(:old, :made); class ::Roupe::TypeChecker::Known; def initialize(old:, made:) = super(old: old.freeze, made: made.freeze)
     end
 
     # The names of a formula: the variables, `self` whose instance variables `@x` are, and the state where the formula
@@ -55,7 +55,7 @@ module Roupe
     # `x ≠ nil` in `x ≠ nil ⇒ x > 0`. `refined` is the name of the value in the formula of a refinement, which reads
     # no other variable. `blocks` has the block of the method, by the name of its parameter, in the postconditions of a
     # method of `extern`, which call it, and it is nil elsewhere.
-    ::Roupe::TypeChecker::SpecScope = ::Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks); class ::Roupe::TypeChecker::SpecScope; def initialize(**fields); fields = { receiver: nil, post: nil, result: nil, refined: nil, blocks: nil, **fields }; super(**fields, variables: fields.fetch(:variables).freeze, narrowed: fields.fetch(:narrowed).freeze, blocks: fields.fetch(:blocks).freeze); end
+    ::Roupe::TypeChecker::SpecScope = ::Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks); class ::Roupe::TypeChecker::SpecScope; def initialize(variables:, receiver: nil, state:, post: nil, result: nil, type_context:, narrowed:, refined: nil, blocks: nil) = super(variables: variables.freeze, receiver: receiver, state: state, post: post, result: result, type_context: type_context, narrowed: narrowed.freeze, refined: refined, blocks: blocks.freeze)
 
 
 
@@ -75,7 +75,7 @@ module Roupe
     # method is declared, and for a call without a block that is a formula, whose `blk(x)` is not known. `text` is the
     # text of the string that the expression gives, as `BlockFormula` reads it, of a block that gives a string with a
     # text that a formula says: it gives a new string each time, so `blk(x)` is not a value that a formula says.
-    ::Roupe::TypeChecker::BlockFunction = ::Data.define(:type, :parameters, :body, :text, :scope); class ::Roupe::TypeChecker::BlockFunction; def initialize(**fields); fields = { type: nil, parameters: nil, body: nil, text: nil, scope: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze); end
+    ::Roupe::TypeChecker::BlockFunction = ::Data.define(:type, :parameters, :body, :text, :scope); class ::Roupe::TypeChecker::BlockFunction; def initialize(type: nil, parameters: nil, body: nil, text: nil, scope: nil) = super(type: type, parameters: parameters.freeze, body: body, text: text, scope: scope)
 
 
 
@@ -90,7 +90,7 @@ module Roupe
     end
 
     # A field of a `data`, with the field of the values that its reader reads, and its type as the `data` declares it
-    ::Roupe::TypeChecker::DataField = ::Data.define(:name, :family, :type, :visibility); class ::Roupe::TypeChecker::DataField; def initialize(**fields); super(**fields, family: fields.fetch(:family).freeze); end
+    ::Roupe::TypeChecker::DataField = ::Data.define(:name, :family, :type, :visibility); class ::Roupe::TypeChecker::DataField; def initialize(name:, family:, type:, visibility:) = super(name: name, family: family.freeze, type: type, visibility: visibility)
 
 
 
@@ -2126,7 +2126,7 @@ module Roupe
       # decreases at each call of a measure of the group, so that the calls end.
 
       # A group of measures whose terms are being read in the state: a call of one of them there is of its placeholder
-      ::Roupe::TypeChecker::Verifier::Recursing = ::Data.define(:group, :state); class ::Roupe::TypeChecker::Verifier::Recursing; def initialize(**fields); super(**fields, group: fields.fetch(:group).freeze); end
+      ::Roupe::TypeChecker::Verifier::Recursing = ::Data.define(:group, :state); class ::Roupe::TypeChecker::Verifier::Recursing; def initialize(group:, state:) = super(group: group.freeze, state: state)
       end
 
       attr_reader :ghost_reads, :compared, :block_compared, :hash_keys
@@ -2639,7 +2639,7 @@ module Roupe
       # The variables of a rule as it is read: the scope, with the variables of the rule, of the arguments `$0`, `$1`,
       # and so on, and with the types that the premises before narrow, the formulas that hold where the rule derives,
       # and the names of the variables of the rule
-      ::Roupe::TypeChecker::Verifier::RuleReading = ::Data.define(:scope, :terms, :bound); class ::Roupe::TypeChecker::Verifier::RuleReading; def initialize(**fields); super(**fields, terms: fields.fetch(:terms).freeze, bound: fields.fetch(:bound).freeze); end
+      ::Roupe::TypeChecker::Verifier::RuleReading = ::Data.define(:scope, :terms, :bound); class ::Roupe::TypeChecker::Verifier::RuleReading; def initialize(scope:, terms:, bound:) = super(scope: scope, terms: terms.freeze, bound: bound.freeze)
       end
 
       # The formula of a least predicate of the arguments, which are the variables of the scope: one of the rules
@@ -3178,7 +3178,7 @@ module Roupe
 
       # A lemma whose proof is being checked, with the names of the lemmas of its group and the numbers of its
       # `decreases`, of which the calls of the group are smaller, or the `Derivation` of its `decreases`
-      ::Roupe::TypeChecker::Verifier::Proving = ::Data.define(:definition, :group, :numbers, :derivation); class ::Roupe::TypeChecker::Verifier::Proving; def initialize(**fields); fields = { numbers: nil, derivation: nil, **fields }; super(**fields, group: fields.fetch(:group).freeze, numbers: fields.fetch(:numbers).freeze); end
+      ::Roupe::TypeChecker::Verifier::Proving = ::Data.define(:definition, :group, :numbers, :derivation); class ::Roupe::TypeChecker::Verifier::Proving; def initialize(definition:, group:, numbers: nil, derivation: nil) = super(definition: definition, group: group.freeze, numbers: numbers.freeze, derivation: derivation)
 
 
 
@@ -3189,13 +3189,13 @@ module Roupe
       # A derivation of a least predicate or function of a group of them, `decreases means(n, t)` of a lemma: the call
       # of a predicate or function, `predicate`, with the terms of its arguments, and the `height` of the derivation, an
       # `Int`, of the proof of the lemma
-      ::Roupe::TypeChecker::Verifier::Derivation = ::Data.define(:predicate, :arguments, :height); class ::Roupe::TypeChecker::Verifier::Derivation; def initialize(**fields); fields = { height: nil, **fields }; super(**fields, arguments: fields.fetch(:arguments).freeze); end
+      ::Roupe::TypeChecker::Verifier::Derivation = ::Data.define(:predicate, :arguments, :height); class ::Roupe::TypeChecker::Verifier::Derivation; def initialize(predicate:, arguments:, height: nil) = super(predicate: predicate, arguments: arguments.freeze, height: height)
       end
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
       # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
-      ::Roupe::TypeChecker::Verifier::Stated = ::Data.define(:definition, :refined, :requires, :ensures, :numbers, :derivation); class ::Roupe::TypeChecker::Verifier::Stated; def initialize(**fields); fields = { numbers: nil, derivation: nil, **fields }; super(**fields, refined: fields.fetch(:refined).freeze, requires: fields.fetch(:requires).freeze, ensures: fields.fetch(:ensures).freeze, numbers: fields.fetch(:numbers).freeze); end
+      ::Roupe::TypeChecker::Verifier::Stated = ::Data.define(:definition, :refined, :requires, :ensures, :numbers, :derivation); class ::Roupe::TypeChecker::Verifier::Stated; def initialize(definition:, refined:, requires:, ensures:, numbers: nil, derivation: nil) = super(definition: definition, refined: refined.freeze, requires: requires.freeze, ensures: ensures.freeze, numbers: numbers.freeze, derivation: derivation)
 
 
 
@@ -4020,16 +4020,16 @@ module Roupe
       # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
       # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
       # `wanted`, the terms that are written for them, `shown`, and the functions of the sums
-      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(**fields); super(**fields, assertions: fields.fetch(:assertions).freeze, wanted: fields.fetch(:wanted).freeze, shown: fields.fetch(:shown).freeze, sums: fields.fetch(:sums).freeze); end
+      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(assertions:, wanted:, shown:, sums:) = super(assertions: assertions.freeze, wanted: wanted.freeze, shown: shown.freeze, sums: sums.freeze)
       end
 
       # The names of the values in the assertions of a query, the applications in them, and the facts of their types
-      ::Roupe::TypeChecker::Verifier::Typing = ::Data.define(:variables, :applications, :facts); class ::Roupe::TypeChecker::Verifier::Typing; def initialize(**fields); super(**fields, variables: fields.fetch(:variables).freeze, applications: fields.fetch(:applications).freeze, facts: fields.fetch(:facts).freeze); end
+      ::Roupe::TypeChecker::Verifier::Typing = ::Data.define(:variables, :applications, :facts); class ::Roupe::TypeChecker::Verifier::Typing; def initialize(variables:, applications:, facts:) = super(variables: variables.freeze, applications: applications.freeze, facts: facts.freeze)
       end
 
       # The assertions of a query with the facts of its types and of the theories that it reads, which the flags say, and
       # the integers in it
-      ::Roupe::TypeChecker::Verifier::Theories = ::Data.define(:all, :integers, :numbered, :sequenced, :written, :mapped, :setted); class ::Roupe::TypeChecker::Verifier::Theories; def initialize(**fields); super(**fields, all: fields.fetch(:all).freeze, integers: fields.fetch(:integers).freeze); end
+      ::Roupe::TypeChecker::Verifier::Theories = ::Data.define(:all, :integers, :numbered, :sequenced, :written, :mapped, :setted); class ::Roupe::TypeChecker::Verifier::Theories; def initialize(all:, integers:, numbered:, sequenced:, written:, mapped:, setted:) = super(all: all.freeze, integers: integers.freeze, numbered: numbered, sequenced: sequenced, written: written, mapped: mapped, setted: setted)
 
 
 
@@ -4042,7 +4042,7 @@ module Roupe
 
       # The commands that declare the sorts, the constants, and the functions of a query, with its constants, the paths
       # of the classes that it tests, and the intervals of the numbers of the classes
-      ::Roupe::TypeChecker::Verifier::Declared = ::Data.define(:commands, :constants, :paths, :intervals); class ::Roupe::TypeChecker::Verifier::Declared; def initialize(**fields); super(**fields, commands: fields.fetch(:commands).freeze, constants: fields.fetch(:constants).freeze, paths: fields.fetch(:paths).freeze, intervals: fields.fetch(:intervals).freeze); end
+      ::Roupe::TypeChecker::Verifier::Declared = ::Data.define(:commands, :constants, :paths, :intervals); class ::Roupe::TypeChecker::Verifier::Declared; def initialize(commands:, constants:, paths:, intervals:) = super(commands: commands.freeze, constants: constants.freeze, paths: paths.freeze, intervals: intervals.freeze)
 
 
 

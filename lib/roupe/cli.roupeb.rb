@@ -26,7 +26,7 @@ module Roupe
 
     # What `check` and `review` are given: the number of the Ractors that check, whether the proofs of the checks
     # before are read, and the other arguments
-    ::Roupe::CLI::Checking = ::Data.define(:jobs, :cached, :paths); class ::Roupe::CLI::Checking; def initialize(**fields); super(**fields, paths: fields.fetch(:paths).freeze); end
+    ::Roupe::CLI::Checking = ::Data.define(:jobs, :cached, :paths); class ::Roupe::CLI::Checking; def initialize(jobs:, cached:, paths:) = super(jobs: jobs, cached: cached, paths: paths.freeze)
     end
 
     # The directory where `check` keeps what it has proved, for the checks after it: `roupe` in the directory of

@@ -51,7 +51,7 @@ module Roupe
     end
 
     # A sequence of statements: the body of a class, a method, a block, or a branch
-    ::Roupe::AST::StatementsNode = ::Data.define(:body, :location); class ::Roupe::AST::StatementsNode; def initialize(**fields); super(**fields, body: fields.fetch(:body).freeze); end
+    ::Roupe::AST::StatementsNode = ::Data.define(:body, :location); class ::Roupe::AST::StatementsNode; def initialize(body:, location:) = super(body: body.freeze, location: location)
     end
 
     # --- Literals
@@ -76,15 +76,15 @@ module Roupe
     # `"foo"`, `'foo'`, `?a`, `%q(foo)`, `<<~EOS`, and the literal parts of interpolated strings. `value` is unescaped.
     # The `location` of a heredoc is of `<<~EOS`, and `heredoc_location` of its body and of the line of `EOS`, which come
     # after the line of `<<~EOS`. It is nil for the other literals.
-    ::Roupe::AST::StringNode = ::Data.define(:value, :location, :heredoc_location); class ::Roupe::AST::StringNode; def initialize(**fields); fields = { heredoc_location: nil, **fields }; super(**fields, value: fields.fetch(:value).freeze); end
+    ::Roupe::AST::StringNode = ::Data.define(:value, :location, :heredoc_location); class ::Roupe::AST::StringNode; def initialize(value:, location:, heredoc_location: nil) = super(value: value.freeze, location: location, heredoc_location: heredoc_location)
     end
 
     # `"a#{b}c"`, `"a" "b"`, and a heredoc with interpolation. `parts` are `StringNode`s and `EmbeddedStatementsNode`s.
-    ::Roupe::AST::InterpolatedStringNode = ::Data.define(:parts, :location, :heredoc_location); class ::Roupe::AST::InterpolatedStringNode; def initialize(**fields); fields = { heredoc_location: nil, **fields }; super(**fields, parts: fields.fetch(:parts).freeze); end
+    ::Roupe::AST::InterpolatedStringNode = ::Data.define(:parts, :location, :heredoc_location); class ::Roupe::AST::InterpolatedStringNode; def initialize(parts:, location:, heredoc_location: nil) = super(parts: parts.freeze, location: location, heredoc_location: heredoc_location)
     end
 
     # `#{...}` in an interpolated literal
-    ::Roupe::AST::EmbeddedStatementsNode = ::Data.define(:statements, :location); class ::Roupe::AST::EmbeddedStatementsNode; def initialize(**fields) = super(statements: nil, **fields)
+    ::Roupe::AST::EmbeddedStatementsNode = ::Data.define(:statements, :location); class ::Roupe::AST::EmbeddedStatementsNode; def initialize(statements: nil, location:) = super(statements: statements, location: location)
     end
 
     # `:foo`, `:"foo bar"`, and the elements of `%i[]`
@@ -92,27 +92,27 @@ module Roupe
     end
 
     # `:"a#{b}"`
-    ::Roupe::AST::InterpolatedSymbolNode = ::Data.define(:parts, :location); class ::Roupe::AST::InterpolatedSymbolNode; def initialize(**fields); super(**fields, parts: fields.fetch(:parts).freeze); end
+    ::Roupe::AST::InterpolatedSymbolNode = ::Data.define(:parts, :location); class ::Roupe::AST::InterpolatedSymbolNode; def initialize(parts:, location:) = super(parts: parts.freeze, location: location)
     end
 
     # `/a+/i`. `source` is the pattern as written, and `options` the flags (`"i"`).
-    ::Roupe::AST::RegularExpressionNode = ::Data.define(:source, :options, :location); class ::Roupe::AST::RegularExpressionNode; def initialize(**fields); super(**fields, source: fields.fetch(:source).freeze, options: fields.fetch(:options).freeze); end
+    ::Roupe::AST::RegularExpressionNode = ::Data.define(:source, :options, :location); class ::Roupe::AST::RegularExpressionNode; def initialize(source:, options:, location:) = super(source: source.freeze, options: options.freeze, location: location)
     end
 
     # `/a#{b}/i`
-    ::Roupe::AST::InterpolatedRegularExpressionNode = ::Data.define(:parts, :options, :location); class ::Roupe::AST::InterpolatedRegularExpressionNode; def initialize(**fields); super(**fields, parts: fields.fetch(:parts).freeze, options: fields.fetch(:options).freeze); end
+    ::Roupe::AST::InterpolatedRegularExpressionNode = ::Data.define(:parts, :options, :location); class ::Roupe::AST::InterpolatedRegularExpressionNode; def initialize(parts:, options:, location:) = super(parts: parts.freeze, options: options.freeze, location: location)
     end
 
     # `[1, 2]`, `%w[a b]`
-    ::Roupe::AST::ArrayNode = ::Data.define(:elements, :location); class ::Roupe::AST::ArrayNode; def initialize(**fields); super(**fields, elements: fields.fetch(:elements).freeze); end
+    ::Roupe::AST::ArrayNode = ::Data.define(:elements, :location); class ::Roupe::AST::ArrayNode; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
     end
 
     # `{ a: 1, "b" => 2, **opts }`. `elements` are `AssocNode`s and `AssocSplatNode`s.
-    ::Roupe::AST::HashNode = ::Data.define(:elements, :location); class ::Roupe::AST::HashNode; def initialize(**fields); super(**fields, elements: fields.fetch(:elements).freeze); end
+    ::Roupe::AST::HashNode = ::Data.define(:elements, :location); class ::Roupe::AST::HashNode; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
     end
 
     # The keyword arguments of a call without braces: `f(a: 1, **opts)`
-    ::Roupe::AST::KeywordHashNode = ::Data.define(:elements, :location); class ::Roupe::AST::KeywordHashNode; def initialize(**fields); super(**fields, elements: fields.fetch(:elements).freeze); end
+    ::Roupe::AST::KeywordHashNode = ::Data.define(:elements, :location); class ::Roupe::AST::KeywordHashNode; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
     end
 
     # `a: 1`, `"a" => 1`, and `a:` that stands for `a: a`
@@ -124,11 +124,11 @@ module Roupe
     end
 
     # `1..2`, `1...n`, `1..`
-    ::Roupe::AST::RangeNode = ::Data.define(:left, :right, :exclude_end, :location); class ::Roupe::AST::RangeNode; def initialize(**fields) = super(left: nil, right: nil, **fields)
+    ::Roupe::AST::RangeNode = ::Data.define(:left, :right, :exclude_end, :location); class ::Roupe::AST::RangeNode; def initialize(left: nil, right: nil, exclude_end:, location:) = super(left: left, right: right, exclude_end: exclude_end, location: location)
     end
 
     # `->(x :: Integer) { x + 1 }`
-    ::Roupe::AST::LambdaNode = ::Data.define(:parameters, :body, :location); class ::Roupe::AST::LambdaNode; def initialize(**fields) = super(parameters: nil, **fields)
+    ::Roupe::AST::LambdaNode = ::Data.define(:parameters, :body, :location); class ::Roupe::AST::LambdaNode; def initialize(parameters: nil, body:, location:) = super(parameters: parameters, body: body, location: location)
     end
 
     # --- Variables and constants
@@ -176,7 +176,7 @@ module Roupe
     end
 
     # `Foo::Bar`, and `::Foo` whose `parent` is nil
-    ::Roupe::AST::ConstantPathNode = ::Data.define(:parent, :name, :location); class ::Roupe::AST::ConstantPathNode; def initialize(**fields) = super(parent: nil, **fields)
+    ::Roupe::AST::ConstantPathNode = ::Data.define(:parent, :name, :location); class ::Roupe::AST::ConstantPathNode; def initialize(parent: nil, name:, location:) = super(parent: parent, name: name, location: location)
     end
 
     # `MAX_ITEMS = 100 :: Integer`
@@ -192,7 +192,7 @@ module Roupe
     # `a, b = pair`, `first, *rest = list`, `cond, *whens, last = list`. Only local variables are assigned:
     # `lefts` and `rights` are `LocalVariableTargetNode`s and `MultiTargetNode`s, and `rest` is a `LocalVariableTargetNode`,
     # of the types of the targets of block parameters, which the parser reads with them.
-    ::Roupe::AST::MultiWriteNode = ::Data.define(:lefts, :rest, :rights, :value, :location); class ::Roupe::AST::MultiWriteNode; def initialize(**fields); fields = { rest: nil, **fields }; super(**fields, lefts: fields.fetch(:lefts).freeze, rights: fields.fetch(:rights).freeze); end
+    ::Roupe::AST::MultiWriteNode = ::Data.define(:lefts, :rest, :rights, :value, :location); class ::Roupe::AST::MultiWriteNode; def initialize(lefts:, rest: nil, rights:, value:, location:) = super(lefts: lefts.freeze, rest: rest, rights: rights.freeze, value: value, location: location)
 
 
 
@@ -204,7 +204,7 @@ module Roupe
     # `a, b` in `let a, b = pair`, and `(a, b)` nested in a multiple assignment or in block parameters
     # (`|(key, value), index|`). The variables are `RequiredParameterNode`s in block parameters, and
     # `LocalVariableTargetNode`s elsewhere.
-    ::Roupe::AST::MultiTargetNode = ::Data.define(:lefts, :rest, :rights, :location); class ::Roupe::AST::MultiTargetNode; def initialize(**fields); fields = { rest: nil, **fields }; super(**fields, lefts: fields.fetch(:lefts).freeze, rights: fields.fetch(:rights).freeze); end
+    ::Roupe::AST::MultiTargetNode = ::Data.define(:lefts, :rest, :rights, :location); class ::Roupe::AST::MultiTargetNode; def initialize(lefts:, rest: nil, rights:, location:) = super(lefts: lefts.freeze, rest: rest, rights: rights.freeze, location: location)
 
 
 
@@ -217,7 +217,7 @@ module Roupe
     end
 
     # `a[i]` in `a[i] += 1`
-    ::Roupe::AST::IndexTargetNode = ::Data.define(:receiver, :arguments, :location); class ::Roupe::AST::IndexTargetNode; def initialize(**fields); super(**fields, arguments: fields.fetch(:arguments).freeze); end
+    ::Roupe::AST::IndexTargetNode = ::Data.define(:receiver, :arguments, :location); class ::Roupe::AST::IndexTargetNode; def initialize(receiver:, arguments:, location:) = super(receiver: receiver, arguments: arguments.freeze, location: location)
     end
 
     # `x += 1`, `@cache ||= {}`, `h[k] ||= []`, `a.b &&= c`. `operator` is `:+`, `:"||"`, `:"&&"`, and so on.
@@ -234,7 +234,7 @@ module Roupe
     # `foo.bar(1) { ... }`, `a + b`, `-x` (`:-@`), `!x`, `a[i]` (`:[]`), `a.b = c` (`:b=`), `a[i] = v` (`:[]=`),
     # `xs.map⟨Integer⟩ { ... }`. `type_arguments_location` is of `⟨ ⟩`, and `block` is a `BlockNode` or a
     # `BlockArgumentNode`.
-    ::Roupe::AST::CallNode = ::Data.define(:receiver, :name, :name_location, :type_arguments, :type_arguments_location, :arguments, :block, :safe_navigation, :location); class ::Roupe::AST::CallNode; def initialize(**fields); fields = { receiver: nil, type_arguments_location: nil, block: nil, **fields }; super(**fields, type_arguments: fields.fetch(:type_arguments).freeze, arguments: fields.fetch(:arguments).freeze); end
+    ::Roupe::AST::CallNode = ::Data.define(:receiver, :name, :name_location, :type_arguments, :type_arguments_location, :arguments, :block, :safe_navigation, :location); class ::Roupe::AST::CallNode; def initialize(receiver: nil, name:, name_location:, type_arguments:, type_arguments_location: nil, arguments:, block: nil, safe_navigation:, location:) = super(receiver: receiver, name: name, name_location: name_location, type_arguments: type_arguments.freeze, type_arguments_location: type_arguments_location, arguments: arguments.freeze, block: block, safe_navigation: safe_navigation, location: location)
 
 
 
@@ -248,7 +248,7 @@ module Roupe
     end
 
     # `{ |x| ... }` and `do |x| ... end`. `body` is a `BeginNode` when the block has `rescue`.
-    ::Roupe::AST::BlockNode = ::Data.define(:parameters, :body, :location); class ::Roupe::AST::BlockNode; def initialize(**fields) = super(parameters: nil, **fields)
+    ::Roupe::AST::BlockNode = ::Data.define(:parameters, :body, :location); class ::Roupe::AST::BlockNode; def initialize(parameters: nil, body:, location:) = super(parameters: parameters, body: body, location: location)
     end
 
     # `&blk`, `&:price`
@@ -260,15 +260,15 @@ module Roupe
     end
 
     # `super(x)`. Roupe has no `super` without arguments.
-    ::Roupe::AST::SuperNode = ::Data.define(:arguments, :block, :location); class ::Roupe::AST::SuperNode; def initialize(**fields); fields = { block: nil, **fields }; super(**fields, arguments: fields.fetch(:arguments).freeze); end
+    ::Roupe::AST::SuperNode = ::Data.define(:arguments, :block, :location); class ::Roupe::AST::SuperNode; def initialize(arguments:, block: nil, location:) = super(arguments: arguments.freeze, block: block, location: location)
     end
 
     # `yield x, y`
-    ::Roupe::AST::YieldNode = ::Data.define(:arguments, :location); class ::Roupe::AST::YieldNode; def initialize(**fields); super(**fields, arguments: fields.fetch(:arguments).freeze); end
+    ::Roupe::AST::YieldNode = ::Data.define(:arguments, :location); class ::Roupe::AST::YieldNode; def initialize(arguments:, location:) = super(arguments: arguments.freeze, location: location)
     end
 
     # `new Point(x: 1, y: 2)`, `new Hash⟨String, Integer⟩`, and `new self(...)` whose `type` is `Types::Self`
-    ::Roupe::AST::NewNode = ::Data.define(:type, :arguments, :block, :location); class ::Roupe::AST::NewNode; def initialize(**fields); fields = { block: nil, **fields }; super(**fields, arguments: fields.fetch(:arguments).freeze); end
+    ::Roupe::AST::NewNode = ::Data.define(:type, :arguments, :block, :location); class ::Roupe::AST::NewNode; def initialize(type:, arguments:, block: nil, location:) = super(type: type, arguments: arguments.freeze, block: block, location: location)
 
 
 
@@ -289,13 +289,13 @@ module Roupe
     end
 
     # `(a)`, `(a; b)`
-    ::Roupe::AST::ParenthesesNode = ::Data.define(:body, :location); class ::Roupe::AST::ParenthesesNode; def initialize(**fields) = super(body: nil, **fields)
+    ::Roupe::AST::ParenthesesNode = ::Data.define(:body, :location); class ::Roupe::AST::ParenthesesNode; def initialize(body: nil, location:) = super(body: body, location: location)
     end
 
     # --- Control flow
 
     # `if`, `elsif`, `x if c`, and `c ? a : b`. `subsequent` is the `IfNode` of `elsif`, or the `ElseNode`.
-    ::Roupe::AST::IfNode = ::Data.define(:predicate, :statements, :subsequent, :location); class ::Roupe::AST::IfNode; def initialize(**fields) = super(subsequent: nil, **fields)
+    ::Roupe::AST::IfNode = ::Data.define(:predicate, :statements, :subsequent, :location); class ::Roupe::AST::IfNode; def initialize(predicate:, statements:, subsequent: nil, location:) = super(predicate: predicate, statements: statements, subsequent: subsequent, location: location)
 
 
 
@@ -308,11 +308,11 @@ module Roupe
     end
 
     # `unless c ... else ... end`, `x unless c`
-    ::Roupe::AST::UnlessNode = ::Data.define(:predicate, :statements, :else_clause, :location); class ::Roupe::AST::UnlessNode; def initialize(**fields) = super(else_clause: nil, **fields)
+    ::Roupe::AST::UnlessNode = ::Data.define(:predicate, :statements, :else_clause, :location); class ::Roupe::AST::UnlessNode; def initialize(predicate:, statements:, else_clause: nil, location:) = super(predicate: predicate, statements: statements, else_clause: else_clause, location: location)
     end
 
     # `case x when A then ... else ... end`
-    ::Roupe::AST::CaseNode = ::Data.define(:predicate, :conditions, :else_clause, :location); class ::Roupe::AST::CaseNode; def initialize(**fields); fields = { predicate: nil, else_clause: nil, **fields }; super(**fields, conditions: fields.fetch(:conditions).freeze); end
+    ::Roupe::AST::CaseNode = ::Data.define(:predicate, :conditions, :else_clause, :location); class ::Roupe::AST::CaseNode; def initialize(predicate: nil, conditions:, else_clause: nil, location:) = super(predicate: predicate, conditions: conditions.freeze, else_clause: else_clause, location: location)
 
 
 
@@ -321,12 +321,12 @@ module Roupe
     end
 
     # `when A, B then ...`
-    ::Roupe::AST::WhenNode = ::Data.define(:conditions, :statements, :location); class ::Roupe::AST::WhenNode; def initialize(**fields); super(**fields, conditions: fields.fetch(:conditions).freeze); end
+    ::Roupe::AST::WhenNode = ::Data.define(:conditions, :statements, :location); class ::Roupe::AST::WhenNode; def initialize(conditions:, statements:, location:) = super(conditions: conditions.freeze, statements: statements, location: location)
     end
 
     # `while c ... end`, `x while c`. `contract` are the `InvariantNode`s and `DecreasesNode`s after the condition, and
     # `contract_location` is of their lines.
-    ::Roupe::AST::WhileNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location); class ::Roupe::AST::WhileNode; def initialize(**fields); fields = { contract_location: nil, **fields }; super(**fields, contract: fields.fetch(:contract).freeze); end
+    ::Roupe::AST::WhileNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location); class ::Roupe::AST::WhileNode; def initialize(predicate:, contract:, contract_location: nil, statements:, location:) = super(predicate: predicate, contract: contract.freeze, contract_location: contract_location, statements: statements, location: location)
 
 
 
@@ -336,7 +336,7 @@ module Roupe
     end
 
     # `until c ... end`, `x until c`
-    ::Roupe::AST::UntilNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location); class ::Roupe::AST::UntilNode; def initialize(**fields); fields = { contract_location: nil, **fields }; super(**fields, contract: fields.fetch(:contract).freeze); end
+    ::Roupe::AST::UntilNode = ::Data.define(:predicate, :contract, :contract_location, :statements, :location); class ::Roupe::AST::UntilNode; def initialize(predicate:, contract:, contract_location: nil, statements:, location:) = super(predicate: predicate, contract: contract.freeze, contract_location: contract_location, statements: statements, location: location)
 
 
 
@@ -346,19 +346,19 @@ module Roupe
     end
 
     # `break`, `break x`
-    ::Roupe::AST::BreakNode = ::Data.define(:value, :location); class ::Roupe::AST::BreakNode; def initialize(**fields) = super(value: nil, **fields)
+    ::Roupe::AST::BreakNode = ::Data.define(:value, :location); class ::Roupe::AST::BreakNode; def initialize(value: nil, location:) = super(value: value, location: location)
     end
 
     # `next`, `next x`
-    ::Roupe::AST::NextNode = ::Data.define(:value, :location); class ::Roupe::AST::NextNode; def initialize(**fields) = super(value: nil, **fields)
+    ::Roupe::AST::NextNode = ::Data.define(:value, :location); class ::Roupe::AST::NextNode; def initialize(value: nil, location:) = super(value: value, location: location)
     end
 
     # `return`, `return x`
-    ::Roupe::AST::ReturnNode = ::Data.define(:value, :location); class ::Roupe::AST::ReturnNode; def initialize(**fields) = super(value: nil, **fields)
+    ::Roupe::AST::ReturnNode = ::Data.define(:value, :location); class ::Roupe::AST::ReturnNode; def initialize(value: nil, location:) = super(value: value, location: location)
     end
 
     # `begin ... rescue ... else ... ensure ... end`, and the body of a method or a block that has `rescue` or `ensure`
-    ::Roupe::AST::BeginNode = ::Data.define(:statements, :rescue_clauses, :else_clause, :ensure_clause, :location); class ::Roupe::AST::BeginNode; def initialize(**fields); fields = { else_clause: nil, ensure_clause: nil, **fields }; super(**fields, rescue_clauses: fields.fetch(:rescue_clauses).freeze); end
+    ::Roupe::AST::BeginNode = ::Data.define(:statements, :rescue_clauses, :else_clause, :ensure_clause, :location); class ::Roupe::AST::BeginNode; def initialize(statements:, rescue_clauses:, else_clause: nil, ensure_clause: nil, location:) = super(statements: statements, rescue_clauses: rescue_clauses.freeze, else_clause: else_clause, ensure_clause: ensure_clause, location: location)
 
 
 
@@ -372,7 +372,7 @@ module Roupe
     end
 
     # `rescue A, B => e`. `reference` is a `LocalVariableTargetNode`.
-    ::Roupe::AST::RescueNode = ::Data.define(:exceptions, :reference, :statements, :location); class ::Roupe::AST::RescueNode; def initialize(**fields); fields = { reference: nil, **fields }; super(**fields, exceptions: fields.fetch(:exceptions).freeze); end
+    ::Roupe::AST::RescueNode = ::Data.define(:exceptions, :reference, :statements, :location); class ::Roupe::AST::RescueNode; def initialize(exceptions:, reference: nil, statements:, location:) = super(exceptions: exceptions.freeze, reference: reference, statements: statements, location: location)
 
 
 
@@ -396,7 +396,7 @@ module Roupe
 
     # `ractor [n, xs] { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
     # `LocalVariableReadNode`s, and `body` is a `BeginNode` when a `do` block has `rescue`.
-    ::Roupe::AST::RactorNode = ::Data.define(:variables, :list_location, :body, :opening_location, :closing_location, :location); class ::Roupe::AST::RactorNode; def initialize(**fields); super(**fields, variables: fields.fetch(:variables).freeze); end
+    ::Roupe::AST::RactorNode = ::Data.define(:variables, :list_location, :body, :opening_location, :closing_location, :location); class ::Roupe::AST::RactorNode; def initialize(variables:, list_location:, body:, opening_location:, closing_location:, location:) = super(variables: variables.freeze, list_location: list_location, body: body, opening_location: opening_location, closing_location: closing_location, location: location)
 
 
 
@@ -410,7 +410,7 @@ module Roupe
 
     # `class Box⟨T⟩ < Base ... end`. `type_parameters_location` is of `⟨ ⟩`, and `superclass` is a `Types::Name`.
     # `unchecked` is of `unchecked class Bug < StandardError`, a class of exceptions that are not checked.
-    ::Roupe::AST::ClassNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :superclass, :visibility, :unchecked, :body, :location); class ::Roupe::AST::ClassNode; def initialize(**fields); fields = { type_parameters_location: nil, superclass: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze); end
+    ::Roupe::AST::ClassNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :superclass, :visibility, :unchecked, :body, :location); class ::Roupe::AST::ClassNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, superclass: nil, visibility:, unchecked:, body:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, superclass: superclass, visibility: visibility, unchecked: unchecked, body: body, location: location)
 
 
 
@@ -424,7 +424,7 @@ module Roupe
     end
 
     # `module Shop ... end`
-    ::Roupe::AST::ModuleNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location); class ::Roupe::AST::ModuleNode; def initialize(**fields); fields = { type_parameters_location: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze); end
+    ::Roupe::AST::ModuleNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location); class ::Roupe::AST::ModuleNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, visibility:, body:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, visibility: visibility, body: body, location: location)
 
 
 
@@ -436,7 +436,7 @@ module Roupe
     end
 
     # `interface Each⟨T⟩ ... end`
-    ::Roupe::AST::InterfaceNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location); class ::Roupe::AST::InterfaceNode; def initialize(**fields); fields = { type_parameters_location: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze); end
+    ::Roupe::AST::InterfaceNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :visibility, :body, :location); class ::Roupe::AST::InterfaceNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, visibility:, body:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, visibility: visibility, body: body, location: location)
 
 
 
@@ -449,7 +449,7 @@ module Roupe
 
     # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
     # and `constraints` are the `TypeConstraintNode`s after `where`.
-    ::Roupe::AST::ExtensionNode = ::Data.define(:type, :constraints, :body, :location); class ::Roupe::AST::ExtensionNode; def initialize(**fields); super(**fields, constraints: fields.fetch(:constraints).freeze); end
+    ::Roupe::AST::ExtensionNode = ::Data.define(:type, :constraints, :body, :location); class ::Roupe::AST::ExtensionNode; def initialize(type:, constraints:, body:, location:) = super(type: type, constraints: constraints.freeze, body: body, location: location)
 
 
 
@@ -463,7 +463,7 @@ module Roupe
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`
     # with `private new`, whose location is `new_visibility_location`.
-    ::Roupe::AST::DataNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :fields, :fields_location, :visibility, :new_visibility, :new_visibility_location, :body, :location); class ::Roupe::AST::DataNode; def initialize(**fields); fields = { type_parameters_location: nil, new_visibility_location: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, fields: fields.fetch(:fields).freeze); end
+    ::Roupe::AST::DataNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :fields, :fields_location, :visibility, :new_visibility, :new_visibility_location, :body, :location); class ::Roupe::AST::DataNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, fields:, fields_location:, visibility:, new_visibility:, new_visibility_location: nil, body:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, fields: fields.freeze, fields_location: fields_location, visibility: visibility, new_visibility: new_visibility, new_visibility_location: new_visibility_location, body: body, location: location)
 
 
 
@@ -480,7 +480,7 @@ module Roupe
 
     # `x :: Integer`, `private note :: String?`, and `taken = [] :: Array⟨Symbol⟩` in the header of `data`, whose
     # `value` is the default value of the field, a literal
-    ::Roupe::AST::DataFieldNode = ::Data.define(:name, :type, :visibility, :value, :location); class ::Roupe::AST::DataFieldNode; def initialize(**fields) = super(value: nil, **fields)
+    ::Roupe::AST::DataFieldNode = ::Data.define(:name, :type, :visibility, :value, :location); class ::Roupe::AST::DataFieldNode; def initialize(name:, type:, visibility:, value: nil, location:) = super(name: name, type: type, visibility: visibility, value: value, location: location)
 
 
 
@@ -490,7 +490,7 @@ module Roupe
     end
 
     # `type cents = Integer`, `type pair⟨A, B⟩ = [A, B]`
-    ::Roupe::AST::TypeAliasNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :type, :visibility, :location); class ::Roupe::AST::TypeAliasNode; def initialize(**fields); fields = { type_parameters_location: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze); end
+    ::Roupe::AST::TypeAliasNode = ::Data.define(:name, :name_location, :type_parameters, :type_parameters_location, :type, :visibility, :location); class ::Roupe::AST::TypeAliasNode; def initialize(name:, name_location:, type_parameters:, type_parameters_location: nil, type:, visibility:, location:) = super(name: name, name_location: name_location, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, type: type, visibility: visibility, location: location)
 
 
 
@@ -502,7 +502,7 @@ module Roupe
     end
 
     # `T`, `out T`, `U < Comparable` in `⟨ ⟩`. `variance` is nil, `:out`, or `:in`.
-    ::Roupe::AST::TypeParameterNode = ::Data.define(:name, :variance, :upper_bound, :location); class ::Roupe::AST::TypeParameterNode; def initialize(**fields) = super(variance: nil, upper_bound: nil, **fields)
+    ::Roupe::AST::TypeParameterNode = ::Data.define(:name, :variance, :upper_bound, :location); class ::Roupe::AST::TypeParameterNode; def initialize(name:, variance: nil, upper_bound: nil, location:) = super(name: name, variance: variance, upper_bound: upper_bound, location: location)
 
 
 
@@ -524,7 +524,7 @@ module Roupe
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
-    ::Roupe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Roupe::AST::DefNode; def initialize(**fields); fields = { modifier: nil, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract_location: nil, body: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, contract: fields.fetch(:contract).freeze); end
+    ::Roupe::AST::DefNode = ::Data.define(:name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters, :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location); class ::Roupe::AST::DefNode; def initialize(name:, name_location:, singleton:, visibility:, modifier: nil, final:, pure:, trusted:, type_parameters:, type_parameters_location: nil, parameters: nil, return_type: nil, formula: nil, contract:, contract_location: nil, body: nil, location:) = super(name: name, name_location: name_location, singleton: singleton, visibility: visibility, modifier: modifier, final: final, pure: pure, trusted: trusted, type_parameters: type_parameters.freeze, type_parameters_location: type_parameters_location, parameters: parameters, return_type: return_type, formula: formula, contract: contract.freeze, contract_location: contract_location, body: body, location: location)
 
 
 
@@ -546,7 +546,7 @@ module Roupe
     end
 
     # The parameters of a method, a block, or a lambda. `requireds` of a block may have `MultiTargetNode`s.
-    ::Roupe::AST::ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location); class ::Roupe::AST::ParametersNode; def initialize(**fields); fields = { rest: nil, keyword_rest: nil, block: nil, **fields }; super(**fields, requireds: fields.fetch(:requireds).freeze, optionals: fields.fetch(:optionals).freeze, keywords: fields.fetch(:keywords).freeze); end
+    ::Roupe::AST::ParametersNode = ::Data.define(:requireds, :optionals, :rest, :keywords, :keyword_rest, :block, :location); class ::Roupe::AST::ParametersNode; def initialize(requireds:, optionals:, rest: nil, keywords:, keyword_rest: nil, block: nil, location:) = super(requireds: requireds.freeze, optionals: optionals.freeze, rest: rest, keywords: keywords.freeze, keyword_rest: keyword_rest, block: block, location: location)
 
 
 
@@ -558,11 +558,11 @@ module Roupe
     end
 
     # `id :: Integer`, and `item` in `|item|` whose `type` is nil
-    ::Roupe::AST::RequiredParameterNode = ::Data.define(:name, :name_location, :type, :location); class ::Roupe::AST::RequiredParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::RequiredParameterNode = ::Data.define(:name, :name_location, :type, :location); class ::Roupe::AST::RequiredParameterNode; def initialize(name:, name_location:, type: nil, location:) = super(name: name, name_location: name_location, type: type, location: location)
     end
 
     # `limit = 10 :: Integer`
-    ::Roupe::AST::OptionalParameterNode = ::Data.define(:name, :name_location, :value, :type, :location); class ::Roupe::AST::OptionalParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::OptionalParameterNode = ::Data.define(:name, :name_location, :value, :type, :location); class ::Roupe::AST::OptionalParameterNode; def initialize(name:, name_location:, value:, type: nil, location:) = super(name: name, name_location: name_location, value: value, type: type, location: location)
 
 
 
@@ -572,7 +572,7 @@ module Roupe
     end
 
     # `*tags :: Array⟨String⟩`. `type` is the type of the variable, and `operator_location` is of `*`.
-    ::Roupe::AST::RestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location); class ::Roupe::AST::RestParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::RestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location); class ::Roupe::AST::RestParameterNode; def initialize(name:, name_location:, operator_location:, type: nil, location:) = super(name: name, name_location: name_location, operator_location: operator_location, type: type, location: location)
 
 
 
@@ -582,7 +582,7 @@ module Roupe
     end
 
     # `sku: :: String`. `name_location` includes the colon.
-    ::Roupe::AST::RequiredKeywordParameterNode = ::Data.define(:name, :name_location, :type, :location); class ::Roupe::AST::RequiredKeywordParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::RequiredKeywordParameterNode = ::Data.define(:name, :name_location, :type, :location); class ::Roupe::AST::RequiredKeywordParameterNode; def initialize(name:, name_location:, type: nil, location:) = super(name: name, name_location: name_location, type: type, location: location)
 
 
 
@@ -591,7 +591,7 @@ module Roupe
     end
 
     # `quantity: 1 :: Integer`. `name_location` includes the colon.
-    ::Roupe::AST::OptionalKeywordParameterNode = ::Data.define(:name, :name_location, :value, :type, :location); class ::Roupe::AST::OptionalKeywordParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::OptionalKeywordParameterNode = ::Data.define(:name, :name_location, :value, :type, :location); class ::Roupe::AST::OptionalKeywordParameterNode; def initialize(name:, name_location:, value:, type: nil, location:) = super(name: name, name_location: name_location, value: value, type: type, location: location)
 
 
 
@@ -601,7 +601,7 @@ module Roupe
     end
 
     # `**opts :: Hash⟨Symbol, String⟩`. `operator_location` is of `**`.
-    ::Roupe::AST::KeywordRestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location); class ::Roupe::AST::KeywordRestParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::KeywordRestParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :location); class ::Roupe::AST::KeywordRestParameterNode; def initialize(name:, name_location:, operator_location:, type: nil, location:) = super(name: name, name_location: name_location, operator_location: operator_location, type: type, location: location)
 
 
 
@@ -611,7 +611,7 @@ module Roupe
     end
 
     # `&blk :: λ(String) → void`, `escaping &blk :: λ() → void`. `operator_location` is of `&`.
-    ::Roupe::AST::BlockParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :escaping, :location); class ::Roupe::AST::BlockParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::BlockParameterNode = ::Data.define(:name, :name_location, :operator_location, :type, :escaping, :location); class ::Roupe::AST::BlockParameterNode; def initialize(name:, name_location:, operator_location:, type: nil, escaping:, location:) = super(name: name, name_location: name_location, operator_location: operator_location, type: type, escaping: escaping, location: location)
 
 
 
@@ -622,11 +622,11 @@ module Roupe
     end
 
     # `import A::B`, `import A::{B, C}`, `import A::B as X`. `namespace` is `A`, and `names` are the `ImportedNameNode`s.
-    ::Roupe::AST::ImportNode = ::Data.define(:namespace, :names, :location); class ::Roupe::AST::ImportNode; def initialize(**fields); super(**fields, names: fields.fetch(:names).freeze); end
+    ::Roupe::AST::ImportNode = ::Data.define(:namespace, :names, :location); class ::Roupe::AST::ImportNode; def initialize(namespace:, names:, location:) = super(namespace: namespace, names: names.freeze, location: location)
     end
 
     # `B` and `B as X` in `import`. `alias_name` is nil without `as`.
-    ::Roupe::AST::ImportedNameNode = ::Data.define(:name, :alias_name, :location); class ::Roupe::AST::ImportedNameNode; def initialize(**fields) = super(alias_name: nil, **fields)
+    ::Roupe::AST::ImportedNameNode = ::Data.define(:name, :alias_name, :location); class ::Roupe::AST::ImportedNameNode; def initialize(name:, alias_name: nil, location:) = super(name: name, alias_name: alias_name, location: location)
     end
 
     # `implements Each⟨Todo⟩`
@@ -642,7 +642,7 @@ module Roupe
     end
 
     # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`. `feature` is nil for core.
-    ::Roupe::AST::ExternNode = ::Data.define(:feature, :statements, :location); class ::Roupe::AST::ExternNode; def initialize(**fields); fields = { feature: nil, **fields }; super(**fields, feature: fields.fetch(:feature).freeze); end
+    ::Roupe::AST::ExternNode = ::Data.define(:feature, :statements, :location); class ::Roupe::AST::ExternNode; def initialize(feature: nil, statements:, location:) = super(feature: feature.freeze, statements: statements, location: location)
     end
 
     # --- Contracts
@@ -659,14 +659,14 @@ module Roupe
 
     # `modifies @balance, from.@balance, xs, state, cart.state`. `targets` are `Spec::InstanceVariable`s,
     # `Spec::Variable`s, and the `Spec::Call`s of the models of parameters.
-    ::Roupe::AST::ModifiesNode = ::Data.define(:targets, :location); class ::Roupe::AST::ModifiesNode; def initialize(**fields); super(**fields, targets: fields.fetch(:targets).freeze); end
+    ::Roupe::AST::ModifiesNode = ::Data.define(:targets, :location); class ::Roupe::AST::ModifiesNode; def initialize(targets:, location:) = super(targets: targets.freeze, location: location)
     end
 
     # `raises InsufficientFunds ensures @balance′ = @balance`. `types` are the `Types::Name`s of the checked exceptions,
     # and `formula` is the condition after `ensures`, which holds when the method raises one of them.
     # `raises Overdraft when amount > balance` has `condition` instead, the condition at the entry of the method with
     # which it raises one of them, before it changes anything, and without which it does not.
-    ::Roupe::AST::RaisesNode = ::Data.define(:types, :formula, :condition, :location); class ::Roupe::AST::RaisesNode; def initialize(**fields); fields = { formula: nil, condition: nil, **fields }; super(**fields, types: fields.fetch(:types).freeze); end
+    ::Roupe::AST::RaisesNode = ::Data.define(:types, :formula, :condition, :location); class ::Roupe::AST::RaisesNode; def initialize(types:, formula: nil, condition: nil, location:) = super(types: types.freeze, formula: formula, condition: condition, location: location)
 
 
 
@@ -676,7 +676,7 @@ module Roupe
 
     # `decreases n`, `decreases xs.size, i`. `decreases trusted` of a method or of a loop has no terms, and is
     # `trusted`: that the method or the loop ends is not proved, and `roupe review` lists it.
-    ::Roupe::AST::DecreasesNode = ::Data.define(:terms, :location, :trusted); class ::Roupe::AST::DecreasesNode; def initialize(**fields); fields = { trusted: false, **fields }; super(**fields, terms: fields.fetch(:terms).freeze); end
+    ::Roupe::AST::DecreasesNode = ::Data.define(:terms, :location, :trusted); class ::Roupe::AST::DecreasesNode; def initialize(terms:, location:, trusted: false) = super(terms: terms.freeze, location: location, trusted: trusted)
     end
 
     # `diverges` of a method that may not end, which its callers say too
@@ -685,7 +685,7 @@ module Roupe
 
     # `blk keeps self, xs` of a method: its block, `block` the name of the parameter, does not change the objects of
     # `targets`, `Spec::Self` and `Spec::Variable`s of the parameters, each time it is called
-    ::Roupe::AST::KeepsNode = ::Data.define(:block, :block_location, :targets, :location); class ::Roupe::AST::KeepsNode; def initialize(**fields); super(**fields, targets: fields.fetch(:targets).freeze); end
+    ::Roupe::AST::KeepsNode = ::Data.define(:block, :block_location, :targets, :location); class ::Roupe::AST::KeepsNode; def initialize(block:, block_location:, targets:, location:) = super(block: block, block_location: block_location, targets: targets.freeze, location: location)
 
 
 
@@ -696,7 +696,7 @@ module Roupe
     # `blk takes elements, object` of a method of `extern`: what its block, `block` the name of the parameter, is given,
     # by the parameters of the block in their order, of the state where the method begins: of each term of `targets`,
     # an element of a sequence, a member of a set, a value of a map, or the value of another term
-    ::Roupe::AST::TakesNode = ::Data.define(:block, :block_location, :targets, :location); class ::Roupe::AST::TakesNode; def initialize(**fields); super(**fields, targets: fields.fetch(:targets).freeze); end
+    ::Roupe::AST::TakesNode = ::Data.define(:block, :block_location, :targets, :location); class ::Roupe::AST::TakesNode; def initialize(block:, block_location:, targets:, location:) = super(block: block, block_location: block_location, targets: targets.freeze, location: location)
 
 
 
@@ -709,7 +709,7 @@ module Roupe
     # one of which is nil, which can be methods of the program. `having`, of `calls == of other with to_str`, is the
     # name of a method that a class has where the method calls them of its objects, and nil where it calls them of
     # every value.
-    ::Roupe::AST::CallsNode = ::Data.define(:names, :target, :type, :having, :location); class ::Roupe::AST::CallsNode; def initialize(**fields); fields = { target: nil, type: nil, having: nil, **fields }; super(**fields, names: fields.fetch(:names).freeze); end
+    ::Roupe::AST::CallsNode = ::Data.define(:names, :target, :type, :having, :location); class ::Roupe::AST::CallsNode; def initialize(names:, target: nil, type: nil, having: nil, location:) = super(names: names.freeze, target: target, type: type, having: having, location: location)
 
 
 
@@ -746,7 +746,7 @@ module Roupe
     # too, whose `rules` are `RuleNode`s and whose `body` is nil: it holds of the arguments that the rules derive, and
     # of no others. `return_type` is its `bool`. `least function means(n :: Symbol) → Symbol?` is a measure whose
     # rules give its values, of the arguments that they derive, and that is nil of the others.
-    ::Roupe::AST::MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :rules, :location); class ::Roupe::AST::MeasureNode; def initialize(**fields); fields = { body: nil, decreases: nil, rules: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, rules: fields.fetch(:rules).freeze); end
+    ::Roupe::AST::MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :rules, :location); class ::Roupe::AST::MeasureNode; def initialize(name:, name_location:, parameters:, return_type:, body: nil, decreases: nil, rules: nil, location:) = super(name: name, name_location: name_location, parameters: parameters.freeze, return_type: return_type, body: body, decreases: decreases, rules: rules.freeze, location: location)
 
 
 
@@ -763,7 +763,7 @@ module Roupe
     # The names of the conclusion are the variables of the rule. A rule of a least function, `| n ∈ aliases ⟹
     # means(n) = means(aliases[n])`, has the term of its `value` too, which the function is of the arguments of the
     # conclusion.
-    ::Roupe::AST::RuleNode = ::Data.define(:premises, :conclusion, :value, :location); class ::Roupe::AST::RuleNode; def initialize(**fields) = super(premises: nil, value: nil, **fields)
+    ::Roupe::AST::RuleNode = ::Data.define(:premises, :conclusion, :value, :location); class ::Roupe::AST::RuleNode; def initialize(premises: nil, conclusion:, value: nil, location:) = super(premises: premises, conclusion: conclusion, value: value, location: location)
     end
 
     # `entry :: Entry` of a measure
@@ -779,7 +779,7 @@ module Roupe
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
     # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
     # none.
-    ::Roupe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location); class ::Roupe::AST::LemmaNode; def initialize(**fields); fields = { body: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, contract: fields.fetch(:contract).freeze, body: fields.fetch(:body).freeze); end
+    ::Roupe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location); class ::Roupe::AST::LemmaNode; def initialize(name:, name_location:, parameters:, contract:, body: nil, location:) = super(name: name, name_location: name_location, parameters: parameters.freeze, contract: contract.freeze, body: body.freeze, location: location)
 
 
 
@@ -790,7 +790,7 @@ module Roupe
     end
 
     # `s :: seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
-    ::Roupe::AST::LemmaParameterNode = ::Data.define(:name, :type, :location); class ::Roupe::AST::LemmaParameterNode; def initialize(**fields) = super(type: nil, **fields)
+    ::Roupe::AST::LemmaParameterNode = ::Data.define(:name, :type, :location); class ::Roupe::AST::LemmaParameterNode; def initialize(name:, type: nil, location:) = super(name: name, type: type, location: location)
 
 
 
@@ -804,7 +804,7 @@ module Roupe
 
     # `if φ … else … end` in the body of a lemma: the statements of each case, with the formula or its negation.
     # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.
-    ::Roupe::AST::ProofIfNode = ::Data.define(:condition, :then_body, :else_body, :location); class ::Roupe::AST::ProofIfNode; def initialize(**fields); super(**fields, then_body: fields.fetch(:then_body).freeze, else_body: fields.fetch(:else_body).freeze); end
+    ::Roupe::AST::ProofIfNode = ::Data.define(:condition, :then_body, :else_body, :location); class ::Roupe::AST::ProofIfNode; def initialize(condition:, then_body:, else_body:, location:) = super(condition: condition, then_body: then_body.freeze, else_body: else_body.freeze, location: location)
 
 
 
@@ -823,7 +823,7 @@ module Roupe
     # `assert x ≠ nil`, which the checker proves, and which holds after it. `lemma` is the `Spec::Call` of
     # `assert φ by total_append(s, t)`, whose preconditions are proved, and what it states of the arguments is a fact
     # of the proof of `φ` only, and nil without `by`.
-    ::Roupe::AST::AssertNode = ::Data.define(:formula, :lemma, :location); class ::Roupe::AST::AssertNode; def initialize(**fields) = super(lemma: nil, **fields)
+    ::Roupe::AST::AssertNode = ::Data.define(:formula, :lemma, :location); class ::Roupe::AST::AssertNode; def initialize(formula:, lemma: nil, location:) = super(formula: formula, lemma: lemma, location: location)
     end
 
     # `check! x ≠ nil`, which the program checks when it runs

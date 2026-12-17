@@ -1,7 +1,7 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ::Roupe::Source = ::Data.define(:name, :content, :line_starts); class ::Roupe::Source; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, content: fields.fetch(:content).freeze, line_starts: fields.fetch(:line_starts).freeze); end
+  ::Roupe::Source = ::Data.define(:name, :content, :line_starts); class ::Roupe::Source; def initialize(name:, content:, line_starts:) = super(name: name.freeze, content: content.freeze, line_starts: line_starts.freeze)
     def self.from_string(content, name:); content.freeze; name.freeze
       line_starts = [0].freeze.dup
       index = content.byteindex("\n".freeze)

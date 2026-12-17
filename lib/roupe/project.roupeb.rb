@@ -9,7 +9,7 @@ module Roupe
   # extern:           # the directories of the `extern` declarations
   #   - extern
   # ```
-  ::Roupe::Project = ::Data.define(:root, :source, :output, :extern); class ::Roupe::Project; def initialize(**fields); super(**fields, extern: fields.fetch(:extern).freeze); end
+  ::Roupe::Project = ::Data.define(:root, :source, :output, :extern); class ::Roupe::Project; def initialize(root:, source:, output:, extern:) = super(root: root, source: source, output: output, extern: extern.freeze)
     class Error < ::StandardError
     end
 

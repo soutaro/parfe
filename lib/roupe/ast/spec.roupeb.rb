@@ -11,12 +11,12 @@ module Roupe
 
 
       # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
-      ::Roupe::AST::Spec::Quantifier = ::Data.define(:kind, :binders, :body, :location); class ::Roupe::AST::Spec::Quantifier; def initialize(**fields); super(**fields, binders: fields.fetch(:binders).freeze); end
+      ::Roupe::AST::Spec::Quantifier = ::Data.define(:kind, :binders, :body, :location); class ::Roupe::AST::Spec::Quantifier; def initialize(kind:, binders:, body:, location:) = super(kind: kind, binders: binders.freeze, body: body, location: location)
       end
 
       # `Σ entry ∈ entries. entry.amount`: the terms of the elements of a sequence, added up. With several binders, it
       # is the sum of the sums: `Σ x ∈ s, y ∈ t. x + y` is `Σ x ∈ s. Σ y ∈ t. x + y`.
-      ::Roupe::AST::Spec::Sum = ::Data.define(:binders, :body, :location); class ::Roupe::AST::Spec::Sum; def initialize(**fields); super(**fields, binders: fields.fetch(:binders).freeze); end
+      ::Roupe::AST::Spec::Sum = ::Data.define(:binders, :body, :location); class ::Roupe::AST::Spec::Sum; def initialize(binders:, body:, location:) = super(binders: binders.freeze, body: body, location: location)
       end
 
       # `i ∈ 0...xs.size`. `domain` is a `Range`, or a term of a set.
@@ -38,7 +38,7 @@ module Roupe
 
       # `x = nil`, `0 ≤ i < n`. `operators` are the relations between the `operands`: `:"="`, `:"≠"`, `:<`, `:"≤"`,
       # `:>`, and `:"≥"`.
-      ::Roupe::AST::Spec::Comparison = ::Data.define(:operands, :operators, :location); class ::Roupe::AST::Spec::Comparison; def initialize(**fields); super(**fields, operands: fields.fetch(:operands).freeze, operators: fields.fetch(:operators).freeze); end
+      ::Roupe::AST::Spec::Comparison = ::Data.define(:operands, :operators, :location); class ::Roupe::AST::Spec::Comparison; def initialize(operands:, operators:, location:) = super(operands: operands.freeze, operators: operators.freeze, location: location)
       end
 
       # `s is Circle`. `type` is a `Types::Name`.
@@ -65,11 +65,11 @@ module Roupe
 
       # `@balance`, and `from.@balance` and `@cart.@state` in `modifies`, whose `receiver` is the `Variable` or the
       # `InstanceVariable`
-      ::Roupe::AST::Spec::InstanceVariable = ::Data.define(:receiver, :name, :location); class ::Roupe::AST::Spec::InstanceVariable; def initialize(**fields) = super(receiver: nil, **fields)
+      ::Roupe::AST::Spec::InstanceVariable = ::Data.define(:receiver, :name, :location); class ::Roupe::AST::Spec::InstanceVariable; def initialize(receiver: nil, name:, location:) = super(receiver: receiver, name: name, location: location)
       end
 
       # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
-      ::Roupe::AST::Spec::Call = ::Data.define(:receiver, :name, :name_location, :arguments, :location); class ::Roupe::AST::Spec::Call; def initialize(**fields); fields = { receiver: nil, **fields }; super(**fields, arguments: fields.fetch(:arguments).freeze); end
+      ::Roupe::AST::Spec::Call = ::Data.define(:receiver, :name, :name_location, :arguments, :location); class ::Roupe::AST::Spec::Call; def initialize(receiver: nil, name:, name_location:, arguments:, location:) = super(receiver: receiver, name: name, name_location: name_location, arguments: arguments.freeze, location: location)
 
 
 
@@ -87,11 +87,11 @@ module Roupe
       end
 
       # `1`, `:paid`, `"a"`, `true`, and `false`
-      ::Roupe::AST::Spec::Literal = ::Data.define(:value, :location); class ::Roupe::AST::Spec::Literal; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
+      ::Roupe::AST::Spec::Literal = ::Data.define(:value, :location); class ::Roupe::AST::Spec::Literal; def initialize(value:, location:) = super(value: value.freeze, location: location)
       end
 
       # `[a, b]` and `[]`: the sequence of the values
-      ::Roupe::AST::Spec::Sequence = ::Data.define(:elements, :location); class ::Roupe::AST::Spec::Sequence; def initialize(**fields); super(**fields, elements: fields.fetch(:elements).freeze); end
+      ::Roupe::AST::Spec::Sequence = ::Data.define(:elements, :location); class ::Roupe::AST::Spec::Sequence; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
       end
 
       # `[line(entry) | entry ∈ entries]`: the sequence of the term `body` for the elements of a sequence, in their
@@ -101,7 +101,7 @@ module Roupe
 
       # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they
       # are written, where a later one of a key takes the place of an earlier one.
-      ::Roupe::AST::Spec::Map = ::Data.define(:entries, :location); class ::Roupe::AST::Spec::Map; def initialize(**fields); super(**fields, entries: fields.fetch(:entries).freeze); end
+      ::Roupe::AST::Spec::Map = ::Data.define(:entries, :location); class ::Roupe::AST::Spec::Map; def initialize(entries:, location:) = super(entries: entries.freeze, location: location)
       end
 
       # `k => v` of a map
@@ -109,12 +109,12 @@ module Roupe
       end
 
       # `{a, b}`: the set of the elements, which is not empty. `∅` is the empty one.
-      ::Roupe::AST::Spec::Set = ::Data.define(:elements, :location); class ::Roupe::AST::Spec::Set; def initialize(**fields); super(**fields, elements: fields.fetch(:elements).freeze); end
+      ::Roupe::AST::Spec::Set = ::Data.define(:elements, :location); class ::Roupe::AST::Spec::Set; def initialize(elements:, location:) = super(elements: elements.freeze, location: location)
       end
 
       # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
       # is the `Types::Name` of the `data`.
-      ::Roupe::AST::Spec::Data = ::Data.define(:type, :arguments, :location); class ::Roupe::AST::Spec::Data; def initialize(**fields); super(**fields, arguments: fields.fetch(:arguments).freeze); end
+      ::Roupe::AST::Spec::Data = ::Data.define(:type, :arguments, :location); class ::Roupe::AST::Spec::Data; def initialize(type:, arguments:, location:) = super(type: type, arguments: arguments.freeze, location: location)
       end
 
       ::Roupe::AST::Spec::Nil = ::Data.define(:location); class ::Roupe::AST::Spec::Nil

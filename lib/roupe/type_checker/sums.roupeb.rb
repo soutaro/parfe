@@ -30,7 +30,7 @@ module Roupe
       VARIABLE = "?.0".freeze
 
       # The function of the sums of a term: `body` is the term, with `VARIABLE` for the element
-      ::Roupe::TypeChecker::Sums::Summand = ::Data.define(:function, :body); class ::Roupe::TypeChecker::Sums::Summand; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze); end
+      ::Roupe::TypeChecker::Sums::Summand = ::Data.define(:function, :body); class ::Roupe::TypeChecker::Sums::Summand; def initialize(function:, body:) = super(function: function.freeze, body: body)
       end
 
       def initialize

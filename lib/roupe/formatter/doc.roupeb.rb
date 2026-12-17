@@ -11,14 +11,14 @@ module Roupe
       # A document to print, with its indentation and whether its groups break, `:break` or `:flat`
 
 
-      ::Roupe::Formatter::Doc::Text = ::Data.define(:text, :hard); class ::Roupe::Formatter::Doc::Text; def initialize(**fields); super(**fields, text: fields.fetch(:text).freeze); end
+      ::Roupe::Formatter::Doc::Text = ::Data.define(:text, :hard); class ::Roupe::Formatter::Doc::Text; def initialize(text:, hard:) = super(text: text.freeze, hard: hard)
       end
 
       # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
       ::Roupe::Formatter::Doc::Line = ::Data.define(:kind, :hard); class ::Roupe::Formatter::Doc::Line
       end
 
-      ::Roupe::Formatter::Doc::Concat = ::Data.define(:parts, :hard); class ::Roupe::Formatter::Doc::Concat; def initialize(**fields); super(**fields, parts: fields.fetch(:parts).freeze); end
+      ::Roupe::Formatter::Doc::Concat = ::Data.define(:parts, :hard); class ::Roupe::Formatter::Doc::Concat; def initialize(parts:, hard:) = super(parts: parts.freeze, hard: hard)
       end
 
       ::Roupe::Formatter::Doc::Nest = ::Data.define(:indent, :doc, :hard); class ::Roupe::Formatter::Doc::Nest
@@ -33,7 +33,7 @@ module Roupe
       end
 
       # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines, :hard); class ::Roupe::Formatter::Doc::Heredoc; def initialize(**fields); super(**fields, opening: fields.fetch(:opening).freeze, identifier: fields.fetch(:identifier).freeze, lines: fields.fetch(:lines).freeze); end
+      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines, :hard); class ::Roupe::Formatter::Doc::Heredoc; def initialize(opening:, identifier:, lines:, hard:) = super(opening: opening.freeze, identifier: identifier.freeze, lines: lines.freeze, hard: hard)
 
 
 

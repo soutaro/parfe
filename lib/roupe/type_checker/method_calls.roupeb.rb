@@ -22,11 +22,11 @@ module Roupe
 
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
-      ::Roupe::TypeChecker::MethodCalls::Site = ::Data.define(:caller, :callee, :diagnostics); class ::Roupe::TypeChecker::MethodCalls::Site; def initialize(**fields); fields = { diagnostics: nil, **fields }; super(**fields, diagnostics: fields.fetch(:diagnostics).freeze); end
+      ::Roupe::TypeChecker::MethodCalls::Site = ::Data.define(:caller, :callee, :diagnostics); class ::Roupe::TypeChecker::MethodCalls::Site; def initialize(caller:, callee:, diagnostics: nil) = super(caller: caller, callee: callee, diagnostics: diagnostics.freeze)
       end
 
       # What is read of the bodies: the methods, in the order they are read, and the calls
-      ::Roupe::TypeChecker::MethodCalls::Calls = ::Data.define(:methods, :sites); class ::Roupe::TypeChecker::MethodCalls::Calls; def initialize(**fields); super(**fields, methods: fields.fetch(:methods).freeze, sites: fields.fetch(:sites).freeze); end
+      ::Roupe::TypeChecker::MethodCalls::Calls = ::Data.define(:methods, :sites); class ::Roupe::TypeChecker::MethodCalls::Calls; def initialize(methods:, sites:) = super(methods: methods.freeze, sites: sites.freeze)
       end
 
       def initialize

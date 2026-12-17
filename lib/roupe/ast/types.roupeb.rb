@@ -11,7 +11,7 @@ module Roupe
       # `Integer`, `::Shop::Order`, `Array⟨T⟩`, `cents`, and type variables. `path` is the Symbols of the names, and
       # `ownership` is `:own`, `:view`, `:fresh`, `:unique`, or `:frozen` of `own Counter`, `view ClassDefinition`,
       # `fresh Definitions`, `unique Buffer`, and `frozen Array⟨Symbol⟩`.
-      ::Roupe::AST::Types::Name = ::Data.define(:path, :absolute, :arguments, :ownership, :location); class ::Roupe::AST::Types::Name; def initialize(**fields); fields = { ownership: nil, **fields }; super(**fields, path: fields.fetch(:path).freeze, arguments: fields.fetch(:arguments).freeze); end
+      ::Roupe::AST::Types::Name = ::Data.define(:path, :absolute, :arguments, :ownership, :location); class ::Roupe::AST::Types::Name; def initialize(path:, absolute:, arguments:, ownership: nil, location:) = super(path: path.freeze, absolute: absolute, arguments: arguments.freeze, ownership: ownership, location: location)
 
 
 
@@ -25,7 +25,7 @@ module Roupe
       end
 
       # `Circle | Rect`
-      ::Roupe::AST::Types::Union = ::Data.define(:types, :location); class ::Roupe::AST::Types::Union; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
+      ::Roupe::AST::Types::Union = ::Data.define(:types, :location); class ::Roupe::AST::Types::Union; def initialize(types:, location:) = super(types: types.freeze, location: location)
       end
 
       # `ty ∖ (Union | Bottom)`: the members of `type` without those of `removed`
@@ -33,11 +33,11 @@ module Roupe
       end
 
       # `[A, B]`
-      ::Roupe::AST::Types::Tuple = ::Data.define(:types, :location); class ::Roupe::AST::Types::Tuple; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
+      ::Roupe::AST::Types::Tuple = ::Data.define(:types, :location); class ::Roupe::AST::Types::Tuple; def initialize(types:, location:) = super(types: types.freeze, location: location)
       end
 
       # `{ name: String, age: Integer }`
-      ::Roupe::AST::Types::Record = ::Data.define(:fields, :location); class ::Roupe::AST::Types::Record; def initialize(**fields); super(**fields, fields: fields.fetch(:fields).freeze); end
+      ::Roupe::AST::Types::Record = ::Data.define(:fields, :location); class ::Roupe::AST::Types::Record; def initialize(fields:, location:) = super(fields: fields.freeze, location: location)
       end
 
       # `name: String` in a record type
@@ -56,7 +56,7 @@ module Roupe
       end
 
       # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
-      ::Roupe::AST::Types::Function = ::Data.define(:parameters, :self_type, :return_type, :raises, :location); class ::Roupe::AST::Types::Function; def initialize(**fields); fields = { self_type: nil, **fields }; super(**fields, parameters: fields.fetch(:parameters).freeze, raises: fields.fetch(:raises).freeze); end
+      ::Roupe::AST::Types::Function = ::Data.define(:parameters, :self_type, :return_type, :raises, :location); class ::Roupe::AST::Types::Function; def initialize(parameters:, self_type: nil, return_type:, raises:, location:) = super(parameters: parameters.freeze, self_type: self_type, return_type: return_type, raises: raises.freeze, location: location)
 
 
 
@@ -66,7 +66,7 @@ module Roupe
       end
 
       # `:paid`, `"foo"`, `1`, `true`, `false`
-      ::Roupe::AST::Types::Literal = ::Data.define(:value, :location); class ::Roupe::AST::Types::Literal; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
+      ::Roupe::AST::Types::Literal = ::Data.define(:value, :location); class ::Roupe::AST::Types::Literal; def initialize(value:, location:) = super(value: value.freeze, location: location)
       end
 
       ::Roupe::AST::Types::Bool = ::Data.define(:location); class ::Roupe::AST::Types::Bool

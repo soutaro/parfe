@@ -663,7 +663,8 @@ module Roupe
     end
 
     # `data Point(x :: Integer, note :: String?)` is `::Point = ::Data.define(:x, :note); class ::Point` in one line,
-    # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
+    # with the visibility of the fields, and an `initialize` that takes the fields as keywords, with the default values
+    # of the fields and nil of those that can be nil, and freezes the values of the fields of `frozen T`. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node :: AST::DataNode, context :: Context) → void
       let path = (context.scopes.fetch(0).namespace + [node.name]).freeze
@@ -678,9 +679,24 @@ module Roupe
         end
       end
       # A field of `frozen T` freezes its value
-      let freezing = node.fields.select { |field| ::Roupe::AST::Types.freezing?(field.type) }.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
-      if !freezing.empty?
+      let frozen_fields = node.fields.select { |field| ::Roupe::AST::Types.freezing?(field.type) }
+      if (!frozen_fields.empty? || !defaults.empty?) && node.fields.none? { |field| ::Roupe::Lexer::RUBY_KEYWORDS.include?(field.name.to_s) }
+        # The fields are the keywords of `initialize`, which Ruby passes without a hash, as `Data` does
+        let parameters = node.fields.map do |field|
+          let value = field.value
+          if value
+            "#{field.name}: #{default_text(value)}"
+          elsif ::Roupe::AST::Types.nilable?(field.type)
+            "#{field.name}: nil"
+          else
+            "#{field.name}:"
+          end
+        end
+        let arguments = node.fields.map { |field| frozen_fields.include?(field) ? "#{field.name}: #{field.name}.freeze" : "#{field.name}: #{field.name}" }
+        header += "; def initialize(#{parameters.join(", ")}) = super(#{arguments.join(", ")})"
+      elsif !frozen_fields.empty?
         let given = defaults.empty? ? "" : "fields = { #{defaults.join}**fields }; "
+        let freezing = frozen_fields.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
         header += "; def initialize(**fields); #{given}super(**fields, #{freezing.join(", ")}); end"
       elsif !defaults.empty?
         header += "; def initialize(**fields) = super(#{defaults.join}**fields)"

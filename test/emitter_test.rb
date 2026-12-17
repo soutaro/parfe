@@ -449,7 +449,7 @@ class EmitterTest < Minitest::Test
             x + y
           end
         end
-        ::Shop::Line = ::Data.define(:from, :note, :to); class ::Shop::Line; def initialize(**fields) = super(note: nil, to: nil, **fields); private :note; protected :to
+        ::Shop::Line = ::Data.define(:from, :note, :to); class ::Shop::Line; def initialize(from:, note: nil, to: nil) = super(from: from, note: note, to: to); private :note; protected :to
 
 
         end
@@ -473,7 +473,7 @@ class EmitterTest < Minitest::Test
   # freezes what it returns but in its lambdas, a field of `data` its value, and an annotation its expression
   def test_places_that_freeze
     assert_emit(<<~RUBY, <<~ROUPE)
-      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(**fields); fields = { notes: [].freeze, **fields }; super(**fields, tags: fields.fetch(:tags).freeze, notes: fields.fetch(:notes).freeze); end
+      ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(name:, tags:, notes: [].freeze) = super(name: name, tags: tags.freeze, notes: notes.freeze)
       end
       class Keeper
 
@@ -633,9 +633,9 @@ class EmitterTest < Minitest::Test
 
   def test_default_values_of_data_fields
     assert_emit(<<~RUBY, <<~ROUPE)
-      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(**fields) = super(taken: [].freeze, model: false, note: nil, table: {
+      ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(name:, taken: [].freeze, model: false, note: nil, table: {
         a: [1].freeze,
-      }.freeze, **fields)
+      }.freeze) = super(name: name, taken: taken, model: model, note: note, table: table)
 
       end
     RUBY
@@ -650,7 +650,7 @@ class EmitterTest < Minitest::Test
   def test_differences_of_types
     # A field whose type has nil after the difference takes nil, as the type checker reads it
     assert_emit(<<~RUBY, <<~ROUPE)
-      ::Pair = ::Data.define(:left, :right); class ::Pair; def initialize(**fields) = super(left: nil, **fields)
+      ::Pair = ::Data.define(:left, :right); class ::Pair; def initialize(left: nil, right:) = super(left: left, right: right)
       end
       x = 1
     RUBY

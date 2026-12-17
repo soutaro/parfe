@@ -32,7 +32,7 @@ module Roupe
       # The text of the string that an expression gives
 
 
-      ::Roupe::TypeChecker::BlockFormula::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::BlockFormula::Characters; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
+      ::Roupe::TypeChecker::BlockFormula::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::BlockFormula::Characters; def initialize(value:) = super(value: value.freeze)
       end
 
       # `#{x}` and `x.to_s`: the digits of an integer, and the text of a string
@@ -44,7 +44,7 @@ module Roupe
       end
 
       # The texts, joined in their order
-      ::Roupe::TypeChecker::BlockFormula::Joined = ::Data.define(:texts); class ::Roupe::TypeChecker::BlockFormula::Joined; def initialize(**fields); super(**fields, texts: fields.fetch(:texts).freeze); end
+      ::Roupe::TypeChecker::BlockFormula::Joined = ::Data.define(:texts); class ::Roupe::TypeChecker::BlockFormula::Joined; def initialize(texts:) = super(texts: texts.freeze)
       end
 
       # One of two texts, by a condition

@@ -3,11 +3,11 @@
 module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
-    ::Roupe::TypeChecker::TypeParameter = ::Data.define(:name, :variance, :upper_bound); class ::Roupe::TypeChecker::TypeParameter; def initialize(**fields) = super(variance: nil, upper_bound: nil, **fields)
+    ::Roupe::TypeChecker::TypeParameter = ::Data.define(:name, :variance, :upper_bound); class ::Roupe::TypeChecker::TypeParameter; def initialize(name:, variance: nil, upper_bound: nil) = super(name: name, variance: variance, upper_bound: upper_bound)
     end
 
     # The parameters of a method
-    ::Roupe::TypeChecker::Parameters = ::Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest); class ::Roupe::TypeChecker::Parameters; def initialize(**fields); fields = { rest: nil, keyword_rest: nil, **fields }; super(**fields, requireds: fields.fetch(:requireds).freeze, optionals: fields.fetch(:optionals).freeze, required_keywords: fields.fetch(:required_keywords).freeze, optional_keywords: fields.fetch(:optional_keywords).freeze); end
+    ::Roupe::TypeChecker::Parameters = ::Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest); class ::Roupe::TypeChecker::Parameters; def initialize(requireds:, optionals:, rest: nil, required_keywords:, optional_keywords:, keyword_rest: nil) = super(requireds: requireds.freeze, optionals: optionals.freeze, rest: rest, required_keywords: required_keywords.freeze, optional_keywords: optional_keywords.freeze, keyword_rest: keyword_rest)
 
 
 
@@ -19,15 +19,15 @@ module Roupe
 
     # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
     # does not change each time it is called, as `blk keeps self, xs` says.
-    ::Roupe::TypeChecker::Block = ::Data.define(:function, :required, :escaping, :kept); class ::Roupe::TypeChecker::Block; def initialize(**fields); fields = { kept: [].freeze, **fields }; super(**fields, kept: fields.fetch(:kept).freeze); end
+    ::Roupe::TypeChecker::Block = ::Data.define(:function, :required, :escaping, :kept); class ::Roupe::TypeChecker::Block; def initialize(function:, required:, escaping:, kept: [].freeze) = super(function: function, required: required, escaping: escaping, kept: kept.freeze)
     end
 
     # An object that the block of a method keeps: `self`, of the name `:self` and no index, a positional parameter, of
     # its index in the required and the optional parameters, or a keyword parameter, of its name and no index
-    ::Roupe::TypeChecker::KeptObject = ::Data.define(:name, :index); class ::Roupe::TypeChecker::KeptObject; def initialize(**fields) = super(index: nil, **fields)
+    ::Roupe::TypeChecker::KeptObject = ::Data.define(:name, :index); class ::Roupe::TypeChecker::KeptObject; def initialize(name:, index: nil) = super(name: name, index: index)
     end
 
-    ::Roupe::TypeChecker::MethodType = ::Data.define(:type_parameters, :parameters, :block, :return_type, :raises); class ::Roupe::TypeChecker::MethodType; def initialize(**fields); fields = { block: nil, **fields }; super(**fields, type_parameters: fields.fetch(:type_parameters).freeze, raises: fields.fetch(:raises).freeze); end
+    ::Roupe::TypeChecker::MethodType = ::Data.define(:type_parameters, :parameters, :block, :return_type, :raises); class ::Roupe::TypeChecker::MethodType; def initialize(type_parameters:, parameters:, block: nil, return_type:, raises:) = super(type_parameters: type_parameters.freeze, parameters: parameters, block: block, return_type: return_type, raises: raises.freeze)
 
 
 
@@ -46,7 +46,7 @@ module Roupe
     # their declarations, with their contracts. A method of `def` has the context of its types, where its contract is
     # read. The methods of `attr_reader` and `attr_writer` have their instance variable in `attribute`, and the readers
     # of the fields of `data` their fields.
-    ::Roupe::TypeChecker::MethodDefinition = ::Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes); class ::Roupe::TypeChecker::MethodDefinition; def initialize(**fields); fields = { node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields }; super(**fields, owner: fields.fetch(:owner).freeze, overloads: fields.fetch(:overloads).freeze, overload_nodes: fields.fetch(:overload_nodes).freeze); end
+    ::Roupe::TypeChecker::MethodDefinition = ::Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes); class ::Roupe::TypeChecker::MethodDefinition; def initialize(name:, owner:, singleton:, visibility:, overloads:, node: nil, type_context: nil, attribute: nil, overload_nodes: nil) = super(name: name, owner: owner.freeze, singleton: singleton, visibility: visibility, overloads: overloads.freeze, node: node, type_context: type_context, attribute: attribute, overload_nodes: overload_nodes.freeze)
 
 
 
@@ -83,7 +83,7 @@ module Roupe
 
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
     # variable. `type` is nil without the declaration, and `variable` without the instance variable.
-    ::Roupe::TypeChecker::Model = ::Data.define(:name, :type, :variable, :location); class ::Roupe::TypeChecker::Model; def initialize(**fields) = super(type: nil, variable: nil, **fields)
+    ::Roupe::TypeChecker::Model = ::Data.define(:name, :type, :variable, :location); class ::Roupe::TypeChecker::Model; def initialize(name:, type: nil, variable: nil, location:) = super(name: name, type: type, variable: variable, location: location)
 
 
 
@@ -99,7 +99,7 @@ module Roupe
     # `scopes`, here and elsewhere, are the namespaces where a name is resolved (`Environment::Scope`s), from the
     # innermost, which is first. The last is of the top of a file, so they are never empty, and they do not change: an
     # inner namespace and an `import` make new ones.
-    ::Roupe::TypeChecker::AliasDefinition = ::Data.define(:name, :type_parameters, :node, :scopes); class ::Roupe::TypeChecker::AliasDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, type_parameters: fields.fetch(:type_parameters).freeze, scopes: fields.fetch(:scopes).freeze); end
+    ::Roupe::TypeChecker::AliasDefinition = ::Data.define(:name, :type_parameters, :node, :scopes); class ::Roupe::TypeChecker::AliasDefinition; def initialize(name:, type_parameters:, node:, scopes:) = super(name: name.freeze, type_parameters: type_parameters.freeze, node: node, scopes: scopes.freeze)
 
 
 
@@ -108,7 +108,7 @@ module Roupe
     end
 
     # A measure, `measure signed(entry :: Entry) → Integer ≜ …`, with the scopes where its types and its term are written
-    ::Roupe::TypeChecker::MeasureDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::MeasureDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, scopes: fields.fetch(:scopes).freeze); end
+    ::Roupe::TypeChecker::MeasureDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::MeasureDefinition; def initialize(name:, node:, scopes:) = super(name: name.freeze, node: node, scopes: scopes.freeze)
 
 
 
@@ -117,7 +117,7 @@ module Roupe
 
     # A lemma, `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with its proof where the implementation has one,
     # and the scopes where it is written
-    ::Roupe::TypeChecker::LemmaDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::LemmaDefinition; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, scopes: fields.fetch(:scopes).freeze); end
+    ::Roupe::TypeChecker::LemmaDefinition = ::Data.define(:name, :node, :scopes); class ::Roupe::TypeChecker::LemmaDefinition; def initialize(name:, node:, scopes:) = super(name: name.freeze, node: node, scopes: scopes.freeze)
 
 
 
@@ -130,11 +130,11 @@ module Roupe
 
     # The members of the first argument of a difference without those of the second, with the message of an error, and
     # whether the error is that the difference is a member of itself
-    ::Roupe::TypeChecker::Split = ::Data.define(:type, :message, :cycle); class ::Roupe::TypeChecker::Split; def initialize(**fields); fields = { message: nil, **fields }; super(**fields, message: fields.fetch(:message).freeze); end
+    ::Roupe::TypeChecker::Split = ::Data.define(:type, :message, :cycle); class ::Roupe::TypeChecker::Split; def initialize(type:, message: nil, cycle:) = super(type: type, message: message.freeze, cycle: cycle)
     end
 
     # Where a type is written: the namespaces for the names, and the type parameters
-    ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(**fields); super(**fields, scopes: fields.fetch(:scopes).freeze, variables: fields.fetch(:variables).freeze); end
+    ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(scopes:, variables:) = super(scopes: scopes.freeze, variables: variables.freeze)
     end
 
     # A constraint of a class, with the context of the types and the measures of its formula
@@ -147,7 +147,7 @@ module Roupe
 
     # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
     # optional keyword
-    ::Roupe::TypeChecker::FieldDefinition = ::Data.define(:name, :type, :visibility, :default, :optional); class ::Roupe::TypeChecker::FieldDefinition; def initialize(**fields) = super(default: nil, optional: false, **fields)
+    ::Roupe::TypeChecker::FieldDefinition = ::Data.define(:name, :type, :visibility, :default, :optional); class ::Roupe::TypeChecker::FieldDefinition; def initialize(name:, type:, visibility:, default: nil, optional: false) = super(name: name, type: type, visibility: visibility, default: default, optional: optional)
 
 
 
@@ -160,7 +160,7 @@ module Roupe
     # each of them adds. A class with a `redefine` method `redefines`, and is not a subtype of its superclass, and a data
     # with `private new` has `private_new`, and is created only in its own methods. `fields` are those of a data, in
     # the order of its declaration.
-    ::Roupe::TypeChecker::ClassDefinition = ::Data.define(:name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods, :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields); class ::Roupe::TypeChecker::ClassDefinition; def initialize(**fields); fields = { type_parameters: [].freeze, superclass: nil, mixins: [].freeze, implements: [].freeze, methods: {}.freeze, singleton_methods: {}.freeze, instance_variables: {}.freeze, redefines: false, private_new: false, invariants: [].freeze, constraints: [].freeze, models: {}.freeze, fields: [].freeze, **fields }; super(**fields, name: fields.fetch(:name).freeze, type_parameters: fields.fetch(:type_parameters).freeze, mixins: fields.fetch(:mixins).freeze, implements: fields.fetch(:implements).freeze, methods: fields.fetch(:methods).freeze, singleton_methods: fields.fetch(:singleton_methods).freeze, instance_variables: fields.fetch(:instance_variables).freeze, invariants: fields.fetch(:invariants).freeze, constraints: fields.fetch(:constraints).freeze, models: fields.fetch(:models).freeze, fields: fields.fetch(:fields).freeze); end
+    ::Roupe::TypeChecker::ClassDefinition = ::Data.define(:name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods, :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields); class ::Roupe::TypeChecker::ClassDefinition; def initialize(name:, kind:, type_parameters: [].freeze, superclass: nil, mixins: [].freeze, implements: [].freeze, methods: {}.freeze, singleton_methods: {}.freeze, instance_variables: {}.freeze, redefines: false, private_new: false, invariants: [].freeze, constraints: [].freeze, models: {}.freeze, fields: [].freeze) = super(name: name.freeze, kind: kind, type_parameters: type_parameters.freeze, superclass: superclass, mixins: mixins.freeze, implements: implements.freeze, methods: methods.freeze, singleton_methods: singleton_methods.freeze, instance_variables: instance_variables.freeze, redefines: redefines, private_new: private_new, invariants: invariants.freeze, constraints: constraints.freeze, models: models.freeze, fields: fields.freeze)
 
 
 

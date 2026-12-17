@@ -8,7 +8,7 @@ module Roupe
     # `decreases trusted`, which are taken to end, by their files and their places. `tasks` is the number of the method
     # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
     # checked.
-    ::Roupe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :tasks, :known); class ::Roupe::TypeChecker::Checked; def initialize(**fields); super(**fields, diagnostics: fields.fetch(:diagnostics).freeze, trusted: fields.fetch(:trusted).freeze, loops: fields.fetch(:loops).freeze); end
+    ::Roupe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :tasks, :known); class ::Roupe::TypeChecker::Checked; def initialize(diagnostics:, trusted:, loops:, tasks:, known:) = super(diagnostics: diagnostics.freeze, trusted: trusted.freeze, loops: loops.freeze, tasks: tasks, known: known)
 
 
 

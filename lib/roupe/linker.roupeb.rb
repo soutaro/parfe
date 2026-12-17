@@ -19,7 +19,7 @@ module Roupe
 
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
     # implementation for its declaration in a specification
-    ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(**fields); super(**fields, implementations: fields.fetch(:implementations).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+    ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(implementations:, linkage:, diagnostics:) = super(implementations: implementations.freeze, linkage: linkage, diagnostics: diagnostics.freeze)
 
 
 

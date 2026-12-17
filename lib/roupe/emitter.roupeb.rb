@@ -20,13 +20,13 @@ module Roupe
 
 
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
-    ::Roupe::Emitter::Edit = ::Data.define(:start_pos, :end_pos, :text); class ::Roupe::Emitter::Edit; def initialize(**fields); super(**fields, text: fields.fetch(:text).freeze); end
+    ::Roupe::Emitter::Edit = ::Data.define(:start_pos, :end_pos, :text); class ::Roupe::Emitter::Edit; def initialize(start_pos:, end_pos:, text:) = super(start_pos: start_pos, end_pos: end_pos, text: text.freeze)
     end
 
     # `scopes` are the namespaces from the innermost. `singleton` is true in `def self.foo`, and `load_time` is true
     # outside methods, where the code runs when the file is loaded. `frozen_fields` are the instance variables of
     # `frozen T` of the class of the code.
-    ::Roupe::Emitter::Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields); class ::Roupe::Emitter::Context; def initialize(**fields); super(**fields, scopes: fields.fetch(:scopes).freeze, frozen_fields: fields.fetch(:frozen_fields).freeze); end
+    ::Roupe::Emitter::Context = ::Data.define(:scopes, :singleton, :load_time, :frozen_fields); class ::Roupe::Emitter::Context; def initialize(scopes:, singleton:, load_time:, frozen_fields:) = super(scopes: scopes.freeze, singleton: singleton, load_time: load_time, frozen_fields: frozen_fields.freeze)
 
 
 
@@ -40,7 +40,7 @@ module Roupe
     # declarations of the methods of the specifications, with the types, by the methods of the implementations that
     # are linked to them, by their keys (`AST.key`), and `fields` the instance variables of `frozen T` of the classes by
     # their paths.
-    ::Roupe::Emitter::Freezing = ::Data.define(:declarations, :fields); class ::Roupe::Emitter::Freezing; def initialize(**fields); super(**fields, declarations: fields.fetch(:declarations).freeze, fields: fields.fetch(:fields).freeze); end
+    ::Roupe::Emitter::Freezing = ::Data.define(:declarations, :fields); class ::Roupe::Emitter::Freezing; def initialize(declarations:, fields:) = super(declarations: declarations.freeze, fields: fields.freeze)
 
 
 
@@ -54,7 +54,7 @@ module Roupe
     # The Ruby program, the absolute paths of the constants it refers to, the ones it uses when it is loaded, the
     # namespaces it opens, the classes and modules that it creates the classes and modules with, as pairs of the
     # paths of the class and of its superclass or of a module that it mixes in, and the errors
-    ::Roupe::Emitter::Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics); class ::Roupe::Emitter::Result; def initialize(**fields); super(**fields, ruby: fields.fetch(:ruby).freeze, references: fields.fetch(:references).freeze, load_references: fields.fetch(:load_references).freeze, namespaces: fields.fetch(:namespaces).freeze, ancestors: fields.fetch(:ancestors).freeze, diagnostics: fields.fetch(:diagnostics).freeze); end
+    ::Roupe::Emitter::Result = ::Data.define(:ruby, :references, :load_references, :namespaces, :ancestors, :diagnostics); class ::Roupe::Emitter::Result; def initialize(ruby:, references:, load_references:, namespaces:, ancestors:, diagnostics:) = super(ruby: ruby.freeze, references: references.freeze, load_references: load_references.freeze, namespaces: namespaces.freeze, ancestors: ancestors.freeze, diagnostics: diagnostics.freeze)
 
 
 
@@ -663,7 +663,8 @@ module Roupe
     end
 
     # `data Point(x :: Integer, note :: String?)` is `::Point = ::Data.define(:x, :note); class ::Point` in one line,
-    # with the default values of the fields, nil of those that can be nil, and the visibility of the fields. A default
+    # with the visibility of the fields, and an `initialize` that takes the fields as keywords, with the default values
+    # of the fields and nil of those that can be nil, and freezes the values of the fields of `frozen T`. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node, context)
       path = (context.scopes.fetch(0).namespace + [node.name].freeze).freeze
@@ -678,9 +679,24 @@ module Roupe
         end
       end
       # A field of `frozen T` freezes its value
-      freezing = node.fields.select { |field| ::Roupe::AST::Types.freezing?(field.type) }.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
-      if !freezing.empty?
+      frozen_fields = node.fields.select { |field| ::Roupe::AST::Types.freezing?(field.type) }
+      if (!frozen_fields.empty? || !defaults.empty?) && node.fields.none? { |field| ::Roupe::Lexer::RUBY_KEYWORDS.include?(field.name.to_s) }
+        # The fields are the keywords of `initialize`, which Ruby passes without a hash, as `Data` does
+        parameters = node.fields.map do |field|
+          value = field.value
+          if value
+            "#{field.name}: #{default_text(value)}"
+          elsif ::Roupe::AST::Types.nilable?(field.type)
+            "#{field.name}: nil"
+          else
+            "#{field.name}:"
+          end
+        end
+        arguments = node.fields.map { |field| frozen_fields.include?(field) ? "#{field.name}: #{field.name}.freeze" : "#{field.name}: #{field.name}" }
+        header += "; def initialize(#{parameters.join(", ".freeze)}) = super(#{arguments.join(", ".freeze)})"
+      elsif !frozen_fields.empty?
         given = defaults.empty? ? "".freeze : "fields = { #{defaults.join}**fields }; "
+        freezing = frozen_fields.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
         header += "; def initialize(**fields); #{given}super(**fields, #{freezing.join(", ".freeze)}); end"
       elsif !defaults.empty?
         header += "; def initialize(**fields) = super(#{defaults.join}**fields)"

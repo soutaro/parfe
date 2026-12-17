@@ -24,7 +24,7 @@ module Roupe
 
 
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
-    ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(**fields); super(**fields, opener: fields.fetch(:opener).freeze, terminator: fields.fetch(:terminator).freeze); end
+    ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(start_pos:, opener:, terminator:, interpolate:, regexp:, words:, depth:, content:) = super(start_pos: start_pos, opener: opener.freeze, terminator: terminator.freeze, interpolate: interpolate, regexp: regexp, words: words, depth: depth, content: content)
 
 
 
@@ -42,7 +42,7 @@ module Roupe
     # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
     # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
     # body ends.
-    ::Roupe::Lexer::HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos); class ::Roupe::Lexer::HeredocFrame; def initialize(**fields); super(**fields, identifier: fields.fetch(:identifier).freeze); end
+    ::Roupe::Lexer::HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos); class ::Roupe::Lexer::HeredocFrame; def initialize(start_pos:, identifier:, interpolate:, body_start:, resume_pos:) = super(start_pos: start_pos, identifier: identifier.freeze, interpolate: interpolate, body_start: body_start, resume_pos: resume_pos)
 
 
 
@@ -52,7 +52,7 @@ module Roupe
     end
 
     # What `save` returns, so that the parser can lex a token again in another mode
-    ::Roupe::Lexer::State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip); class ::Roupe::Lexer::State; def initialize(**fields); fields = { last_type: nil, heredoc_line_end: nil, heredoc_skip: nil, **fields }; super(**fields, frames: fields.fetch(:frames).freeze); end
+    ::Roupe::Lexer::State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip); class ::Roupe::Lexer::State; def initialize(pos:, frames:, last_type: nil, comment_count:, heredoc_line_end: nil, heredoc_skip: nil) = super(pos: pos, frames: frames.freeze, last_type: last_type, comment_count: comment_count, heredoc_line_end: heredoc_line_end, heredoc_skip: heredoc_skip)
 
 
 

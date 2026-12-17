@@ -40,7 +40,7 @@ module Roupe
       # values of the others, and `decreases` the integers of its `decreases`, of the sort `Int`, or nil. `link` is
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
       # height, which it implies, or nil.
-      ::Roupe::TypeChecker::Recursions::Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Function; def initialize(**fields); fields = { decreases: nil, link: nil, **fields }; super(**fields, name: fields.fetch(:name).freeze, parameters: fields.fetch(:parameters).freeze, sort: fields.fetch(:sort).freeze, decreases: fields.fetch(:decreases).freeze, link: fields.fetch(:link).freeze); end
+      ::Roupe::TypeChecker::Recursions::Function = ::Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Function; def initialize(name:, parameters:, body:, sort:, type:, decreases: nil, link: nil) = super(name: name.freeze, parameters: parameters.freeze, body: body, sort: sort.freeze, type: type, decreases: decreases.freeze, link: link.freeze)
 
 
 
@@ -53,7 +53,7 @@ module Roupe
 
       # A term of a measure of a group, with the names of the functions of the measures of its group in the calls,
       # before it has its own name
-      ::Roupe::TypeChecker::Recursions::Template = ::Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Template; def initialize(**fields); fields = { decreases: nil, link: nil, **fields }; super(**fields, measure: fields.fetch(:measure).freeze, parameters: fields.fetch(:parameters).freeze, sort: fields.fetch(:sort).freeze, decreases: fields.fetch(:decreases).freeze, link: fields.fetch(:link).freeze); end
+      ::Roupe::TypeChecker::Recursions::Template = ::Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link); class ::Roupe::TypeChecker::Recursions::Template; def initialize(measure:, parameters:, body:, sort:, type:, decreases: nil, link: nil) = super(measure: measure.freeze, parameters: parameters.freeze, body: body, sort: sort.freeze, type: type, decreases: decreases.freeze, link: link.freeze)
 
 
 
@@ -65,13 +65,13 @@ module Roupe
       end
 
       # A term of the query whose calls are unfolded, with the numbers of `decreases` of the call whose term it is
-      ::Roupe::TypeChecker::Recursions::Pending = ::Data.define(:term, :numbers); class ::Roupe::TypeChecker::Recursions::Pending; def initialize(**fields); fields = { numbers: nil, **fields }; super(**fields, numbers: fields.fetch(:numbers).freeze); end
+      ::Roupe::TypeChecker::Recursions::Pending = ::Data.define(:term, :numbers); class ::Roupe::TypeChecker::Recursions::Pending; def initialize(term:, numbers: nil) = super(term: term, numbers: numbers.freeze)
       end
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
       # `defined` has the calls whose terms are written, by their texts.
-      ::Roupe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined); class ::Roupe::TypeChecker::Recursions::Expanded; def initialize(**fields); super(**fields, assertions: fields.fetch(:assertions).freeze, origins: fields.fetch(:origins).freeze, defined: fields.fetch(:defined).freeze); end
+      ::Roupe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined); class ::Roupe::TypeChecker::Recursions::Expanded; def initialize(assertions:, origins:, defined:) = super(assertions: assertions.freeze, origins: origins.freeze, defined: defined.freeze)
 
 
 
@@ -80,7 +80,7 @@ module Roupe
 
       # What `unfold` writes of a term: the facts, the calls whose terms they have, by their texts, and the elements
       # that they write, as `Expanded` has them
-      ::Roupe::TypeChecker::Recursions::Unfolded = ::Data.define(:facts, :defined, :origins); class ::Roupe::TypeChecker::Recursions::Unfolded; def initialize(**fields); super(**fields, facts: fields.fetch(:facts).freeze, defined: fields.fetch(:defined).freeze, origins: fields.fetch(:origins).freeze); end
+      ::Roupe::TypeChecker::Recursions::Unfolded = ::Data.define(:facts, :defined, :origins); class ::Roupe::TypeChecker::Recursions::Unfolded; def initialize(facts:, defined:, origins:) = super(facts: facts.freeze, defined: defined.freeze, origins: origins.freeze)
 
 
 
@@ -90,7 +90,7 @@ module Roupe
       # What a quantifier writes for an element has what the measures that call themselves are of its calls:
       # `Quantifiers#expand` is given one, with the calls that a query has written, `defined` of `Recursions#expand`,
       # which it adds to
-      ::Roupe::TypeChecker::Recursions::Unfolding = ::Data.define(:recursions, :ending, :defined); class ::Roupe::TypeChecker::Recursions::Unfolding; def initialize(**fields); super(**fields, ending: fields.fetch(:ending).freeze, defined: fields.fetch(:defined).freeze); end
+      ::Roupe::TypeChecker::Recursions::Unfolding = ::Data.define(:recursions, :ending, :defined); class ::Roupe::TypeChecker::Recursions::Unfolding; def initialize(recursions:, ending:, defined:) = super(recursions: recursions, ending: ending.freeze, defined: defined.freeze)
       end
 
       def initialize
@@ -329,7 +329,7 @@ module Roupe
       # What a literal is, as a value that is the same of two literals of the same value and different of two of
       # different values: a number, the characters of a text, a constant, a sequence of them, or one of them as a
       # value, `v.int`, `v.text`, or `v.seq`, whose `text` is empty and whose `parts` has it
-      ::Roupe::TypeChecker::Recursions::Literal = ::Data.define(:kind, :text, :parts); class ::Roupe::TypeChecker::Recursions::Literal; def initialize(**fields); super(**fields, kind: fields.fetch(:kind).freeze, text: fields.fetch(:text).freeze, parts: fields.fetch(:parts).freeze); end
+      ::Roupe::TypeChecker::Recursions::Literal = ::Data.define(:kind, :text, :parts); class ::Roupe::TypeChecker::Recursions::Literal; def initialize(kind:, text:, parts:) = super(kind: kind.freeze, text: text.freeze, parts: parts.freeze)
       end
 
       # What the literal is, whose parts are written in several ways, and nil of another term

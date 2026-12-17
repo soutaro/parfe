@@ -5,11 +5,11 @@ module Roupe
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
     # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
     # a `var` instance variable has a version for each change.
-    ::Roupe::TypeChecker::Family = ::Data.define(:name, :type, :mutable); class ::Roupe::TypeChecker::Family; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze); end
+    ::Roupe::TypeChecker::Family = ::Data.define(:name, :type, :mutable); class ::Roupe::TypeChecker::Family; def initialize(name:, type:, mutable:) = super(name: name.freeze, type: type, mutable: mutable)
     end
 
     # A version of a field, whose values are of the type
-    ::Roupe::TypeChecker::Version = ::Data.define(:family, :type); class ::Roupe::TypeChecker::Version; def initialize(**fields); super(**fields, family: fields.fetch(:family).freeze); end
+    ::Roupe::TypeChecker::Version = ::Data.define(:family, :type); class ::Roupe::TypeChecker::Version; def initialize(family:, type:) = super(family: family.freeze, type: type)
     end
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source

@@ -16,7 +16,7 @@ module Roupe
 
 
       # A symbol, of any name: `quote` writes it as a symbol of SMT-LIB
-      ::Roupe::TypeChecker::SMT::Name = ::Data.define(:name); class ::Roupe::TypeChecker::SMT::Name; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze); end
+      ::Roupe::TypeChecker::SMT::Name = ::Data.define(:name); class ::Roupe::TypeChecker::SMT::Name; def initialize(name:) = super(name: name.freeze)
         def to_s
           ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
@@ -26,7 +26,7 @@ module Roupe
       # a query has in many places, each of which is the same term wherever it is: `digest`, the hash of the function
       # and of the arguments, is computed where it is made, and is compared first, so that a hash finds it without
       # reading the terms in it.
-      ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:digest, :function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(**fields); super(**fields, function: fields.fetch(:function).freeze, arguments: fields.fetch(:arguments).freeze); end
+      ::Roupe::TypeChecker::SMT::Apply = ::Data.define(:digest, :function, :arguments); class ::Roupe::TypeChecker::SMT::Apply; def initialize(digest:, function:, arguments:) = super(digest: digest, function: function.freeze, arguments: arguments.freeze)
 
 
         def self.of(function, arguments); function.freeze; arguments.freeze
@@ -53,7 +53,7 @@ module Roupe
       # The characters of a text, of the sort `String`, as a literal of SMT-LIB: `"` is written twice, and `\` and the
       # characters that are not printable ones of ASCII as `\u{…}` with their numbers, so that the literal is on one
       # line, of ASCII, and Z3 reads no escape that the text does not have
-      ::Roupe::TypeChecker::SMT::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Characters; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
+      ::Roupe::TypeChecker::SMT::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::SMT::Characters; def initialize(value:) = super(value: value.freeze)
         def to_s
           ::Roupe::TypeChecker::SMT.text_of_term(self)
         end
@@ -64,7 +64,7 @@ module Roupe
       # set, `set` is its members, of the sort `(Array Value Bool)`, and the variable is of the sort `Value`, without
       # `low` and `high`: `∀ x. (select set x) ⇒ body`. A query is written without it, with the numbers and the values
       # that it has for the variable, so Z3 does not read it.
-      ::Roupe::TypeChecker::SMT::Quantifier = ::Data.define(:kind, :variable, :low, :high, :body, :set); class ::Roupe::TypeChecker::SMT::Quantifier; def initialize(**fields) = super(low: nil, high: nil, set: nil, **fields)
+      ::Roupe::TypeChecker::SMT::Quantifier = ::Data.define(:kind, :variable, :low, :high, :body, :set); class ::Roupe::TypeChecker::SMT::Quantifier; def initialize(kind:, variable:, low: nil, high: nil, body:, set: nil) = super(kind: kind, variable: variable, low: low, high: high, body: body, set: set)
 
 
 
@@ -561,7 +561,7 @@ module Roupe
 
       # A term with a value for a variable, with the elements `(seq.nth s i)` that are written so, as pairs of the two
       # terms in SMT-LIB: the new one and the one it is written for
-      ::Roupe::TypeChecker::SMT::Substituted = ::Data.define(:term, :origins); class ::Roupe::TypeChecker::SMT::Substituted; def initialize(**fields); super(**fields, origins: fields.fetch(:origins).freeze); end
+      ::Roupe::TypeChecker::SMT::Substituted = ::Data.define(:term, :origins); class ::Roupe::TypeChecker::SMT::Substituted; def initialize(term:, origins:) = super(term: term, origins: origins.freeze)
       end
 
       # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
@@ -626,7 +626,7 @@ module Roupe
       # What Z3 answers to `(check-sat)`, and the values of the terms asked when it is `:sat`. It is `:rejected` when
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
       # has what it answers, or why it does not run.
-      ::Roupe::TypeChecker::SMT::Answer = ::Data.define(:status, :values, :message); class ::Roupe::TypeChecker::SMT::Answer; def initialize(**fields); fields = { message: nil, **fields }; super(**fields, values: fields.fetch(:values).freeze, message: fields.fetch(:message).freeze); end
+      ::Roupe::TypeChecker::SMT::Answer = ::Data.define(:status, :values, :message); class ::Roupe::TypeChecker::SMT::Answer; def initialize(status:, values:, message: nil) = super(status: status, values: values.freeze, message: message.freeze)
 
 
 

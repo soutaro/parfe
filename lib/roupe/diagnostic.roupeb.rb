@@ -2,7 +2,7 @@
 
 module Roupe
   # An error in a program, at a location in its source
-  ::Roupe::Diagnostic = ::Data.define(:message, :location); class ::Roupe::Diagnostic; def initialize(**fields); super(**fields, message: fields.fetch(:message).freeze); end
+  ::Roupe::Diagnostic = ::Data.define(:message, :location); class ::Roupe::Diagnostic; def initialize(message:, location:) = super(message: message.freeze, location: location)
     def to_s
       "#{location}: #{message}"
     end

@@ -26,7 +26,7 @@ module Roupe
     #   call that is checked does while its block runs, for its block.
     # - `isolated` is whether the code is in the body of `ractor`, whose `self` is the Ractor, and `unending` whether it
     #   is the body itself or a block of a call there, which may not end, and not a lambda or an escaping block there.
-    ::Roupe::TypeChecker::Context = ::Data.define(:class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping, :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps, :during, :isolated, :unending); class ::Roupe::TypeChecker::Context; def initialize(**fields); fields = { class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, frame: nil, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, keeping: [].freeze, held: [].freeze, takes: [].freeze, in_use: nil, keeps: false, during: nil, isolated: false, unending: false, **fields }; super(**fields, class_name: fields.fetch(:class_name).freeze, scopes: fields.fetch(:scopes).freeze, variables: fields.fetch(:variables).freeze, outer: fields.fetch(:outer).freeze, rescues: fields.fetch(:rescues).freeze, cleanup: fields.fetch(:cleanup).freeze, round_cleanup: fields.fetch(:round_cleanup).freeze, loop_invariants: fields.fetch(:loop_invariants).freeze, keeping: fields.fetch(:keeping).freeze, held: fields.fetch(:held).freeze, takes: fields.fetch(:takes).freeze); end
+    ::Roupe::TypeChecker::Context = ::Data.define(:class_name, :self_type, :scopes, :variables, :method_name, :return_type, :block, :raised, :rescued, :breaks, :nexts, :next_type, :escaping, :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps, :during, :isolated, :unending); class ::Roupe::TypeChecker::Context; def initialize(class_name: nil, self_type:, scopes:, variables:, method_name: nil, return_type: nil, block: nil, raised:, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil, outer:, frame: nil, rescues:, cleanup:, round_cleanup: [].freeze, loop_invariants: nil, loop_decreasing: nil, keeping: [].freeze, held: [].freeze, takes: [].freeze, in_use: nil, keeps: false, during: nil, isolated: false, unending: false) = super(class_name: class_name.freeze, self_type: self_type, scopes: scopes.freeze, variables: variables.freeze, method_name: method_name, return_type: return_type, block: block, raised: raised, rescued: rescued, breaks: breaks, nexts: nexts, next_type: next_type, escaping: escaping, outer: outer.freeze, frame: frame, rescues: rescues.freeze, cleanup: cleanup.freeze, round_cleanup: round_cleanup.freeze, loop_invariants: loop_invariants.freeze, loop_decreasing: loop_decreasing, keeping: keeping.freeze, held: held.freeze, takes: takes.freeze, in_use: in_use, keeps: keeps, during: during, isolated: isolated, unending: unending)
 
 
 
@@ -62,7 +62,7 @@ module Roupe
     # can assign, which `initialize` does not declare, the invariants of its class, the constraints that bind it, each
     # with the type of `self` that its formula reads, and the context of the types in its
     # contract. `decreasing` is its `decreases` where it begins, which the calls of the methods that call it decrease.
-    ::Roupe::TypeChecker::Frame = ::Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type, :decreasing); class ::Roupe::TypeChecker::Frame; def initialize(**fields); fields = { decreasing: nil, **fields }; super(**fields, invariants: fields.fetch(:invariants).freeze, subclass_invariants: fields.fetch(:subclass_invariants).freeze, constraints: fields.fetch(:constraints).freeze); end
+    ::Roupe::TypeChecker::Frame = ::Data.define(:method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type, :decreasing); class ::Roupe::TypeChecker::Frame; def initialize(method:, node:, entry:, footprint:, initializer:, invariants:, subclass_invariants:, constraints:, type_context:, return_type:, decreasing: nil) = super(method: method, node: node, entry: entry, footprint: footprint, initializer: initializer, invariants: invariants.freeze, subclass_invariants: subclass_invariants.freeze, constraints: constraints.freeze, type_context: type_context, return_type: return_type, decreasing: decreasing)
 
 
 
@@ -78,7 +78,7 @@ module Roupe
     end
 
     # `decreases` of a method, with its terms where the method begins and the texts of the values that they read
-    ::Roupe::TypeChecker::Decreasing = ::Data.define(:clause, :terms, :labels); class ::Roupe::TypeChecker::Decreasing; def initialize(**fields); super(**fields, terms: fields.fetch(:terms).freeze); end
+    ::Roupe::TypeChecker::Decreasing = ::Data.define(:clause, :terms, :labels); class ::Roupe::TypeChecker::Decreasing; def initialize(clause:, terms:, labels:) = super(clause: clause, terms: terms.freeze, labels: labels)
 
 
 
@@ -88,7 +88,7 @@ module Roupe
     # What `modifies` lists: the `var` instance variables of `self`, the parameters whose objects change, the instance
     # variables of the parameters (`from.@balance`), and those of the objects in the instance variables
     # (`@cart.@state`)
-    ::Roupe::TypeChecker::Footprint = ::Data.define(:fields, :objects, :object_fields, :field_paths, :held, :whole); class ::Roupe::TypeChecker::Footprint; def initialize(**fields); super(**fields, fields: fields.fetch(:fields).freeze, objects: fields.fetch(:objects).freeze, object_fields: fields.fetch(:object_fields).freeze, field_paths: fields.fetch(:field_paths).freeze, held: fields.fetch(:held).freeze); end
+    ::Roupe::TypeChecker::Footprint = ::Data.define(:fields, :objects, :object_fields, :field_paths, :held, :whole); class ::Roupe::TypeChecker::Footprint; def initialize(fields:, objects:, object_fields:, field_paths:, held:, whole:) = super(fields: fields.freeze, objects: objects.freeze, object_fields: object_fields.freeze, field_paths: field_paths.freeze, held: held.freeze, whole: whole)
 
 
 
@@ -100,7 +100,7 @@ module Roupe
 
     # The states of a call of a method as its callers know them: where it begins, where it returns, with `result` for
     # what it returns, and where it raises each exception
-    ::Roupe::TypeChecker::InheritedCall = ::Data.define(:pre, :returned, :raised, :result); class ::Roupe::TypeChecker::InheritedCall; def initialize(**fields); super(**fields, raised: fields.fetch(:raised).freeze); end
+    ::Roupe::TypeChecker::InheritedCall = ::Data.define(:pre, :returned, :raised, :result); class ::Roupe::TypeChecker::InheritedCall; def initialize(pre:, returned:, raised:, result:) = super(pre: pre, returned: returned, raised: raised.freeze, result: result)
 
 
 
@@ -109,32 +109,32 @@ module Roupe
     end
 
     # An instance variable of the objects of a class, with the field of its values
-    ::Roupe::TypeChecker::InstanceField = ::Data.define(:name, :variable, :family); class ::Roupe::TypeChecker::InstanceField; def initialize(**fields); super(**fields, family: fields.fetch(:family).freeze); end
+    ::Roupe::TypeChecker::InstanceField = ::Data.define(:name, :variable, :family); class ::Roupe::TypeChecker::InstanceField; def initialize(name:, variable:, family:) = super(name: name, variable: variable, family: family.freeze)
     end
 
     # A checked exception raised at the location. `locals` is the state where it is raised, when the code between there
     # and a `rescue` clause changes nothing: a clause that takes the exception starts with it.
-    ::Roupe::TypeChecker::Raised = ::Data.define(:type, :location, :locals); class ::Roupe::TypeChecker::Raised; def initialize(**fields) = super(locals: nil, **fields)
+    ::Roupe::TypeChecker::Raised = ::Data.define(:type, :location, :locals); class ::Roupe::TypeChecker::Raised; def initialize(type:, location:, locals: nil) = super(type: type, location: location, locals: locals)
     end
 
     # An `ensure` clause that the code leaves through, with the context of its `begin` and the names of the variables
     # from before it, which the clause sees wherever its body is left. `found` collects the errors of the clause where
     # it runs after the code has left.
-    ::Roupe::TypeChecker::Cleanup = ::Data.define(:clause, :context, :variables, :found); class ::Roupe::TypeChecker::Cleanup; def initialize(**fields); super(**fields, variables: fields.fetch(:variables).freeze); end
+    ::Roupe::TypeChecker::Cleanup = ::Data.define(:clause, :context, :variables, :found); class ::Roupe::TypeChecker::Cleanup; def initialize(clause:, context:, variables:, found:) = super(clause: clause, context: context, variables: variables.freeze, found: found)
     end
 
     # An error of an `ensure` clause where it runs after the code has left, with the words of how it has
-    ::Roupe::TypeChecker::Left = ::Data.define(:diagnostic, :by); class ::Roupe::TypeChecker::Left; def initialize(**fields); super(**fields, by: fields.fetch(:by).freeze); end
+    ::Roupe::TypeChecker::Left = ::Data.define(:diagnostic, :by); class ::Roupe::TypeChecker::Left; def initialize(diagnostic:, by:) = super(diagnostic: diagnostic, by: by.freeze)
     end
 
     # A call whose block the code is in, with the context of the call. The code that leaves the block leaves the method
     # of the call, which runs its own `ensure` clauses then: `families` are the fields that it can change, and `keeps`
     # is whether it needs the invariants of the class, as `During` says.
-    ::Roupe::TypeChecker::Running = ::Data.define(:context, :families, :keeps); class ::Roupe::TypeChecker::Running; def initialize(**fields); super(**fields, families: fields.fetch(:families).freeze); end
+    ::Roupe::TypeChecker::Running = ::Data.define(:context, :families, :keeps); class ::Roupe::TypeChecker::Running; def initialize(context:, families:, keeps:) = super(context: context, families: families.freeze, keeps: keeps)
     end
 
     # A method found for a call, with the type arguments of its class
-    ::Roupe::TypeChecker::Found = ::Data.define(:method, :mapping); class ::Roupe::TypeChecker::Found; def initialize(**fields); super(**fields, mapping: fields.fetch(:mapping).freeze); end
+    ::Roupe::TypeChecker::Found = ::Data.define(:method, :mapping); class ::Roupe::TypeChecker::Found; def initialize(method:, mapping:) = super(method: method, mapping: mapping.freeze)
     end
 
     # What `when x` of a `case` says of the value of its subject: `fact` holds where the clause is taken, and its
@@ -149,7 +149,7 @@ module Roupe
     # `changes` is whether the block can change an object that is there while the method runs.
     #
     # `type_arguments` has the types inferred for the type parameters of the method, by their names.
-    ::Roupe::TypeChecker::Called = ::Data.define(:type, :locals, :inferred, :overload, :values, :argument_types, :block, :broken, :entry, :changes, :type_arguments); class ::Roupe::TypeChecker::Called; def initialize(**fields); fields = { argument_types: {}.freeze, block: nil, broken: false, changes: false, type_arguments: {}.freeze, **fields }; super(**fields, inferred: fields.fetch(:inferred).freeze, values: fields.fetch(:values).freeze, argument_types: fields.fetch(:argument_types).freeze, type_arguments: fields.fetch(:type_arguments).freeze); end
+    ::Roupe::TypeChecker::Called = ::Data.define(:type, :locals, :inferred, :overload, :values, :argument_types, :block, :broken, :entry, :changes, :type_arguments); class ::Roupe::TypeChecker::Called; def initialize(type:, locals:, inferred:, overload:, values:, argument_types: {}.freeze, block: nil, broken: false, entry:, changes: false, type_arguments: {}.freeze) = super(type: type, locals: locals, inferred: inferred.freeze, overload: overload, values: values.freeze, argument_types: argument_types.freeze, block: block, broken: broken, entry: entry, changes: changes, type_arguments: type_arguments.freeze)
 
 
 
@@ -169,7 +169,7 @@ module Roupe
     # where the block begins and where a round of it ends, where the method goes on. `receiver` is the receiver of the
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
     # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
-    ::Roupe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given); class ::Roupe::TypeChecker::During; def initialize(**fields); fields = { receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze, **fields }; super(**fields, families: fields.fetch(:families).freeze, kept: fields.fetch(:kept).freeze, callee: fields.fetch(:callee).freeze, given: fields.fetch(:given).freeze); end
+    ::Roupe::TypeChecker::During = ::Data.define(:families, :keeps, :receiver, :kept, :callee, :given); class ::Roupe::TypeChecker::During; def initialize(families:, keeps:, receiver: nil, kept: [].freeze, callee: nil, given: {}.freeze) = super(families: families.freeze, keeps: keeps, receiver: receiver, kept: kept.freeze, callee: callee.freeze, given: given.freeze)
 
 
 
@@ -181,12 +181,12 @@ module Roupe
 
     # A value that a block is given, as `blk takes elements` says: `term`, of which `fact` holds, or nil, as that the
     # index of an element is within the sequence
-    ::Roupe::TypeChecker::Given = ::Data.define(:term, :fact); class ::Roupe::TypeChecker::Given; def initialize(**fields) = super(fact: nil, **fields)
+    ::Roupe::TypeChecker::Given = ::Data.define(:term, :fact); class ::Roupe::TypeChecker::Given; def initialize(term:, fact: nil) = super(term: term, fact: fact)
     end
 
     # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
     # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
-    ::Roupe::TypeChecker::Keeping = ::Data.define(:bound, :label, :method_name, :pairs, :hint); class ::Roupe::TypeChecker::Keeping; def initialize(**fields); fields = { method_name: nil, pairs: [].freeze, hint: "".freeze, **fields }; super(**fields, label: fields.fetch(:label).freeze, pairs: fields.fetch(:pairs).freeze, hint: fields.fetch(:hint).freeze); end
+    ::Roupe::TypeChecker::Keeping = ::Data.define(:bound, :label, :method_name, :pairs, :hint); class ::Roupe::TypeChecker::Keeping; def initialize(bound:, label:, method_name: nil, pairs: [].freeze, hint: "".freeze) = super(bound: bound, label: label.freeze, method_name: method_name, pairs: pairs.freeze, hint: hint.freeze)
 
 
 
@@ -200,7 +200,7 @@ module Roupe
     # keeps, of a method that changes its receiver, `changing`: `keeper` is the receiver with them. `seen` are the type
     # arguments of the receiver as the call sees them. `foreign` is whether the receiver is another object than `self`,
     # and `freezing` whether the method freezes what its parameters of `frozen T` take.
-    ::Roupe::TypeChecker::CallTypes = ::Data.define(:receiver_type, :keeper, :renaming, :kept, :seen, :foreign, :changing, :freezing); class ::Roupe::TypeChecker::CallTypes; def initialize(**fields); super(**fields, renaming: fields.fetch(:renaming).freeze, kept: fields.fetch(:kept).freeze, seen: fields.fetch(:seen).freeze); end
+    ::Roupe::TypeChecker::CallTypes = ::Data.define(:receiver_type, :keeper, :renaming, :kept, :seen, :foreign, :changing, :freezing); class ::Roupe::TypeChecker::CallTypes; def initialize(receiver_type:, keeper:, renaming:, kept:, seen:, foreign:, changing:, freezing:) = super(receiver_type: receiver_type, keeper: keeper, renaming: renaming.freeze, kept: kept.freeze, seen: seen.freeze, foreign: foreign, changing: changing, freezing: freezing)
 
 
 
@@ -221,7 +221,7 @@ module Roupe
     # `declared`, `reported`, and `trusted` are the numbers of the errors of the definitions, of the errors of the
     # checker, and of the methods that the proofs trust, which the code before the task in the files has: those of the
     # task are after them.
-    ::Roupe::TypeChecker::Task = ::Data.define(:node, :context, :group, :declared, :reported, :trusted); class ::Roupe::TypeChecker::Task; def initialize(**fields); fields = { group: nil, **fields }; super(**fields, group: fields.fetch(:group).freeze); end
+    ::Roupe::TypeChecker::Task = ::Data.define(:node, :context, :group, :declared, :reported, :trusted); class ::Roupe::TypeChecker::Task; def initialize(node:, context:, group: nil, declared:, reported:, trusted:) = super(node: node, context: context, group: group.freeze, declared: declared, reported: reported, trusted: trusted)
 
 
 
@@ -240,7 +240,7 @@ module Roupe
     # the error of the first proof that Z3 did not run for, the calls of the methods of the program in the bodies that
     # it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other,
     # and the locations of the loops with `decreases trusted`, whose end is not proved
-    ::Roupe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops); class ::Roupe::TypeChecker::Outcome; def initialize(**fields); fields = { unavailable: nil, loops: [].freeze, **fields }; super(**fields, declared: fields.fetch(:declared).freeze, reported: fields.fetch(:reported).freeze, trusted: fields.fetch(:trusted).freeze, loops: fields.fetch(:loops).freeze); end
+    ::Roupe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops); class ::Roupe::TypeChecker::Outcome; def initialize(declared:, reported:, trusted:, unavailable: nil, calls:, loops: [].freeze) = super(declared: declared.freeze, reported: reported.freeze, trusted: trusted.freeze, unavailable: unavailable, calls: calls, loops: loops.freeze)
 
 
 
