@@ -32,8 +32,12 @@ module Roupe
     override pure def inspect → fresh String
   end
 
-  # Byte offsets in the source
-  data Location(source :: Source, start_pos :: Integer, end_pos :: Integer)
+  # Byte offsets in the source, which are not negative
+  data Location(
+    source :: Source,
+    start_pos :: Integer where start_pos ≥ 0,
+    end_pos :: Integer where end_pos ≥ 0
+  )
     pure def text → fresh String
 
     pure def start_line → Integer

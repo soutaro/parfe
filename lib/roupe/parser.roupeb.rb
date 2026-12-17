@@ -1093,13 +1093,13 @@ module Roupe
         number = advance
         if peek.type == :"**"
           # `-2 ** 2`
-          positive = parse_number_value(number, false)
+          positive = parse_number_value(number, nil)
           operator = advance
           exponent = parse_unary_minus
           power = call_node(positive, :**, operator.location, [exponent].freeze, number.location.start_pos)
           return call_node(power, :-@, minus.location, [].freeze, start)
         end
-        return parse_postfix(parse_number_value(number, true), start)
+        return parse_postfix(parse_number_value(number, minus), start)
       end
 
       operand = parse_unary_minus
@@ -1495,7 +1495,7 @@ module Roupe
 
       case token.type
       when :integer, :float
-        parse_number_value(advance, false)
+        parse_number_value(advance, nil)
       when :string_begin
         parse_string
       when :heredoc_begin
@@ -1598,9 +1598,11 @@ module Roupe
       end
     end
 
-    private def parse_number_value(token, negative)
+    # The number of the token, negative after `minus`
+    private def parse_number_value(token, minus)
       text = token.value
-      start = negative ? token.location.start_pos - 1 : token.location.start_pos
+      negative = !minus.nil?
+      start = minus ? minus.location.start_pos : token.location.start_pos
       loc = location(start, token.location.end_pos)
       if token.type == :integer
         value = Integer(text)
