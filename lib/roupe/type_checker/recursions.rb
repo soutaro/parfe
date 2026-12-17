@@ -140,6 +140,22 @@ module Roupe
         Expanded.new(assertions: written + taller(written), origins: origins, defined: defined)
       end
 
+      # What a quantifier writes for an element has what the measures that call themselves are of its calls:
+      # `Quantifiers#expand` is given one, with the calls that a query has written, `defined`, and the terms that the
+      # elements are written for, `origins`, of `Recursions#expand`, which it adds to
+      class Unfolding
+        def initialize(recursions, ending, defined, origins)
+          @recursions = recursions
+          @ending = ending
+          @defined = defined
+          @origins = origins
+        end
+
+        def unfold(term)
+          @recursions.unfold(term, @ending, @defined, @origins)
+        end
+      end
+
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
       # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
       def unfold(term, ending, defined, origins)
