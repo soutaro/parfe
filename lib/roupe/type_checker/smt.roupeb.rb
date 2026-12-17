@@ -637,8 +637,11 @@ module Roupe
       # so that it does not see the others. Z3 answers the easy ones at once so, and takes several times as long for a
       # hard one, as the counterexample of a proof over sequences, after the queries before it as it takes for it at
       # the start. So a query that it does not answer with `LIMIT` of its resources, which it counts the same on every
-      # machine, is given to it again after `(reset)`, as at the start. When Z3 cannot start, or stops, the queries
-      # after it fail without it.
+      # machine, is given to it again after `(reset)`, as at the start: first without `(push 1)`, with that limit, as a
+      # problem of its own, which Z3 simplifies before it solves it, as it does not the assertions after `(push 1)`, so
+      # that it answers some that it does not answer after `(push 1)`, as a proof of the text of a string, and then
+      # after `(push 1)` with no limit but the time, as others are answered so. When Z3 cannot start, or stops, the
+      # queries after it fail without it.
       class Solver
 
 
@@ -664,16 +667,23 @@ module Roupe
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
         # written in SMT-LIB, when they are
         def check(commands, terms)
-          problem = "(push 1)\n#{commands.join("\n".freeze)}\n"
+          problem = "#{commands.join("\n".freeze)}\n"
           # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
-          lines = @pipe.ask("#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
+          lines = @pipe.ask("(push 1)\n#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
           unless lines
             return failed
           end
           status = status_of(lines)
           again = status == :unknown
           if again
-            lines = @pipe.ask("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}#{problem}(check-sat)\n(echo \"end\")\n", "end".freeze)
+            lines = @pipe.ask("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
+            unless lines
+              return failed
+            end
+            status = status_of(lines)
+          end
+          if status == :unknown
+            lines = @pipe.ask("(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}(push 1)\n#{problem}(check-sat)\n(echo \"end\")\n", "end".freeze)
             unless lines
               return failed
             end
