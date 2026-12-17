@@ -53,7 +53,7 @@ module Roupe
       data Quantifier(
         kind :: :exists | :forall,
         variable :: Name,
-        low = nil :: Number?,
+        low = nil :: term?,
         high = nil :: term?,
         body :: term,
         set = nil :: term?

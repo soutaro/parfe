@@ -84,6 +84,10 @@ module Roupe
           write_fields(value.class.name || "".freeze, value.to_h.values, depth)
         when ::Roupe::Shared::Table
           write_fields("table".freeze, [value.to_h].freeze, depth)
+        when ::Roupe::Shared::Log
+          write_fields("log".freeze, [value.to_a].freeze, depth)
+        when ::Roupe::Shared::Counter
+          write_fields("counter".freeze, [value.value].freeze, depth)
         when ::Roupe::TypeChecker::Definitions
           write_fields("definitions".freeze, value.contents, depth)
         when ::Roupe::Environment

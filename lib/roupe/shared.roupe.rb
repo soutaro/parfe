@@ -46,6 +46,15 @@ module Roupe
 
 
 
+      # The element at the index, which is within the size
+
+
+
+
+      # The element at the index is the one given, where the index is within the size
+
+
+      # The element at the index is taken away, where the index is within the size
 
 
       # The elements from `count` on are taken away, and given in their order

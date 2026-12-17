@@ -434,7 +434,7 @@ module Roupe
       # Replaces the type variables in the type arguments of a type that is read, where an object of the
       # representation is in an object that does not have it: `Array⟨T⟩` of `own T` is `Array⟨view T⟩`, and an object
       # whose type arguments change so is a view, unless it is new. `kept` are the variables whose objects are new.
-      pure def self.substitute_read(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩, kept :: view Array⟨unknown⟩) → ty
+      pure def self.substitute_read(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩, kept :: view Array⟨Symbol⟩) → ty
         decreases subject
         case subject
         when Variable
@@ -473,7 +473,7 @@ module Roupe
       end
 
       # Replaces `self` and `instance` with the types of the receiver
-      pure def self.bind_self(subject :: ty, receiver :: ty, instance_type :: ClassInstance | Literal) → ty
+      pure def self.bind_self(subject :: ty, receiver :: ty, instance_type :: ty) → ty
         decreases subject
         case subject
         when SelfType

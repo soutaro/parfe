@@ -89,7 +89,7 @@ module Roupe
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
       def expand(assertions :: view Array⟨SMT::term⟩, unfolding = nil :: Recursions::Unfolding?) → fresh Array⟨SMT::term⟩
-        modifies @unfolding, @count, @values
+        modifies @unfolding, @count
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
           return assertions.dup
         end
@@ -151,7 +151,7 @@ module Roupe
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
       # both are, as under `=`.
       private def replace(subject :: SMT::term, side :: Integer) → SMT::term
-        modifies @values, @count
+        modifies @count
         decreases subject
         case subject
         when SMT::Quantifier
@@ -184,7 +184,6 @@ module Roupe
 
       # The formula that stands for the quantifier, which is written for the side that reads it
       private def atom_of(quantifier :: SMT::Quantifier, side :: Integer) → SMT::term
-        modifies @values
         let known = @atoms[quantifier]
         let name = known || @values.fresh("quantifier", new Types::Bool()).freeze
         @atoms[quantifier] = name
@@ -204,7 +203,6 @@ module Roupe
       # What the quantifier says where it holds, or where it does not: for every index, which is written later, or for
       # a new one
       private def write(atom :: SMT::term, quantifier :: SMT::Quantifier, holds :: bool) → void
-        modifies @values
         if (quantifier.kind == :forall) == holds
           @universals << new Universal(atom: atom, quantifier: quantifier, holds: holds)
           return

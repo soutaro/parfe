@@ -18,10 +18,10 @@ module Roupe
     # runs, as `check!` does: with `=` of the values whose `==` it is, and without the names of the specifications,
     # which the checker asks of each formula of a block that it reads.
     class BlockFormula
-      let @names :: Array⟨Symbol⟩
-      var @values :: own Hash⟨Symbol, AST::Spec::Binary | AST::Spec::Call⟩
-      var @texts :: own Hash⟨Symbol, Characters | Chosen | Joined | Printed⟩
-      var @read :: own Array⟨Symbol⟩
+      let @names :: frozen Array⟨Symbol⟩
+      let @values :: Shared::Table⟨Symbol, AST::Spec::node⟩
+      let @texts :: Shared::Table⟨Symbol, writing⟩
+      let @read :: Shared::Log⟨Symbol⟩
 
       # The operators of the formulas for the methods that compare
       COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" } :: frozen Hash⟨Symbol, Symbol⟩
@@ -29,6 +29,9 @@ module Roupe
       ARITHMETIC = [:+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
 
       # The characters of a string literal
+      # The text of the string that an expression gives
+      type writing = Characters | Chosen | Joined | Printed | Read
+
       data Characters(value :: frozen String)
       end
 
@@ -41,31 +44,31 @@ module Roupe
       end
 
       # The texts, joined in their order
-      data Joined(texts :: frozen Array⟨Characters | Chosen | Joined | Printed | Read⟩)
+      data Joined(texts :: frozen Array⟨writing⟩)
       end
 
       # One of two texts, by a condition
       data Chosen(
-        condition :: AST::Spec::Comparison,
-        then_text :: Characters | Joined | Read,
-        else_text :: Characters | Joined | Read
+        condition :: AST::Spec::node,
+        then_text :: writing,
+        else_text :: writing
       )
       end
 
       # `names` are the variables that the expression reads: the parameters of the block and the variables of the
       # method
-      def initialize(names :: view Array⟨Symbol⟩) → void
+      def initialize(names :: frozen Array⟨Symbol⟩) → void
         @names = names
         # The formulas and the texts of the `let` variables of the block that is read, by their names
-        @values = new Hash()
-        @texts = new Hash()
+        @values = new Shared::Table⟨Symbol, AST::Spec::node⟩()
+        @texts = new Shared::Table⟨Symbol, writing⟩()
         # The names of the `let` variables that were read, in the expressions of those after them and in the expression
         # that the block gives
-        @read = new Array()
+        @read = new Shared::Log⟨Symbol⟩()
       end
 
       # The names of the parameters of the block, or nil for a block that takes more than values by their names
-      def self.parameters(block :: AST::BlockNode) → fresh Array⟨Symbol⟩
+      pure def self.parameters(block :: AST::BlockNode) → frozen Array⟨Symbol⟩?
         let parameters = block.parameters
         unless parameters
           return []
@@ -78,7 +81,7 @@ module Roupe
       end
 
       # The formula of the body of a block, or nil for one that a formula does not say
-      def term(node :: AST::StatementsNode) → AST::Spec::node?
+      pure def term(node :: AST::StatementsNode) → AST::Spec::node?
         let last = returned(node)
         let found = last ? expression(last) : nil
         found && all_read? ? found : nil
@@ -86,7 +89,7 @@ module Roupe
 
       # The text of the string that the body of a block gives, or nil for one that is not known to give a string with a
       # text that a formula says
-      def text(node :: AST::StatementsNode) → Chosen | Joined | Printed | Read | nil
+      pure def text(node :: AST::StatementsNode) → writing?
         let last = returned(node)
         let found = last ? written(last) : nil
         found && all_read? ? found : nil
@@ -96,21 +99,22 @@ module Roupe
       # the block gives: then the latter is written with the expressions of all of them. `Verifier` reads what it is
       # written with, where a call that is not of a reader or of a method with a formula is an error, and the
       # expression of a variable that nothing reads, which can be any call, would not be read.
-      private def all_read? → bool
+      private pure def all_read? → bool
         (@values.keys + @texts.keys).all? { |name| @read.include?(name) }
       end
 
       # The expression that the body of a block gives, after the `let` variables before it, which are read for their
       # names in it. It is nil for a body with another statement.
-      private def returned(node :: AST::StatementsNode) → AST::node?
-        @values = new Hash()
-        @texts = new Hash()
-        @read = new Array()
+      private pure def returned(node :: AST::StatementsNode) → AST::node?
+        @values.clear
+        @texts.clear
+        @read.truncate(0)
         unless node.is_a?(AST::StatementsNode)
           return node
         end
         let body = node.body
-        body.take([body.size - 1, 0].max).each do |statement|
+        let leading = body.take(body.size > 0 ? body.size - 1 : 0).freeze
+        leading.each do |statement|
           let target = statement.is_a?(AST::LocalVariableDeclarationNode) && statement.kind == :let ? statement.target : nil
           unless statement.is_a?(AST::LocalVariableDeclarationNode) && target.is_a?(AST::LocalVariableTargetNode)
             return nil
@@ -131,7 +135,8 @@ module Roupe
       end
 
       # The text of the string that the expression gives
-      private def written(node :: AST::node) → Characters | Chosen | Joined | Printed | Read | nil
+      private pure def written(node :: AST::node) → writing?
+        decreases node, 3
         case node
         when AST::StatementsNode
           let body = node.body
@@ -143,7 +148,7 @@ module Roupe
         when AST::StringNode
           new Characters(value: node.value)
         when AST::InterpolatedStringNode
-          let texts = new Array⟨Characters | Chosen | Joined | Printed⟩()
+          let texts = new Array⟨writing⟩()
           node.parts.each do |part|
             let text =
               case part
@@ -184,7 +189,7 @@ module Roupe
             return left && right ? new Joined(texts: [left, right]) : nil
           end
           if plain && receiver && node.name == :to_s && node.arguments.empty?
-            return printed(node)
+            return printed(receiver)
           end
           read(node)
         else
@@ -194,7 +199,8 @@ module Roupe
 
       # The text that `#{x}` and `x.to_s` write of the value of the expression, which is its text for a string, so
       # `x.to_s` is written as `x` is
-      private def printed(node :: AST::node) → Chosen | Joined | Printed | nil
+      private pure def printed(node :: AST::node) → writing?
+        decreases node, 4
         case node
         when AST::StatementsNode
           let body = node.body
@@ -213,13 +219,15 @@ module Roupe
         term ? new Printed(term: term) : written(node)
       end
 
-      private def read(node :: AST::node) → Read?
+      private pure def read(node :: AST::node) → Read?
+        decreases node, 2
         let term = expression(node)
         term ? new Read(term: term) : nil
       end
 
       # The formula of the expression, or nil for one that a formula does not say
-      private def expression(node :: AST::node) → AST::Spec::node?
+      private pure def expression(node :: AST::node) → AST::Spec::node?
+        decreases node, 1
         case node
         when AST::StatementsNode
           let body = node.body
@@ -246,9 +254,9 @@ module Roupe
         when AST::InstanceVariableReadNode
           new AST::Spec::InstanceVariable(receiver: nil, name: node.name, location: node.location)
         when AST::AndNode
-          joined(:"∧", node.left, node.right, node.location)
+          joined(:"∧", node)
         when AST::OrNode
-          joined(:"∨", node.left, node.right, node.location)
+          joined(:"∨", node)
         when AST::IfNode
           let condition = expression(node.predicate)
           let statements = node.statements
@@ -267,15 +275,18 @@ module Roupe
         end
       end
 
-      private def joined(operator :: Symbol, left_node :: AST::CallNode, right_node :: AST::CallNode | AST::StringNode, location :: Location) → AST::Spec::Binary?
-        let left = expression(left_node)
-        let right = expression(right_node)
-        left && right ? new AST::Spec::Binary(operator: operator, left: left, right: right, location: location) : nil
+      # `a && b` and `a || b`
+      private pure def joined(operator :: Symbol, node :: AST::AndNode | AST::OrNode) → AST::Spec::Binary?
+        decreases node, 0
+        let left = expression(node.left)
+        let right = expression(node.right)
+        left && right ? new AST::Spec::Binary(operator: operator, left: left, right: right, location: node.location) : nil
       end
 
       # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
       # text a formula says.
-      private def call(node :: AST::CallNode) → AST::Spec::node?
+      private pure def call(node :: AST::CallNode) → AST::Spec::node?
+        decreases node, 0
         unless node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
           return nil
         end
@@ -287,7 +298,7 @@ module Roupe
         unless receiver
           return nil
         end
-        let arguments = new Array⟨AST::Spec::Call | AST::Spec::Literal | AST::Spec::Variable⟩()
+        let arguments = new Array⟨AST::Spec::node⟩()
         node.arguments.each do |argument_node|
           let argument = expression(argument_node)
           unless argument

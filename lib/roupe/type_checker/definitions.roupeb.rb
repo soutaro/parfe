@@ -1619,6 +1619,26 @@ module Roupe
         end
       end
 
+      # The members of a type, with the members of its aliases and of its unions, and, where `plain`, without the
+      # refinements, whose bases are their members. An alias whose type is itself, which is an error of its
+      # declaration, is a member after `DEPTH` aliases.
+      def members(subject, plain = false, depth = ::Roupe::TypeChecker::Definitions::DEPTH)
+
+        if depth <= 0
+          return ([subject].freeze).dup
+        end
+        case subject
+        when ::Roupe::TypeChecker::Types::Alias
+          members(expand(subject), plain, depth - 1)
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.flat_map { |member| members(member, plain, depth - 1) }
+        when ::Roupe::TypeChecker::Types::Refinement
+          plain ? members(subject.base, plain, depth - 1) : ([subject].freeze).dup
+        else
+          ([subject].freeze).dup
+        end
+      end
+
       # The type of the alias, with its type arguments
       def expand(alias_type)
         if alias_type.name == ::Roupe::TypeChecker::Types::DIFFERENCE

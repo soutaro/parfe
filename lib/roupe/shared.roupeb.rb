@@ -77,8 +77,22 @@ module Roupe
         @elements.include?(element)
       end
 
+      def fetch(index)
+        @elements.fetch(index)
+      end
+
       def <<(element)
         @elements << element
+      end
+
+      def replace(index, element)
+        if 0 <= index && index < @elements.size
+          @elements[index] = element
+        end
+      end
+
+      def delete_at(index)
+        @elements.delete_at(index)
       end
 
       def truncate(count)

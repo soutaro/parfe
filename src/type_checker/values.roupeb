@@ -21,7 +21,7 @@ module Roupe
       let @labels :: Shared::Table⟨view String, frozen String⟩
       let @families :: Shared::Table⟨view String, Family⟩
       let @versions :: Shared::Table⟨view String, Version⟩
-      let @observers :: Shared::Table⟨view String, Types::Bool | Types::ClassInstance⟩
+      let @observers :: Shared::Table⟨view String, Types::ty⟩
       let @stamps :: Shared::Table⟨view String, Integer⟩
       let @created :: Shared::Table⟨view String, bool⟩
       let @literals :: Shared::Table⟨view String, bool⟩
@@ -37,7 +37,7 @@ module Roupe
         @labels = new Shared::Table⟨view String, frozen String⟩()
         @families = new Shared::Table⟨view String, Family⟩()
         @versions = new Shared::Table⟨view String, Version⟩()
-        @observers = new Shared::Table⟨view String, Types::Bool | Types::ClassInstance⟩()
+        @observers = new Shared::Table⟨view String, Types::ty⟩()
         # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
         # new objects
         @stamps = new Shared::Table⟨view String, Integer⟩()
@@ -103,11 +103,11 @@ module Roupe
 
       # An observer of the state of an object, as `Array#size`, which is a function from the states to the values of
       # the type
-      pure def declare_observer(name :: view String, subject :: Types::Bool | Types::ClassInstance) → void
+      pure def declare_observer(name :: view String, subject :: Types::ty) → void
         @observers[name] = subject
       end
 
-      pure def observer(name :: view String) → Types::Bool | Types::ClassInstance | nil
+      pure def observer(name :: view String) → Types::ty?
         @observers[name]
       end
 

@@ -46,7 +46,16 @@ module Roupe
 
       pure def include?(element :: view T) → bool
 
+      # The element at the index, which is within the size
+      pure def fetch(index :: Integer) → T
+
       trusted pure def <<(element :: T) → void
+
+      # The element at the index is the one given, where the index is within the size
+      trusted pure def replace(index :: Integer, element :: T) → void
+
+      # The element at the index is taken away, where the index is within the size
+      trusted pure def delete_at(index :: Integer) → void
 
       # The elements from `count` on are taken away, and given in their order
       trusted pure def truncate(count :: Integer) → fresh Array⟨T⟩

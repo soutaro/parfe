@@ -184,7 +184,6 @@ module Roupe
 
       # The formula that stands for the quantifier, which is written for the side that reads it
       private def atom_of(quantifier, side)
-
         known = @atoms[quantifier]
         name = known || @values.fresh("quantifier".freeze, ::Roupe::TypeChecker::Types::Bool.new()).freeze
         @atoms[quantifier] = name
@@ -204,7 +203,6 @@ module Roupe
       # What the quantifier says where it holds, or where it does not: for every index, which is written later, or for
       # a new one
       private def write(atom, quantifier, holds)
-
         if (quantifier.kind == :forall) == holds
           @universals << ::Roupe::TypeChecker::Quantifiers::Universal.new(atom: atom, quantifier: quantifier, holds: holds)
           return

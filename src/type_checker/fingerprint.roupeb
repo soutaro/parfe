@@ -84,6 +84,10 @@ module Roupe
           write_fields(value.class.name || "", value.to_h.values, depth)
         when Shared::Table
           write_fields("table", [value.to_h].freeze, depth)
+        when Shared::Log
+          write_fields("log", [value.to_a].freeze, depth)
+        when Shared::Counter
+          write_fields("counter", [value.value].freeze, depth)
         when Definitions
           write_fields("definitions", value.contents, depth)
         when Environment

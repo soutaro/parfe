@@ -1594,7 +1594,8 @@ module Roupe
       unless body.is_a?(::Array)
         raise "the proof of a lemma that is not read is not printed"
       end
-      let inner = lines_doc(contract + body, node.location.end_pos) do |member|
+      let members = (([] :: frozen Array⟨AST::node⟩) + contract + body).freeze
+      let inner = lines_doc(members, node.location.end_pos) do |member|
         clause?(member) ? clause_doc(member, width) : proof_doc(member)
       end
       body_with_end(header, inner)
