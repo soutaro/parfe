@@ -266,6 +266,46 @@ class CacheTest < Minitest::Test
     end
   end
 
+  TRUSTING = <<~ROUPE
+    class Walker
+      def down(n :: Integer) → Integer
+        requires n ≥ 0
+        decreases n
+        if n == 0
+          0
+        else
+          down(n - 1) + up(5)
+        end
+      end
+
+      def up(n :: Integer) → Integer
+        requires n ≥ 0
+        decreases n
+        if n == 0
+          back(3)
+        else
+          up(n - 1)
+        end
+      end
+
+      def back(n :: Integer) → Integer
+        requires n ≥ 0
+        decreases trusted
+        down(n)
+      end
+    end
+  ROUPE
+
+  # The calls through a method that `decreases trusted` takes to end do not make the methods call each other, so a
+  # task whose call is of methods that call each other only through one, as `up(5)` in `down`, is not checked again
+  # for the errors of its call, which are not reported
+  def test_calls_through_trusted_ends
+    ::Dir.mktmpdir do |dir|
+      assert_checked 3, 0, [], TRUSTING, dir
+      assert_checked 3, 3, [], TRUSTING, dir
+    end
+  end
+
   # What the cache keeps of a task is read as it was written, or not at all
   def test_kept_calls
     ::Dir.mktmpdir do |dir|
@@ -377,10 +417,9 @@ class CacheTest < Minitest::Test
     environment.add(core)
     environment.add(source)
     definitions = ::Roupe::TypeChecker::Definitions.build(environment, [core, source])
-    counter = definitions.class_definition([:Counter])
+    # A class is a `data`, which is written with all its fields
     [
-      [definitions, [:@linkage, :@expanded, :@diagnostics, :@differences, :@difference_subtyping, :@checking_difference]],
-      [counter, []],
+      [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@supertype_names, :@subtype_names, :@memos, :@differences_checked]],
       [environment, [:@diagnostics, :@implementation, :@implementation_sources]]
     ].each do |subject, left|
       contents = subject.contents

@@ -18,36 +18,53 @@ module Roupe
     # runs, as `check!` does: with `=` of the values whose `==` it is, and without the names of the specifications,
     # which the checker asks of each formula of a block that it reads.
     class BlockFormula
+
+
+
+
+
       # The operators of the formulas for the methods that compare
       COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" }.freeze
 
       ARITHMETIC = [:+, :-, :*, :/, :%].freeze
 
       # The characters of a string literal
-      Characters = ::Data.define(:value)
+      # The text of the string that an expression gives
+
+
+      ::Roupe::TypeChecker::BlockFormula::Characters = ::Data.define(:value); class ::Roupe::TypeChecker::BlockFormula::Characters; def initialize(value:) = super(value: value.freeze)
+      end
 
       # `#{x}` and `x.to_s`: the digits of an integer, and the text of a string
-      Printed = ::Data.define(:term)
+      ::Roupe::TypeChecker::BlockFormula::Printed = ::Data.define(:term); class ::Roupe::TypeChecker::BlockFormula::Printed
+      end
 
       # An expression that gives a string, whose text it is
-      Read = ::Data.define(:term)
+      ::Roupe::TypeChecker::BlockFormula::Read = ::Data.define(:term); class ::Roupe::TypeChecker::BlockFormula::Read
+      end
 
       # The texts, joined in their order
-      Joined = ::Data.define(:texts)
+      ::Roupe::TypeChecker::BlockFormula::Joined = ::Data.define(:texts); class ::Roupe::TypeChecker::BlockFormula::Joined; def initialize(texts:) = super(texts: texts.freeze)
+      end
 
       # One of two texts, by a condition
-      Chosen = ::Data.define(:condition, :then_text, :else_text)
+      ::Roupe::TypeChecker::BlockFormula::Chosen = ::Data.define(:condition, :then_text, :else_text); class ::Roupe::TypeChecker::BlockFormula::Chosen
+
+
+
+
+      end
 
       # `names` are the variables that the expression reads: the parameters of the block and the variables of the
       # method
-      def initialize(names)
-        @names = names
+      def initialize(names); names.freeze
+        @names = (names).freeze
         # The formulas and the texts of the `let` variables of the block that is read, by their names
-        @values = ::Hash.new()
-        @texts = ::Hash.new()
+        @values = ::Roupe::Shared::Table.new()
+        @texts = ::Roupe::Shared::Table.new()
         # The names of the `let` variables that were read, in the expressions of those after them and in the expression
         # that the block gives
-        @read = ::Array.new()
+        @read = ::Roupe::Shared::Log.new()
       end
 
       # The names of the parameters of the block, or nil for a block that takes more than values by their names
@@ -57,10 +74,10 @@ module Roupe
           return [].freeze
         end
         unless parameters.optionals.empty? && parameters.rest.nil? && parameters.keywords.empty? && parameters.keyword_rest.nil? && parameters.block.nil?
-          return nil
+          return (nil).freeze
         end
         names = parameters.requireds.filter_map { |parameter| parameter.is_a?(::Roupe::AST::RequiredParameterNode) && parameter.type.nil? ? parameter.name : nil }
-        names.size == parameters.requireds.size ? names : nil
+        names.size == parameters.requireds.size ? (names).freeze : (nil).freeze
       end
 
       # The formula of the body of a block, or nil for one that a formula does not say
@@ -89,14 +106,15 @@ module Roupe
       # The expression that the body of a block gives, after the `let` variables before it, which are read for their
       # names in it. It is nil for a body with another statement.
       private def returned(node)
-        @values = ::Hash.new()
-        @texts = ::Hash.new()
-        @read = ::Array.new()
+        @values.clear
+        @texts.clear
+        @read.truncate(0)
         unless node.is_a?(::Roupe::AST::StatementsNode)
           return node
         end
         body = node.body
-        body.take([body.size - 1, 0].freeze.max).each do |statement|
+        leading = body.take(body.size > 0 ? body.size - 1 : 0).freeze
+        leading.each do |statement|
           target = statement.is_a?(::Roupe::AST::LocalVariableDeclarationNode) && statement.kind == :let ? statement.target : nil
           unless statement.is_a?(::Roupe::AST::LocalVariableDeclarationNode) && target.is_a?(::Roupe::AST::LocalVariableTargetNode)
             return nil
@@ -118,6 +136,7 @@ module Roupe
 
       # The text of the string that the expression gives
       private def written(node)
+
         case node
         when ::Roupe::AST::StatementsNode
           body = node.body
@@ -170,7 +189,7 @@ module Roupe
             return left && right ? ::Roupe::TypeChecker::BlockFormula::Joined.new(texts: [left, right].freeze) : nil
           end
           if plain && receiver && node.name == :to_s && node.arguments.empty?
-            return printed(node)
+            return printed(receiver)
           end
           read(node)
         else
@@ -181,6 +200,7 @@ module Roupe
       # The text that `#{x}` and `x.to_s` write of the value of the expression, which is its text for a string, so
       # `x.to_s` is written as `x` is
       private def printed(node)
+
         case node
         when ::Roupe::AST::StatementsNode
           body = node.body
@@ -206,6 +226,7 @@ module Roupe
 
       # The formula of the expression, or nil for one that a formula does not say
       private def expression(node)
+
         case node
         when ::Roupe::AST::StatementsNode
           body = node.body
@@ -232,9 +253,9 @@ module Roupe
         when ::Roupe::AST::InstanceVariableReadNode
           ::Roupe::AST::Spec::InstanceVariable.new(receiver: nil, name: node.name, location: node.location)
         when ::Roupe::AST::AndNode
-          joined(:"∧", node.left, node.right, node.location)
+          joined(:"∧", node)
         when ::Roupe::AST::OrNode
-          joined(:"∨", node.left, node.right, node.location)
+          joined(:"∨", node)
         when ::Roupe::AST::IfNode
           condition = expression(node.predicate)
           statements = node.statements
@@ -253,15 +274,18 @@ module Roupe
         end
       end
 
-      private def joined(operator, left_node, right_node, location)
-        left = expression(left_node)
-        right = expression(right_node)
-        left && right ? ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location) : nil
+      # `a && b` and `a || b`
+      private def joined(operator, node)
+
+        left = expression(node.left)
+        right = expression(node.right)
+        left && right ? ::Roupe::AST::Spec::Binary.new(operator: operator, left: left, right: right, location: node.location) : nil
       end
 
       # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
       # text a formula says.
       private def call(node)
+
         unless node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
           return nil
         end

@@ -5,43 +5,60 @@ module Roupe
     # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
     # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
     # a `var` instance variable has a version for each change.
-    Family = ::Data.define(:name, :type, :mutable)
+    ::Roupe::TypeChecker::Family = ::Data.define(:name, :type, :mutable); class ::Roupe::TypeChecker::Family; def initialize(name:, type:, mutable:) = super(name: name.freeze, type: type, mutable: mutable)
+    end
 
     # A version of a field, whose values are of the type
-    Version = ::Data.define(:family, :type)
+    ::Roupe::TypeChecker::Version = ::Data.define(:family, :type); class ::Roupe::TypeChecker::Version; def initialize(family:, type:) = super(family: family.freeze, type: type)
+    end
 
     # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
-    # that errors show
+    # that errors show. The objects of a check share it, and what it adds is not seen by the contracts: its tables
+    # are shared tables, so its methods are `pure`.
     class Values
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       def initialize
-        @counter = 0
-        @types = ::Hash.new()
-        @labels = ::Hash.new()
-        @families = ::Hash.new()
-        @versions = ::Hash.new()
-        @observers = ::Hash.new()
+        @counter = ::Roupe::Shared::Counter.new()
+        @types = ::Roupe::Shared::Table.new()
+        @labels = ::Roupe::Shared::Table.new()
+        @families = ::Roupe::Shared::Table.new()
+        @versions = ::Roupe::Shared::Table.new()
+        @observers = ::Roupe::Shared::Table.new()
         # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
         # new objects
-        @stamps = ::Hash.new()
-        @created = ::Hash.new()
-        @literals = ::Hash.new()
+        @stamps = ::Roupe::Shared::Table.new()
+        @created = ::Roupe::Shared::Table.new()
+        @literals = ::Roupe::Shared::Table.new()
         # The names of `self` in `initialize`
-        @initializing = ::Hash.new()
+        @initializing = ::Roupe::Shared::Table.new()
         # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
         # fields that the values of the names are taken from
-        @history = ::Hash.new()
-        @entered = 0
-        @taken = ::Hash.new()
+        @history = ::Roupe::Shared::Table.new()
+        @entered = ::Roupe::Shared::Counter.new()
+        @taken = ::Roupe::Shared::Table.new()
         # The versions that are made while a local variable has the object of their instance variable of `self`
-        @stale = ::Hash.new()
+        @stale = ::Roupe::Shared::Table.new()
       end
 
       # A method is checked from here: the names and the versions before are of other methods
       def enter
-        @entered = @counter
+        @entered.set(@counter.value)
       end
 
-      # The registry is shared, and what it adds is not seen by the contracts
       def declare_family(family)
         unless @families.key?(family.name)
           @families[family.name] = family
@@ -56,11 +73,11 @@ module Roupe
 
       # The version of the states of the frozen objects of the class, which is one, as they do not change
       def frozen_version(family)
-        version = "#{family}frozen"
+        version = "#{family}frozen".freeze
         unless @versions.key?(version)
-          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: ::Roupe::TypeChecker::Types::Unknown.new)
+          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family.dup.freeze, type: ::Roupe::TypeChecker::Types::Unknown.new())
         end
-        version
+        (version).freeze
       end
 
       def frozen_version?(name)
@@ -70,9 +87,9 @@ module Roupe
       # The version of the field where a method began, as the formulas of the state where it leaves read it without
       # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
       def old_version(family, subject)
-        version = "#{family}.old"
-        @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: subject)
-        version
+        version = "#{family}.old".freeze
+        @versions[version] = ::Roupe::TypeChecker::Version.new(family: family.dup.freeze, type: subject)
+        (version).freeze
       end
 
       def old_version?(name)
@@ -97,16 +114,17 @@ module Roupe
       # The version of the field at the entry of a method, or the only one of a field that does not change
       def base(name)
         found = @families[name]
-        found && !found.mutable ? name : "#{name}.0"
+        found && !found.mutable ? (found.name).freeze : ("#{name}.0".freeze).freeze
       end
 
       # A new version of a field
       def fresh_version(name, subject)
-        version = "#{name}.#{@counter += 1}"
-        @versions[version] = ::Roupe::TypeChecker::Version.new(family: name, type: subject)
-        @stamps[version] = @counter
-        @history[name] = (@history[name] || [].freeze) + [@counter].freeze
-        version
+        number = @counter.count_up
+        version = "#{name}.#{number}".freeze
+        @versions[version] = ::Roupe::TypeChecker::Version.new(family: name.dup.freeze, type: subject)
+        @stamps[version] = number
+        @history[name] = ((@history[name] || ([].freeze)) + [number].freeze).freeze
+        (version).freeze
       end
 
       # Whether the version is the one of its field just before the version or the name of the number is made: it is
@@ -118,8 +136,10 @@ module Roupe
         unless found && made
           return false
         end
-        from = made > @entered ? made : @entered
-        made < time && (@history[found.family] || [].freeze).none? { |stamp| from < stamp && stamp < time }
+        entered = @entered.value
+        from = made > entered ? made : entered
+        stamps = @history[found.family] || ([].freeze)
+        made < time && stamps.none? { |stamp| from < stamp && stamp < time }
       end
 
       # The version is made while a local variable has the object of its instance variable of `self`, which the
@@ -138,11 +158,12 @@ module Roupe
 
       # A new name of a value of the type
       def fresh(label, subject)
-        name = "#{label}.#{@counter += 1}"
+        number = @counter.count_up
+        name = "#{label}.#{number}".freeze
         @types[name] = subject
-        @labels[name] = label
-        @stamps[name] = @counter
-        name
+        @labels[name] = label.dup.freeze
+        @stamps[name] = number
+        (name).freeze
       end
 
       # The number of the name of a value or of a version, which is larger than the numbers of the names made before
@@ -160,11 +181,11 @@ module Roupe
 
       # The name is of the object that a variable takes from the instance variable of `unique T` of the field
       def declare_taken(name, family)
-        @taken[name] = family
+        @taken[name] = family.dup.freeze
       end
 
       def taken_from(name)
-        @taken[name]
+        (@taken[name]).freeze
       end
 
       # The name is of a new object: one that the code creates where the name is made, which is not any value that was
@@ -203,6 +224,7 @@ module Roupe
       # and an element of what a sequence was then. `making` is whether the method is `initialize`, which gives the
       # fields that do not change their values.
       def old?(term, making)
+
         case term
         when ::Roupe::TypeChecker::SMT::Name
           @stamps[term.name] == 0
@@ -243,7 +265,7 @@ module Roupe
       end
 
       def label(name)
-        @labels[name]
+        (@labels[name]).freeze
       end
     end
   end

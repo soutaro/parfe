@@ -20,6 +20,8 @@ extern
     private def loop(&blk :: λ() → void) → nil
       diverges
     private pure def block_given? → bool
+    # The directory of the Ruby file that `roupe build` writes, where the call is, and not that of the Roupe file
+    private pure def __dir__ → fresh String?
     private pure def Integer(value :: view String | Integer | Float) → Integer
     private pure def Integer(value :: view String, exception: :: false) → Integer?
     private pure def Float(value :: view String | Integer | Float) → Float
@@ -291,8 +293,8 @@ extern
     pure def chars → fresh Array⟨String⟩
     pure def lines → fresh Array⟨String⟩
     pure def split(separator = " " :: view String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩
-    pure def start_with?(*prefixes :: Array⟨String⟩) → bool
-    pure def end_with?(*suffixes :: Array⟨String⟩) → bool
+    pure def start_with?(*prefixes :: Array⟨view String⟩) → bool
+    pure def end_with?(*suffixes :: Array⟨view String⟩) → bool
     pure def include?(substring :: view String) → bool
     pure def index(substring :: view String | Regexp, offset = 0 :: Integer) → Integer?
     # The text before the last match of the separator, the match, and the text after it, or two empty strings and the
@@ -302,7 +304,7 @@ extern
     pure def match(pattern :: Regexp | view String, position = 0 :: Integer) → MatchData?
     pure def sub(pattern :: Regexp | view String, replacement :: view String) → fresh String
     pure def gsub(pattern :: Regexp | view String, replacement :: view String) → fresh String
-    pure def gsub(pattern :: Regexp | view String, &blk :: λ(String) → String) → fresh String
+    pure def gsub(pattern :: Regexp | view String, &blk :: λ(String) → view String) → fresh String
     # The invalid bytes replaced, by U+FFFD where the replacement is nil
     pure def scrub(replacement = nil :: view String?) → fresh String
     pure def delete_prefix(prefix :: view String) → fresh String
@@ -862,7 +864,11 @@ extern
   end
   class IO
     # `IO.popen(["z3", "-in"], "r+")`
-    def self.popen(command :: view Array⟨String⟩, mode :: String) → IO
+    def self.popen(command :: view Array⟨view String⟩, mode :: view String) → IO
+      raises SystemCallError
+    # `IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }`, which writes the errors of the command to
+    # `err`, gives the block the output of the command, and closes it after the block, with what the block gives
+    def self.popen⟨T⟩(command :: view Array⟨view String⟩, err: :: view String, &blk :: λ(IO) → T) → T
       raises SystemCallError
     # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
     # methods of `Kernel` write through the streams of `loader.rb`, which stop the program
@@ -886,7 +892,7 @@ extern
   end
   class File < IO
     NULL :: frozen String
-    def self.read(path :: view String, encoding: nil :: view String?) → String
+    def self.read(path :: view String, encoding: nil :: view String?) → fresh String
       raises SystemCallError
     def self.write(path :: view String, content :: view String) → Integer
       raises SystemCallError
@@ -1390,6 +1396,8 @@ extern "strscan"
     def scan(pattern :: Regexp | view String) → fresh String?
     # The size in bytes of a match at the position, which it moves past
     def skip(pattern :: Regexp | view String) → Integer?
+    # The text of a group of the last match, or nil where the group did not match or there is no match
+    pure def [](group :: Integer) → fresh String?
   end
 end
 

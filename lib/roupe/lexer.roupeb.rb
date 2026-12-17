@@ -12,17 +12,55 @@ module Roupe
   #
   # Inside string-like literals, the lexer ignores the mode until the literal or its interpolation ends.
   class Lexer
+    # Where a token is read, which tells what its characters are
+
+
+
+
+
+
+
+
+
+
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
-    LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content)
-    InterpolationFrame = ::Data.define(:start_pos, :depth)
-    RubyExprFrame = ::Data.define(:start_pos)
+    ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(start_pos:, opener:, terminator:, interpolate:, regexp:, words:, depth:, content:) = super(start_pos: start_pos, opener: opener.freeze, terminator: terminator.freeze, interpolate: interpolate, regexp: regexp, words: words, depth: depth, content: content)
+
+
+
+
+
+
+
+
+
+    end
+    ::Roupe::Lexer::InterpolationFrame = ::Data.define(:start_pos, :depth); class ::Roupe::Lexer::InterpolationFrame
+    end
+    ::Roupe::Lexer::RubyExprFrame = ::Data.define(:start_pos); class ::Roupe::Lexer::RubyExprFrame
+    end
     # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
     # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
     # body ends.
-    HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos)
+    ::Roupe::Lexer::HeredocFrame = ::Data.define(:start_pos, :identifier, :interpolate, :body_start, :resume_pos); class ::Roupe::Lexer::HeredocFrame; def initialize(start_pos:, identifier:, interpolate:, body_start:, resume_pos:) = super(start_pos: start_pos, identifier: identifier.freeze, interpolate: interpolate, body_start: body_start, resume_pos: resume_pos)
+
+
+
+
+
+
+    end
 
     # What `save` returns, so that the parser can lex a token again in another mode
-    State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip)
+    ::Roupe::Lexer::State = ::Data.define(:pos, :frames, :last_type, :comment_count, :heredoc_line_end, :heredoc_skip); class ::Roupe::Lexer::State; def initialize(pos:, frames:, last_type: nil, comment_count:, heredoc_line_end: nil, heredoc_skip: nil) = super(pos: pos, frames: frames.freeze, last_type: last_type, comment_count: comment_count, heredoc_line_end: heredoc_line_end, heredoc_skip: heredoc_skip)
+
+
+
+
+
+
+
+    end
 
     MODES = [:expr_beg, :expr_end, :type, :spec].freeze
 
@@ -42,7 +80,7 @@ module Roupe
       "measure".freeze, "predicate".freeze, "opaque".freeze, "lemma".freeze, "axiom".freeze, "ghost".freeze, "assert".freeze, "check!".freeze, "proof".freeze
     ].freeze
 
-    KEYWORDS = (::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS).freeze
+    KEYWORDS = ((::Roupe::Lexer::RUBY_KEYWORDS + ::Roupe::Lexer::ROUPE_KEYWORDS).freeze).freeze
 
     # The keywords of Roupe that stay keywords before `(`: those of statements, clauses, and modifiers, which can be
     # followed by a parenthesized expression, as `assert(x > 0)`, or are not names of methods, as `new`
@@ -132,6 +170,7 @@ module Roupe
     attr_reader :source, :comments
 
     def initialize(source)
+
       @source = source
       @scanner = ::StringScanner.new(source.content)
       @frames = ::Array.new()
@@ -147,6 +186,8 @@ module Roupe
     end
 
     def next_token(mode)
+
+
       unless ::Roupe::Lexer::MODES.include?(mode)
         raise ::ArgumentError.new("unknown mode: #{mode.inspect}")
       end
@@ -164,7 +205,7 @@ module Roupe
 
       if @scanner.eos?
         if frame
-          raise_unterminated(frame)
+          raise unterminated(frame)
         end
         return make_token(:eof, start, space)
       end
@@ -189,7 +230,7 @@ module Roupe
         lex_word(mode) || lex_variable(start) || lex_number(start) || lex_quote(mode, start, space) ||
         lex_colon(mode, start) || lex_operator(mode, start)
       unless ty
-        raise_unexpected_character(start)
+        raise unexpected_character(start)
       end
 
       make_token(ty, start, space)
@@ -203,6 +244,7 @@ module Roupe
     end
 
     def restore(state)
+
       @scanner.pos = state.pos
       @frames = state.frames.dup
       @last_type = state.last_type
@@ -224,10 +266,11 @@ module Roupe
     end
 
     private def make_token(ty, start, space)
+
       @last_type = ty
       ::Roupe::Token.new(
         type: ty,
-        value: @source.content.byteslice(start, @scanner.pos - start),
+        value: @source.slice(start, @scanner.pos),
         location: location(start, @scanner.pos),
         space_before: space
       )
@@ -238,9 +281,11 @@ module Roupe
     end
 
     private def skip_space
+
       skipped = false
       start = @scanner.pos
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
+
         skipped = true
       end
       check_heredoc_line(start, @scanner.pos)
@@ -249,6 +294,7 @@ module Roupe
 
     # The line of a heredoc ends with a line break of its own, after which its body starts
     private def check_heredoc_line(start, pos)
+
       line_end = @heredoc_line_end
       if line_end && start <= line_end && line_end < pos
         raise ::Roupe::SyntaxError.new("the line of a heredoc must end before its body".freeze, location(line_end, line_end + 1))
@@ -302,6 +348,7 @@ module Roupe
     end
 
     private def lex_variable(start)
+
       if @scanner.skip(/@[A-Za-z_][A-Za-z0-9_]*/)
         return :ivar
       end
@@ -315,6 +362,7 @@ module Roupe
     end
 
     private def lex_number(start)
+
       ty =
         if @scanner.skip(::Roupe::Lexer::FLOAT)
           :float
@@ -387,6 +435,7 @@ module Roupe
     end
 
     private def lex_operator(mode, start)
+
       unicode = @scanner.scan(::Roupe::Lexer::UNICODE_SYMBOL)
       if unicode
         return bracket(unicode.to_sym, start)
@@ -443,11 +492,12 @@ module Roupe
     end
 
     private def lex_percent_start(start)
+
       unless @scanner.scan(::Roupe::Lexer::PERCENT_START)
         return nil
       end
-      kind = @scanner[1]
-      opener = @scanner[2]
+      kind = group(1)
+      opener = group(2)
 
       case kind
       when "q".freeze
@@ -473,7 +523,17 @@ module Roupe
       end
     end
 
+    # The text of a group of the pattern that the scanner matched last, which the pattern has wherever it matches
+    private def group(index)
+      text = @scanner[index]
+      unless text
+        raise "the group #{index} of the last match is not there"
+      end
+      text
+    end
+
     private def lex_character
+
       if @scanner.skip(::Roupe::Lexer::CHARACTER)
         return :character
       end
@@ -483,7 +543,7 @@ module Roupe
       nil
     end
 
-    private def push_literal(start, opener, interpolate, regexp, words)
+    private def push_literal(start, opener, interpolate, regexp, words); opener.freeze
       terminator = ::Roupe::Lexer::PERCENT_PAIRS[opener] || opener
 
       excluded = "\\\\".freeze + ::Regexp.escape(terminator)
@@ -513,15 +573,18 @@ module Roupe
     end
 
     private def next_literal_part(frame)
+
+
       start = @scanner.pos
       ty = lex_literal_part(frame)
       unless ty
-        raise_unterminated(frame)
+        raise unterminated(frame)
       end
       make_token(ty, start, false)
     end
 
     private def lex_literal_part(frame)
+
       start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
         check_heredoc_line(start, @scanner.pos)
@@ -561,6 +624,7 @@ module Roupe
     end
 
     private def lex_interpolation_begin
+
       start = @scanner.pos
       if @scanner.skip(/#\{/)
         @frames.push(::Roupe::Lexer::InterpolationFrame.new(start_pos: start, depth: 0))
@@ -575,6 +639,8 @@ module Roupe
     # `<<~EOS`, `<<~'EOS'` without escapes and interpolation, or `<<~"EOS"`. The body is read first, from the line after
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
     private def lex_heredoc_start(start, space)
+
+
       if @scanner.check(/<<[~\-]?`/)
         raise ::Roupe::SyntaxError.new("command literals are not supported".freeze, location(start, start + 3))
       end
@@ -612,6 +678,8 @@ module Roupe
     # A run of the characters of a line of the body of a heredoc, with its line break, an interpolation, or the line
     # of the name, which ends the body: its token has the location of the body and of the name
     private def next_heredoc_part(frame)
+
+
       start = @scanner.pos
       content = @source.content
       line_start = start == frame.body_start || content.getbyte(start - 1) == 10
@@ -627,7 +695,7 @@ module Roupe
           @last_type = :string_end
           return ::Roupe::Token.new(
             type: :string_end,
-            value: content.byteslice(frame.body_start, name_end - frame.body_start),
+            value: @source.slice(frame.body_start, name_end),
             location: location(frame.body_start, name_end),
             space_before: false
           )
@@ -651,7 +719,7 @@ module Roupe
       make_token(:string_content, start, false)
     end
 
-    private def raise_unterminated(frame)
+    private def unterminated(frame)
       message =
         case frame
         when ::Roupe::Lexer::LiteralFrame
@@ -661,10 +729,10 @@ module Roupe
         else
           "unterminated `⟦`".freeze
         end
-      raise ::Roupe::SyntaxError.new(message, location(frame.start_pos, @scanner.pos))
+      ::Roupe::SyntaxError.new(message, location(frame.start_pos, @scanner.pos))
     end
 
-    private def raise_unexpected_character(start)
+    private def unexpected_character(start)
       char = @scanner.check(/./m) || "".freeze
       confusable = ::Roupe::Lexer::CONFUSABLES[char]
       message =
@@ -673,7 +741,7 @@ module Roupe
         else
           format("unexpected character `%s` (U+%04X)".freeze, char, char.ord)
         end
-      raise ::Roupe::SyntaxError.new(message, location(start, start + char.bytesize))
+      ::Roupe::SyntaxError.new(message, location(start, start + char.bytesize))
     end
   end
 end

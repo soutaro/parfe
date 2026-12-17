@@ -10,6 +10,8 @@ module Roupe
     # A proof that no check has read for `DAYS` days is removed. The errors of the files are not reported: a cache that
     # cannot be read has nothing, and one that cannot be written keeps nothing.
     class Cache
+
+
       # The days that a proof is kept after a check read it last
       DAYS = 30
 
@@ -17,7 +19,7 @@ module Roupe
       DAY = 86_400
 
       def initialize(directory)
-        @directory = directory
+        @directory = (directory.dup.freeze).freeze
       end
 
       # What is kept of the task of the key, which is read now, or nil of a task that is not kept
@@ -67,7 +69,7 @@ module Roupe
       end
 
       private def path(key)
-        ::File.join(@directory, "proved".freeze, key[0, 2], key[2..])
+        ::File.join(@directory, "proved".freeze, key[0, 2] || "".freeze, key[2..] || "".freeze)
       end
     end
   end

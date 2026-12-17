@@ -6,6 +6,11 @@ module Roupe
     # or a result: an object of one of them can be shared while it has an owner. It is read from the bodies of all the
     # methods, once, where the declarations are read.
     class SelfGivers
+
+
+      # How deep the syntax is read: a type or a body deeper than it is read as one that gives `self`
+      DEPTH = 10_000
+
       def initialize(definitions)
         @definitions = definitions
       end
@@ -17,7 +22,7 @@ module Roupe
         @definitions.class_definitions.each do |definition|
           definition.methods.each do |name, method|
             nodes = method.overload_nodes || [method.node].freeze
-            if nodes.any? { |node| node ? self_type_in?(node.return_type) || self_type_in?(node.parameters) : false }
+            if nodes.any? { |node| node ? self_type_in?(node.return_type, ::Roupe::TypeChecker::SelfGivers::DEPTH) || self_type_in?(node.parameters, ::Roupe::TypeChecker::SelfGivers::DEPTH) : false }
               handing[name] = true
             end
           end
@@ -28,20 +33,24 @@ module Roupe
             found << definition.name
           end
         end
-        found
+        (found.freeze).freeze
       end
 
-      # Whether the type `self` is in the types of the syntax
-      private def self_type_in?(value)
+      # Whether the type `self` is in the types of the syntax, as deep as `depth`
+      private def self_type_in?(value, depth)
+
+        if depth <= 0
+          return true
+        end
         case value
         when ::Roupe::AST::Types::Self
           true
         when ::Array
-          value.any? { |element| self_type_in?(element) }
+          value.any? { |element| self_type_in?(element, depth - 1) }
         when ::Roupe::Location
           false
         when ::Data
-          value.to_h.values.any? { |field| self_type_in?(field) }
+          value.to_h.values.any? { |field| self_type_in?(field, depth - 1) }
         else
           false
         end
@@ -54,14 +63,18 @@ module Roupe
           return false
         end
         # `self` at the end of a method that returns `self` is the receiver, as its caller has it
-        if node.return_type.is_a?(::Roupe::AST::Types::Self) && body.is_a?(::Roupe::AST::StatementsNode) && body.body[-1].is_a?(::Roupe::AST::SelfNode)
-          return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing) }
+        if node.return_type.is_a?(::Roupe::AST::Types::Self) && body.is_a?(::Roupe::AST::StatementsNode) && body.body.last.is_a?(::Roupe::AST::SelfNode)
+          return body.body.take(body.body.size - 1).any? { |statement| self_given?(statement, handing, ::Roupe::TypeChecker::SelfGivers::DEPTH) }
         end
-        self_given?(body, handing)
+        self_given?(body, handing, ::Roupe::TypeChecker::SelfGivers::DEPTH)
       end
 
-      # Whether `self` is a value in the code, and not only the receiver of calls
-      private def self_given?(value, handing)
+      # Whether `self` is a value in the code, and not only the receiver of calls, as deep as `depth`
+      private def self_given?(value, handing, depth)
+
+        if depth <= 0
+          return true
+        end
         case value
         when ::Roupe::AST::SelfNode
           true
@@ -70,13 +83,16 @@ module Roupe
           if (receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)) && handing.key?(value.name)
             return true
           end
-          value.to_h.any? { |name, field| !(name == :receiver && receiver.is_a?(::Roupe::AST::SelfNode)) && self_given?(field, handing) }
+          value.to_h.to_a.any? do |entry|
+            name, field = entry
+            !(name == :receiver && receiver.is_a?(::Roupe::AST::SelfNode)) && self_given?(field, handing, depth - 1)
+          end
         when ::Array
-          value.any? { |element| self_given?(element, handing) }
+          value.any? { |element| self_given?(element, handing, depth - 1) }
         when ::Roupe::Location
           false
         when ::Data
-          value.to_h.values.any? { |field| self_given?(field, handing) }
+          value.to_h.values.any? { |field| self_given?(field, handing, depth - 1) }
         else
           false
         end

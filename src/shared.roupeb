@@ -1,0 +1,237 @@
+# shareable_constant_value: literal
+
+module Roupe
+  module Shared
+    class Table
+      let @entries :: own Hash⟨K, V⟩
+
+      def initialize
+        @entries = new Hash⟨K, V⟩()
+      end
+
+      def [](key)
+        @entries[key]
+      end
+
+      def fetch(key)
+        @entries.fetch(key)
+      end
+
+      def key?(key)
+        @entries.key?(key)
+      end
+
+      def size
+        @entries.size
+      end
+
+      def empty?
+        @entries.empty?
+      end
+
+      def keys
+        @entries.keys
+      end
+
+      def values
+        @entries.values
+      end
+
+      def to_h
+        @entries.dup
+      end
+
+      def []=(key, value)
+        @entries[key] = value
+      end
+
+      def delete(key)
+        @entries.delete(key)
+      end
+
+      def clear
+        @entries.clear
+      end
+    end
+
+    class Log
+      let @elements :: own Array⟨T⟩
+
+      def initialize
+        @elements = new Array⟨T⟩()
+      end
+
+      def size
+        @elements.size
+      end
+
+      def empty?
+        @elements.empty?
+      end
+
+      def to_a
+        @elements.dup
+      end
+
+      def include?(element)
+        @elements.include?(element)
+      end
+
+      def fetch(index)
+        @elements.fetch(index)
+      end
+
+      def <<(element)
+        @elements << element
+      end
+
+      def replace(index, element)
+        if 0 <= index && index < @elements.size
+          @elements[index] = element
+        end
+      end
+
+      def delete_at(index)
+        @elements.delete_at(index)
+      end
+
+      def truncate(count)
+        let taken = @elements.drop(count)
+        let length = @elements.size - count
+        if length > 0
+          @elements.slice!(count, length)
+        end
+        taken
+      end
+    end
+
+    class Counter
+      var @count :: Integer
+
+      def initialize
+        @count = 0
+      end
+
+      def value
+        @count
+      end
+
+      def count_up
+        modifies @count
+        @count += 1
+        @count
+      end
+
+      def set(value)
+        modifies @count
+        @count = value
+      end
+    end
+
+    class Pipe
+      let @command :: frozen Array⟨frozen String⟩
+      let @prelude :: frozen String
+      var @io :: IO?
+      var @failure :: frozen String?
+
+      # The most lines of an answer, which the program writes before the line that ends it
+      LINES = 10_000_000 :: Integer
+
+      def initialize(command, prelude)
+        @command = command
+        @prelude = prelude
+        @io = nil
+        @failure = nil
+      end
+
+      def ask(text, ending)
+        modifies @io, @failure
+        let io = start
+        unless io
+          return nil
+        end
+        let lines = new Array⟨String⟩()
+        begin
+          io.write(text)
+          io.flush
+          var line = io.gets
+          var left = LINES
+          while line && line.chomp != ending && left > 0
+            decreases left
+            left -= 1
+            lines << line.chomp
+            line = io.gets
+          end
+          if line && left > 0
+            return lines
+          end
+          stop(io, lines.join("\n"))
+          nil
+        rescue IOError, SystemCallError => error
+          stop(io, error.message)
+          nil
+        end
+      end
+
+      def tell(text)
+        modifies @io, @failure
+        let io = @io
+        if io
+          begin
+            io.write(text)
+            io.flush
+          rescue IOError, SystemCallError => error
+            stop(io, error.message)
+          end
+        end
+      end
+
+      def failure
+        @failure
+      end
+
+      def close
+        modifies @io
+        let io = @io
+        @io = nil
+        if io
+          begin
+            io.close
+          rescue IOError, SystemCallError
+            # The program has stopped
+            nil
+          end
+        end
+      end
+
+      private def start → IO?
+        modifies @io, @failure
+        let current = @io
+        if current || @failure
+          return current
+        end
+        begin
+          let io = IO.popen(@command, "r+")
+          io.write(@prelude)
+          @io = io
+          io
+        rescue IOError, SystemCallError => error
+          @failure = "cannot run `#{@command.join(" ")}`: #{error.message}".freeze
+          nil
+        end
+      end
+
+      # The program does not answer any more, after `output`
+      private def stop(io :: IO, output :: view String) → void
+        modifies @io, @failure
+        @io = nil
+        @failure = output.empty? ? "`#{@command.join(" ")}` stopped".freeze : "`#{@command.join(" ")}` stopped: #{output}".freeze
+        begin
+          io.close
+        rescue IOError, SystemCallError
+          nil
+        end
+      end
+    end
+  end
+end

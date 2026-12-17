@@ -2,6 +2,10 @@
 
 module Roupe
   class CLI
+
+
+
+
     USAGE = <<~TEXT.freeze
       Usage: roupe <command>
 
@@ -22,7 +26,8 @@ module Roupe
 
     # What `check` and `review` are given: the number of the Ractors that check, whether the proofs of the checks
     # before are read, and the other arguments
-    Checking = ::Data.define(:jobs, :cached, :paths)
+    ::Roupe::CLI::Checking = ::Data.define(:jobs, :cached, :paths); class ::Roupe::CLI::Checking; def initialize(jobs:, cached:, paths:) = super(jobs: jobs, cached: cached, paths: paths.freeze)
+    end
 
     # The directory where `check` keeps what it has proved, for the checks after it: `roupe` in the directory of
     # `XDG_CACHE_HOME`, or in `.cache` of the home directory. `variables` are those of the environment. It is nil
@@ -40,13 +45,15 @@ module Roupe
     end
 
     # `cache` is the directory where `check` keeps what it has proved, and nil keeps nothing
-    def initialize(stdout:, stderr:, cache: nil)
+    def initialize(stdout:, stderr:, cache: nil); cache.freeze
       @stdout = stdout
       @stderr = stderr
-      @cache = cache
+      @cache = (cache).freeze
     end
 
     def run(argv)
+
+
       case argv.first
       when "build".freeze
         run_build(argv.drop(1))
@@ -70,6 +77,8 @@ module Roupe
     end
 
     private def run_build(arguments)
+
+
       unless arguments.size <= 1
         @stderr.puts "Usage: roupe build [CONFIG]".freeze
         return 1
@@ -83,7 +92,7 @@ module Roupe
       count = built.files.size
       @stdout.puts "Wrote #{count} #{count == 1 ? "file".freeze : "files".freeze} to #{project.relative(project.output)}"
       0
-    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
@@ -97,6 +106,7 @@ module Roupe
       paths = ::Array.new()
       index = 0
       while index < arguments.size
+
         argument = arguments.fetch(index)
         if argument == "-j".freeze || argument == "--jobs".freeze
           number = arguments[index + 1]
@@ -119,6 +129,8 @@ module Roupe
     # A method body, a lemma, or a measure that a check before proved, with the same declarations, the same checker,
     # and the same Z3, is not proved again: what is proved is kept in the files of the directory of the cache
     private def run_check(arguments)
+
+
       checking = checking(arguments)
       unless checking && checking.paths.size <= 1
         @stderr.puts "Usage: roupe check [-j N] [--no-cache] [CONFIG]".freeze
@@ -144,7 +156,7 @@ module Roupe
         @stdout.puts "#{diagnostics.size} #{diagnostics.size == 1 ? "error".freeze : "errors".freeze}"
         1
       end
-    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
@@ -153,6 +165,8 @@ module Roupe
     # the command fails. It proves everything, and reads no proof of a check before, so what a person reviews is
     # proved whatever the files of the cache are.
     private def run_review(arguments)
+
+
       checking = checking(arguments)
       unless checking && checking.cached && checking.paths.size <= 1
         @stderr.puts "Usage: roupe review [-j N] [CONFIG]".freeze
@@ -174,19 +188,20 @@ module Roupe
       end
       ::Roupe::Review.new(project, loaded, checked).lines.each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
-    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
 
     private def run_format(paths)
+
       unless paths.size == 1
         @stderr.puts "Usage: roupe format FILE".freeze
         return 1
       end
-      path = paths[0]
+      path = paths.fetch(0)
       content = ::File.read(path, encoding: "UTF-8".freeze)
-      parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path), specification: path.end_with?(".roupe".freeze))
+      parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path.dup), specification: path.end_with?(".roupe".freeze))
       @stdout.print ::Roupe::Formatter.format(parsed)
       0
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError => error

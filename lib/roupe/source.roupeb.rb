@@ -1,11 +1,12 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ::Roupe::Source = ::Data.define(:name, :content, :line_starts); class ::Roupe::Source; def initialize(**fields); super(**fields, line_starts: fields.fetch(:line_starts).freeze); end
-    def self.from_string(content, name:)
+  ::Roupe::Source = ::Data.define(:name, :content, :line_starts); class ::Roupe::Source; def initialize(name:, content:, line_starts:) = super(name: name.freeze, content: content.freeze, line_starts: line_starts.freeze)
+    def self.from_string(content, name:); content.freeze; name.freeze
       line_starts = [0].freeze.dup
       index = content.byteindex("\n".freeze)
       while index
+
         line_starts << index + 1
         index = content.byteindex("\n".freeze, index + 1)
       end
@@ -20,8 +21,17 @@ module Roupe
 
     # The 0-origin column of the byte offset, counted in characters
     def column(pos)
-      start = line_starts[line(pos) - 1]
-      content.byteslice(start, pos - start).length
+      start = line_starts.fetch(line(pos) - 1)
+      slice(start, pos).length
+    end
+
+    # The text between two byte offsets
+    def slice(start_pos, end_pos)
+      text = content.byteslice(start_pos, end_pos - start_pos)
+      unless text
+        raise "#{name} has no bytes from #{start_pos} to #{end_pos}"
+      end
+      text
     end
 
     def inspect
@@ -32,7 +42,7 @@ module Roupe
   # Byte offsets in the source
   ::Roupe::Location = ::Data.define(:source, :start_pos, :end_pos); class ::Roupe::Location
     def text
-      source.content.byteslice(start_pos, end_pos - start_pos)
+      source.slice(start_pos, end_pos)
     end
 
     def start_line

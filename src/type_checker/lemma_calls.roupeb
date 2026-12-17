@@ -5,14 +5,18 @@ module Roupe
     # The lemmas that call each other in their proofs, by `assert φ by L(a)`: a group, of which each call is the
     # hypothesis of an induction, whose `decreases` decreases
     class LemmaCalls
-      def initialize(definitions)
+      let @definitions :: Definitions
+      var @groups :: Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨LemmaDefinition⟩⟩?
+
+      def initialize(definitions :: Definitions) → void
         @definitions = definitions
         @groups = nil
       end
 
       # The lemmas of the group of the lemma, in the order they are declared, or nil when it does not call itself
-      def group(definition)
-        groups = @groups
+      def group(definition :: LemmaDefinition) → frozen Array⟨LemmaDefinition⟩?
+        modifies @groups
+        var groups = @groups
         unless groups
           groups = groups_of_lemmas
           @groups = groups
@@ -22,42 +26,52 @@ module Roupe
 
       # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
       # names of their lemmas
-      private def groups_of_lemmas
-        definitions = @definitions.lemma_definitions
-        calls = new Hash()
+      private def groups_of_lemmas → fresh Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨LemmaDefinition⟩⟩
+        let definitions = @definitions.lemma_definitions
+        let numbers = new Hash⟨frozen Array⟨Symbol⟩, Integer⟩()
+        (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
+        let edges = new Array⟨frozen Array⟨Integer⟩⟩()
         definitions.each do |definition|
-          found = new Array()
-          collect(definition.node.body || [], definition, found)
-          calls[definition.name] = found.uniq { |callee| callee.name }
+          let found = new Array⟨LemmaDefinition⟩()
+          let body = definition.node.body
+          if body.is_a?(Array)
+            body.each { |statement| collect(statement, definition, found) }
+          end
+          let callees = new Array⟨Integer⟩()
+          found.each do |callee|
+            let number = numbers[callee.name]
+            if number && !callees.include?(number)
+              callees << number
+            end
+          end
+          edges << callees.freeze
         end
-        state = MeasureCalls::Tarjan.new(calls)
-        definitions.each { |definition| state.visit(definition) }
-        groups = new Hash()
-        state.components.each do |component|
-          first = component.fetch(0)
-          recursive = component.size > 1 || calls.fetch(first.name).any? { |callee| callee.name == first.name }
-          if recursive
-            ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
+        let groups = new Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨LemmaDefinition⟩⟩()
+        MeasureCalls::Tarjan.components(edges).each do |component|
+          let first = component.fetch(0)
+          if component.size > 1 || edges.fetch(first).include?(first)
+            let ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
-        groups
+        # The variable is read in a block, so it is not new there
+        groups.dup
       end
 
-      # The lemmas that the statements call
-      private def collect(statements, definition, found)
-        statements.each do |statement|
-          case statement
-          when AST::AssertNode
-            lemma_use = statement.lemma
-            callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
-            if callee
-              found << callee
-            end
-          when AST::ProofIfNode
-            collect(statement.then_body, definition, found)
-            collect(statement.else_body, definition, found)
+      # The lemmas that the statement calls
+      private def collect(statement :: AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode, definition :: LemmaDefinition, found :: Array⟨LemmaDefinition⟩) → void
+        modifies found
+        decreases statement
+        case statement
+        when AST::AssertNode
+          let lemma_use = statement.lemma
+          let callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
+          if callee
+            found << callee
           end
+        when AST::ProofIfNode
+          statement.then_body.each { |inner| collect(inner, definition, found) }
+          statement.else_body.each { |inner| collect(inner, definition, found) }
         end
       end
     end

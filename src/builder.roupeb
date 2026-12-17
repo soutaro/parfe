@@ -13,19 +13,23 @@ module Roupe
   # The files are compiled without type checking, which `roupe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
   class Builder
+    let @project :: Project
+
     # A Roupe file of the project. `name` is relative to the project, and `output` to the output directory.
-    Unit = ::Data.define(:name, :output, :program)
+    data Unit(name :: frozen String, output :: frozen String, program :: AST::ProgramNode)
+    end
 
     # The paths of the files written, and the errors
-    Result = ::Data.define(:files, :diagnostics)
+    data Result(files :: frozen Array⟨frozen String⟩, diagnostics :: frozen Array⟨Diagnostic⟩)
+    end
 
-    LOADER = "loader.rb"
+    LOADER = "loader.rb" :: frozen String
 
     # What `loader.rb` runs first. `puts`, `print`, `p`, and `warn` write to `$stdout` and `$stderr`, which raise
     # nothing in the proofs: where a write fails, as to a pipe whose reader is gone, the program stops, as it does on an
     # exception that is not checked, and no `rescue` or `ensure` clause sees the objects that a method left midway.
     # The block of a Ractor, which has streams of its own, installs them too.
-    STREAMS = <<~RUBY
+    STREAMS = <<~RUBY :: frozen String
       # A write to the standard output or the standard error that fails stops the program, as the proofs read it
       module Roupe
         class StandardStream
@@ -105,7 +109,7 @@ module Roupe
       ::Roupe::StandardStream.install(::STDOUT, ::STDERR)
     RUBY
 
-    def initialize(project)
+    def initialize(project :: Project) → void
       @project = project
     end
 
@@ -113,102 +117,164 @@ module Roupe
     # which are compiled. `programs` are the `extern` declarations, the specifications, and then the implementations
     # with their methods linked to the specifications by `linkage`, which the type checker reads, and `sources` are
     # the ones of the files of the project.
-    Loaded = ::Data.define(:environment, :programs, :sources, :linkage, :units, :diagnostics)
+    data Loaded(
+      environment :: Environment,
+      programs :: frozen Array⟨AST::ProgramNode⟩,
+      sources :: frozen Array⟨AST::ProgramNode⟩,
+      linkage :: Linker::Linkage,
+      units :: frozen Array⟨Unit⟩,
+      diagnostics :: frozen Array⟨Diagnostic⟩
+    )
+    end
 
-    SPECIFICATION = ".roupe"
-    IMPLEMENTATION = ".roupeb"
+    SPECIFICATION = ".roupe" :: frozen String
+    IMPLEMENTATION = ".roupeb" :: frozen String
 
-    def load
-      diagnostics = new Array()
-      environment = ::Roupe::Environment.new
-      programs = new Array()
-      externs = [::Roupe::Project::CORE] + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
-      externs.each do |path|
-        program = parse(path, true, diagnostics)
-        if program
-          environment.add(program)
-          programs << program
+    # A file of the project as it is read: its path, its name in the project, which the locations have, its text, and
+    # whether it is a specification
+    data Text(path :: frozen String, name :: frozen String, content :: frozen String, specification :: bool)
+    end
+
+    # The syntax tree of a file, or the error of its syntax
+    data Parsed(program :: AST::ProgramNode?, diagnostic :: Diagnostic?)
+    end
+
+    def load → Loaded
+      raises SystemCallError
+      diverges
+      let diagnostics = new Array⟨Diagnostic⟩()
+      let environment = new ::Roupe::Environment()
+      let programs = new Array⟨AST::ProgramNode⟩()
+      let externs = ([::Roupe::Project::CORE] :: frozen Array⟨view String⟩) + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
+      let specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
+      let implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
+      let texts = (
+        externs.map { |path| read(path, true) } + specification_files.map { |path| read(path, true) } +
+          implementation_files.map { |path| read(path, false) }
+      ).freeze
+      let parsed = parse_all(texts)
+      let units = new Array⟨Unit⟩()
+      let specifications = new Array⟨AST::ProgramNode⟩()
+      let implementations = new Array⟨AST::ProgramNode⟩()
+      texts.each_with_index do |text, index|
+        let outcome = parsed.fetch(index)
+        let diagnostic = outcome.diagnostic
+        if diagnostic
+          diagnostics << diagnostic
         end
-      end
-      units = new Array()
-      specifications = new Array()
-      files(@project.source, ::Roupe::Builder::SPECIFICATION).each do |path|
-        program = parse(path, true, diagnostics)
+        let program = outcome.program
         if program
-          environment.add(program)
-          specifications << program
-          units << unit(path, program)
-        end
-      end
-      implementations = new Array()
-      files(@project.source, ::Roupe::Builder::IMPLEMENTATION).each do |path|
-        program = parse(path, false, diagnostics)
-        if program
-          environment.add_implementation(program)
-          implementations << program
-          units << unit(path, program)
+          if index < externs.size
+            environment.add(program)
+            programs << program
+          elsif text.specification
+            environment.add(program)
+            specifications << program
+            units << unit(text.path, program)
+          else
+            environment.add_implementation(program)
+            implementations << program
+            units << unit(text.path, program)
+          end
         end
       end
       diagnostics.concat(environment.diagnostics)
-      linked = ::Roupe::Linker.link(specifications, implementations)
+      let linked = ::Roupe::Linker.link(specifications, implementations)
       diagnostics.concat(linked.diagnostics)
-      sources = specifications + linked.implementations
-      ::Roupe::Builder::Loaded.new(
-        environment: environment, programs: programs + sources, sources: sources, linkage: linked.linkage, units: units,
-        diagnostics: diagnostics
+      let sources = specifications + linked.implementations
+      new ::Roupe::Builder::Loaded(
+        environment: environment, programs: programs + sources, sources: sources, linkage: linked.linkage, units: units.dup,
+        diagnostics: diagnostics.dup
       )
     end
 
-    private def unit(path, program)
-      output = path.delete_prefix(@project.source + "/") + ".rb"
-      ::Roupe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
+    private pure def unit(path :: view String, program :: AST::ProgramNode) → Unit
+      let output = path.delete_prefix(@project.source + "/") + ".rb"
+      new ::Roupe::Builder::Unit(name: @project.relative(path), output: output, program: program)
     end
 
-    def build
-      loaded = load
-      environment = loaded.environment
-      units = loaded.units
-      diagnostics = loaded.diagnostics.dup
+    def build → Result
+      raises SystemCallError
+      diverges
+      let loaded = load
+      let environment = loaded.environment
+      let units = loaded.units
+      let diagnostics = loaded.diagnostics.dup
       unless diagnostics.empty?
-        return ::Roupe::Builder::Result.new(files: [], diagnostics: diagnostics)
+        return new ::Roupe::Builder::Result(files: [], diagnostics: diagnostics.dup)
       end
 
-      freezing = ::Roupe::Emitter.freezing(units.map { |unit| unit.program }, loaded.linkage)
-      results = units.map { |unit| ::Roupe::Emitter.emit(environment, unit.program, freezing) }
+      let freezing = ::Roupe::Emitter.freezing(units.map { |unit| unit.program }, loaded.linkage)
+      let results = units.map { |unit| ::Roupe::Emitter.emit(environment, unit.program, freezing) }
       results.each { |compiled| diagnostics.concat(compiled.diagnostics) }
-      order = load_order(units, results, environment, diagnostics)
+      let order = load_order(units, results, environment, diagnostics)
       unless diagnostics.empty?
-        return ::Roupe::Builder::Result.new(files: [], diagnostics: diagnostics)
+        return new ::Roupe::Builder::Result(files: [], diagnostics: diagnostics.dup)
       end
 
-      files = order.map do |index|
-        path = ::File.join(@project.output, units[index].output)
+      let files = order.map do |index|
+        let path = ::File.join(@project.output, units.fetch(index).output).freeze
         ::FileUtils.mkdir_p(::File.dirname(path))
-        ::File.write(path, results[index].ruby)
+        ::File.write(path, results.fetch(index).ruby)
         path
       end
-      features = results.flat_map do |compiled|
+      let features = results.flat_map do |compiled|
         compiled.references.filter_map do |path|
-          declaration = environment.declaration(path)
+          let declaration = environment.declaration(path)
           declaration && declaration.extern ? declaration.feature : nil
         end
       end
-      loader = ::File.join(@project.output, ::Roupe::Builder::LOADER)
+      let loader = ::File.join(@project.output, ::Roupe::Builder::LOADER).freeze
       ::FileUtils.mkdir_p(@project.output)
-      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units[index].output }))
-      ::Roupe::Builder::Result.new(files: files + [loader], diagnostics: [])
+      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units.fetch(index).output }))
+      new ::Roupe::Builder::Result(files: files + [loader], diagnostics: [])
     end
 
-    private def files(directory, suffix)
+    private def files(directory :: view String, suffix :: view String) → fresh Array⟨String⟩
       ::Dir.glob("**/*#{suffix}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
-    private def parse(path, specification, diagnostics)
-      source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8"), name: @project.relative(path))
-      ::Roupe::Parser.parse(source, specification: specification).program
+    private def read(path :: view String, specification :: bool) → Text
+      raises SystemCallError
+      new ::Roupe::Builder::Text(
+        path: path.dup, name: @project.relative(path), content: ::File.read(path, encoding: "UTF-8"), specification: specification
+      )
+    end
+
+    # The files parsed at the same time in Ractors, as many as the processors, which take the files from the largest in
+    # turn: the syntax trees are frozen, and the Ractors give them as they are
+    private def parse_all(texts :: frozen Array⟨Text⟩) → fresh Array⟨Parsed⟩
+      diverges
+      let count = [::Etc.nprocessors, texts.size].min || 1
+      if count <= 1
+        return texts.map { |text| Builder.parse(text) }
+      end
+      let order = (0...texts.size).to_a.sort_by { |index| [-texts.fetch(index).content.bytesize, index] }
+      let positions = new Hash⟨Integer, Integer⟩()
+      order.each_with_index { |index, position| positions[index] = position }
+      # Ruby warns once that the Ractors are experimental, which is not about the program that is built
+      let experimental = Warning[:experimental]
+      Warning[:experimental] = false
+      let ractors =
+        begin
+          (0...count).map do |number|
+            let taken = order.select { |index| positions.fetch(index) % count == number }.freeze
+            ractor [texts, taken] { taken.map { |index| [index, Builder.parse(texts.fetch(index))] :: [Integer, Parsed] } }
+          end
+        ensure
+          Warning[:experimental] = experimental
+        end
+      let found = new Hash⟨Integer, Parsed⟩()
+      ractors.each { |worker| worker.value.each { |index, parsed| found[index] = parsed } }
+      (0...texts.size).map { |index| found.fetch(index) }
+    end
+
+    # The syntax tree of the file, or the error of its syntax
+    pure def self.parse(text :: Text) → Parsed
+      let source = ::Roupe::Source.from_string(text.content, name: text.name)
+      new ::Roupe::Builder::Parsed(program: ::Roupe::Parser.parse(source, specification: text.specification).program, diagnostic: nil)
     rescue ::Roupe::SyntaxError => error
-      diagnostics << ::Roupe::Diagnostic.new(message: error.message, location: error.location)
-      nil
+      new ::Roupe::Builder::Parsed(program: nil, diagnostic: new ::Roupe::Diagnostic(message: error.message.dup, location: error.location))
     end
 
     # The indexes of the units, each after the ones it needs when it is loaded.
@@ -218,38 +284,62 @@ module Roupe
     # definition: opening creates the namespace too. A class is created after its superclass and the modules that it
     # mixes in, without their methods, which an object finds when it is called; but the code in the body of a class in
     # an implementation can call the methods that the class has from them, so it needs their implementations too.
-    private def load_order(units, results, environment, diagnostics)
-      indexes = new Hash()
+    private def load_order(units :: view Array⟨Unit⟩, results :: view Array⟨Emitter::Result⟩, environment :: Environment, diagnostics :: Array⟨Diagnostic⟩) → Array⟨Integer⟩
+      modifies diagnostics
+      let indexes = new Hash⟨frozen String, Integer⟩()
       units.each_with_index { |unit, index| indexes[unit.name] = index }
-      ancestors = new Hash()
+      let ancestors = new Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩()
       results.each do |compiled|
-        compiled.ancestors.each { |pair| (ancestors[pair[0]] ||= new Array()) << pair[1] }
-      end
-      dependencies = results.each_with_index.map do |compiled, index|
-        used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
-        created = compiled.ancestors.map { |pair| creating(pair[1], environment, indexes) }
-        implementation = units[index].name.end_with?(::Roupe::Builder::IMPLEMENTATION)
-        opened = compiled.namespaces.flat_map do |path|
-          inherited = implementation ? (ancestors[path] || []).flat_map { |ancestor| with_methods(ancestor, environment, indexes) } : []
-          [defining(path, environment, indexes)] + inherited
+        compiled.ancestors.each do |pair|
+          let created, ancestor = pair
+          ancestors[created] = ((ancestors[created] || ([] :: frozen Array⟨frozen Array⟨Symbol⟩⟩)) + [ancestor]).freeze
         end
-        (used + created + opened).compact.uniq - [index]
+      end
+      let dependencies = (0...results.size).map do |index|
+        let compiled = results.fetch(index)
+        let used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
+        let created = compiled.ancestors.filter_map do |pair|
+          let _created, ancestor = pair
+          creating(ancestor, environment, indexes)
+        end
+        let implementation = units.fetch(index).name.end_with?(::Roupe::Builder::IMPLEMENTATION)
+        let opened = compiled.namespaces.flat_map do |path|
+          let found = new Array⟨Integer⟩()
+          let defined = defining(path, environment, indexes)
+          if defined
+            found << defined
+          end
+          if implementation
+            (ancestors[path] || ([] :: frozen Array⟨frozen Array⟨Symbol⟩⟩)).each { |ancestor| found.concat(with_methods(ancestor, environment, indexes)) }
+          end
+          found
+        end
+        (used + created + opened).uniq - [index]
       end
 
-      order = new Array()
-      remaining = (0...units.size).to_a
-      until remaining.empty?
-        ready = remaining.find { |index| dependencies[index].all? { |dependency| order.include?(dependency) } }
+      let order = new Array⟨Integer⟩()
+      let remaining = (0...units.size).to_a
+      # Each round takes one unit
+      var rounds = units.size
+      while rounds > 0 && !remaining.empty?
+        decreases rounds
+        rounds -= 1
+        let ready = remaining.find { |index| dependencies.fetch(index).all? { |dependency| order.include?(dependency) } }
         if ready.nil?
-          # Every remaining unit needs another remaining one, so following them reaches a cycle
-          path = [remaining[0]].dup
-          until path.count(path[-1]) > 1
-            path << (dependencies[path[-1]].find { |dependency| remaining.include?(dependency) } || path[-1])
+          # Every remaining unit needs another remaining one, so following them reaches a cycle, after as many steps
+          # as there are remaining units at most
+          let path = [remaining.fetch(0)].dup
+          var steps = remaining.size
+          while steps > 0 && path.count(path.fetch(-1)) <= 1
+            decreases steps
+            steps -= 1
+            let last = path.fetch(-1)
+            path << (dependencies.fetch(last).find { |dependency| remaining.include?(dependency) } || last)
           end
-          cycle = path.drop(path.index(path[-1]) || 0)
-          diagnostics << ::Roupe::Diagnostic.new(
-            message: "the files need each other when they are loaded: #{cycle.map { |index| units[index].name }.join(" → ")}",
-            location: units[cycle[0]].program.location
+          let cycle = path.drop(path.index(path.fetch(-1)) || 0)
+          diagnostics << new ::Roupe::Diagnostic(
+            message: "the files need each other when they are loaded: #{cycle.map { |index| units.fetch(index).name }.join(" → ")}",
+            location: units.fetch(cycle.fetch(0)).program.location
           )
           return order
         end
@@ -260,25 +350,25 @@ module Roupe
     end
 
     # The index of the file that defines the class, module, or constant of the program, or nil
-    private def defining(path, environment, indexes)
-      declaration = environment.declaration(path)
+    private pure def defining(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → Integer?
+      let declaration = environment.declaration(path)
       declaration && declaration.definition && !declaration.extern ? indexes[declaration.location.source.name] : nil
     end
 
     # The index of the file that creates the constant of the program, or nil
-    private def creating(path, environment, indexes)
-      declaration = environment.declaration(path)
+    private pure def creating(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → Integer?
+      let declaration = environment.declaration(path)
       declaration && !declaration.extern ? indexes[declaration.location.source.name] : nil
     end
 
     # The indexes of the file that creates the constant of the program and of the files that implement it
-    private def with_methods(path, environment, indexes)
-      created = creating(path, environment, indexes)
-      created ? [created] + environment.implementations(path).map { |name| indexes[name] } : []
+    private pure def with_methods(path :: view Array⟨Symbol⟩, environment :: Environment, indexes :: view Hash⟨frozen String, Integer⟩) → fresh Array⟨Integer⟩
+      let created = creating(path, environment, indexes)
+      created ? [created] + environment.implementations(path).filter_map { |name| indexes[name] } : new Array⟨Integer⟩()
     end
 
-    private def loader_source(features, outputs)
-      lines = ["# Generated by Roupe: requires the files, each after the ones it needs when it is loaded", "", ::Roupe::Builder::STREAMS.chomp].dup
+    private pure def loader_source(features :: view Array⟨frozen String⟩, outputs :: view Array⟨frozen String⟩) → fresh String
+      let lines = (["# Generated by Roupe: requires the files, each after the ones it needs when it is loaded", "", ::Roupe::Builder::STREAMS.chomp] :: frozen Array⟨view String⟩).dup
       unless features.empty?
         lines << ""
         features.each { |feature| lines << "require #{feature.inspect}" }

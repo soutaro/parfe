@@ -11,13 +11,17 @@ module Roupe
     # With `bodies`, the bodies of the methods and the proofs of the lemmas are written, as of the code of a task.
     # Without it, as of the declarations, one that is not left out is an error of the checker, which stops.
     class Fingerprint
+
+
+
+
+
       def initialize(environment, bodies)
         @environment = environment
         @bodies = bodies
         @text = ::String.new(capacity: 4096, encoding: ::Encoding::BINARY)
-        # Whether each file is an implementation
+        # Whether each file is an implementation, by its name
         @sources = ::Hash.new()
-        @sources.compare_by_identity
       end
 
       # The digest of what is written
@@ -25,7 +29,20 @@ module Roupe
         ::Digest::SHA256.hexdigest(@text)
       end
 
+      # Writes the value, and returns the fingerprint
       def write(value)
+        write_value(value, ::Roupe::TypeChecker::Fingerprint::DEPTH)
+        self
+      end
+
+      # How deep a value is written: one that is deeper is an error of the checker, which stops
+      DEPTH = 100_000
+
+      private def write_value(value, depth)
+
+        if depth <= 0
+          raise "the value is deeper than #{::Roupe::TypeChecker::Fingerprint::DEPTH}"
+        end
         case value
         when nil
           @text << "n".freeze
@@ -34,7 +51,7 @@ module Roupe
         when false
           @text << "f".freeze
         when ::Symbol
-          name = value.name
+          name = value.to_s
           @text.append_as_bytes("y".freeze, name.bytesize.to_s, ":".freeze, name)
         when ::String
           @text.append_as_bytes("s".freeze, value.bytesize.to_s, ":".freeze, value)
@@ -44,54 +61,65 @@ module Roupe
           @text.append_as_bytes("r".freeze, value.to_s, ";".freeze)
         when ::Array
           @text.append_as_bytes("a".freeze, value.size.to_s, ":".freeze)
-          value.each { |element| write(element) }
+          elements = value.dup.freeze
+          elements.each { |element| write_value(element, depth - 1) }
         when ::Hash
           @text.append_as_bytes("h".freeze, value.size.to_s, ":".freeze)
-          value.each do |key, element|
-            write(key)
-            write(element)
+          entries = value.to_a.freeze
+          entries.each do |entry|
+            key, element = entry
+            write_value(key, depth - 1)
+            write_value(element, depth - 1)
           end
         when ::Roupe::Location
           write_source(value.source)
         when ::Roupe::AST::ElidedNode
           @text << "e".freeze
-        when ::Data
+        when ::Roupe::AST::DefNode, ::Roupe::AST::LemmaNode
           unless @bodies
             check_elided(value)
           end
-          write_fields(value.class.name, value.to_h.values)
-        when ::Roupe::TypeChecker::ClassDefinition
-          write_fields("class".freeze, value.contents)
+          write_fields(value.class.name || "".freeze, value.to_h.values, depth)
+        when ::Data
+          write_fields(value.class.name || "".freeze, value.to_h.values, depth)
+        when ::Roupe::Shared::Table
+          write_fields("table".freeze, [value.to_h].freeze, depth)
+        when ::Roupe::Shared::Log
+          write_fields("log".freeze, [value.to_a].freeze, depth)
+        when ::Roupe::Shared::Counter
+          write_fields("counter".freeze, [value.value].freeze, depth)
         when ::Roupe::TypeChecker::Definitions
-          write_fields("definitions".freeze, value.contents)
+          write_fields("definitions".freeze, value.contents, depth)
         when ::Roupe::Environment
-          write_fields("environment".freeze, value.contents)
-        else
+          write_fields("environment".freeze, value.contents, depth)
+        when ::Object
           raise "no digest of #{value.class}"
+        else
+          raise "no digest of the value".freeze
         end
-        self
       end
 
-      private def write_fields(name, fields)
+      private def write_fields(name, fields, depth); fields.freeze
+
+
         @text.append_as_bytes("d".freeze, name.bytesize.to_s, ":".freeze, name, fields.size.to_s, ":".freeze)
-        fields.each { |field| write(field) }
+        fields.each { |field| write_value(field, depth - 1) }
       end
 
       private def write_source(source)
-        known = @sources[source]
+        known = @sources[source.name]
         if known.nil?
           known = @environment.implementation_source?(source)
-          @sources[source] = known
+          @sources[source.name] = known
         end
         @text << (known ? "b".freeze : "l".freeze)
       end
 
       # The declarations have no body of a method and no proof of a lemma
       private def check_elided(node)
-        if (node.is_a?(::Roupe::AST::DefNode) || node.is_a?(::Roupe::AST::LemmaNode)) && node.body
-          unless node.body.is_a?(::Roupe::AST::ElidedNode)
-            raise "the body at #{node.location} is in the declarations"
-          end
+        body = node.body
+        if body && !body.is_a?(::Roupe::AST::ElidedNode)
+          raise "the body at #{node.location} is in the declarations"
         end
       end
     end

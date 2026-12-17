@@ -10,21 +10,23 @@ module Roupe
     # A proof that no check has read for `DAYS` days is removed. The errors of the files are not reported: a cache that
     # cannot be read has nothing, and one that cannot be written keeps nothing.
     class Cache
+      let @directory :: frozen String
+
       # The days that a proof is kept after a check read it last
-      DAYS = 30
+      DAYS = 30 :: Integer
 
       # The seconds of a day
-      DAY = 86_400
+      DAY = 86_400 :: Integer
 
-      def initialize(directory)
-        @directory = directory
+      def initialize(directory :: view String) → void
+        @directory = directory.dup.freeze
       end
 
       # What is kept of the task of the key, which is read now, or nil of a task that is not kept
-      def read(key)
-        path = path(key)
+      def read(key :: view String) → fresh String | nil
+        let path = path(key)
         begin
-          content = File.read(path, encoding: "UTF-8")
+          let content = File.read(path, encoding: "UTF-8")
         rescue SystemCallError
           return nil
         end
@@ -38,9 +40,9 @@ module Roupe
       end
 
       # The task of the key is proved, and `content` is kept of it. The file is whole when it has its name.
-      def store(key, content)
-        path = path(key)
-        partial = "#{path}.#{Process.pid}"
+      def store(key :: view String, content :: view String) → void
+        let path = path(key)
+        let partial = "#{path}.#{Process.pid}"
         FileUtils.mkdir_p(File.dirname(path))
         File.write(partial, content)
         File.rename(partial, path)
@@ -49,8 +51,8 @@ module Roupe
       end
 
       # Removes the proofs that no check has read for `DAYS` days before `now`, once a day
-      def prune(now)
-        stamp = File.join(@directory, "pruned")
+      def prune(now :: Time) → void
+        let stamp = File.join(@directory, "pruned")
         if File.file?(stamp) && File.mtime(stamp) > now - DAY
           return
         end
@@ -66,8 +68,8 @@ module Roupe
         nil
       end
 
-      private def path(key)
-        File.join(@directory, "proved", key[0, 2], key[2..])
+      private pure def path(key :: view String) → fresh String
+        File.join(@directory, "proved", key[0, 2] || "", key[2..] || "")
       end
     end
   end

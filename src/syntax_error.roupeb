@@ -2,9 +2,11 @@
 
 module Roupe
   class SyntaxError < ::StandardError
+    let @location :: Location
+
     attr_reader :location
 
-    def initialize(message, location)
+    def initialize(message :: view String, location :: Location) → void
       super(message)
       @location = location
     end

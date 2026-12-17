@@ -1,61 +1,71 @@
 # shareable_constant_value: literal
 
 module Roupe
-  data Source(name :: String, content :: String, line_starts :: frozen Array⟨Integer⟩)
-    def self.from_string(content, name:)
-      line_starts = [0].dup
-      index = content.byteindex("\n")
+  data Source(name :: frozen String, content :: frozen String, line_starts :: frozen Array⟨Integer⟩)
+    pure def self.from_string(content :: frozen String, name: :: frozen String) → Source
+      let line_starts = [0].dup
+      var index = content.byteindex("\n")
       while index
+        decreases content.bytesize - index
         line_starts << index + 1
         index = content.byteindex("\n", index + 1)
       end
-      ::Roupe::Source.new(name: name, content: content, line_starts: line_starts)
+      new ::Roupe::Source(name: name, content: content, line_starts: line_starts)
     end
 
     # The 1-origin line number of the byte offset
-    def line(pos)
-      index = line_starts.bsearch_index { |start| start > pos }
+    pure def line(pos :: Integer) → Integer
+      let index = line_starts.bsearch_index { |start| start > pos }
       index || line_starts.size
     end
 
     # The 0-origin column of the byte offset, counted in characters
-    def column(pos)
-      start = line_starts[line(pos) - 1]
-      content.byteslice(start, pos - start).length
+    pure def column(pos :: Integer) → Integer
+      let start = line_starts.fetch(line(pos) - 1)
+      slice(start, pos).length
     end
 
-    def inspect
+    # The text between two byte offsets
+    pure def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
+      let text = content.byteslice(start_pos, end_pos - start_pos)
+      unless text
+        raise "#{name} has no bytes from #{start_pos} to #{end_pos}"
+      end
+      text
+    end
+
+    override pure def inspect → fresh String
       "#<Roupe::Source #{name}>"
     end
   end
 
   # Byte offsets in the source
   data Location(source :: Source, start_pos :: Integer, end_pos :: Integer)
-    def text
-      source.content.byteslice(start_pos, end_pos - start_pos)
+    pure def text → fresh String
+      source.slice(start_pos, end_pos)
     end
 
-    def start_line
+    pure def start_line → Integer
       source.line(start_pos)
     end
 
-    def start_column
+    pure def start_column → Integer
       source.column(start_pos)
     end
 
-    def end_line
+    pure def end_line → Integer
       source.line(end_pos)
     end
 
-    def end_column
+    pure def end_column → Integer
       source.column(end_pos)
     end
 
-    def to_s
+    override pure def to_s → fresh String
       "#{source.name}:#{start_line}:#{start_column}"
     end
 
-    def inspect
+    override pure def inspect → fresh String
       "#<Roupe::Location #{source.name}:#{start_line}:#{start_column}-#{end_line}:#{end_column}>"
     end
   end

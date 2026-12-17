@@ -11,48 +11,130 @@ module Roupe
   #
   # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
+
+
+
+
+
+
     # The implementations with their methods linked, and what the type checker reads of the links: the method of an
     # implementation for its declaration in a specification
-    Result = ::Data.define(:implementations, :linkage, :diagnostics)
+    ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(implementations:, linkage:, diagnostics:) = super(implementations: implementations.freeze, linkage: linkage, diagnostics: diagnostics.freeze)
+
+
+
+
+    end
 
     # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
-    # compared by identity.
+    # found by their keys (`AST.key`), and not by their fields, which a hash would read whole.
     class Linkage
+
+
+
+
       def initialize
-        @implementations = ::Hash.new().compare_by_identity
-        @linked = ::Hash.new().compare_by_identity
-        @declarations = ::Hash.new().compare_by_identity
+        @implementations = ::Hash.new()
+        @linked = ::Hash.new()
+        @declarations = ::Hash.new()
       end
 
       # `written` is the method as the implementation writes it, without the types
       def link(declaration, implementation, written)
-        @implementations[declaration] = implementation
-        @linked[implementation] = true
-        @declarations[written] = declaration
+        @implementations[::Roupe::AST.key(declaration)] = implementation
+        @linked[::Roupe::AST.key(implementation)] = true
+        @declarations[::Roupe::AST.key(written)] = declaration
       end
 
-      # The declarations of the methods by the methods that implement them as they are written, which the emitter reads
-      attr_reader :declarations
+      # The declarations of the methods by the keys of the methods that implement them, which the emitter reads
+      def declarations
+        @declarations.dup
+      end
 
       # The method that implements the declaration of a specification, or nil
       def implementation(declaration)
-        @implementations[declaration]
+        @implementations[::Roupe::AST.key(declaration)]
       end
 
       # Whether the method is of an implementation, with its declaration in a specification
       def linked?(node)
-        @linked.key?(node)
+        @linked.key?(::Roupe::AST.key(node))
       end
     end
 
     # A class or a module of a specification, with the declarations of its methods by `[name, singleton]`, and of its
-    # models by their names
-    Specified = ::Data.define(:path, :methods, :implemented, :models, :modeled)
+    # models by their names, and what the implementations have of them
+    class Specified
+
+
+
+
+
+
+      def initialize(path); path.freeze
+        @path = (path).freeze
+        @methods = ::Hash.new()
+        @implemented = ::Hash.new()
+        @models = ::Hash.new()
+        @modeled = ::Hash.new()
+      end
+
+      attr_reader :path
+
+      def method_declaration(key)
+        @methods[key]
+      end
+
+      def declare_method(key, node)
+        @methods[key] = node
+      end
+
+      def implemented?(key)
+        @implemented.key?(key)
+      end
+
+      def implement(key)
+        @implemented[key] = true
+      end
+
+      # The first declaration of a model of the name
+      def declare_model(node)
+        unless @models.key?(node.name)
+          @models[node.name] = node
+        end
+      end
+
+      def model(name)
+        @modeled[name] = true
+      end
+
+      # The methods that are not implemented, but the abstract ones
+      def unimplemented
+        found = ::Array.new()
+        @methods.each do |key, declaration|
+          unless @implemented.key?(key) || declaration.modifier == :abstract
+            found << declaration
+          end
+        end
+        found
+      end
+
+      # The models that no instance variable is given to
+      def unmodeled
+        found = ::Array.new()
+        @models.each do |name, declared_model|
+          unless @modeled.key?(name)
+            found << declared_model
+          end
+        end
+        found
+      end
+    end
 
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor].freeze
 
     def self.link(specifications, implementations)
-      ::Roupe::Linker.new.link(specifications, implementations)
+      ::Roupe::Linker.new().link(specifications, implementations)
     end
 
     def initialize
@@ -60,34 +142,39 @@ module Roupe
       # The lemmas of the specifications by their paths, and whether each has a body in an implementation
       @lemmas = ::Hash.new()
       @proved = ::Hash.new()
-      @linkage = ::Roupe::Linker::Linkage.new
+      @linkage = ::Roupe::Linker::Linkage.new()
       @diagnostics = ::Array.new()
     end
 
     def link(specifications, implementations)
-      specifications.each { |program| collect(program.statements, [].freeze) }
-      linked = implementations.map do |program|
+
+      read = specifications.dup
+      read.each { |program| collect(program.statements, [].freeze) }
+      implemented = implementations.dup
+      linked = implemented.map do |program|
         program.with(statements: implement(program.statements, [].freeze))
       end
+      missing = ::Array.new()
+      unmodeled = ::Array.new()
       @specified.each_value do |specified|
-        specified.methods.each do |key, declaration|
-          unless specified.implemented[key] || declaration.modifier == :abstract
-            error("`#{method_name(specified.path, declaration)}` has no implementation", declaration.name_location)
-          end
-        end
-        specified.models.each do |name, declared_model|
-          unless specified.modeled[name]
-            error(
-              "the model `#{name}` of `#{specified.path.join("::".freeze)}` has no instance variable: write `model #{name} = @#{name}` in the implementation",
-              declared_model.name_location
-            )
-          end
-        end
+        specified.unimplemented.each { |declaration| missing << [specified.path, declaration].freeze }
+        specified.unmodeled.each { |declared_model| unmodeled << [specified.path, declared_model].freeze }
       end
-      ::Roupe::Linker::Result.new(implementations: linked, linkage: @linkage, diagnostics: @diagnostics)
+      missing.each do |path, declaration|
+        error("`#{method_name(path, declaration)}` has no implementation", declaration.name_location)
+      end
+      unmodeled.each do |path, declared_model|
+        error(
+          "the model `#{declared_model.name}` of `#{path.join("::".freeze)}` has no instance variable: write `model #{declared_model.name} = @#{declared_model.name}` in the implementation",
+          declared_model.name_location
+        )
+      end
+      linkage = @linkage
+      @linkage = ::Roupe::Linker::Linkage.new()
+      ::Roupe::Linker::Result.new(implementations: linked, linkage: linkage, diagnostics: @diagnostics.dup)
     end
 
-    private def error(message, location)
+    private def error(message, location); message.freeze
       @diagnostics << ::Roupe::Diagnostic.new(message: message, location: location)
     end
 
@@ -98,10 +185,11 @@ module Roupe
     # --- The specifications
 
     private def collect(statements, namespace)
+
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::LemmaNode
-          path = namespace + [statement.name].freeze
+          path = (namespace + [statement.name].freeze).freeze
           if @lemmas.key?(path)
             error("`#{path.join("::".freeze)}` is already declared", statement.name_location)
           else
@@ -109,16 +197,19 @@ module Roupe
           end
           statement.contract.each { |clause| check_clause(clause) }
         when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode
-          path = namespace + [statement.name].freeze
-          specified = (@specified[path] ||= ::Roupe::Linker::Specified.new(path: path, methods: ::Hash.new(), implemented: ::Hash.new(), models: ::Hash.new(), modeled: ::Hash.new()))
+          path = (namespace + [statement.name].freeze).freeze
+          unless @specified.key?(path)
+            @specified[path] = ::Roupe::Linker::Specified.new(path)
+          end
+          specified = @specified.fetch(path)
           statement.body.body.each do |member|
             case member
             when ::Roupe::AST::DefNode
               key = [member.name, member.singleton].freeze
-              if specified.methods.key?(key)
+              if specified.method_declaration(key)
                 error("`#{method_name(path, member)}` is already declared", member.name_location)
               else
-                specified.methods[key] = member
+                specified.declare_method(key, member)
               end
               formula = member.formula
               if formula
@@ -128,7 +219,7 @@ module Roupe
             when ::Roupe::AST::InvariantNode, ::Roupe::AST::ConstraintNode
               check_formula(member.formula)
             when ::Roupe::AST::ModelNode
-              specified.models[member.name] ||= member
+              specified.declare_model(member)
             end
           end
           collect(statement.body, path)
@@ -159,6 +250,7 @@ module Roupe
     end
 
     private def check_formula(node)
+
       case node
       when ::Roupe::AST::Spec::InstanceVariable
         error("a specification does not read `#{node.name}`, which is of the implementation: declare a `model`", node.location)
@@ -166,7 +258,19 @@ module Roupe
         if receiver
           check_formula(receiver)
         end
-      when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
+      # Apart, as a field of a union of classes has no rank of the value of a class
+      when ::Roupe::AST::Spec::Quantifier
+        node.binders.each do |binder|
+          domain = binder.domain
+          if domain.is_a?(::Roupe::AST::Spec::Range)
+            check_formula(domain.left)
+            check_formula(domain.right)
+          else
+            check_formula(domain)
+          end
+        end
+        check_formula(node.body)
+      when ::Roupe::AST::Spec::Sum
         node.binders.each do |binder|
           domain = binder.domain
           if domain.is_a?(::Roupe::AST::Spec::Range)
@@ -201,7 +305,9 @@ module Roupe
         node.arguments.each { |argument| check_formula(argument) }
       when ::Roupe::AST::Spec::Post
         check_formula(node.subject)
-      when ::Roupe::AST::Spec::Sequence, ::Roupe::AST::Spec::Set
+      when ::Roupe::AST::Spec::Sequence
+        node.elements.each { |element| check_formula(element) }
+      when ::Roupe::AST::Spec::Set
         node.elements.each { |element| check_formula(element) }
       when ::Roupe::AST::Spec::Map
         node.entries.each do |entry|
@@ -219,38 +325,42 @@ module Roupe
     # --- The implementations
 
     private def implement(statements, namespace)
-      body = statements.body.filter_map do |statement|
-        case statement
-        when ::Roupe::AST::ClassNode
-          path = namespace + [statement.name].freeze
-          specified = @specified[path]
-          if specified
-            if statement.superclass
-              error("the superclass of `#{path.join("::".freeze)}` is written in its specification", statement.superclass.location)
-            end
-            check_header(statement, path)
+      statements.with(body: statements.body.filter_map { |statement| implemented(statement, namespace) })
+    end
+
+    # A statement of an implementation with its methods linked, or nil where it is an error
+    private def implemented(statement, namespace)
+
+      case statement
+      when ::Roupe::AST::ClassNode
+        path = namespace + [statement.name].freeze
+        specified = @specified.key?(path)
+        if specified
+          superclass = statement.superclass
+          if superclass
+            error("the superclass of `#{path.join("::".freeze)}` is written in its specification", superclass.location)
           end
-          statement.with(body: members(statement.body, path, specified))
-        when ::Roupe::AST::ModuleNode
-          path = namespace + [statement.name].freeze
-          specified = @specified[path]
-          if specified
-            check_header(statement, path)
-          end
-          statement.with(body: members(statement.body, path, specified))
-        when ::Roupe::AST::DataNode
-          path = namespace + [statement.name].freeze
-          statement.with(body: members(statement.body, path, nil))
-        when ::Roupe::AST::ExternNode
-          error("`extern` is written in a specification, a `.roupe` file".freeze, statement.location)
-          nil
-        when ::Roupe::AST::LemmaNode
-          lemma(statement, namespace)
-        else
-          statement
+          check_header(statement, path)
         end
+        statement.with(body: members(statement.body, path, specified))
+      when ::Roupe::AST::ModuleNode
+        path = namespace + [statement.name].freeze
+        specified = @specified.key?(path)
+        if specified
+          check_header(statement, path)
+        end
+        statement.with(body: members(statement.body, path, specified))
+      when ::Roupe::AST::DataNode
+        path = namespace + [statement.name].freeze
+        statement.with(body: members(statement.body, path, false))
+      when ::Roupe::AST::ExternNode
+        error("`extern` is written in a specification, a `.roupe` file".freeze, statement.location)
+        nil
+      when ::Roupe::AST::LemmaNode
+        lemma(statement, namespace)
+      else
+        statement
       end
-      statements.with(body: body)
     end
 
     private def check_header(node, path)
@@ -260,8 +370,10 @@ module Roupe
       end
     end
 
-    # The members of a class or a module of an implementation, which has a specification or is internal
+    # The members of a class or a module of an implementation, which has a specification, where `specified` is true, or
+    # is internal
     private def members(statements, path, specified)
+
       body = statements.body.filter_map do |statement|
         case statement
         when ::Roupe::AST::DefNode
@@ -282,18 +394,18 @@ module Roupe
           end
         when ::Roupe::AST::ModelValueNode
           if specified
-            specified.modeled[statement.name] = true
+            @specified.fetch(path).model(statement.name)
           end
           statement
         when ::Roupe::AST::CallNode
           if specified && statement.receiver.nil? && ::Roupe::Linker::ATTRIBUTES.include?(statement.name)
-            attributes(statement, path, specified)
+            attributes(statement, path)
           end
           statement
         when ::Roupe::AST::LemmaNode
           lemma(statement, path)
         when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::ExternNode
-          implement(::Roupe::AST::StatementsNode.new(body: [statement].freeze, location: statement.location), path).body[0]
+          implemented(statement, path)
         else
           statement
         end
@@ -302,7 +414,8 @@ module Roupe
     end
 
     # The readers and the writers of `attr_reader :name` implement the methods of the specification
-    private def attributes(call, path, specified)
+    private def attributes(call, path)
+      specified = @specified.fetch(path)
       call.arguments.each do |argument|
         unless argument.is_a?(::Roupe::AST::SymbolNode)
           next
@@ -316,8 +429,8 @@ module Roupe
         end
         names.each do |name|
           key = [name, false].freeze
-          if specified.methods.key?(key)
-            specified.implemented[key] = true
+          if specified.method_declaration(key)
+            specified.implement(key)
           else
             error(
               "`#{path.join("::".freeze)}##{name}` is not in the specification of `#{path.join("::".freeze)}`: declare it there, or do not define it",
@@ -336,8 +449,9 @@ module Roupe
       unless specified
         return node
       end
+      declared = @specified.fetch(path)
       key = [node.name, node.singleton].freeze
-      declaration = specified.methods[key]
+      declaration = declared.method_declaration(key)
       name = method_name(path, node)
       unless declaration
         if node.visibility == :public
@@ -345,11 +459,11 @@ module Roupe
         end
         return node
       end
-      if specified.implemented[key]
+      if declared.implemented?(key)
         error("`#{name}` is already implemented", node.name_location)
         return nil
       end
-      specified.implemented[key] = true
+      declared.implement(key)
       if declaration.modifier == :abstract
         error("`#{name}` is `abstract` in the specification, and has no body", node.name_location)
         return nil
@@ -358,8 +472,9 @@ module Roupe
       if node.visibility != :public || node.modifier || node.final || node.pure
         error("the modifiers of `#{name}` are written in the specification", node.name_location)
       end
-      if node.type_parameters_location
-        error("the type parameters of `#{name}` are written in the specification", node.type_parameters_location)
+      type_parameters_location = node.type_parameters_location
+      if type_parameters_location
+        error("the type parameters of `#{name}` are written in the specification", type_parameters_location)
       end
       return_type = node.return_type
       if return_type
@@ -409,7 +524,7 @@ module Roupe
     # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
     # the implementation has, which is internal. The implementation of a lemma can add `decreases`.
     private def lemma(node, namespace)
-      path = namespace + [node.name].freeze
+      path = (namespace + [node.name].freeze).freeze
       declaration = @lemmas[path]
       unless declaration
         return node
@@ -459,8 +574,13 @@ module Roupe
       end
       typed = false
       requireds = written.requireds.each_with_index.map do |parameter, index|
-        typed ||= !parameter.type.nil?
-        parameter.with(type: declared.requireds.fetch(index).type)
+        declared_parameter = declared.requireds.fetch(index)
+        if parameter.is_a?(::Roupe::AST::RequiredParameterNode) && declared_parameter.is_a?(::Roupe::AST::RequiredParameterNode)
+          typed ||= !parameter.type.nil?
+          parameter.with(type: declared_parameter.type)
+        else
+          parameter
+        end
       end
       optionals = written.optionals.each_with_index.map do |parameter, index|
         typed ||= !parameter.type.nil?

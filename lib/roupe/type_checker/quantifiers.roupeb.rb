@@ -26,14 +26,35 @@ module Roupe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       ROUNDS = 3
 
       # The most instances of the quantifiers of a query
       LIMIT = 1000
 
+      # The most assertions that are written without quantifiers: a quantifier that is written for a new name can have
+      # another, whose term has other calls, which can have other quantifiers, so the assertions that are left after
+      # these many are not written, and the query is of fewer assertions
+      FUEL = 100000
+
       # A quantifier that is written for the indexes: `atom` is the formula that stands for it, and `holds` whether it
       # is written where the atom is true, or where it is false
-      Universal = ::Data.define(:atom, :quantifier, :holds)
+      ::Roupe::TypeChecker::Quantifiers::Universal = ::Data.define(:atom, :quantifier, :holds); class ::Roupe::TypeChecker::Quantifiers::Universal
+      end
 
       def initialize(values)
         @values = values
@@ -57,6 +78,8 @@ module Roupe
         @origins = ::Array.new()
         @count = 0
         @unfolding = nil
+        # The calls whose terms are written, by their texts
+        @defined = ::Hash.new()
       end
 
       # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms in
@@ -66,20 +89,33 @@ module Roupe
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
       def expand(assertions, unfolding = nil)
+
         unless assertions.any? { |assertion| ::Roupe::TypeChecker::SMT.quantified?(assertion) }
-          return assertions
+          return assertions.dup
         end
         @unfolding = unfolding
+        if unfolding
+          unfolding.defined.each_key { |key| @defined[key] = true }
+        end
         written = ::Array.new()
-        @pending = assertions.dup
+        @pending.clear
+        @pending.concat(assertions)
         round = 0
+        rounds = ::Roupe::TypeChecker::Quantifiers::ROUNDS
+        fuel = ::Roupe::TypeChecker::Quantifiers::FUEL
         continue = true
-        while continue
-          until @pending.empty?
-            written << replace(@pending.fetch(0), 1)
-            @pending = @pending.drop(1)
+        # The rounds after the last one that instantiates the quantifiers write what is pending, and add nothing
+        while continue && fuel > 0 && round <= rounds
+
+          until @pending.empty? || fuel <= 0
+
+            fuel -= 1
+            assertion = @pending.shift
+            if assertion
+              written << replace(assertion, 1)
+            end
           end
-          if round < ::Roupe::TypeChecker::Quantifiers::ROUNDS
+          if round < rounds
             indexes = @indexes.dup
             members = @members.dup
             written.each do |assertion|
@@ -88,23 +124,23 @@ module Roupe
             end
             # The quantifiers have indexes too, which are not of their variables, and the first and the last of their
             # ranges are indexes: a range that is not empty has them
-            @universals.each do |universal|
+            @universals.dup.freeze.each do |universal|
               quantifier = universal.quantifier
               low = quantifier.low
               high = quantifier.high
               if low && high
                 last = high.is_a?(::Roupe::TypeChecker::SMT::Number) ? ::Roupe::TypeChecker::SMT.number(high.value - 1) : ::Roupe::TypeChecker::SMT.apply("-".freeze, [high, ::Roupe::TypeChecker::SMT.number(1)].freeze)
-                indexes[low.to_s] = low
-                indexes[last.to_s] = last
+                indexes[low.to_s.freeze] = low
+                indexes[last.to_s.freeze] = last
                 collect_indexes(low, indexes)
                 collect_indexes(high, indexes)
               end
               collect_indexes(quantifier.body, indexes)
               collect_members(quantifier.body, members)
             end
-            known = indexes.reject { |key, index| variable?(index) || @inert.key?(key) }
-            known_members = members.reject { |_, member| variable?(member) }
-            @universals.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
+            known = indexes.reject { |key, index| ::Roupe::TypeChecker::SMT.bound?(index) || @inert.key?(key) }
+            known_members = members.reject { |key, member| ::Roupe::TypeChecker::SMT.bound?(member) }
+            @universals.dup.freeze.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
           end
           round += 1
           continue = !@pending.empty?
@@ -115,6 +151,8 @@ module Roupe
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
       # both are, as under `=`.
       private def replace(subject, side)
+
+
         case subject
         when ::Roupe::TypeChecker::SMT::Quantifier
           atom_of(subject, side)
@@ -129,8 +167,12 @@ module Roupe
           when "not".freeze
             ::Roupe::TypeChecker::SMT.apply("not".freeze, arguments.map { |argument| replace(argument, -side) })
           when "ite".freeze
-            replaced = ::Array.new()
-            arguments.each_with_index { |argument, index| replaced << replace(argument, index == 0 ? 0 : side) }
+            position = 0
+            replaced = arguments.map do |argument|
+              inner = replace(argument, position == 0 ? 0 : side)
+              position += 1
+              inner
+            end
             ::Roupe::TypeChecker::SMT.apply("ite".freeze, replaced)
           else
             ::Roupe::TypeChecker::SMT.apply(subject.function, arguments.map { |argument| replace(argument, 0) })
@@ -142,17 +184,15 @@ module Roupe
 
       # The formula that stands for the quantifier, which is written for the side that reads it
       private def atom_of(quantifier, side)
-        name = @atoms[quantifier]
-        unless name
-          name = @values.fresh("quantifier".freeze, ::Roupe::TypeChecker::Types::Bool.new)
-          @atoms[quantifier] = name
-        end
-        atom = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.name(name), ::Roupe::TypeChecker::SMT.name("v.true".freeze))
-        sides = @sides[quantifier] || [].freeze
+        known = @atoms[quantifier]
+        name = known || @values.fresh("quantifier".freeze, ::Roupe::TypeChecker::Types::Bool.new()).freeze
+        @atoms[quantifier] = name
+        atom = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.named(name), ::Roupe::TypeChecker::SMT.named("v.true".freeze))
+        sides = @sides[quantifier] || ([].freeze)
         needed = side == 0 ? [true, false].freeze : [side > 0].freeze
         needed.each do |holds|
           unless sides.include?(holds)
-            sides += [holds].freeze
+            sides = (sides + [holds].freeze).freeze
             write(atom, quantifier, holds)
           end
         end
@@ -169,21 +209,23 @@ module Roupe
         end
         if quantifier.set
           # A member of the set, whose type the query says of the members of its set
-          found = ::Roupe::TypeChecker::SMT.name(@values.fresh("member".freeze, ::Roupe::TypeChecker::Types::Unknown.new))
-          @members[found.to_s] = found
+          found = ::Roupe::TypeChecker::SMT.named(@values.fresh("member".freeze, ::Roupe::TypeChecker::Types::Unknown.new()).freeze)
+          @members[found.to_s.freeze] = found
           within, matter = instance(quantifier, holds, found)
           guard = holds ? ::Roupe::TypeChecker::SMT.negation(atom) : atom
           add(::Roupe::TypeChecker::SMT.disjunction([guard, ::Roupe::TypeChecker::SMT.conjunction([within, matter].freeze)].freeze))
           return
         end
         integer = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
-        index = ::Roupe::TypeChecker::SMT.apply("int.of".freeze, [::Roupe::TypeChecker::SMT.name(@values.fresh("index".freeze, integer))].freeze)
-        @indexes[index.to_s] = index
+        index = ::Roupe::TypeChecker::SMT.apply("int.of".freeze, [::Roupe::TypeChecker::SMT.named(@values.fresh("index".freeze, integer).freeze)].freeze)
+        key = index.to_s.freeze
+        @indexes[key] = index
         member = holds ? membership(quantifier) : nil
         if member
-          @witnesses[index.to_s] = member
-          if found?(member.fetch(0), member.fetch(1))
-            @inert[index.to_s] = true
+          @witnesses[key] = member
+          sequence, element = member
+          if found?(sequence, element)
+            @inert[key] = true
           end
         end
         within, matter = instance(quantifier, holds, index)
@@ -194,8 +236,12 @@ module Roupe
       # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
       private def add(written)
         @pending << written
-        if @unfolding
-          @pending.concat(@unfolding.unfold(written))
+        unfolding = @unfolding
+        if unfolding
+          unfolded = unfolding.recursions.unfold(written, unfolding.ending, @defined)
+          unfolded.defined.each { |key| @defined[key] = true }
+          @origins.concat(unfolded.origins)
+          @pending.concat(unfolded.facts)
         end
       end
 
@@ -207,7 +253,7 @@ module Roupe
         end
         read = body.arguments.fetch(0)
         element = body.arguments.fetch(1)
-        unless read.is_a?(::Roupe::TypeChecker::SMT::Apply) && read.function == "seq.nth".freeze && read.arguments[1] == quantifier.variable && !variable?(element)
+        unless read.is_a?(::Roupe::TypeChecker::SMT::Apply) && read.function == "seq.nth".freeze && read.arguments[1] == quantifier.variable && !::Roupe::TypeChecker::SMT.bound?(element)
           return nil
         end
         [read.arguments.fetch(0), element].freeze
@@ -220,59 +266,59 @@ module Roupe
           return false
         end
         source = @witnesses[element.arguments.fetch(1).to_s]
-        unless source && source.fetch(0) == element.arguments.fetch(0)
+        unless source
           return false
         end
-        origin = source.fetch(1)
-        origin.is_a?(::Roupe::TypeChecker::SMT::Apply) && origin.function == "seq.nth".freeze && origin.arguments[0] == sequence
+        read, origin = source
+        read == element.arguments.fetch(0) && origin.is_a?(::Roupe::TypeChecker::SMT::Apply) && origin.function == "seq.nth".freeze && origin.arguments[0] == sequence
       end
 
       # Writes the quantifier for the indexes that it is not written for yet
       private def instantiate(universal, indexes)
-        used = @used[universal] || ::Hash.new()
+
         guard = universal.holds ? ::Roupe::TypeChecker::SMT.negation(universal.atom) : universal.atom
         indexes.each do |key, index|
-          if used.key?(key) || @count >= ::Roupe::TypeChecker::Quantifiers::LIMIT
+          if @used.key?([universal, key].freeze) || @count >= ::Roupe::TypeChecker::Quantifiers::LIMIT
             next
           end
-          used[key] = true
+          @used[[universal, key].freeze] = true
           @count += 1
           within, matter = instance(universal.quantifier, universal.holds, index)
           add(::Roupe::TypeChecker::SMT.disjunction([guard, ::Roupe::TypeChecker::SMT.negation(within), matter].freeze))
         end
-        @used[universal] = used
       end
 
       # That the index is in the range, or the value in the set, and the body for it, or what negates the body where the
       # quantifier does not hold
       private def instance(quantifier, holds, index)
         set = quantifier.set
+        low = quantifier.low
+        high = quantifier.high
         within =
           if set
             ::Roupe::TypeChecker::SMT.apply("select".freeze, [set, index].freeze)
+          elsif low && high
+            ::Roupe::TypeChecker::SMT.conjunction([::Roupe::TypeChecker::SMT.apply("<=".freeze, [low, index].freeze), ::Roupe::TypeChecker::SMT.apply("<".freeze, [index, high].freeze)].freeze)
           else
-            ::Roupe::TypeChecker::SMT.conjunction([::Roupe::TypeChecker::SMT.apply("<=".freeze, [quantifier.low, index].freeze), ::Roupe::TypeChecker::SMT.apply("<".freeze, [index, quantifier.high].freeze)].freeze)
+            ::Roupe::TypeChecker::SMT.truth
           end
-        body = ::Roupe::TypeChecker::SMT.substitute(quantifier.body, quantifier.variable.name, index, @origins)
+        written = ::Roupe::TypeChecker::SMT.substituted(quantifier.body, quantifier.variable.name, index)
+        @origins.concat(written.origins)
+        body = written.term
         [within, holds ? body : ::Roupe::TypeChecker::SMT.negation(body)].freeze
-      end
-
-      # Whether the term has the variable of a quantifier, which `Verifier` names `?0`, `?1`, and so on
-      private def variable?(subject)
-        names = ::Hash.new()
-        ::Roupe::TypeChecker::SMT.names(subject, names)
-        names.keys.any? { |name| name.start_with?("?".freeze) }
       end
 
       # The values in the term that a set or a map is looked up with, or written with, by their terms
       private def collect_members(subject, found)
+
+
         unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
           return
         end
         arguments = subject.arguments
         key = arguments[1]
         if key && ((subject.function == "select".freeze && arguments.size == 2) || (subject.function == "store".freeze && arguments.size == 3))
-          found[key.to_s] = key
+          found[key.to_s.freeze] = key
         end
         arguments.each { |argument| collect_members(argument, found) }
       end
@@ -280,45 +326,46 @@ module Roupe
       # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are
       # written with
       private def collect_indexes(subject, found)
-        if subject.is_a?(::Roupe::TypeChecker::SMT::Sum)
+
+
+        case subject
+        when ::Roupe::TypeChecker::SMT::Sum
           collect_indexes(subject.sequence, found)
           collect_indexes(subject.body, found)
-        end
-        unless subject.is_a?(::Roupe::TypeChecker::SMT::Apply)
-          return
-        end
-        arguments = subject.arguments
-        case subject.function
-        when "seq.nth".freeze
-          index = arguments[1]
-          if index
-            found[index.to_s] = index
-          end
-        when "seq.unit".freeze
-          found["0".freeze] = ::Roupe::TypeChecker::SMT.number(0)
-        when "seq.++".freeze
-          count = 0
-          lengths = ::Array.new()
-          arguments.each do |argument|
-            if argument.is_a?(::Roupe::TypeChecker::SMT::Apply) && argument.function == "seq.unit".freeze
-              parts = count == 0 ? lengths.dup : lengths + [::Roupe::TypeChecker::SMT.number(count)].freeze
-              first = parts[0]
-              offset =
-                if first.nil?
-                  ::Roupe::TypeChecker::SMT.number(0)
-                elsif parts.size == 1
-                  first
-                else
-                  ::Roupe::TypeChecker::SMT.apply("+".freeze, parts)
-                end
-              found[offset.to_s] = offset
-              count += 1
-            else
-              lengths << ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [argument].freeze)
+        when ::Roupe::TypeChecker::SMT::Apply
+          arguments = subject.arguments
+          case subject.function
+          when "seq.nth".freeze
+            index = arguments[1]
+            if index
+              found[index.to_s.freeze] = index
+            end
+          when "seq.unit".freeze
+            found["0".freeze] = ::Roupe::TypeChecker::SMT.number(0)
+          when "seq.++".freeze
+            count = 0
+            lengths = ::Array.new()
+            arguments.each do |argument|
+              if argument.is_a?(::Roupe::TypeChecker::SMT::Apply) && argument.function == "seq.unit".freeze
+                parts = count == 0 ? lengths.dup : lengths + [::Roupe::TypeChecker::SMT.number(count)].freeze
+                first = parts[0]
+                offset =
+                  if first.nil?
+                    ::Roupe::TypeChecker::SMT.number(0)
+                  elsif parts.size == 1
+                    first
+                  else
+                    ::Roupe::TypeChecker::SMT.apply("+".freeze, parts)
+                  end
+                found[offset.to_s.freeze] = offset
+                count += 1
+              else
+                lengths << ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [argument].freeze)
+              end
             end
           end
+          arguments.each { |argument| collect_indexes(argument, found) }
         end
-        arguments.each { |argument| collect_indexes(argument, found) }
       end
     end
   end

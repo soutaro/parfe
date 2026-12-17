@@ -2,7 +2,11 @@
 
 module Roupe
   class CLI
-    USAGE = <<~TEXT
+    let @stdout :: IO
+    let @stderr :: IO
+    let @cache :: frozen String?
+
+    USAGE = <<~TEXT :: frozen String
       Usage: roupe <command>
 
       Commands:
@@ -22,15 +26,16 @@ module Roupe
 
     # What `check` and `review` are given: the number of the Ractors that check, whether the proofs of the checks
     # before are read, and the other arguments
-    Checking = ::Data.define(:jobs, :cached, :paths)
+    data Checking(jobs :: Integer, cached :: bool, paths :: frozen Array⟨String⟩)
+    end
 
     # The directory where `check` keeps what it has proved, for the checks after it: `roupe` in the directory of
     # `XDG_CACHE_HOME`, or in `.cache` of the home directory. `variables` are those of the environment. It is nil
     # without a home directory.
-    def self.cache_directory(variables)
-      caches = variables["XDG_CACHE_HOME"]
+    pure def self.cache_directory(variables :: view Hash⟨frozen String, String⟩) → fresh String?
+      var caches = variables["XDG_CACHE_HOME"]
       unless caches && caches.start_with?("/")
-        home = variables["HOME"]
+        let home = variables["HOME"]
         unless home && home.start_with?("/")
           return nil
         end
@@ -40,13 +45,15 @@ module Roupe
     end
 
     # `cache` is the directory where `check` keeps what it has proved, and nil keeps nothing
-    def initialize(stdout:, stderr:, cache: nil)
+    def initialize(stdout: :: IO, stderr: :: IO, cache: nil :: frozen String?) → void
       @stdout = stdout
       @stderr = stderr
       @cache = cache
     end
 
-    def run(argv)
+    def run(argv :: view Array⟨String⟩) → Integer
+      raises IOError, SystemCallError
+      diverges
       case argv.first
       when "build"
         run_build(argv.drop(1))
@@ -69,21 +76,23 @@ module Roupe
       end
     end
 
-    private def run_build(arguments)
+    private def run_build(arguments :: view Array⟨String⟩) → Integer
+      raises IOError, SystemCallError
+      diverges
       unless arguments.size <= 1
         @stderr.puts "Usage: roupe build [CONFIG]"
         return 1
       end
-      project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
-      built = ::Roupe::Builder.new(project).build
+      let project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
+      let built = new ::Roupe::Builder(project).build
       built.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       unless built.diagnostics.empty?
         return 1
       end
-      count = built.files.size
+      let count = built.files.size
       @stdout.puts "Wrote #{count} #{count == 1 ? "file" : "files"} to #{project.relative(project.output)}"
       0
-    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
@@ -91,15 +100,16 @@ module Roupe
     # The arguments of `check` and `review`: `-j N` or `--jobs N` is the number of the Ractors that check, which is the
     # number of the processors without it, and `--no-cache` has the proofs of the checks before not read. It is nil
     # when the number is not written or is not positive.
-    private def checking(arguments)
-      jobs = nil
-      cached = true
-      paths = new Array()
-      index = 0
+    private def checking(arguments :: view Array⟨String⟩) → Checking?
+      var jobs = nil :: Integer?
+      var cached = true
+      let paths = new Array⟨String⟩()
+      var index = 0
       while index < arguments.size
-        argument = arguments.fetch(index)
+        decreases arguments.size - index
+        let argument = arguments.fetch(index)
         if argument == "-j" || argument == "--jobs"
-          number = arguments[index + 1]
+          let number = arguments[index + 1]
           unless number && number.match?(/\A[1-9][0-9]*\z/)
             return nil
           end
@@ -113,24 +123,26 @@ module Roupe
           index += 1
         end
       end
-      ::Roupe::CLI::Checking.new(jobs: jobs || ::Etc.nprocessors, cached: cached, paths: paths)
+      new ::Roupe::CLI::Checking(jobs: jobs || ::Etc.nprocessors, cached: cached, paths: paths)
     end
 
     # A method body, a lemma, or a measure that a check before proved, with the same declarations, the same checker,
     # and the same Z3, is not proved again: what is proved is kept in the files of the directory of the cache
-    private def run_check(arguments)
-      checking = checking(arguments)
+    private def run_check(arguments :: view Array⟨String⟩) → Integer
+      raises IOError, SystemCallError
+      diverges
+      let checking = checking(arguments)
       unless checking && checking.paths.size <= 1
         @stderr.puts "Usage: roupe check [-j N] [--no-cache] [CONFIG]"
         return 1
       end
-      project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
-      loaded = ::Roupe::Builder.new(project).load
-      diagnostics = loaded.diagnostics
+      let project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
+      let loaded = new ::Roupe::Builder(project).load
+      var diagnostics = loaded.diagnostics
       if diagnostics.empty?
-        directory = checking.cached ? @cache : nil
-        cache = directory ? ::Roupe::TypeChecker::Cache.new(directory) : nil
-        checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs, cache: cache)
+        let directory = checking.cached ? @cache : nil
+        let cache = directory ? new ::Roupe::TypeChecker::Cache(directory) : nil
+        let checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs, cache: cache)
         diagnostics = checked.diagnostics
         if checked.known > 0
           @stdout.puts "Read #{checked.known} of #{checked.tasks} #{checked.tasks == 1 ? "proof" : "proofs"} from the cache"
@@ -144,7 +156,7 @@ module Roupe
         @stdout.puts "#{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         1
       end
-    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
@@ -152,41 +164,44 @@ module Roupe
     # The review is of the specifications as they are proved: the errors of the check are printed first, and with them
     # the command fails. It proves everything, and reads no proof of a check before, so what a person reviews is
     # proved whatever the files of the cache are.
-    private def run_review(arguments)
-      checking = checking(arguments)
+    private def run_review(arguments :: view Array⟨String⟩) → Integer
+      raises IOError, SystemCallError
+      diverges
+      let checking = checking(arguments)
       unless checking && checking.cached && checking.paths.size <= 1
         @stderr.puts "Usage: roupe review [-j N] [CONFIG]"
         return 1
       end
-      project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
-      loaded = ::Roupe::Builder.new(project).load
+      let project = ::Roupe::Project.load(checking.paths[0] || "roupe.yml")
+      let loaded = new ::Roupe::Builder(project).load
       unless loaded.diagnostics.empty?
         loaded.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
         @stdout.puts "#{loaded.diagnostics.size} #{loaded.diagnostics.size == 1 ? "error" : "errors"}"
         return 1
       end
-      checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs)
-      diagnostics = checked.diagnostics
+      let checked = ::Roupe::TypeChecker.run(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: checking.jobs)
+      let diagnostics = checked.diagnostics
       diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
       unless diagnostics.empty?
         @stdout.puts "Not proved: #{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         @stdout.puts ""
       end
-      ::Roupe::Review.new(project, loaded, checked).lines.each { |line| @stdout.puts line }
+      new ::Roupe::Review(project, loaded, checked).lines.each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
-    rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
+    rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message
       1
     end
 
-    private def run_format(paths)
+    private def run_format(paths :: view Array⟨String⟩) → Integer
+      raises IOError, SystemCallError
       unless paths.size == 1
         @stderr.puts "Usage: roupe format FILE"
         return 1
       end
-      path = paths[0]
-      content = ::File.read(path, encoding: "UTF-8")
-      parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path), specification: path.end_with?(".roupe"))
+      let path = paths.fetch(0)
+      let content = ::File.read(path, encoding: "UTF-8")
+      let parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path.dup), specification: path.end_with?(".roupe"))
       @stdout.print ::Roupe::Formatter.format(parsed)
       0
     rescue ::SystemCallError => error

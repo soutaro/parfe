@@ -26,16 +26,37 @@ module Roupe
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
-      ROUNDS = 3
+      let @values :: Values
+      let @atoms :: own Hash⟨SMT::Quantifier, frozen String⟩
+      let @sides :: own Hash⟨SMT::Quantifier, frozen Array⟨bool⟩⟩
+      let @universals :: own Array⟨Universal⟩
+      let @used :: own Hash⟨[Universal, frozen String], bool⟩
+      let @pending :: own Array⟨SMT::term⟩
+      let @indexes :: own Hash⟨frozen String, SMT::term⟩
+      let @members :: own Hash⟨frozen String, SMT::term⟩
+      let @witnesses :: own Hash⟨frozen String, [SMT::term, SMT::term]⟩
+      let @inert :: own Hash⟨frozen String, bool⟩
+      let @origins :: own Array⟨[frozen String, frozen String]⟩
+      var @count :: Integer
+      var @unfolding :: Recursions::Unfolding?
+      let @defined :: own Hash⟨frozen String, bool⟩
+
+      ROUNDS = 3 :: Integer
 
       # The most instances of the quantifiers of a query
-      LIMIT = 1000
+      LIMIT = 1000 :: Integer
+
+      # The most assertions that are written without quantifiers: a quantifier that is written for a new name can have
+      # another, whose term has other calls, which can have other quantifiers, so the assertions that are left after
+      # these many are not written, and the query is of fewer assertions
+      FUEL = 100000 :: Integer
 
       # A quantifier that is written for the indexes: `atom` is the formula that stands for it, and `holds` whether it
       # is written where the atom is true, or where it is false
-      Universal = Data.define(:atom, :quantifier, :holds)
+      data Universal(atom :: SMT::term, quantifier :: SMT::Quantifier, holds :: bool)
+      end
 
-      def initialize(values)
+      def initialize(values :: Values) → void
         @values = values
         # The names that stand for the quantifiers
         @atoms = new Hash()
@@ -57,6 +78,8 @@ module Roupe
         @origins = new Array()
         @count = 0
         @unfolding = nil
+        # The calls whose terms are written, by their texts
+        @defined = new Hash()
       end
 
       # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms in
@@ -65,46 +88,59 @@ module Roupe
 
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
-      def expand(assertions, unfolding = nil)
+      def expand(assertions :: view Array⟨SMT::term⟩, unfolding = nil :: Recursions::Unfolding?) → fresh Array⟨SMT::term⟩
+        modifies @unfolding, @count
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
-          return assertions
+          return assertions.dup
         end
         @unfolding = unfolding
-        written = new Array()
-        @pending = assertions.dup
-        round = 0
-        continue = true
-        while continue
-          until @pending.empty?
-            written << replace(@pending.fetch(0), 1)
-            @pending = @pending.drop(1)
+        if unfolding
+          unfolding.defined.each_key { |key| @defined[key] = true }
+        end
+        let written = new Array⟨SMT::term⟩()
+        @pending.clear
+        @pending.concat(assertions)
+        var round = 0
+        let rounds = ROUNDS
+        var fuel = FUEL
+        var continue = true
+        # The rounds after the last one that instantiates the quantifiers write what is pending, and add nothing
+        while continue && fuel > 0 && round <= rounds
+          decreases rounds - round
+          until @pending.empty? || fuel <= 0
+            decreases fuel
+            fuel -= 1
+            let assertion = @pending.shift
+            if assertion
+              written << replace(assertion, 1)
+            end
           end
-          if round < ROUNDS
-            indexes = @indexes.dup
-            members = @members.dup
+          if round < rounds
+            let indexes = @indexes.dup
+            let members = @members.dup
             written.each do |assertion|
               collect_indexes(assertion, indexes)
               collect_members(assertion, members)
             end
             # The quantifiers have indexes too, which are not of their variables, and the first and the last of their
             # ranges are indexes: a range that is not empty has them
-            @universals.each do |universal|
-              quantifier = universal.quantifier
-              low = quantifier.low
-              high = quantifier.high
+            @universals.dup.freeze.each do |universal|
+              let quantifier = universal.quantifier
+              let low = quantifier.low
+              let high = quantifier.high
               if low && high
-                last = high.is_a?(SMT::Number) ? SMT.number(high.value - 1) : SMT.apply("-", [high, SMT.number(1)])
-                indexes[low.to_s] = low
-                indexes[last.to_s] = last
+                let last = high.is_a?(SMT::Number) ? SMT.number(high.value - 1) : SMT.apply("-", [high, SMT.number(1)])
+                indexes[low.to_s.freeze] = low
+                indexes[last.to_s.freeze] = last
                 collect_indexes(low, indexes)
                 collect_indexes(high, indexes)
               end
               collect_indexes(quantifier.body, indexes)
               collect_members(quantifier.body, members)
             end
-            known = indexes.reject { |key, index| variable?(index) || @inert.key?(key) }
-            known_members = members.reject { |_, member| variable?(member) }
-            @universals.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
+            let known = indexes.reject { |key, index| SMT.bound?(index) || @inert.key?(key) }
+            let known_members = members.reject { |key, member| SMT.bound?(member) }
+            @universals.dup.freeze.each { |universal| instantiate(universal, universal.quantifier.set ? known_members : known) }
           end
           round += 1
           continue = !@pending.empty?
@@ -114,7 +150,9 @@ module Roupe
 
       # The term without quantifiers. `side` is 1 where the term is asserted, -1 where what it negates is, and 0 where
       # both are, as under `=`.
-      private def replace(subject, side)
+      private def replace(subject :: SMT::term, side :: Integer) → SMT::term
+        modifies @count
+        decreases subject
         case subject
         when SMT::Quantifier
           atom_of(subject, side)
@@ -122,15 +160,19 @@ module Roupe
           unless SMT.quantified?(subject)
             return subject
           end
-          arguments = subject.arguments
+          let arguments = subject.arguments
           case subject.function
           when "and", "or"
             SMT.apply(subject.function, arguments.map { |argument| replace(argument, side) })
           when "not"
             SMT.apply("not", arguments.map { |argument| replace(argument, -side) })
           when "ite"
-            replaced = new Array()
-            arguments.each_with_index { |argument, index| replaced << replace(argument, index == 0 ? 0 : side) }
+            var position = 0
+            let replaced = arguments.map do |argument|
+              let inner = replace(argument, position == 0 ? 0 : side)
+              position += 1
+              inner
+            end
             SMT.apply("ite", replaced)
           else
             SMT.apply(subject.function, arguments.map { |argument| replace(argument, 0) })
@@ -141,18 +183,16 @@ module Roupe
       end
 
       # The formula that stands for the quantifier, which is written for the side that reads it
-      private def atom_of(quantifier, side)
-        name = @atoms[quantifier]
-        unless name
-          name = @values.fresh("quantifier", Types::Bool.new)
-          @atoms[quantifier] = name
-        end
-        atom = SMT.equality(SMT.name(name), SMT.name("v.true"))
-        sides = @sides[quantifier] || []
-        needed = side == 0 ? [true, false] : [side > 0]
+      private def atom_of(quantifier :: SMT::Quantifier, side :: Integer) → SMT::term
+        let known = @atoms[quantifier]
+        let name = known || @values.fresh("quantifier", new Types::Bool()).freeze
+        @atoms[quantifier] = name
+        let atom = SMT.equality(SMT.named(name), SMT.named("v.true"))
+        var sides = @sides[quantifier] || ([] :: frozen Array⟨bool⟩)
+        let needed = side == 0 ? [true, false] : [side > 0]
         needed.each do |holds|
           unless sides.include?(holds)
-            sides += [holds]
+            sides = (sides + [holds]).freeze
             write(atom, quantifier, holds)
           end
         end
@@ -162,52 +202,58 @@ module Roupe
 
       # What the quantifier says where it holds, or where it does not: for every index, which is written later, or for
       # a new one
-      private def write(atom, quantifier, holds)
+      private def write(atom :: SMT::term, quantifier :: SMT::Quantifier, holds :: bool) → void
         if (quantifier.kind == :forall) == holds
-          @universals << Universal.new(atom: atom, quantifier: quantifier, holds: holds)
+          @universals << new Universal(atom: atom, quantifier: quantifier, holds: holds)
           return
         end
         if quantifier.set
           # A member of the set, whose type the query says of the members of its set
-          found = SMT.name(@values.fresh("member", Types::Unknown.new))
-          @members[found.to_s] = found
-          within, matter = instance(quantifier, holds, found)
-          guard = holds ? SMT.negation(atom) : atom
+          let found = SMT.named(@values.fresh("member", new Types::Unknown()).freeze)
+          @members[found.to_s.freeze] = found
+          let within, matter = instance(quantifier, holds, found)
+          let guard = holds ? SMT.negation(atom) : atom
           add(SMT.disjunction([guard, SMT.conjunction([within, matter])]))
           return
         end
-        integer = Types::ClassInstance.new(name: [:Integer], arguments: [])
-        index = SMT.apply("int.of", [SMT.name(@values.fresh("index", integer))])
-        @indexes[index.to_s] = index
-        member = holds ? membership(quantifier) : nil
+        let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
+        let index = SMT.apply("int.of", [SMT.named(@values.fresh("index", integer).freeze)])
+        let key = index.to_s.freeze
+        @indexes[key] = index
+        let member = holds ? membership(quantifier) : nil
         if member
-          @witnesses[index.to_s] = member
-          if found?(member.fetch(0), member.fetch(1))
-            @inert[index.to_s] = true
+          @witnesses[key] = member
+          let sequence, element = member
+          if found?(sequence, element)
+            @inert[key] = true
           end
         end
-        within, matter = instance(quantifier, holds, index)
-        guard = holds ? SMT.negation(atom) : atom
+        let within, matter = instance(quantifier, holds, index)
+        let guard = holds ? SMT.negation(atom) : atom
         add(SMT.disjunction([guard, SMT.conjunction([within, matter])]))
       end
 
       # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
-      private def add(written)
+      private def add(written :: SMT::term) → void
         @pending << written
-        if @unfolding
-          @pending.concat(@unfolding.unfold(written))
+        let unfolding = @unfolding
+        if unfolding
+          let unfolded = unfolding.recursions.unfold(written, unfolding.ending, @defined)
+          unfolded.defined.each { |key| @defined[key] = true }
+          @origins.concat(unfolded.origins)
+          @pending.concat(unfolded.facts)
         end
       end
 
       # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
-      private def membership(quantifier)
-        body = quantifier.body
+      private pure def membership(quantifier :: SMT::Quantifier) → [SMT::term, SMT::term]?
+        let body = quantifier.body
         unless quantifier.kind == :exists && body.is_a?(SMT::Apply) && body.function == "=" && body.arguments.size == 2
           return nil
         end
-        read = body.arguments.fetch(0)
-        element = body.arguments.fetch(1)
-        unless read.is_a?(SMT::Apply) && read.function == "seq.nth" && read.arguments[1] == quantifier.variable && !variable?(element)
+        let read = body.arguments.fetch(0)
+        let element = body.arguments.fetch(1)
+        unless read.is_a?(SMT::Apply) && read.function == "seq.nth" && read.arguments[1] == quantifier.variable && !SMT.bound?(element)
           return nil
         end
         [read.arguments.fetch(0), element]
@@ -215,110 +261,111 @@ module Roupe
 
       # Whether the element is one of the sequence by what the names say: it is `(seq.nth r k)`, where `k` is the name
       # for where an element of the sequence is in `r`
-      private def found?(sequence, element)
+      private pure def found?(sequence :: SMT::term, element :: SMT::term) → bool
         unless element.is_a?(SMT::Apply) && element.function == "seq.nth" && element.arguments.size == 2
           return false
         end
-        source = @witnesses[element.arguments.fetch(1).to_s]
-        unless source && source.fetch(0) == element.arguments.fetch(0)
+        let source = @witnesses[element.arguments.fetch(1).to_s]
+        unless source
           return false
         end
-        origin = source.fetch(1)
-        origin.is_a?(SMT::Apply) && origin.function == "seq.nth" && origin.arguments[0] == sequence
+        let read, origin = source
+        read == element.arguments.fetch(0) && origin.is_a?(SMT::Apply) && origin.function == "seq.nth" && origin.arguments[0] == sequence
       end
 
       # Writes the quantifier for the indexes that it is not written for yet
-      private def instantiate(universal, indexes)
-        used = @used[universal] || new Hash()
-        guard = universal.holds ? SMT.negation(universal.atom) : universal.atom
+      private def instantiate(universal :: Universal, indexes :: view Hash⟨frozen String, SMT::term⟩) → void
+        modifies @count
+        let guard = universal.holds ? SMT.negation(universal.atom) : universal.atom
         indexes.each do |key, index|
-          if used.key?(key) || @count >= LIMIT
+          if @used.key?([universal, key]) || @count >= LIMIT
             next
           end
-          used[key] = true
+          @used[[universal, key]] = true
           @count += 1
-          within, matter = instance(universal.quantifier, universal.holds, index)
+          let within, matter = instance(universal.quantifier, universal.holds, index)
           add(SMT.disjunction([guard, SMT.negation(within), matter]))
         end
-        @used[universal] = used
       end
 
       # That the index is in the range, or the value in the set, and the body for it, or what negates the body where the
       # quantifier does not hold
-      private def instance(quantifier, holds, index)
-        set = quantifier.set
-        within =
+      private def instance(quantifier :: SMT::Quantifier, holds :: bool, index :: SMT::term) → [SMT::term, SMT::term]
+        let set = quantifier.set
+        let low = quantifier.low
+        let high = quantifier.high
+        let within =
           if set
             SMT.apply("select", [set, index])
+          elsif low && high
+            SMT.conjunction([SMT.apply("<=", [low, index]), SMT.apply("<", [index, high])])
           else
-            SMT.conjunction([SMT.apply("<=", [quantifier.low, index]), SMT.apply("<", [index, quantifier.high])])
+            SMT.truth
           end
-        body = SMT.substitute(quantifier.body, quantifier.variable.name, index, @origins)
+        let written = SMT.substituted(quantifier.body, quantifier.variable.name, index)
+        @origins.concat(written.origins)
+        let body = written.term
         [within, holds ? body : SMT.negation(body)]
       end
 
-      # Whether the term has the variable of a quantifier, which `Verifier` names `?0`, `?1`, and so on
-      private def variable?(subject)
-        names = new Hash()
-        SMT.names(subject, names)
-        names.keys.any? { |name| name.start_with?("?") }
-      end
-
       # The values in the term that a set or a map is looked up with, or written with, by their terms
-      private def collect_members(subject, found)
+      private def collect_members(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
+        modifies found
+        decreases subject
         unless subject.is_a?(SMT::Apply)
           return
         end
-        arguments = subject.arguments
-        key = arguments[1]
+        let arguments = subject.arguments
+        let key = arguments[1]
         if key && ((subject.function == "select" && arguments.size == 2) || (subject.function == "store" && arguments.size == 3))
-          found[key.to_s] = key
+          found[key.to_s.freeze] = key
         end
         arguments.each { |argument| collect_members(argument, found) }
       end
 
       # The indexes in the term, by their terms: of the elements it reads, and of the elements that its sequences are
       # written with
-      private def collect_indexes(subject, found)
-        if subject.is_a?(SMT::Sum)
+      private def collect_indexes(subject :: SMT::term, found :: Hash⟨frozen String, SMT::term⟩) → void
+        modifies found
+        decreases subject
+        case subject
+        when SMT::Sum
           collect_indexes(subject.sequence, found)
           collect_indexes(subject.body, found)
-        end
-        unless subject.is_a?(SMT::Apply)
-          return
-        end
-        arguments = subject.arguments
-        case subject.function
-        when "seq.nth"
-          index = arguments[1]
-          if index
-            found[index.to_s] = index
-          end
-        when "seq.unit"
-          found["0"] = SMT.number(0)
-        when "seq.++"
-          count = 0
-          lengths = new Array()
-          arguments.each do |argument|
-            if argument.is_a?(SMT::Apply) && argument.function == "seq.unit"
-              parts = count == 0 ? lengths.dup : lengths + [SMT.number(count)]
-              first = parts[0]
-              offset =
-                if first.nil?
-                  SMT.number(0)
-                elsif parts.size == 1
-                  first
-                else
-                  SMT.apply("+", parts)
-                end
-              found[offset.to_s] = offset
-              count += 1
-            else
-              lengths << SMT.apply("seq.len", [argument])
+        when SMT::Apply
+          let arguments = subject.arguments
+          case subject.function
+          when "seq.nth"
+            let index = arguments[1]
+            if index
+              found[index.to_s.freeze] = index
+            end
+          when "seq.unit"
+            found["0"] = SMT.number(0)
+          when "seq.++"
+            var count = 0
+            let lengths = new Array⟨SMT::term⟩()
+            arguments.each do |argument|
+              if argument.is_a?(SMT::Apply) && argument.function == "seq.unit"
+                let parts = count == 0 ? lengths.dup : lengths + [SMT.number(count)]
+                let first = parts[0]
+                let offset =
+                  if first.nil?
+                    SMT.number(0)
+                  elsif parts.size == 1
+                    first
+                  else
+                    SMT.apply("+", parts)
+                  end
+                found[offset.to_s.freeze] = offset
+                count += 1
+              else
+                lengths << SMT.apply("seq.len", [argument])
+              end
             end
           end
+          arguments.each { |argument| collect_indexes(argument, found) }
         end
-        arguments.each { |argument| collect_indexes(argument, found) }
       end
     end
   end
