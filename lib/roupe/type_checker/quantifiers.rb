@@ -22,7 +22,7 @@ module Roupe
     # names, which are the members that `∃` that is true and `∀` that is false say.
     #
     # What is written for an index or a member has calls of the measures that call themselves for it, whose terms the
-    # query does not have yet: `expand` is given what to write with it, which `Recursions#unfold` says.
+    # query does not have yet: `expand` is given what to write with it, a `Recursions::Unfolding`.
     #
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
@@ -56,20 +56,20 @@ module Roupe
         @inert = {}
         @origins = []
         @count = 0
-        @unfold = ->(_term) { [] }
+        @unfolding = nil
       end
 
       # The elements `(seq.nth s i)` that were written for the ones of the quantifiers, as pairs of the two terms in
       # SMT-LIB: the new one and the one it is written for
       attr_reader :origins
 
-      # The assertions without quantifiers. `unfold` gives the assertions to write with what is written for an index or
-      # a member.
-      def expand(assertions, unfold = ->(_term) { [] })
+      # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
+      # what is written for an index or a member.
+      def expand(assertions, unfolding = nil)
         unless assertions.any? { |assertion| SMT.quantified?(assertion) }
           return assertions
         end
-        @unfold = unfold
+        @unfolding = unfolding
         written = []
         @pending = assertions.dup
         round = 0
@@ -191,10 +191,12 @@ module Roupe
         add(SMT.disjunction([guard, SMT.conjunction([within, matter])]))
       end
 
-      # Writes what a quantifier says of an index or a member, with what `unfold` gives of it
+      # Writes what a quantifier says of an index or a member, with what the unfolding gives of it
       private def add(written)
         @pending << written
-        @pending.concat(@unfold.call(written))
+        if @unfolding
+          @pending.concat(@unfolding.unfold(written))
+        end
       end
 
       # The sequence and the element of `x ∈ s`, which is `∃ i ∈ 0...s.size. s[i] = x`, or nil for another quantifier
