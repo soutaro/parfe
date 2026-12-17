@@ -21,25 +21,24 @@ module Roupe
     # the files, the specifications before the implementations. `linkage` has the methods of the implementations for
     # their declarations in the specifications. Returns the errors. The method bodies, the lemmas, and the measures
     # are checked in `jobs` Ractors at the same time, or one after another with one: the errors are the same. The
-    # environment, the programs, and the linkage are frozen, with all that they have.
+    # syntax trees do not change, and the Ractors read them where they are.
     #
     # With `cache`, a `Cache`, a task that it has as proved is not checked, and a task that is checked with no error is
     # kept in it as proved, with the calls of the methods of the program in its body, which tell the methods that call
     # each other.
-    def self.check(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage = Linker::Linkage.new :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: nil) → view Array⟨Diagnostic⟩
+    def self.check(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage = new Linker::Linkage() :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: Cache?) → frozen Array⟨Diagnostic⟩
+      diverges
       run(environment, programs, sources, linkage, jobs: jobs, cache: cache).diagnostics
     end
 
     # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
     # that the bodies of the tasks that it has call are not among them.
     def self.run(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: Cache?) → Checked
-      # The tasks have the syntax trees themselves, in any Ractor
-      Ractor.make_shareable(programs)
-      Ractor.make_shareable(sources)
+      diverges
       let definitions = Definitions.build(environment, programs, linkage)
       let solver = new SMT::Solver()
       let checker = new Checker(definitions, solver)
-      sources.each { |source| checker.check_program(source) }
+      sources.dup.freeze.each { |source| checker.check_program(source) }
       checker.check_declared_contracts
       checker.check_hashed_models
       let tasks = checker.tasks
@@ -47,12 +46,14 @@ module Roupe
       let declared = definitions.outline
       let keys = cache ? task_keys(declared, tasks) : nil
       # What is found of a task that the cache has as proved is what the cache has kept of it
-      let outcomes = tasks.each_index.map { |index| keys && cache ? restored(cache.read(keys.fetch(index)), declared) : nil }
-      let left = tasks.each_index.select { |index| outcomes.fetch(index).nil? }
-      checked(declared, tasks, left, jobs, solver).each_with_index { |outcome, position| outcomes[left.fetch(position)] = outcome }
+      let restored_outcomes = (0...tasks.size).map { |index| keys && cache ? restored(cache.read(keys.fetch(index)), declared) : nil }
+      let left = (0...tasks.size).to_a.select { |index| restored_outcomes.fetch(index).nil? }
+      let found = new Hash⟨Integer, Outcome⟩()
+      checked(declared, tasks, left, jobs, solver).each_with_index { |outcome, position| found[left.fetch(position)] = outcome }
+      let first = (0...tasks.size).map { |index| restored_outcomes.fetch(index) || found.fetch(index) }.freeze
       if keys && cache
         left.each do |index|
-          let kept = kept(outcomes.fetch(index), declared)
+          let kept = kept(first.fetch(index), declared)
           if kept
             cache.store(keys.fetch(index), kept)
           end
@@ -61,8 +62,10 @@ module Roupe
       end
       # The errors of a call are reported when it is of methods that call each other, which the calls of all the tasks
       # tell, and the cache does not keep them: a task that it has with such a call is checked for them
-      let again = unread(outcomes)
-      checked(declared, tasks, again, jobs, solver).each_with_index { |outcome, position| outcomes[again.fetch(position)] = outcome }
+      let again = unread(first)
+      let rechecked = new Hash⟨Integer, Outcome⟩()
+      checked(declared, tasks, again, jobs, solver).each_with_index { |outcome, position| rechecked[again.fetch(position)] = outcome }
+      let outcomes = (0...tasks.size).map { |index| rechecked[index] || first.fetch(index) }.freeze
       solver.close
       # The methods that call each other are known when the calls of all the bodies are read
       checker.check_terminations(outcomes)
@@ -72,8 +75,9 @@ module Roupe
     # What is found of the tasks of the numbers `indexes`, in their order: they are checked in `jobs` Ractors at the
     # same time, or by `solver` one after another
     def self.checked(declared :: Definitions, tasks :: view Array⟨Task⟩, indexes :: view Array⟨Integer⟩, jobs :: Integer, solver :: SMT::Solver) → fresh Array⟨Outcome⟩
-      let pending = Ractor.make_shareable(indexes.map { |index| tasks.fetch(index) })
-      let count = [jobs, pending.size].min
+      diverges
+      let pending = indexes.map { |index| tasks.fetch(index) }.freeze
+      let count = jobs < pending.size ? jobs : pending.size
       if count > 1
         # Each worker runs Z3 for itself
         solver.close
@@ -87,28 +91,42 @@ module Roupe
     # The keys of the tasks in a cache: each is the digest of all that the check of its task reads, which is the
     # checker, with the Ruby that runs it and the Z3 that it runs, the declarations, and the task, with its code. The
     # tasks of a key are proved or not together, so the cache has the proof of one for another, of another run. It is
-    # nil when Z3 does not run.
+    # nil when Z3 does not run, or when the files of the checker cannot be read.
     def self.task_keys(declared :: Definitions, tasks :: view Array⟨Task⟩) → fresh Array⟨String⟩ | nil
       let solver = SMT::Solver.version
-      unless solver
+      let library = library_digest
+      unless solver && library
         return nil
       end
       let environment = declared.environment
-      let base = new Fingerprint(environment, false).write([library_digest, RUBY_DESCRIPTION, solver]).write(declared).digest
+      let declarations = new Fingerprint(environment, false)
+      declarations.write([library, RUBY_DESCRIPTION, solver].freeze)
+      declarations.write(declared)
+      let base = declarations.digest
       tasks.map do |task|
-        new Fingerprint(environment, true).write(base).write(task.node).write(task.context).write(task.group).digest
+        let fingerprint = new Fingerprint(environment, true)
+        fingerprint.write(base)
+        fingerprint.write(task.node)
+        fingerprint.write(task.context)
+        fingerprint.write(task.group)
+        fingerprint.digest
       end
     end
 
-    # The digest of the files of the checker, with the declarations of the core, by their names
-    def self.library_digest → fresh String
+    # The digest of the files of the checker, with the declarations of the core, by their names, or nil when they
+    # cannot be read
+    def self.library_digest → fresh String | nil
       let digest = new Digest::SHA256()
-      Dir.glob(File.join("**", "*"), base: LIBRARY).sort.each do |name|
-        let path = File.join(LIBRARY, name)
-        if File.file?(path)
-          let content = File.binread(path)
-          digest << "#{name.bytesize}:#{name}#{content.bytesize}:" << content
+      begin
+        Dir.glob(File.join("**", "*"), base: LIBRARY).sort.each do |name|
+          let path = File.join(LIBRARY, name)
+          if File.file?(path)
+            let content = File.binread(path)
+            digest << "#{name.bytesize}:#{name}#{content.bytesize}:" << content
+          end
         end
+      rescue SystemCallError
+        return nil
       end
       digest.hexdigest
     end
@@ -123,12 +141,14 @@ module Roupe
       let methods = outcome.calls.methods
       let names = methods.map do |method|
         let found = declared_method(declared, method.owner, method.name, method.singleton)
-        found && found.node.equal?(method.node) ? [method.owner.map { |name| name.name }, method.name.name, method.singleton] : nil
+        found && found.node.equal?(method.node) ? [method.owner.map { |name| name.to_s }, method.name.to_s, method.singleton] : nil
       end
       let sites = outcome.calls.sites.map do |site|
         let caller = methods.index { |method| method.node.equal?(site.caller.node) }
         let callee = methods.index { |method| method.node.equal?(site.callee.node) }
-        caller && callee ? [caller, callee, !site.diagnostics.empty?] : nil
+        # A call whose errors are not read has errors
+        let diagnostics = site.diagnostics
+        caller && callee ? [caller, callee, diagnostics.nil? || !diagnostics.empty?] : nil
       end
       if names.include?(nil) || sites.include?(nil)
         return nil
@@ -148,39 +168,103 @@ module Roupe
       rescue JSON::ParserError
         return nil
       end
-      let names = read.is_a?(Hash) ? read["methods"] : nil
-      let sites = read.is_a?(Hash) ? read["sites"] : nil
-      unless names.is_a?(Array) && sites.is_a?(Array)
-        return nil
+      case read
+      when Hash
+        restored_calls(read["methods"], read["sites"], declared)
+      else
+        nil
       end
-      let methods = names.map { |name| named_method(declared, name) }
-      let calls = sites.map do |site|
-        unless site.is_a?(Array) && site.size == 3
-          next nil
-        end
-        let caller = site[0].is_a?(Integer) && site[0] >= 0 ? methods[site[0]] : nil
-        let callee = site[1].is_a?(Integer) && site[1] >= 0 ? methods[site[1]] : nil
-        unless caller && callee && (site[2] == true || site[2] == false)
-          next nil
-        end
-        new MethodCalls::Site(caller: caller, callee: callee, diagnostics: site[2] ? nil : [])
-      end
-      if methods.include?(nil) || calls.include?(nil)
-        return nil
-      end
-      new Outcome(declared: [], reported: [], trusted: [], unavailable: nil, calls: new MethodCalls::Calls(methods: methods, sites: calls))
     end
 
-    # The method that `kept` wrote as `name`, or nil
-    def self.named_method(declared :: Definitions, name :: Integer | view Array⟨bool | String | Array⟨String⟩⟩) → MethodDefinition?
-      unless name.is_a?(Array) && name.size == 3
-        return nil
+    # What is found of a task of which `kept` wrote the methods and the calls, or nil of other values
+    def self.restored_calls(names :: unknown, sites :: unknown, declared :: Definitions) → Outcome?
+      case names
+      when Array
+        case sites
+        when Array
+          let methods = names.filter_map { |name| named_method(declared, name) }.freeze
+          let calls = sites.filter_map { |site| restored_site(site, methods) }
+          if methods.size != names.size || calls.size != sites.size
+            return nil
+          end
+          new Outcome(declared: [], reported: [], trusted: [], unavailable: nil, calls: new MethodCalls::Calls(methods: methods, sites: calls))
+        else
+          nil
+        end
+      else
+        nil
       end
-      let owner = name[0]
-      unless owner.is_a?(Array) && owner.all? { |part| part.is_a?(String) } && name[1].is_a?(String) && (name[2] == true || name[2] == false)
-        return nil
+    end
+
+    # The call that `kept` wrote as `site`, by the numbers of its methods and whether it has errors, or nil
+    def self.restored_site(site :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodCalls::Site?
+      case site
+      when Array
+        unless site.size == 3
+          return nil
+        end
+        let caller = method_at(site[0], methods)
+        let callee = method_at(site[1], methods)
+        let errors = site[2]
+        unless caller && callee && (true == errors || false == errors)
+          return nil
+        end
+        new MethodCalls::Site(caller: caller, callee: callee, diagnostics: true == errors ? nil : [])
+      else
+        nil
       end
-      declared_method(declared, owner.map { |part| part.to_sym }, name[1].to_sym, name[2])
+    end
+
+    # The method of the number, or nil of another value
+    def self.method_at(number :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodDefinition?
+      case number
+      when Integer
+        number >= 0 ? methods[number] : nil
+      else
+        nil
+      end
+    end
+
+    # The method that `kept` wrote as `name`, the names of its owner, its name, and whether it is of the class, or nil
+    def self.named_method(declared :: Definitions, name :: unknown) → MethodDefinition?
+      case name
+      when Array
+        unless name.size == 3
+          return nil
+        end
+        let owner = owner_names(name[0])
+        let method_name = name[1]
+        let singleton = name[2]
+        unless owner && (true == singleton || false == singleton)
+          return nil
+        end
+        case method_name
+        when String
+          declared_method(declared, owner, method_name.to_sym, true == singleton)
+        else
+          nil
+        end
+      else
+        nil
+      end
+    end
+
+    # The names of the owner of a method that `kept` wrote, or nil
+    def self.owner_names(owner :: unknown) → fresh Array⟨Symbol⟩ | nil
+      case owner
+      when Array
+        let names = owner.filter_map do |part|
+          case part
+          when String
+            part.to_sym
+          else
+            nil
+          end
+        end
+        names.size == owner.size ? names : nil
+      else
+        nil
+      end
     end
 
     # The method of the name that the class or the module of the path declares, or nil
@@ -194,12 +278,12 @@ module Roupe
 
     # The numbers of the tasks that are checked for the errors of their calls, which are not read: the cache has their
     # outcomes, without those errors, and the calls are of methods that call each other, of which they are reported
-    def self.unread(outcomes :: view Array⟨Outcome⟩) → fresh Array⟨unknown⟩
+    def self.unread(outcomes :: frozen Array⟨Outcome⟩) → fresh Array⟨Integer⟩
       let calls = new MethodCalls()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       let grouped, _ = calls.groups
       let reported = grouped.flat_map { |group| calls.sites(group) }.select { |site| site.diagnostics.nil? }
-      outcomes.each_index.select do |index|
+      (0...outcomes.size).to_a.select do |index|
         outcomes.fetch(index).calls.sites.any? do |site|
           site.diagnostics.nil? && reported.any? { |other| other.caller.node.equal?(site.caller.node) && other.callee.node.equal?(site.callee.node) }
         end
@@ -221,7 +305,7 @@ module Roupe
         end
       end
       # Z3 did not run: one error says so, after the others
-      let unavailable = ([around] + outcomes).map { |outcome| outcome.unavailable }.compact.first(1)
+      let unavailable = ([around] + outcomes).filter_map { |outcome| outcome.unavailable }.first(1)
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
       new Checked(diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, tasks: tasks.size, known: 0)
@@ -229,15 +313,16 @@ module Roupe
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
     # elements of `around` that are before the tasks, which do not decrease
-    def self.spliced(around :: view Array⟨Diagnostic⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨Diagnostic | MethodDefinition⟩⟩) → fresh Array⟨Diagnostic | MethodDefinition⟩
-      let merged = new Array⟨Diagnostic | MethodDefinition⟩()
+    def self.spliced⟨T⟩(around :: view Array⟨T⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨T⟩⟩) → fresh Array⟨T⟩
+      let merged = new Array⟨T⟩()
       var taken = 0
       places.each_with_index do |place, index|
-        merged.concat(around.slice(taken, place - taken) || [])
+        merged.concat(around.slice(taken, place - taken) || new Array⟨T⟩())
         merged.concat(parts.fetch(index))
         taken = place
       end
       merged.concat(around.drop(taken))
+      merged
     end
   end
 end

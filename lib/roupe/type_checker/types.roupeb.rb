@@ -162,7 +162,7 @@ module Roupe
       end
 
       # `:paid`, `"a"`, `1`, `true`
-      ::Roupe::TypeChecker::Types::Literal = ::Data.define(:value); class ::Roupe::TypeChecker::Types::Literal
+      ::Roupe::TypeChecker::Types::Literal = ::Data.define(:value); class ::Roupe::TypeChecker::Types::Literal; def initialize(**fields); super(**fields, value: fields.fetch(:value).freeze); end
         def to_s
           value.inspect
         end

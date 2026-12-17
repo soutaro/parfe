@@ -377,10 +377,9 @@ class CacheTest < Minitest::Test
     environment.add(core)
     environment.add(source)
     definitions = ::Roupe::TypeChecker::Definitions.build(environment, [core, source])
-    counter = definitions.class_definition([:Counter])
+    # A class is a `data`, which is written with all its fields
     [
       [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@supertype_names, :@subtype_names, :@differences_checked]],
-      [counter, []],
       [environment, [:@diagnostics, :@implementation, :@implementation_sources]]
     ].each do |subject, left|
       contents = subject.contents

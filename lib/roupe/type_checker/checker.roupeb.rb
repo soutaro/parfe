@@ -326,10 +326,9 @@ module Roupe
       end
 
       # The method bodies, the lemmas, and the measures of the files that are read, in their order, which
-      # `check_program` does not check. They are frozen copies, with the syntax trees themselves: the check of a task
-      # changes nothing of it, and a Ractor reads it.
+      # `check_program` does not check: the check of a task changes nothing of it
       def tasks
-        ::Ractor.make_shareable(@tasks, copy: true)
+        (@tasks.dup).freeze
       end
 
       def check_program(program)

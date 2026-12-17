@@ -2435,7 +2435,7 @@ module Roupe
           formula = parse_formula
         end
 
-        let contract = new Array⟨AST::node⟩()
+        let contract = new Array⟨AST::clause⟩()
         var contract_location = nil :: Location?
         var body = nil :: AST::StatementsNode | AST::BeginNode | nil
         # A method without body ends at its signature or its last clause, before the newlines after them
@@ -3498,7 +3498,7 @@ module Roupe
     # --- Contracts
 
     # A clause in the lines after the signature of a method
-    private def parse_method_clause → AST::node
+    private def parse_method_clause → AST::clause
       raises SyntaxError
       modifies self
       let start = peek.location.start_pos
@@ -4004,7 +4004,7 @@ module Roupe
       end
       var end_pos = previous.location.end_pos
       skip_separators
-      let contract = new Array⟨AST::node⟩()
+      let contract = new Array⟨AST::clause⟩()
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
         contract << parse_method_clause
         end_pos = previous.location.end_pos

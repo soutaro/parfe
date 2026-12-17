@@ -15,7 +15,7 @@ module Roupe
       end
 
       # What the check of the task finds
-      def check(task :: Task) → Outcome
+      pure def check(task :: Task) → Outcome
         @solver.forget
         let checker = new Checker(@definitions.fresh, @solver)
         checker.check_task(task)
@@ -25,7 +25,9 @@ module Roupe
 
     # Checks the tasks of a program in Ractors, which run at the same time: each is a worker with Z3 of its own, and
     # takes a task when it has checked another. A worker sends its messages to the port of the Ractor that checks the
-    # tasks, which sends the numbers of the tasks to the port of the worker.
+    # tasks, which sends the numbers of the tasks to the port of the worker. A Ractor has copies of the definitions and
+    # of the tasks, which share the syntax trees and the types: they do not change, so a Ractor reads them where they
+    # are. An exception that leaves a worker, which is not checked, stops the program.
     class Workers
       let @definitions :: Definitions
       let @count :: Integer
@@ -36,24 +38,22 @@ module Roupe
       # The task of the number is checked by the worker of the number, with the outcome
       data Done(worker :: Integer, index :: Integer, outcome :: Outcome)
       end
-      # The worker of the number has stopped with the exception
-      data Failed(worker :: Integer, error :: StandardError)
-      end
 
       # `definitions` are of the declarations of the program, which are read. `count` is the number of the Ractors.
       def initialize(definitions :: Definitions, count :: Integer) → void
         # The Ractors read the declarations, and report no error to these
-        @definitions = Ractor.make_shareable(definitions.fresh)
+        @definitions = definitions.fresh
         @count = count
       end
 
       # The outcomes of the tasks, in their order
-      def check(tasks :: view Array⟨Task⟩) → fresh Array⟨Outcome⟩
-        let results = new Ractor::Port()
+      def check(tasks :: frozen Array⟨Task⟩) → fresh Array⟨Outcome⟩
+        diverges
+        let results = new Ractor::Port⟨Done | Ready⟩()
         let workers = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
-        let waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
-        let inboxes = new Hash⟨Integer, Ractor::Port⟩()
+        let waiting = (0...tasks.size).to_a.sort_by { |index| [-tasks.fetch(index).size, index] }
+        let inboxes = new Hash⟨Integer, Ractor::Port⟨Integer?⟩⟩()
         let outcomes = new Hash⟨Integer, Outcome⟩()
         # The workers that have not been sent nil, after which a worker stops Z3 and ends
         var running = workers.size
@@ -70,19 +70,17 @@ module Roupe
             let task = waiting.shift
             give(inboxes.fetch(message.worker), task)
             running -= task ? 0 : 1
-          when Failed
-            inboxes.each_value { |inbox| give(inbox, nil) }
-            raise message.error
           end
         end
         workers.each { |worker| worker.value }
-        tasks.each_index.map { |index| outcomes.fetch(index) }
+        (0...tasks.size).map { |index| outcomes.fetch(index) }
       end
 
       # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
       # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
-      def self.work(definitions :: Definitions, tasks :: view Array⟨Task⟩, results :: Ractor::Port⟨Ready | Done | Failed⟩, number :: Integer) → void
-        let inbox = new Ractor::Port()
+      pure def self.work(definitions :: Definitions, tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩, number :: Integer) → void
+        diverges
+        let inbox = new Ractor::Port⟨Integer?⟩()
         begin
           let solver = new SMT::Solver()
           begin
@@ -99,31 +97,18 @@ module Roupe
         rescue Ractor::ClosedError
           # The Ractor that checks the tasks has ended
           nil
-        rescue StandardError => error
-          # The Ractor that checks the tasks raises it
-          report(results, new Failed(worker: number, error: error))
-        end
-      end
-
-      # Sends that the worker has stopped, unless the Ractor that checks the tasks has ended
-      def self.report(results :: Ractor::Port⟨Ready | Done | Failed⟩, failed :: Failed) → void
-        begin
-          results.send(failed)
-        rescue Ractor::ClosedError
-          nil
         end
       end
 
       # The Ractors of the workers
-      private def start(tasks :: view Array⟨Task⟩, results :: Ractor::Port) → fresh Array⟨Ractor⟩
+      private def start(tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩) → fresh Array⟨Ractor⟨void⟩⟩
         # Ruby warns once that the Ractors are experimental, which is not about the program that is checked
         let experimental = Warning[:experimental]
         Warning[:experimental] = false
         begin
-          @count.times.map do |number|
-            new Ractor(@definitions, tasks, results, number) do |definitions, shared, port, index|
-              Workers.work(definitions, shared, port, index)
-            end
+          let definitions = @definitions
+          (0...@count).map do |number|
+            ractor [definitions, tasks, results, number] { Workers.work(definitions, tasks, results, number) }
           end
         ensure
           Warning[:experimental] = experimental
@@ -131,7 +116,7 @@ module Roupe
       end
 
       # Sends the number of a task to the worker, or nil, after which it ends, unless it has ended
-      private def give(inbox :: Ractor::Port, index :: Integer?) → void
+      private def give(inbox :: Ractor::Port⟨Integer?⟩, index :: Integer?) → void
         begin
           inbox.send(index)
         rescue Ractor::ClosedError

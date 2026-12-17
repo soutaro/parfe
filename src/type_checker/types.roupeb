@@ -134,9 +134,9 @@ module Roupe
       # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
       # formula is read in `context`.
       data Refinement(
-        base :: ClassInstance | Union,
+        base :: ty,
         name :: Symbol,
-        formula :: AST::Spec::Binary | AST::Spec::Comparison,
+        formula :: AST::Spec::node,
         context :: TypeContext
       )
         override pure def to_s → fresh String
@@ -150,7 +150,7 @@ module Roupe
         parameters :: frozen Array⟨ty⟩,
         self_type = nil :: ty?,
         return_type :: ty,
-        raises :: frozen Array⟨ClassInstance⟩
+        raises :: frozen Array⟨ty⟩
       )
 
         override pure def to_s → fresh String
@@ -162,7 +162,7 @@ module Roupe
       end
 
       # `:paid`, `"a"`, `1`, `true`
-      data Literal(value :: Symbol | Integer | bool)
+      data Literal(value :: Symbol | Integer | frozen String | bool)
         override pure def to_s → view String
           value.inspect
         end

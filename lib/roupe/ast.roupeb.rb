@@ -42,6 +42,10 @@ module Roupe
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
 
 
+    # A clause of the contract of a method or of a lemma, in the lines after its signature
+
+
+
     # The whole file
     ::Roupe::AST::ProgramNode = ::Data.define(:statements, :location); class ::Roupe::AST::ProgramNode
     end
@@ -515,7 +519,8 @@ module Roupe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, and `CallsNode`s, and `contract_location` is of their lines.
+    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, and `CallsNode`s, and
+    #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.

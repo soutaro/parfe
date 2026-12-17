@@ -42,6 +42,10 @@ module Roupe
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
     type target = LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode
 
+    # A clause of the contract of a method or of a lemma, in the lines after its signature
+    type clause = RequiresNode | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode
+      | TakesNode | CallsNode
+
     # The whole file
     data ProgramNode(statements :: StatementsNode, location :: Location)
     end
@@ -515,7 +519,8 @@ module Roupe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, and `CallsNode`s, and `contract_location` is of their lines.
+    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, and `CallsNode`s, and
+    #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
     #   returns, which the contracts read where they call it. It is nil for the other methods.
@@ -533,7 +538,7 @@ module Roupe
       parameters :: ParametersNode?,
       return_type :: Types::node?,
       formula = nil :: Spec::node?,
-      contract :: frozen Array⟨node⟩,
+      contract :: frozen Array⟨clause⟩,
       contract_location :: Location?,
       body :: BeginNode | ElidedNode | StatementsNode | nil,
       location :: Location
@@ -682,7 +687,7 @@ module Roupe
     data KeepsNode(
       block :: Symbol,
       block_location :: Location,
-      targets :: frozen Array⟨Spec::node⟩,
+      targets :: frozen Array⟨Spec::Self | Spec::Variable⟩,
       location :: Location
     )
     end
@@ -777,7 +782,7 @@ module Roupe
       name :: Symbol,
       name_location :: Location,
       parameters :: frozen Array⟨LemmaParameterNode⟩,
-      contract :: frozen Array⟨node⟩,
+      contract :: frozen Array⟨clause⟩,
       body :: ElidedNode | frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩ | nil,
       location :: Location
     )

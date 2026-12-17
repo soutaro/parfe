@@ -156,8 +156,11 @@ module Roupe
 
     end
 
-    # A class, a module, a data, or an interface, collected from its declarations
-    class ClassDefinition
+    # A class, a module, a data, or an interface, collected from its declarations, which make a new value with what
+    # each of them adds. A class with a `redefine` method `redefines`, and is not a subtype of its superclass, and a data
+    # with `private new` has `private_new`, and is created only in its own methods. `fields` are those of a data, in
+    # the order of its declaration.
+    ::Roupe::TypeChecker::ClassDefinition = ::Data.define(:name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods, :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields); class ::Roupe::TypeChecker::ClassDefinition; def initialize(**fields); fields = { type_parameters: [].freeze, superclass: nil, mixins: [].freeze, implements: [].freeze, methods: {}.freeze, singleton_methods: {}.freeze, instance_variables: {}.freeze, redefines: false, private_new: false, invariants: [].freeze, constraints: [].freeze, models: {}.freeze, fields: [].freeze, **fields }; super(**fields, name: fields.fetch(:name).freeze, type_parameters: fields.fetch(:type_parameters).freeze, mixins: fields.fetch(:mixins).freeze, implements: fields.fetch(:implements).freeze, methods: fields.fetch(:methods).freeze, singleton_methods: fields.fetch(:singleton_methods).freeze, instance_variables: fields.fetch(:instance_variables).freeze, invariants: fields.fetch(:invariants).freeze, constraints: fields.fetch(:constraints).freeze, models: fields.fetch(:models).freeze, fields: fields.fetch(:fields).freeze); end
 
 
 
@@ -174,100 +177,75 @@ module Roupe
 
 
 
-      def initialize(name, kind)
-        @name = (name.dup).freeze
-        @kind = kind
-        @type_parameters = [].freeze
-        @superclass = nil
-        @mixins = ::Array.new()
-        @implements = ::Array.new()
-        @methods = ::Hash.new()
-        @singleton_methods = ::Hash.new()
-        @instance_variables = ::Hash.new()
-        # A class with a `redefine` method is not a subtype of its superclass
-        @redefines = false
-        # A data with `private new` is created only in its own methods
-        @private_new = false
-        @invariants = ::Array.new()
-        @constraints = ::Array.new()
-        @models = ::Hash.new()
-        # The fields of a data, in the order of its declaration
-        @fields = ::Array.new()
-      end
-
-      attr_reader :name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods
-      attr_reader :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields
-      attr_writer :kind, :type_parameters, :superclass, :redefines, :private_new
-
-      # A method of `def`, which is an overload of the method before it in `extern`
-      def add_method(method, node)
-        methods = node.singleton ? @singleton_methods : @methods
-        existing = methods[method.name]
+      # With a method of `def`, which is an overload of the method before it in `extern`
+      def with_method(method, node)
+        table = node.singleton ? singleton_methods : methods
+        existing = table[method.name]
         existing_node = existing ? existing.node : nil
+        added = method
         if existing && node.body.nil? && existing_node && existing_node.body.nil?
-          methods[method.name] = existing.with(overloads: (existing.overloads + method.overloads).freeze, overload_nodes: (existing.overload_nodes || [existing_node].freeze) + [node].freeze)
-        else
-          methods[method.name] = method
+          nodes = existing.overload_nodes || [existing_node].freeze
+          added = existing.with(overloads: existing.overloads + method.overloads, overload_nodes: nodes + [node].freeze)
         end
+        entries = table.merge({ method.name => added }.freeze)
+        node.singleton ? with(singleton_methods: entries) : with(methods: entries)
       end
 
-      # A method that the class does not write with `def`: a reader, a writer, and the methods of `data`
-      def define_method(method)
-        @methods[method.name] = method
+      # With a method that the class does not write with `def`: a reader, a writer, and the methods of `data`
+      def with_defined(method)
+        with(methods: methods.merge({ method.name => method }.freeze))
       end
 
-      def add_instance_variable(variable)
-        @instance_variables[variable.name] = variable
+      def with_instance_variable(variable)
+        with(instance_variables: instance_variables.merge({ variable.name => variable }.freeze))
       end
 
-      def add_invariant(invariant_definition)
-        @invariants << invariant_definition
-      end
-
-      def add_constraint(constraint_definition)
-        @constraints << constraint_definition
-      end
-
-      def add_field(field)
-        @fields << field
-      end
-
-      def set_model(declared_model)
-        @models[declared_model.name] = declared_model
-      end
-
-      def add_mixin(mixin)
-        @mixins << mixin
-      end
-
-      def add_implements(implemented)
-        @implements << implemented
+      def with_model(declared_model)
+        with(models: models.merge({ declared_model.name => declared_model }.freeze))
       end
 
       # The instance type with its own type parameters
       def self_type
-        ::Roupe::TypeChecker::Types::ClassInstance.new(name: @name, arguments: @type_parameters.map { |parameter| ::Roupe::TypeChecker::Types::Variable.new(name: parameter.name) })
+        ::Roupe::TypeChecker::Types::ClassInstance.new(name: name, arguments: type_parameters.map { |parameter| ::Roupe::TypeChecker::Types::Variable.new(name: parameter.name) })
       end
 
       # The class as it is declared, with its methods without their bodies
       def outline
-        definition = dup
-        definition.elide
-        ::Ractor.make_shareable(definition)
+        with(
+          methods: methods.transform_values { |method| method.outline },
+          singleton_methods: singleton_methods.transform_values { |method| method.outline }
+        )
       end
+    end
 
-      # The methods lose their bodies
-      def elide
-        @methods = @methods.transform_values { |method| method.outline }
-        @singleton_methods = @singleton_methods.transform_values { |method| method.outline }
-      end
+    # The tables of the definitions, by the absolute paths of the names: what the declarations declare, the types of
+    # the type aliases, which are resolved once the names are declared, and the names of the classes that each class is
+    # a subtype of, and that are subtypes of it, which the differences read once the classes are known. The definitions
+    # that `Definitions#fresh` and `Definitions#outline` make have them too.
+    ::Roupe::TypeChecker::Tables = ::Data.define(:classes, :aliases, :measures, :lemmas, :constants, :private_types, :alias_types, :supertype_names, :subtype_names); class ::Roupe::TypeChecker::Tables
 
-      # All that the class has, for a digest of the declarations
-      def contents
-        [
-          @name, @kind, @type_parameters, @superclass, @mixins, @implements, @methods, @singleton_methods, @instance_variables,
-          @redefines, @private_new, @invariants, @constraints, @models, @fields
-        ].freeze
+
+
+
+
+
+
+
+
+
+      # Tables that have nothing
+      def self.empty
+        ::Roupe::TypeChecker::Tables.new(
+          classes: ::Roupe::Shared::Table.new(),
+          aliases: ::Roupe::Shared::Table.new(),
+          measures: ::Roupe::Shared::Table.new(),
+          lemmas: ::Roupe::Shared::Table.new(),
+          constants: ::Roupe::Shared::Table.new(),
+          private_types: ::Roupe::Shared::Table.new(),
+          alias_types: ::Roupe::Shared::Table.new(),
+          supertype_names: ::Roupe::Shared::Table.new(),
+          subtype_names: ::Roupe::Shared::Table.new()
+        )
       end
     end
 
@@ -293,41 +271,38 @@ module Roupe
       DEPTH = 1000
 
       # `linkage` has the methods of the implementations for their declarations in the specifications
-      def self.build(environment, programs, linkage = ::Roupe::Linker::Linkage.new)
-        definitions = ::Roupe::TypeChecker::Definitions.new(environment, linkage)
+      def self.build(environment, programs, linkage = ::Roupe::Linker::Linkage.new())
+        definitions = ::Roupe::TypeChecker::Definitions.new(environment, linkage, ::Roupe::TypeChecker::Tables.empty, [].freeze, false)
         programs.each { |program| definitions.declare(program.statements, [].freeze, definitions.top_scopes) }
         definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
-        definitions.finish
+        definitions.find_self_givers
         definitions
       end
 
-      def initialize(environment, linkage = ::Roupe::Linker::Linkage.new)
+      # The definitions of the tables, with no error reported. `self_givers` are the classes and the modules whose
+      # methods give `self` to another object, which is read from the bodies of the methods when the declarations are
+      # all read, and `differences_checked` is whether the differences of the declarations are checked, after which
+      # the differences are checked where they are resolved.
+      def initialize(environment, linkage, tables, self_givers, differences_checked); self_givers.freeze
         @environment = environment
         @linkage = linkage
-        # The definitions build their classes, which the others only read
-        @classes = ::Hash.new()
-        @aliases = ::Hash.new()
-        @measures = ::Hash.new()
-        @lemmas = ::Hash.new()
-        @constants = ::Hash.new()
-        # The types declared with `private`, which only their namespace sees
-        @private_types = ::Hash.new()
-        # The classes and the modules whose methods give `self` to another object, which is read from the bodies of the
-        # methods when the declarations are all read
-        @self_givers = [].freeze
-        # The types of the aliases, with their type parameters, which are resolved once the names are declared
-        @alias_types = ::Hash.new()
+        @classes = tables.classes
+        @aliases = tables.aliases
+        @measures = tables.measures
+        @lemmas = tables.lemmas
+        @constants = tables.constants
+        @private_types = tables.private_types
+        @self_givers = (self_givers).freeze
+        @alias_types = tables.alias_types
         @diagnostics = ::Roupe::Shared::Log.new()
         # The differences of the declarations with their locations, which are checked once the classes are known
         @differences = ::Roupe::Shared::Log.new()
-        # The names of the classes that each class is a subtype of, and that are subtypes of it, which the
-        # differences read, once the classes are known
-        @supertype_names = ::Hash.new()
-        @subtype_names = ::Hash.new()
-        @differences_checked = false
+        @supertype_names = tables.supertype_names
+        @subtype_names = tables.subtype_names
+        @differences_checked = differences_checked
       end
 
       def private_type?(name)
@@ -411,61 +386,45 @@ module Roupe
       end
 
       def top_scopes
-        [::Roupe::Environment::Scope.new(namespace: [].freeze, imports: {}.freeze)].freeze
+        ([::Roupe::Environment::Scope.new(namespace: [].freeze, imports: {}.freeze)].freeze).freeze
       end
 
       def error(message, location); message.freeze
         @diagnostics << ::Roupe::Diagnostic.new(message: message, location: location)
       end
 
+      # The tables of the definitions
+      private def tables
+        ::Roupe::TypeChecker::Tables.new(
+          classes: @classes, aliases: @aliases, measures: @measures, lemmas: @lemmas, constants: @constants, private_types: @private_types,
+          alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names
+        )
+      end
+
       # The definitions of the same declarations with no error reported: they report the errors of the types that are
       # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
       # whatever was checked before it.
       def fresh
-        definitions = dup
-        definitions.restart
-        definitions
+        ::Roupe::TypeChecker::Definitions.new(@environment, @linkage, tables, @self_givers, @differences_checked)
       end
 
-      # No error is reported
-      def restart
+      # The classes and the modules whose methods give `self` are read from the bodies of the methods, once the
+      # declarations are all read
+      def find_self_givers
 
-        @diagnostics = ::Roupe::Shared::Log.new()
-      end
-
-      # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
-      # Ractor. The syntax trees and the environment are frozen with them.
-      def finish
-        ::Ractor.make_shareable(@environment)
-        ::Ractor.make_shareable(@linkage)
-        ::Ractor.make_shareable(@classes)
-        ::Ractor.make_shareable(@aliases)
-        ::Ractor.make_shareable(@measures)
-        ::Ractor.make_shareable(@lemmas)
-        ::Ractor.make_shareable(@constants)
-        ::Ractor.make_shareable(@private_types)
-        ::Ractor.make_shareable(@alias_types)
-        ::Ractor.make_shareable(@supertype_names)
-        ::Ractor.make_shareable(@subtype_names)
-        @self_givers = ::Ractor.make_shareable(::Roupe::TypeChecker::SelfGivers.new(self).classes)
+        @self_givers = (::Roupe::TypeChecker::SelfGivers.new(self).classes).freeze
       end
 
       # The definitions of the declarations only, with no error reported: the methods are without their bodies and the
-      # lemmas without their proofs, and what is read from the bodies where the declarations are read, the classes
-      # whose methods give `self`, is as it was read. The check of a body or of a proof reads them and the code that
-      # it checks, so what it finds is the same whatever the other bodies and proofs are.
+      # lemmas without their proofs, with no links to them, and what is read from the bodies where the declarations are
+      # read, the classes whose methods give `self`, is as it was read. The check of a body or of a proof reads them and
+      # the code that it checks, so what it finds is the same whatever the other bodies and proofs are.
       def outline
-        definitions = dup
-        definitions.elide
-        definitions
-      end
-
-      # The bodies and the proofs are left out, with the links to them
-      def elide
-        @linkage = ::Ractor.make_shareable(::Roupe::Linker::Linkage.new())
-        @classes = ::Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
-        @lemmas = ::Ractor.make_shareable(@lemmas.transform_values { |lemma_definition| lemma_definition.outline })
-        restart
+        classes = ::Roupe::Shared::Table.new()
+        @classes.values.each { |definition| classes[definition.name] = definition.outline }
+        lemmas = ::Roupe::Shared::Table.new()
+        @lemmas.values.each { |lemma_definition| lemmas[lemma_definition.name] = lemma_definition.outline }
+        ::Roupe::TypeChecker::Definitions.new(@environment, ::Roupe::Linker::Linkage.new(), tables.with(classes: classes, lemmas: lemmas), @self_givers, @differences_checked)
       end
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
@@ -477,7 +436,10 @@ module Roupe
 
       # --- The first pass: the names and the type parameters
 
-      def declare(statements, namespace, scopes)
+      # The statements in a body make smaller ones, and those of a class or a module smaller ones after them: the
+      # declarations that the statements nest are declared, and those in their bodies
+      def declare(statements, namespace, scopes); scopes.freeze
+
         current = scopes
         statements.body.each do |statement|
           case statement
@@ -492,7 +454,7 @@ module Roupe
           when ::Roupe::AST::InterfaceNode
             declare_class(namespace + [statement.name].freeze, :interface, statement.visibility, statement.type_parameters, statement.body, current)
           when ::Roupe::AST::TypeAliasNode
-            name = namespace + [statement.name].freeze
+            name = (namespace + [statement.name].freeze).freeze
             if ::Roupe::Parser::SPEC_TYPES.include?(statement.name.to_s)
               error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
             end
@@ -503,7 +465,7 @@ module Roupe
               name: name, type_parameters: statement.type_parameters.map { |parameter| parameter.name }, node: statement, scopes: current
             )
           when ::Roupe::AST::MeasureNode
-            name = namespace + [statement.name].freeze
+            name = (namespace + [statement.name].freeze).freeze
             if @measures.key?(name) || @aliases.key?(name) || @lemmas.key?(name)
               error("`#{name.join("::".freeze)}` is already declared", statement.name_location)
             else
@@ -512,11 +474,12 @@ module Roupe
           when ::Roupe::AST::LemmaNode
             # The lemma of a specification is the one with the proof of the implementation, which is not declared again
             unless @linkage.linked?(statement)
-              name = namespace + [statement.name].freeze
+              name = (namespace + [statement.name].freeze).freeze
               if @measures.key?(name) || @lemmas.key?(name)
                 error("`#{name.join("::".freeze)}` is already declared", statement.name_location)
               else
-                node = @linkage.implementation(statement) || statement
+                implementation = @linkage.implementation(statement)
+                node = implementation.is_a?(::Roupe::AST::LemmaNode) ? implementation : statement
                 @lemmas[name] = ::Roupe::TypeChecker::LemmaDefinition.new(name: name, node: node, scopes: current)
               end
             end
@@ -526,33 +489,36 @@ module Roupe
         end
       end
 
-      private def declare_class(name, kind, visibility, parameters, body, scopes)
-        definition = @classes[name] || ::Roupe::TypeChecker::ClassDefinition.new(name, kind)
-        @classes[name] = definition
+      private def declare_class(name, kind, visibility, parameters, body, scopes); name.freeze; scopes.freeze
+
+        definition = @classes[name] || ::Roupe::TypeChecker::ClassDefinition.new(name: name, kind: kind)
         if visibility != :public
           @private_types[name] = true
         end
         if definition.type_parameters.empty? && !parameters.empty?
           # The bounds are resolved in the second pass, when every name is known
-          definition.type_parameters = parameters.map { |parameter| ::Roupe::TypeChecker::TypeParameter.new(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
+          definition = definition.with(
+            type_parameters: parameters.map { |parameter| ::Roupe::TypeChecker::TypeParameter.new(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
+          )
         end
+        @classes[name] = definition
         declare(body, name, inner_scopes(name, scopes))
       end
 
       def inner_scopes(name, scopes)
-        ([::Roupe::Environment::Scope.new(namespace: name, imports: {}.freeze)].freeze + scopes).freeze
+        ([::Roupe::Environment::Scope.new(namespace: name.dup, imports: {}.freeze)].freeze + scopes).freeze
       end
 
       # `import A::B` adds `B` to the innermost scope
-      def with_import(node, scopes)
+      def with_import(node, scopes); scopes.freeze
         names, absolute = constant_names(node.namespace)
         base = @environment.resolve(names, absolute, scopes)
         unless base
-          return scopes
+          return (scopes).freeze
         end
         imports = scopes.fetch(0).imports.dup
         node.names.each do |imported|
-          path = base + [imported.name].freeze
+          path = (base + [imported.name].freeze).freeze
           if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path) || @lemmas.key?(path)
             imports[imported.alias_name || imported.name] = path
           end
@@ -565,19 +531,23 @@ module Roupe
         names = ::Array.new()
         current = node
         while current.is_a?(::Roupe::AST::ConstantPathNode)
+
           names.unshift(current.name)
           current = current.parent
         end
         if current.is_a?(::Roupe::AST::ConstantReadNode)
           names.unshift(current.name)
-          return [names, false].freeze
+          return [names.freeze, false].freeze
         end
-        [names, true].freeze
+        [names.freeze, true].freeze
       end
 
       # --- The second pass: the members
 
-      def define(statements, scopes)
+      # The statements make smaller ones, as in the first pass: a class, a data, and an extension the bodies of their
+      # members, which make the namespace of their members, which make the members
+      def define(statements, scopes); scopes.freeze
+
         current = scopes
         statements.body.each do |statement|
           case statement
@@ -596,15 +566,16 @@ module Roupe
           when ::Roupe::AST::ExternNode
             define(statement.statements, current)
           when ::Roupe::AST::ConstantWriteNode
-            @constants[current.fetch(0).namespace + [statement.name].freeze] = constant_type(statement, current)
+            @constants[(current.fetch(0).namespace + [statement.name].freeze).freeze] = constant_type(statement, current)
           when ::Roupe::AST::ConstantDeclarationNode
-            @constants[current.fetch(0).namespace + [statement.name].freeze] = resolve(statement.type, ::Roupe::TypeChecker::TypeContext.new(scopes: current, variables: [].freeze))
+            @constants[(current.fetch(0).namespace + [statement.name].freeze).freeze] = resolve(statement.type, ::Roupe::TypeChecker::TypeContext.new(scopes: current, variables: [].freeze))
           end
         end
       end
 
-      private def define_class(node, scopes)
-        name = scopes.fetch(0).namespace + [node.name].freeze
+      private def define_class(node, scopes); scopes.freeze
+
+        name = (scopes.fetch(0).namespace + [node.name].freeze).freeze
         definition = @classes.fetch(name)
         superclass = node.superclass
         if superclass
@@ -616,7 +587,7 @@ module Roupe
             # Two values of a `data` with the same fields are the same value, which they are not with what a class adds
             error("`#{resolved}` is a `data`, and a class does not inherit from one", superclass.location)
           elsif resolved.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
-            definition.superclass = resolved
+            @classes[name] = definition.with(superclass: resolved)
           else
             error("the superclass must be a class: `#{resolved}`", superclass.location)
           end
@@ -624,21 +595,22 @@ module Roupe
         define_namespace(node.name, node.type_parameters, node.body, scopes)
       end
 
-      private def define_namespace(name, parameters, body, scopes)
-        path = scopes.fetch(0).namespace + [name].freeze
-        definition = @classes.fetch(path)
+      private def define_namespace(name, parameters, body, scopes); scopes.freeze
+
+        path = (scopes.fetch(0).namespace + [name].freeze).freeze
         inner = inner_scopes(path, scopes)
-        define_bounds(definition, parameters, inner)
-        define_members(definition, body, inner)
+        define_bounds(path, parameters, inner)
+        define_members(path, body, inner)
       end
 
       # The bounds of the type parameters, which can refer to any name
-      private def define_bounds(definition, parameters, scopes)
+      private def define_bounds(name, parameters, scopes); name.freeze; scopes.freeze
         if parameters.empty?
           return
         end
         context = ::Roupe::TypeChecker::TypeContext.new(scopes: scopes, variables: parameters.map { |parameter| parameter.name })
-        definition.type_parameters = type_parameters(parameters, context)
+        bounded = type_parameters(parameters, context)
+        @classes[name] = @classes.fetch(name).with(type_parameters: bounded)
       end
 
       # The type parameters with their upper bounds, which can refer to the parameters. A parameter whose bound is the
@@ -651,18 +623,24 @@ module Roupe
             bounds[node.name] = resolve(bound, context)
           end
         end
+        # A name is reached once after it is seen, and the parameter itself twice, and only the names of the parameters
+        # have bounds that reach others
+        limit = 2 * nodes.size + 2
         nodes.map do |node|
           reached = [node.name].freeze
           seen = ::Array.new()
           circular = false
-          until reached.empty?
+          round = 0
+          while !reached.empty? && round < limit
+
             nexts = reached.flat_map do |name|
               bound = bounds[name]
-              bound ? bound_variables(bound) : [].freeze
+              bound ? bound_variables(bound) : ::Array.new()
             end
             circular ||= nexts.include?(node.name)
-            reached = nexts.reject { |name| seen.include?(name) }
+            reached = nexts.reject { |name| seen.include?(name) }.freeze
             seen.concat(reached)
+            round += 1
           end
           if circular
             error("the upper bound of `#{node.name}` is `#{node.name}` itself", node.location)
@@ -691,28 +669,29 @@ module Roupe
         end
       end
 
-      private def define_data(node, scopes)
-        name = scopes.fetch(0).namespace + [node.name].freeze
-        definition = @classes.fetch(name)
-        definition.superclass = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Data].freeze, arguments: [].freeze)
+      private def define_data(node, scopes); scopes.freeze
+
+        name = (scopes.fetch(0).namespace + [node.name].freeze).freeze
+        @classes[name] = @classes.fetch(name).with(
+          superclass: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Data].freeze, arguments: [].freeze), private_new: node.new_visibility == :private
+        )
         inner = inner_scopes(name, scopes)
-        define_bounds(definition, node.type_parameters, inner)
-        context = ::Roupe::TypeChecker::TypeContext.new(scopes: inner, variables: definition.type_parameters.map { |parameter| parameter.name })
+        define_bounds(name, node.type_parameters, inner)
+        context = ::Roupe::TypeChecker::TypeContext.new(scopes: inner, variables: @classes.fetch(name).type_parameters.map { |parameter| parameter.name })
         required_keywords = ::Hash.new()
         optional_keywords = ::Hash.new()
-        if node.new_visibility == :private
-          definition.private_new = true
-        end
+        fields = ::Array.new()
         node.fields.each do |field|
           field_type = resolve(field.type, context)
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type].freeze, field.location)
           end
-          definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([].freeze, field_type)).with(attribute: field.name))
+          reader = method_with_type(field.name, name, false, field.visibility, simple_method([].freeze, field_type))
+          @classes[name] = @classes.fetch(name).with_defined(reader.with(attribute: field.name))
           # A field of a type that has nil as it is written is nil where `new` does not give it, as the Ruby has it. One
           # of an alias of such a type is given, as the Ruby, which does not read the alias, needs it.
           optional = !field.value.nil? || ::Roupe::AST::Types.nilable?(field.type)
-          definition.add_field(::Roupe::TypeChecker::FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional))
+          fields << ::Roupe::TypeChecker::FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional)
           if optional
             optional_keywords[field.name] = field_type
           else
@@ -724,27 +703,30 @@ module Roupe
           requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: required_keywords, optional_keywords: optional_keywords, keyword_rest: nil
         )
         constructor = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new(), raises: [].freeze)
-        definition.define_method(method_with_type(:initialize, name, false, :public, constructor))
         with_parameters = parameters.with(required_keywords: {}.freeze, optional_keywords: required_keywords.merge(optional_keywords))
-        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: ::Roupe::TypeChecker::Types::SelfType.new())))
-        define_members(definition, node.body, inner)
+        with_type = constructor.with(parameters: with_parameters, return_type: ::Roupe::TypeChecker::Types::SelfType.new())
+        definition = @classes.fetch(name).with_defined(method_with_type(:initialize, name, false, :public, constructor))
+        @classes[name] = definition.with(fields: definition.fields + fields).with_defined(method_with_type(:with, name, false, :public, with_type))
+        define_members(name, node.body, inner)
       end
 
-      private def define_extension(node, scopes)
+      private def define_extension(node, scopes); scopes.freeze
+
         names = node.type.path
         path = @environment.resolve(names, node.type.absolute, scopes)
-        definition = path ? @classes[path] : nil
-        unless path && definition
+        unless path && @classes.key?(path)
           error("cannot find `#{names.join("::".freeze)}`", node.type.location)
           return
         end
-        define_members(definition, node.body, inner_scopes(path, scopes))
+        name = path.freeze
+        define_members(name, node.body, inner_scopes(name, scopes))
       end
 
       # The methods, the instance variables, and the other members in the body of a class or a module
-      private def define_members(definition, body, scopes)
+      private def define_members(name, body, scopes); name.freeze; scopes.freeze
+
         current = scopes
-        variables = definition.type_parameters.map { |parameter| parameter.name }
+        variables = @classes.fetch(name).type_parameters.map { |parameter| parameter.name }.freeze
         attributes = ::Array.new()
         body.body.each do |statement|
           context = ::Roupe::TypeChecker::TypeContext.new(scopes: current, variables: variables)
@@ -756,55 +738,74 @@ module Roupe
             if @linkage.linked?(statement)
               next
             end
-            method = method_definition(statement, definition.name, context)
+            method = method_definition(statement, name, context)
             if statement.modifier == :redefine
-              definition.redefines = true
+              @classes[name] = @classes.fetch(name).with(redefines: true)
             end
             implementation = @linkage.implementation(statement)
-            if implementation
-              definition.add_method(method.with(node: implementation), implementation)
+            if implementation.is_a?(::Roupe::AST::DefNode)
+              @classes[name] = @classes.fetch(name).with_method(method.with(node: implementation), implementation)
             else
-              definition.add_method(method, statement)
+              @classes[name] = @classes.fetch(name).with_method(method, statement)
             end
           when ::Roupe::AST::InstanceVariableDeclarationNode
-            definition.add_instance_variable(::Roupe::TypeChecker::InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
+            variable = ::Roupe::TypeChecker::InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context))
+            @classes[name] = @classes.fetch(name).with_instance_variable(variable)
           when ::Roupe::AST::InvariantNode
-            definition.add_invariant(::Roupe::TypeChecker::Invariant.new(node: statement, type_context: context))
+            definition = @classes.fetch(name)
+            @classes[name] = definition.with(invariants: definition.invariants + [::Roupe::TypeChecker::Invariant.new(node: statement, type_context: context)].freeze)
           when ::Roupe::AST::ConstraintNode
-            definition.add_constraint(::Roupe::TypeChecker::Constraint.new(node: statement, type_context: context))
+            definition = @classes.fetch(name)
+            @classes[name] = definition.with(constraints: definition.constraints + [::Roupe::TypeChecker::Constraint.new(node: statement, type_context: context)].freeze)
           when ::Roupe::AST::ModelNode
+            definition = @classes.fetch(name)
             existing = definition.models[statement.name]
             if existing && existing.type
               error("the model `#{statement.name}` is already declared", statement.name_location)
             else
               declared = resolve(statement.type, context)
-              definition.set_model(existing ? existing.with(type: declared, location: statement.name_location) : ::Roupe::TypeChecker::Model.new(name: statement.name, type: declared, location: statement.name_location))
+              declared_model =
+                if existing
+                  existing.with(type: declared, location: statement.name_location)
+                else
+                  ::Roupe::TypeChecker::Model.new(name: statement.name, type: declared, location: statement.name_location)
+                end
+              @classes[name] = definition.with_model(declared_model)
             end
           when ::Roupe::AST::ModelValueNode
+            definition = @classes.fetch(name)
             existing = definition.models[statement.name]
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else
-              definition.set_model(existing ? existing.with(variable: statement.variable) : ::Roupe::TypeChecker::Model.new(name: statement.name, variable: statement.variable, location: statement.name_location))
+              declared_model =
+                if existing
+                  existing.with(variable: statement.variable)
+                else
+                  ::Roupe::TypeChecker::Model.new(name: statement.name, variable: statement.variable, location: statement.name_location)
+                end
+              @classes[name] = definition.with_model(declared_model)
             end
           when ::Roupe::AST::MixNode
             mixed = resolve(statement.type, context)
             if mixed.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
-              definition.add_mixin(::Roupe::TypeChecker::Mixin.new(kind: statement.kind, type: mixed))
+              definition = @classes.fetch(name)
+              @classes[name] = definition.with(mixins: definition.mixins + [::Roupe::TypeChecker::Mixin.new(kind: statement.kind, type: mixed)].freeze)
             else
               error("only a module can be mixed: `#{mixed}`", statement.type.location)
             end
           when ::Roupe::AST::ImplementsNode
             implemented = resolve(statement.type, context)
             if implemented.is_a?(::Roupe::TypeChecker::Types::Interface)
-              definition.add_implements(implemented)
+              definition = @classes.fetch(name)
+              @classes[name] = definition.with(implements: definition.implements + [implemented].freeze)
             else
               error("only an interface can be implemented: `#{implemented}`", statement.type.location)
             end
           when ::Roupe::AST::ConstantWriteNode
-            @constants[definition.name + [statement.name].freeze] = constant_type(statement, current)
+            @constants[(name + [statement.name].freeze).freeze] = constant_type(statement, current)
           when ::Roupe::AST::ConstantDeclarationNode
-            @constants[definition.name + [statement.name].freeze] = resolve(statement.type, context)
+            @constants[(name + [statement.name].freeze).freeze] = resolve(statement.type, context)
           when ::Roupe::AST::CallNode
             if statement.receiver.nil? && [:attr_reader, :attr_writer, :attr_accessor].freeze.include?(statement.name)
               attributes << statement
@@ -820,25 +821,23 @@ module Roupe
           end
         end
         # The attributes are typed by the instance variables, which can be declared after them
-        attributes.each { |call| define_attributes(definition, call) }
+        attributes.each { |call| define_attributes(name, call) }
       end
 
-      # A model is declared with its type, and is the value of an instance variable of this type
-      # The differences, which read the ancestors of the classes, are checked after the definitions
-      # The differences are checked once the classes are known, with the names of the classes that each class is a
-      # subtype of
+      # The differences, which read the ancestors of the classes, are checked once the classes are known, with the names
+      # of the classes that each class is a subtype of
       def check_differences
-        names = @classes.keys
+
+        names = @classes.keys.freeze
         names.each { |name| @supertype_names[name] = collect_supertype_names(name, ::Roupe::TypeChecker::Definitions::DEPTH).freeze }
         below = ::Hash.new()
         names.each do |name|
           @supertype_names.fetch(name).each do |supertype|
-            found = below[supertype] || ::Array.new()
-            found << name
-            below[supertype] = found
+            found = below[supertype]
+            below[supertype] = found ? (found + [name].freeze).freeze : [name].freeze
           end
         end
-        below.each { |name, found| @subtype_names[name] = found.dup.freeze }
+        below.each { |name, found| @subtype_names[name] = found }
         @differences_checked = true
         @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
@@ -883,7 +882,7 @@ module Roupe
             end
           end
         end
-        names
+        names.dup
       end
 
       # The members of the first argument of a difference without those of the second, with the message of an error.
@@ -958,7 +957,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Bottom
           ::Array.new()
         else
-          [subject].freeze.dup
+          ([subject].freeze).dup
         end
       end
 
@@ -1051,7 +1050,7 @@ module Roupe
       end
 
       def check_models
-        @classes.each_value do |definition|
+        @classes.values.each do |definition|
           definition.models.each_value do |declared_model|
             name = declared_model.variable
             declared = declared_model.type
@@ -1096,39 +1095,44 @@ module Roupe
       # The instance variable of the model of the class, or nil when the class has no model of the name
       def model_variable(path, name)
         definition = @classes[path]
-        while definition
+        # A class that inherits itself, which is an error of its declaration, is read as deep as the ancestors are
+        depth = ::Roupe::TypeChecker::Definitions::DEPTH
+        while definition && depth > 0
+
           declared_model = definition.models[name]
           if declared_model
             return declared_model.variable
           end
           superclass = definition.superclass
           definition = superclass ? @classes[superclass.name] : nil
+          depth -= 1
         end
         nil
       end
 
       # `attr_reader :name` reads `@name`
-      private def define_attributes(definition, call)
+      private def define_attributes(name, call); name.freeze
         call.arguments.each do |argument|
           unless argument.is_a?(::Roupe::AST::SymbolNode)
             error("the arguments of `#{call.name}` are symbols", argument.location)
             next
           end
+          definition = @classes.fetch(name)
           variable = definition.instance_variables[:"@#{argument.value}"]
           unless variable
             error("`@#{argument.value}` is not declared", argument.location)
             next
           end
           if call.name == :attr_reader || call.name == :attr_accessor
-            reader = method_with_type(argument.value, definition.name, false, :public, simple_method([].freeze, reading(variable.type)))
+            reader = method_with_type(argument.value, name, false, :public, simple_method([].freeze, reading(variable.type)))
             check_declared_attribute(definition, reader, argument)
-            definition.define_method(reader.with(attribute: variable.name))
+            @classes[name] = @classes.fetch(name).with_defined(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
             # The writer stores its argument, which is a new object for an instance variable of `own T`
-            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)].freeze, reading(variable.type)))
+            writer = method_with_type(:"#{argument.value}=", name, false, :public, simple_method([taking(variable.type)].freeze, reading(variable.type)))
             check_declared_attribute(definition, writer, argument)
-            definition.define_method(writer.with(attribute: variable.name))
+            @classes[name] = @classes.fetch(name).with_defined(writer.with(attribute: variable.name))
           end
         end
       end
@@ -1136,6 +1140,7 @@ module Roupe
       # The type of an instance variable as its reader gives it: the object of one of `unique T` stays where it is, and
       # is only read
       private def reading(subject)
+
         case subject
         when ::Roupe::TypeChecker::Types::Union
           ::Roupe::TypeChecker::Types.union(subject.types.map { |member| reading(member) })
@@ -1155,17 +1160,17 @@ module Roupe
         end
       end
 
-      private def method_with_type(name, owner, singleton, visibility, method_type)
+      private def method_with_type(name, owner, singleton, visibility, method_type); owner.freeze
         ::Roupe::TypeChecker::MethodDefinition.new(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type].freeze, node: nil)
       end
 
       # A method with positional parameters and no block
-      def simple_method(requireds, return_type)
+      def simple_method(requireds, return_type); requireds.freeze
         parameters = ::Roupe::TypeChecker::Parameters.new(requireds: requireds, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil)
         ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: return_type, raises: [].freeze)
       end
 
-      private def method_definition(node, owner, context)
+      private def method_definition(node, owner, context); owner.freeze
         inner = context.with(variables: context.variables + node.type_parameters.map { |parameter| parameter.name })
         type_parameters = type_parameters(node.type_parameters, inner)
         return_type = node.return_type
@@ -1190,7 +1195,13 @@ module Roupe
 
       # The checked exceptions in the `raises` clauses of the method
       private def raised_types(node)
-        node.contract.flat_map { |clause| clause.is_a?(::Roupe::AST::RaisesNode) ? clause.types : [].freeze }
+        types = ::Array.new()
+        node.contract.each do |clause|
+          if clause.is_a?(::Roupe::AST::RaisesNode)
+            types.concat(clause.types)
+          end
+        end
+        types
       end
 
       private def parameters_type(node, context)
@@ -1237,8 +1248,16 @@ module Roupe
       private def block_type(definition, context)
         node = definition.parameters
         parameter = node ? node.block : nil
-        keeps = definition.contract.select { |clause| clause.is_a?(::Roupe::AST::KeepsNode) }
-        takes = definition.contract.select { |clause| clause.is_a?(::Roupe::AST::TakesNode) }
+        keeps = ::Array.new()
+        takes = ::Array.new()
+        definition.contract.each do |clause|
+          case clause
+          when ::Roupe::AST::KeepsNode
+            keeps << clause
+          when ::Roupe::AST::TakesNode
+            takes << clause
+          end
+        end
         unless parameter
           keeps.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} keeps` is of", clause.block_location) }
           takes.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} takes` is of", clause.block_location) }
@@ -1289,7 +1308,8 @@ module Roupe
           clause.targets.each do |target|
             found = kept_object(definition, target)
             if found.nil?
-              error("`#{target.name}` is not a parameter of `#{definition.name}`, and `#{clause.block}` keeps `self` and the parameters", target.location)
+              named = target.is_a?(::Roupe::AST::Spec::Variable) ? target.name : :self
+              error("`#{named}` is not a parameter of `#{definition.name}`, and `#{clause.block}` keeps `self` and the parameters", target.location)
             elsif kept.include?(found)
               error("`#{clause.block}` keeps `#{target.is_a?(::Roupe::AST::Spec::Self) ? "self".freeze : target.name}` once", target.location)
             else
@@ -1297,7 +1317,7 @@ module Roupe
             end
           end
         end
-        kept.freeze
+        (kept.dup).freeze
       end
 
       private def kept_object(definition, target)
@@ -1308,8 +1328,14 @@ module Roupe
         unless parameters
           return nil
         end
-        positional = parameters.requireds.select { |parameter| parameter.is_a?(::Roupe::AST::RequiredParameterNode) } + parameters.optionals
-        index = positional.index { |parameter| parameter.name == target.name }
+        positional = ::Array.new()
+        parameters.requireds.each do |parameter|
+          if parameter.is_a?(::Roupe::AST::RequiredParameterNode)
+            positional << parameter.name
+          end
+        end
+        parameters.optionals.each { |parameter| positional << parameter.name }
+        index = positional.index(target.name)
         if index
           return ::Roupe::TypeChecker::KeptObject.new(name: target.name, index: index)
         end
@@ -1345,7 +1371,7 @@ module Roupe
 
       # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type,
       # and a string literal is frozen, as an interpolation is not.
-      private def constant_type(node, scopes)
+      private def constant_type(node, scopes); scopes.freeze
         value = node.value
         case value
         when ::Roupe::AST::AnnotationNode
@@ -1357,7 +1383,7 @@ module Roupe
         when ::Roupe::AST::StringNode
           ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:String].freeze, arguments: [].freeze, ownership: :frozen)
         when ::Roupe::AST::InterpolatedStringNode
-          written = value.parts.all?(::Roupe::AST::StringNode)
+          written = value.parts.all? { |part| part.is_a?(::Roupe::AST::StringNode) }
           ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:String].freeze, arguments: [].freeze, ownership: written ? :frozen : nil)
         when ::Roupe::AST::SymbolNode
           ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Symbol].freeze, arguments: [].freeze)
@@ -1392,6 +1418,7 @@ module Roupe
 
       # The type of the syntax, with the names resolved
       def resolve(node, context)
+
         case node
         when ::Roupe::AST::Types::Name
           resolve_name(node, context)
@@ -1439,6 +1466,7 @@ module Roupe
       end
 
       private def resolve_name(node, context)
+
         resolved = resolve_plain_name(node, context)
         ownership = node.ownership
         if ownership.nil?
@@ -1457,10 +1485,11 @@ module Roupe
           error("only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen #{resolved}`", node.location)
           return resolved
         end
-        resolved.with(ownership: ownership)
+        resolved.with(ownership: node.ownership)
       end
 
       private def resolve_plain_name(node, context)
+
         path = node.path
         arguments = node.arguments.map { |argument| resolve(argument, context) }
         if !node.absolute && path.size == 1 && context.variables.include?(path[0])
@@ -1536,22 +1565,22 @@ module Roupe
         if path.size > 1
           namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
           name = namespace ? namespace + [path.fetch(-1)].freeze : nil
-          return name && @aliases.key?(name) ? name : nil
+          return (name && @aliases.key?(name) ? name : nil).freeze
         end
         if absolute
-          return @aliases.key?(path) ? path : nil
+          return (@aliases.key?(path) ? path.dup : nil).freeze
         end
         scopes.each do |scope|
           name = scope.namespace + path
           if @aliases.key?(name)
-            return name
+            return (name).freeze
           end
           imported = scope.imports[path.fetch(0)]
           if imported && @aliases.key?(imported)
-            return imported
+            return (imported).freeze
           end
         end
-        nil
+        (nil).freeze
       end
 
       # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter

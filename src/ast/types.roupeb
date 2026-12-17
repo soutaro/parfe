@@ -104,7 +104,7 @@ module Roupe
       # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
       # `data` of such a type takes nil where `new` does not give it
       pure def self.nilable?(ty :: node) → bool
-        diverges
+        decreases ty
         case ty
         when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
           true

@@ -29,8 +29,20 @@ module Roupe
         Digest::SHA256.hexdigest(@text)
       end
 
+      # Writes the value, and returns the fingerprint
       def write(value :: unknown) → Fingerprint
-        diverges
+        write_value(value, DEPTH)
+        self
+      end
+
+      # How deep a value is written: one that is deeper is an error of the checker, which stops
+      DEPTH = 100_000
+
+      private def write_value(value :: unknown, depth :: Integer) → void
+        decreases depth, 2
+        if depth <= 0
+          raise "the value is deeper than #{DEPTH}"
+        end
         case value
         when nil
           @text << "n"
@@ -49,15 +61,15 @@ module Roupe
           @text.append_as_bytes("r", value.to_s, ";")
         when Array
           @text.append_as_bytes("a", value.size.to_s, ":")
-          let elements = value.dup
-          elements.each { |element| write(element) }
+          let elements = value.dup.freeze
+          elements.each { |element| write_value(element, depth - 1) }
         when Hash
           @text.append_as_bytes("h", value.size.to_s, ":")
-          let entries = value.to_a
+          let entries = value.to_a.freeze
           entries.each do |entry|
             let key, element = entry
-            write(key)
-            write(element)
+            write_value(key, depth - 1)
+            write_value(element, depth - 1)
           end
         when Location
           write_source(value.source)
@@ -67,27 +79,27 @@ module Roupe
           unless @bodies
             check_elided(value)
           end
-          write_fields(value.class.name || "", value.to_h.values)
+          write_fields(value.class.name || "", value.to_h.values, depth)
         when Data
-          write_fields(value.class.name || "", value.to_h.values)
-        when ClassDefinition
-          write_fields("class", value.contents)
+          write_fields(value.class.name || "", value.to_h.values, depth)
+        when Shared::Table
+          write_fields("table", [value.to_h].freeze, depth)
         when Definitions
-          write_fields("definitions", value.contents)
+          write_fields("definitions", value.contents, depth)
         when Environment
-          write_fields("environment", value.contents)
+          write_fields("environment", value.contents, depth)
         when Object
           raise "no digest of #{value.class}"
         else
           raise "no digest of the value"
         end
-        self
       end
 
-      private def write_fields(name :: view String, fields :: frozen Array⟨unknown⟩) → void
-        diverges
+      private def write_fields(name :: view String, fields :: frozen Array⟨unknown⟩, depth :: Integer) → void
+        requires depth > 0
+        decreases depth, 1
         @text.append_as_bytes("d", name.bytesize.to_s, ":", name, fields.size.to_s, ":")
-        fields.each { |field| write(field) }
+        fields.each { |field| write_value(field, depth - 1) }
       end
 
       private def write_source(source :: Source) → void
