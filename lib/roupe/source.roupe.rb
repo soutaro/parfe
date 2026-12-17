@@ -15,14 +15,13 @@ module Roupe
 
 
     # The 1-origin number of the line of the byte offset: the line begins at the offset or before it, and the next line
-    # after it. It is 0 of a negative offset.
+    # after it
 
 
 
 
 
-
-    # The 0-origin column of the byte offset, counted in characters
+    # The 0-origin column of the byte offset, counted in bytes
 
 
 

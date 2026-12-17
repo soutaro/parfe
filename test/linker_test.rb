@@ -150,7 +150,7 @@ class LinkerTest < Minitest::Test
 
     specification = SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
     assert_equal(
-      ["src/account.roupe:13:22: `after` is internal to the implementation, and a specification cannot name it"],
+      ["src/account.roupe:13:24: `after` is internal to the implementation, and a specification cannot name it"],
       check(files(specification: specification, implementation: measure + IMPLEMENTATION, main: ""))
     )
     implementation = measure + IMPLEMENTATION.sub("    add(amount)\n", "    add(amount)\n    assert @balance = after(0, @balance)\n")
@@ -267,7 +267,7 @@ class LinkerTest < Minitest::Test
       check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("sum = 3", "sum = 4") })
     )
     assert_equal(
-      ["src/log.roupe:13:31: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["src/log.roupe:13:34: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.roupe" => specification.sub("ensures result = total(lines)", "ensures result = (Σ line ∈ @lines. line)"), "log.roupeb" => implementation, "main.roupeb" => main })
     )
   end
@@ -324,11 +324,11 @@ class LinkerTest < Minitest::Test
       check({ "log.roupe" => specification, "log.roupeb" => implementation, "main.roupeb" => main.sub("[2, 4]", "[2, 5]") })
     )
     assert_equal(
-      ["src/log.roupe:10:63: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["src/log.roupe:10:73: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.roupe" => specification.sub("line ∈ lines]", "line ∈ @lines]"), "log.roupeb" => implementation, "main.roupeb" => main })
     )
     assert_equal(
-      ["src/log.roupe:10:52: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["src/log.roupe:10:60: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.roupe" => specification.sub("[line * 2 |", "[line * @lines.size |"), "log.roupeb" => implementation, "main.roupeb" => main })
     )
   end
@@ -581,7 +581,7 @@ class LinkerTest < Minitest::Test
     assert_equal(
       [
         "src/account.roupeb:10:11: the modifiers of `Account#balance` are written in the specification",
-        "src/account.roupeb:10:21: the return type of `Account#balance` is written in the specification"
+        "src/account.roupeb:10:23: the return type of `Account#balance` is written in the specification"
       ],
       check(files(implementation: implementation, main: ""))
     )
@@ -665,7 +665,7 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation).merge("doubler.roupeb" => helper))
     specification = SPECIFICATION.sub("pure def balance → Integer", "pure def balance → Integer | Doubler")
     assert_equal(
-      ["src/account.roupe:7:31: `Doubler` is internal to the implementation, and a specification cannot name it"],
+      ["src/account.roupe:7:33: `Doubler` is internal to the implementation, and a specification cannot name it"],
       check(files(specification: specification).merge("doubler.roupeb" => helper))
     )
   end
@@ -786,20 +786,20 @@ class LinkerTest < Minitest::Test
     # The formula is of the specification, over the models
     assert_equal(
       [
-        "src/log.roupeb:12:12: the return type of `Log#sum` is written in the specification",
-        "src/log.roupeb:12:22: the formula of `Log#sum` is written in the specification"
+        "src/log.roupeb:12:14: the return type of `Log#sum` is written in the specification",
+        "src/log.roupeb:12:26: the formula of `Log#sum` is written in the specification"
       ],
       check({ "log.roupe" => specification, "log.roupeb" => implementation.sub("def sum\n", "def sum → Integer ≜ @sum\n"), "main.roupeb" => main })
     )
     assert_equal(
-      ["src/log.roupe:9:27: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
+      ["src/log.roupe:9:31: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
       check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ @sum"), "log.roupeb" => implementation, "main.roupeb" => main })
     )
     # A method with a formula of the implementation is internal
     cached = implementation.sub("  def sum\n", "  private pure def cached → Integer ≜ @sum\n    @sum\n  end\n\n  def sum\n    ensures result = cached\n")
     assert_equal [], check({ "log.roupe" => specification, "log.roupeb" => cached, "main.roupeb" => main })
     assert_equal(
-      ["src/log.roupe:9:27: `cached` is internal to the implementation, and a specification cannot name it"],
+      ["src/log.roupe:9:31: `cached` is internal to the implementation, and a specification cannot name it"],
       check({ "log.roupe" => specification.sub("≜ total(lines)", "≜ cached"), "log.roupeb" => cached, "main.roupeb" => "" })
     )
   end
@@ -868,7 +868,7 @@ class LinkerTest < Minitest::Test
     )
     # A value of a specification is written with what the specification reads, and is of a `data` that it declares
     assert_equal(
-      ["src/ledger.roupe:12:51: a specification does not read `@count`, which is of the implementation: declare a `model`"],
+      ["src/ledger.roupe:12:53: a specification does not read `@count`, which is of the implementation: declare a `model`"],
       check({ "ledger.roupe" => specification.sub("amount, memo)]", "@count, memo)]"), "ledger.roupeb" => implementation, "main.roupeb" => main })
     )
     assert_equal(

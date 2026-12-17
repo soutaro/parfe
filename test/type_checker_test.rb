@@ -76,7 +76,7 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     errors = [
       "36:21: cannot find the type `Missing`",
-      "4:59: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+      "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
       "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
       "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -15922, step = -15922, sum_to(step) = 0",
@@ -3933,7 +3933,7 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_declared_types
     assert_errors(
       [
-        "7:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
+        "7:24: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "4:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "10:18: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
@@ -4648,9 +4648,9 @@ class TypeCheckerTest < Minitest::Test
   def test_upper_bounds_in_calls
     assert_errors(
       [
-        "49:22: the upper bound of `A` is `A` itself",
-        "49:29: the upper bound of `B` is `B` itself",
-        "53:20: the upper bound of `A` is `A` itself",
+        "49:24: the upper bound of `A` is `A` itself",
+        "49:31: the upper bound of `B` is `B` itself",
+        "53:22: the upper bound of `A` is `A` itself",
         "23:17: the type parameter `N` of `none` is `Leaf`, which is not `Node`",
         "43:15: `read` is not compatible with `Base#read`: the upper bounds of the type parameters are different",
         "65:24: the type parameter `B` of `later` is `Leaf`, which is not `Node`"
@@ -4823,17 +4823,17 @@ class TypeCheckerTest < Minitest::Test
         "30:10: `location` is not a method of `T`",
         "40:14: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
         "43:16: the type parameter `T` of `Box` is `String`, which is not `Node`",
-        "46:16: the type parameter `T` of `Box` is `T`, which is not `Node`",
-        "48:16: the type parameter `T` of `Box` is `String`, which is not `Node`",
+        "46:20: the type parameter `T` of `Box` is `T`, which is not `Node`",
+        "48:18: the type parameter `T` of `Box` is `String`, which is not `Node`",
         "49:16: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "52:17: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "67:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "71:8: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
-        "71:39: the type parameter `B` of `Pair` is `Leaf`, which is not `Node`",
+        "71:43: the type parameter `B` of `Pair` is `Leaf`, which is not `Node`",
         "74:28: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
-        "74:44: the type parameter `T` of `Box` is `String`, which is not `Node`",
+        "74:50: the type parameter `T` of `Box` is `String`, which is not `Node`",
         "75:20: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
-        "80:31: the type parameter `T` of `Box` is `N`, which is not `Node`"
+        "80:35: the type parameter `T` of `Box` is `N`, which is not `Node`"
       ],
       <<~ROUPE
         data Node(location :: Integer)
@@ -5578,10 +5578,10 @@ class TypeCheckerTest < Minitest::Test
   def test_measure_declarations
     assert_errors(
       [
-        "4:39: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
-        "5:42: `symbol` is `Symbol`, and its term is `Integer`",
+        "4:43: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
+        "5:46: `symbol` is `Symbol`, and its term is `Integer`",
         "6:10: `again` calls itself: write `decreases` with the integers that its calls make smaller",
-        "7:42: `@x` is not declared in the class",
+        "7:46: `@x` is not declared in the class",
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
         "16:13: `thrice` is not a measure",
@@ -5783,7 +5783,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "3:17: `a` is `Integer`, which is not a sequence: write `[a]`",
         "4:15: `reverse` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`",
-        "5:15: `a` is `Integer`, which is not a sequence",
+        "5:17: `a` is `Integer`, which is not a sequence",
         "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
       ],
@@ -7179,7 +7179,7 @@ class TypeCheckerTest < Minitest::Test
         "5:45: expected `String`, but `nil`",
         "8:71: `fourth` is not a method of `Counter`",
         "12:4: expected `unique Array⟨Integer⟩`, but `unique Array⟨Integer⟩ | view Array⟨Integer⟩`",
-        "15:40: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`"
+        "15:44: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`"
       ],
       <<~ROUPE
         class Counter
@@ -7539,7 +7539,7 @@ class TypeCheckerTest < Minitest::Test
         "116:20: expected `unique Counter`, but `own Counter`",
         "118:12: expected `[unique Counter, unique Counter]`, but `[own Counter, own Counter]`",
         "120:13: expected `{ left: unique Counter }`, but `{ left: own Counter }`",
-        "125:32: expected `unique Counter`, but `own Counter`",
+        "125:36: expected `unique Counter`, but `own Counter`",
         "126:13: expected `unique Counter`, but `own Counter`",
         "127:17: expected `unique Counter`, but `own Counter`",
         "128:14: expected `Box⟨unique Counter⟩`, but `own Box⟨own Counter⟩`",
@@ -7906,7 +7906,7 @@ class TypeCheckerTest < Minitest::Test
         "80:4: the postcondition `result = 1` of `older` does not hold, when result = 2",
         "97:4: the postcondition `result = 1` of `handed` does not hold, when result = 0",
         "100:18: `unique Buffer` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
-        "105:48: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
+        "105:52: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
         "114:31: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`"
       ],
       <<~ROUPE
@@ -9487,9 +9487,9 @@ class TypeCheckerTest < Minitest::Test
         "43:4: the invariant `∀ counter ∈ @counters.elements. counter.count ≥ 0` does not hold when `drop` returns",
         "73:4: the invariant `∀ item ∈ items. item > 0` does not hold when `add_any` returns",
         "83:4: the postcondition `result ≠ nil ⇒ result > 1` of `last` does not hold, when result = 1",
-        "94:19: `xs` is `Array⟨Integer⟩`, which is not a sequence, a set, a map, or a range of integers: write `xs.elements`",
-        "98:32: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
-        "102:23: `xs` is `Array⟨Integer⟩`, which is not an integer",
+        "94:23: `xs` is `Array⟨Integer⟩`, which is not a sequence, a set, a map, or a range of integers: write `xs.elements`",
+        "98:36: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
+        "102:27: `xs` is `Array⟨Integer⟩`, which is not an integer",
         "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "112:11: `x` is not a parameter or a variable"
       ],
@@ -9764,10 +9764,10 @@ class TypeCheckerTest < Minitest::Test
   def test_sums_that_are_not_read
     assert_errors(
       [
-        "5:19: `Σ` is of the elements of a sequence, and `0...n` is a range of integers",
-        "9:19: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
-        "13:19: `n` is `Integer`, which is not a sequence",
-        "17:29: `name` is `String`, which is not an integer",
+        "5:22: `Σ` is of the elements of a sequence, and `0...n` is a range of integers",
+        "9:22: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
+        "13:22: `n` is `Integer`, which is not a sequence",
+        "17:32: `name` is `String`, which is not an integer",
         "21:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "22:13: `∀`, `∃`, and `∈` are not supported in `Σ` yet",
         "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
@@ -10299,19 +10299,19 @@ class TypeCheckerTest < Minitest::Test
   def test_methods_with_formulas_that_are_not_read
     assert_errors(
       [
-        "13:28: `count = 0` is not supported in contracts yet",
-        "17:26: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
-        "21:28: `nothing` returns nothing, and a method with a formula returns what it is",
-        "25:24: `total` is not a `pure def`, and only a `pure def` has a formula",
-        "29:41: `limit` is `overridable`, and a method with a formula is one that no class overrides",
-        "33:33: `self.zero` is a method of the class, which does not have a formula yet",
-        "38:43: the formula of `depth` calls `depth`, which is not supported yet",
-        "46:29: the formula of `left` calls `left`, which is not supported yet",
-        "42:28: the formula of `right` calls `right`, which is not supported yet",
-        "51:28: `result` is only in `ensures`",
-        "55:29: `′` is only in `ensures`",
-        "77:37: `area` is `abstract`, and a method with a formula is one that no class overrides",
-        "81:37: `area` is `override`, and a method with a formula is one that no class overrides",
+        "13:32: `count = 0` is not supported in contracts yet",
+        "17:30: `count` is `Integer`, which is not a condition: compare it, as `count ≠ nil`",
+        "21:32: `nothing` returns nothing, and a method with a formula returns what it is",
+        "25:28: `total` is not a `pure def`, and only a `pure def` has a formula",
+        "29:45: `limit` is `overridable`, and a method with a formula is one that no class overrides",
+        "33:37: `self.zero` is a method of the class, which does not have a formula yet",
+        "38:47: the formula of `depth` calls `depth`, which is not supported yet",
+        "46:33: the formula of `left` calls `left`, which is not supported yet",
+        "42:32: the formula of `right` calls `right`, which is not supported yet",
+        "51:32: `result` is only in `ensures`",
+        "55:33: `′` is only in `ensures`",
+        "77:41: `area` is `abstract`, and a method with a formula is one that no class overrides",
+        "81:41: `area` is `override`, and a method with a formula is one that no class overrides",
         "88:21: `secret` is private",
         "89:13: `with_default` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
         "90:13: `generic` takes what a formula does not give yet: a default value, a keyword, a rest, a block, or a type parameter",
@@ -10583,15 +10583,15 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_measures
     assert_errors(
       [
-        "1:59: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
-        "4:60: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
+        "1:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+        "4:64: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
         "8:2: `same` does not call itself, and has no `decreases`",
         "11:12: `decreases` of a measure takes integers, and `:a` is `:a`",
-        "13:52: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "13:64: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "17:2: the measures that call each other have as many terms in `decreases`",
         "20:2: the measures that call each other have as many terms in `decreases`",
         "23:12: `decreases` of `deep` calls `deep`, and its terms do not call the measures that call each other",
-        "29:61: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 1"
+        "29:67: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 1"
       ],
       <<~ROUPE
         measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
@@ -12905,14 +12905,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "26:6: the proof of `inner` does not show `full = [:h]`, when found(known, [[:A]], :h, full) = true",
-        "56:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "56:6: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
         "57:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
         "58:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "59:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
         "60:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
-        "64:17: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+        "64:19: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
         "69:16: `mixed` and `size_of` call each other: a least predicate or function and a measure do not call each other",
-        "73:14: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "73:18: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "76:4: `arity` takes 1 argument"
       ],
       <<~ROUPE
@@ -13006,9 +13006,9 @@ class TypeCheckerTest < Minitest::Test
         "38:6: the proof of `unshown` does not show `n ∈ d`",
         "64:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = 1",
         "70:2: this rule and the one on line 69 can give `overlapping` two values of the same arguments",
-        "72:37: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
+        "72:39: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
         "76:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
-        "79:33: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
+        "79:35: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
         "99:4: the postcondition `result ≠ nil ⇒ result = means(d.elements, a.entries, n)` of `declared_only` does not hold"
       ],
       <<~ROUPE
@@ -15226,7 +15226,7 @@ class TypeCheckerTest < Minitest::Test
         "102:14: the constraint `@high′ ≥ @high` does not hold after `high=`, which assigns any value of its type to `@high`",
         "102:14: the constraint `@level′ > @level` does not hold after `high=`, which assigns any value of its type to `@high`",
         "119:4: the postcondition `journal.lines.size′ = 3` of `exact` does not hold",
-        "134:28: `n` is `Integer`, which is not a sequence",
+        "134:30: `n` is `Integer`, which is not a sequence",
         "135:12: `n` is `Integer`, which is not a sequence"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
@@ -16179,12 +16179,12 @@ class TypeCheckerTest < Minitest::Test
         "80:16: `0` may not be `{ times :: Integer where times > 0 }`",
         "81:16: `0` may not be `{ value :: Integer where value ≠ 0 }`",
         "84:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
-        "90:122: `offset` is not `limit`, the value of the refinement, which is all that its formula reads",
+        "90:126: `offset` is not `limit`, the value of the refinement, which is all that its formula reads",
         "90:23: `0` may not be `{ by :: Integer where by > 0 }`",
         "90:58: `-1` may not be `{ offset :: Integer where offset ≥ 0 }`",
         "97:22: `-1` may not be `{ index :: Integer where index ≥ 0 }`",
-        "108:40: `limit` is not `n`, the value of the refinement, which is all that its formula reads",
-        "109:55: `low` is not `high`, the value of the refinement, which is all that its formula reads"
+        "108:42: `limit` is not `n`, the value of the refinement, which is all that its formula reads",
+        "109:57: `low` is not `high`, the value of the refinement, which is all that its formula reads"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16310,11 +16310,11 @@ class TypeCheckerTest < Minitest::Test
       [
         "27:4: `wrong` does not return `lines.last(count)`",
         "31:4: `longer` does not return `lines.last(count)`",
-        "34:57: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Integer⟩`",
+        "34:69: `same` returns `Array⟨Integer⟩`, and its formula is `Array⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Integer⟩`",
         "35:4: `same` does not return `xs`",
-        "38:43: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Symbol⟩`",
+        "38:51: `symbols` returns `fresh Array⟨Symbol⟩`, and its formula is `seq⟨Integer⟩`: the formula of a method that returns an `Array` is the sequence of its elements, `seq⟨Symbol⟩`",
         "39:4: `symbols` does not return `lines.first(1)`",
-        "42:47: `first` of a sequence takes the number of the elements, as `s.first(2)`",
+        "42:55: `first` of a sequence takes the number of the elements, as `s.first(2)`",
         "74:4: cannot prove `journal.recent(2) = [1, 2]`",
         "75:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "85:4: cannot prove `recent.size = count`",
@@ -16380,14 +16380,14 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "46:4: cannot prove `some = 0`",
-        "8:21: `nothing` is not a parameter or a variable",
+        "8:23: `nothing` is not a parameter or a variable",
         "10:18: `nope` is not a parameter or a variable",
-        "12:38: `missing` is not a parameter or a variable",
+        "12:40: `missing` is not a parameter or a variable",
         "13:32: `most` is not a parameter or a variable",
         "24:21: `other` is not a parameter or a variable",
         "20:21: `none` is not a parameter or a variable",
-        "29:21: `least` is not a parameter or a variable",
-        "34:21: `floor` is not a parameter or a variable"
+        "29:23: `least` is not a parameter or a variable",
+        "34:23: `floor` is not a parameter or a variable"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -16691,16 +16691,16 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
     assert_equal(
       [
-        "36:44: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "36:50: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
         "47:6: cannot prove `best > first`",
         "55:4: cannot prove `∀ x ∈ sifted.items.elements. x ≥ least`",
-        "7:35: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
+        "7:39: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
         "9:13: the block `blk` takes 1 argument",
         "10:17: `1` is `1`, and the block `blk` takes `T`",
-        "11:28: `block` is not a measure",
-        "17:49: `blk(x)` is `U`, which is not an integer",
-        "17:58: `blk(result)` is `U`, which is not an integer",
-        "24:27: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
+        "11:32: `block` is not a measure",
+        "17:57: `blk(x)` is `U`, which is not an integer",
+        "17:68: `blk(result)` is `U`, which is not an integer",
+        "24:31: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(result)` is what the block of a call gives"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -17352,7 +17352,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "4:11: `memo` is `String`, which is not a text: write `memo.text`",
-        "5:20: `memo` is `String`, which is not a text: write `memo.text`",
+        "5:22: `memo` is `String`, which is not a text: write `memo.text`",
         "6:12: `memo` is `String`, which is not a text: write `memo.text`",
         "7:32: `n` is `Integer`, which is not a text: write `n.to_s`",
         "8:30: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
@@ -17659,13 +17659,13 @@ class TypeCheckerTest < Minitest::Test
   def test_comprehensions_that_are_not_written
     assert_errors(
       [
-        "4:24: `n` is `Integer`, which is not a sequence",
-        "5:24: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
+        "4:26: `n` is `Integer`, which is not a sequence",
+        "5:26: `xs` is `Array⟨Integer⟩`, which is not a sequence: write `xs.elements`",
         "7:12: `∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet",
         "8:13: `∀`, `∃`, `∈`, and `Σ` are not supported in the term of a comprehension yet",
-        "10:25: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
-        "11:20: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
-        "12:21: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "10:29: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "11:24: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
+        "12:24: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
         "13:12: a comprehension that reads the variable of `∀`, `∃`, `Σ`, or another comprehension is not supported yet",
         "15:4: cannot prove `∀ t ∈ [s, s]. [x | x ∈ s] = t`",
         "16:4: cannot prove `∀ k ∈ s. [x | x ∈ s] ≠ [k, k]`",
@@ -18218,8 +18218,8 @@ class TypeCheckerTest < Minitest::Test
   def test_sets_that_are_not_written
     assert_errors(
       [
-        "2:14: `1` is `1`, which is not a set",
-        "3:16: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
+        "2:16: `1` is `1`, which is not a set",
+        "3:20: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
         "4:14: `k` is `Symbol`, which is not a set",
         "5:10: `[1]` is `seq⟨1⟩`, which is not a set",
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
