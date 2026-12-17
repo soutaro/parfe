@@ -75,12 +75,12 @@ module Roupe
         return 1
       end
       project = ::Roupe::Project.load(arguments[0] || "roupe.yml")
-      result = ::Roupe::Builder.new(project).build
-      result.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
-      unless result.diagnostics.empty?
+      built = ::Roupe::Builder.new(project).build
+      built.diagnostics.each { |diagnostic| @stderr.puts diagnostic.to_s }
+      unless built.diagnostics.empty?
         return 1
       end
-      count = result.files.size
+      count = built.files.size
       @stdout.puts "Wrote #{count} #{count == 1 ? "file" : "files"} to #{project.relative(project.output)}"
       0
     rescue ::SystemCallError, ::Psych::SyntaxError, ::Roupe::Project::Error => error
@@ -186,8 +186,8 @@ module Roupe
       end
       path = paths[0]
       content = ::File.read(path, encoding: "UTF-8")
-      result = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path), specification: path.end_with?(".roupe"))
-      @stdout.print ::Roupe::Formatter.format(result)
+      parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(content, name: path), specification: path.end_with?(".roupe"))
+      @stdout.print ::Roupe::Formatter.format(parsed)
       0
     rescue ::SystemCallError => error
       @stderr.puts error.message

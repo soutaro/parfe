@@ -81,8 +81,8 @@ module Roupe
       ::Roupe::AST::NextNode, ::Roupe::AST::MultiWriteNode, ::Roupe::AST::DynamicNode
     ]
 
-    def self.format(result)
-      ::Roupe::Formatter.new(result.comments).format(result.program)
+    def self.format(parsed)
+      ::Roupe::Formatter.new(parsed.comments).format(parsed.program)
     end
 
     def initialize(comments)
@@ -368,14 +368,14 @@ module Roupe
     #
     # When the condition assigns a local variable, the form stays as written: the body of a modifier comes before the
     # condition in the source, so moving it changes whether a name in the body is the variable or a method call.
-    private def modifier_doc(keyword, predicate, statements, location)
+    private def modifier_doc(keyword, condition_node, statements, location)
       body = statements.body
       unless body.size == 1 && ::Roupe::Formatter::MODIFIER_BODIES.any? { |klass| body[0].is_a?(klass) } && !comment_before?(location.end_pos)
         return yield
       end
-      flat = concat(statement_doc(body[0]), " #{keyword} ", condition(predicate))
-      if assigns_local?(predicate)
-        return statements.location.start_pos < predicate.location.start_pos ? flat : yield
+      flat = concat(statement_doc(body[0]), " #{keyword} ", condition(condition_node))
+      if assigns_local?(condition_node)
+        return statements.location.start_pos < condition_node.location.start_pos ? flat : yield
       end
       choice(flat, yield)
     end
@@ -577,12 +577,12 @@ module Roupe
           "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
           type_doc(node.return_type, false), " ≜"
         )
-        measure = group(header, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
-        decreases = node.decreases
-        if decreases
-          measure = concat(measure, nest(hardline, clause_doc(decreases, 0)))
+        measure_doc = group(header, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        decreasing = node.decreases
+        if decreasing
+          measure_doc = concat(measure_doc, nest(hardline, clause_doc(decreasing, 0)))
         end
-        measure
+        measure_doc
       when ::Roupe::AST::ConstantDeclarationNode
         concat("#{node.name} :: ", type_doc(node.type, false))
       when ::Roupe::AST::CallNode
@@ -644,9 +644,9 @@ module Roupe
         concat("constraint ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
         doc = concat("assert ", spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
-        lemma = node.lemma
+        lemma_use = node.lemma
         # `by` is in the line where the formula ends, or begins the next line of a long `assert`
-        lemma ? group(concat(doc, nest(concat(line, "by ", spec_doc(lemma, ::Roupe::Formatter::SPEC_QUANTIFIER))))) : doc
+        lemma_use ? group(concat(doc, nest(concat(line, "by ", spec_doc(lemma_use, ::Roupe::Formatter::SPEC_QUANTIFIER))))) : doc
       when ::Roupe::AST::LemmaNode
         lemma_doc(node)
       when ::Roupe::AST::CheckNode
@@ -830,7 +830,7 @@ module Roupe
       end
       parts << text(name.to_s)
       unless node.type_arguments.empty?
-        parts << concat("⟨", join(node.type_arguments.map { |type| type_doc(type, false) }, ", "), "⟩")
+        parts << concat("⟨", join(node.type_arguments.map { |ty| type_doc(ty, false) }, ", "), "⟩")
       end
 
       block = node.block
@@ -966,12 +966,12 @@ module Roupe
 
     private def loop_doc(keyword, node)
       @brace_only += 1
-      predicate = condition(node.predicate)
+      condition_doc = condition(node.predicate)
       @brace_only -= 1
       first = node.contract[0]
       first_pos = first ? first.location.start_pos : first_position(node.statements, node.location.end_pos)
       comment = header_comment(node.location.start_line, first_pos)
-      body_with_end(concat(keyword, " ", predicate, comment), contract_and_statements_doc(node.contract, node.statements, node.location.end_pos))
+      body_with_end(concat(keyword, " ", condition_doc, comment), contract_and_statements_doc(node.contract, node.statements, node.location.end_pos))
     end
 
     private def case_doc(node)
@@ -1070,7 +1070,7 @@ module Roupe
           if node.constraints.empty?
             text("")
           else
-            constraint_docs = node.constraints.map { |constraint| concat(constraint.name.to_s, " < ", type_doc(constraint.upper_bound, false)) }
+            constraint_docs = node.constraints.map { |parameter| concat(parameter.name.to_s, " < ", type_doc(parameter.upper_bound, false)) }
             concat(" where ", join(constraint_docs, ", "))
           end
         declaration_body(concat("extension ", type_doc(node.type, false), constraints), node.body, node)
@@ -1171,7 +1171,7 @@ module Roupe
       when ::Roupe::AST::ModifiesNode
         concat(keyword, join(node.targets.map { |target| spec_doc(target, ::Roupe::Formatter::SPEC_POSTFIX) }, ", "))
       when ::Roupe::AST::RaisesNode
-        types = join(node.types.map { |type| type_doc(type, false) }, ", ")
+        types = join(node.types.map { |ty| type_doc(ty, false) }, ", ")
         formula = node.formula
         condition = node.condition
         if formula
@@ -1416,8 +1416,8 @@ module Roupe
     # A lemma with its clauses, and with its proof and `end` in an implementation
     private def lemma_doc(node)
       parameters = node.parameters.map do |parameter|
-        type = parameter.type
-        type ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, type)) : text(parameter.name.to_s)
+        ty = parameter.type
+        ty ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, ty)) : text(parameter.name.to_s)
       end
       header = concat("lemma #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"))
       contract = node.contract
@@ -1527,20 +1527,20 @@ module Roupe
       when ::Roupe::AST::KeywordRestParameterNode
         concat("**", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       when ::Roupe::AST::BlockParameterNode
-        escaping = parameter.escaping ? "escaping " : ""
-        concat("#{escaping}&", parameter.name.to_s, parameter_type_doc(parameter.type, block))
+        prefix = parameter.escaping ? "escaping " : ""
+        concat("#{prefix}&", parameter.name.to_s, parameter_type_doc(parameter.type, block))
       else
         raise ::ArgumentError.new("unexpected parameter: #{parameter.class}")
       end
     end
 
-    private def parameter_type_doc(type, block)
-      type ? concat(" :: ", type_doc(type, block)) : text("")
+    private def parameter_type_doc(ty, block)
+      ty ? concat(" :: ", type_doc(ty, block)) : text("")
     end
 
     # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
-    private def refined_parameter_type_doc(name, type, block)
-      type && !block ? concat(" :: ", declared_type_doc(name, type)) : parameter_type_doc(type, block)
+    private def refined_parameter_type_doc(name, ty, block)
+      ty && !block ? concat(" :: ", declared_type_doc(name, ty)) : parameter_type_doc(ty, block)
     end
 
     # A default value of a block parameter must not have `|`
@@ -1584,56 +1584,56 @@ module Roupe
     end
 
     # A union and a function in a difference are in parentheses, and so is a difference that is taken away
-    private def difference_operand_doc(type, removed)
-      doc = type_doc(type, false)
-      grouped = type.is_a?(::Roupe::AST::Types::Union) || type.is_a?(::Roupe::AST::Types::Function) ||
-                (removed && type.is_a?(::Roupe::AST::Types::Difference))
+    private def difference_operand_doc(ty, removed)
+      doc = type_doc(ty, false)
+      grouped = ty.is_a?(::Roupe::AST::Types::Union) || ty.is_a?(::Roupe::AST::Types::Function) ||
+                (removed && ty.is_a?(::Roupe::AST::Types::Difference))
       grouped ? concat("(", doc, ")") : doc
     end
 
     # The type of an instance variable or a field `name`, whose refinement is `T where φ`
-    private def declared_type_doc(name, type)
-      if type.is_a?(::Roupe::AST::Types::Refinement) && type.name == name
-        return concat(type_doc(type.type, false), " where ", spec_doc(type.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+    private def declared_type_doc(name, ty)
+      if ty.is_a?(::Roupe::AST::Types::Refinement) && ty.name == name
+        return concat(type_doc(ty.type, false), " where ", spec_doc(ty.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       end
-      type_doc(type, false)
+      type_doc(ty, false)
     end
 
     # With `no_union`, a union needs parentheses, as in block parameters
-    private def type_doc(type, no_union)
-      case type
+    private def type_doc(ty, no_union)
+      case ty
       when ::Roupe::AST::Types::Name
-        arguments = type.arguments.empty? ? text("") : concat("⟨", join(type.arguments.map { |argument| type_doc(argument, false) }, ", "), "⟩")
-        ownership = type.ownership ? "#{type.ownership} " : ""
-        concat(ownership, type.absolute ? "::" : "", type.path.join("::"), arguments)
+        arguments = ty.arguments.empty? ? text("") : concat("⟨", join(ty.arguments.map { |argument| type_doc(argument, false) }, ", "), "⟩")
+        ownership = ty.ownership ? "#{ty.ownership} " : ""
+        concat(ownership, ty.absolute ? "::" : "", ty.path.join("::"), arguments)
       when ::Roupe::AST::Types::Optional
-        inner = type.type
+        inner = ty.type
         doc = type_doc(inner, false)
         if inner.is_a?(::Roupe::AST::Types::Union) || inner.is_a?(::Roupe::AST::Types::Function) || inner.is_a?(::Roupe::AST::Types::Difference)
           doc = concat("(", doc, ")")
         end
         concat(doc, "?")
       when ::Roupe::AST::Types::Union
-        doc = join(union_member_docs(type), " | ")
+        doc = join(union_member_docs(ty), " | ")
         no_union ? concat("(", doc, ")") : doc
       when ::Roupe::AST::Types::Difference
-        concat(difference_operand_doc(type.type, false), " ∖ ", difference_operand_doc(type.removed, true))
+        concat(difference_operand_doc(ty.type, false), " ∖ ", difference_operand_doc(ty.removed, true))
       when ::Roupe::AST::Types::Tuple
-        concat("[", join(type.types.map { |member| type_doc(member, false) }, ", "), "]")
+        concat("[", join(ty.types.map { |member| type_doc(member, false) }, ", "), "]")
       when ::Roupe::AST::Types::Record
-        fields = type.fields.map { |field| concat("#{field.name}: ", type_doc(field.type, false)) }
+        fields = ty.fields.map { |field| concat("#{field.name}: ", type_doc(field.type, false)) }
         fields.empty? ? text("{}") : concat("{ ", join(fields, ", "), " }")
       when ::Roupe::AST::Types::Refinement
-        concat("{ #{type.name} :: ", type_doc(type.type, false), " where ", spec_doc(type.formula, ::Roupe::Formatter::SPEC_QUANTIFIER), " }")
+        concat("{ #{ty.name} :: ", type_doc(ty.type, false), " where ", spec_doc(ty.formula, ::Roupe::Formatter::SPEC_QUANTIFIER), " }")
       when ::Roupe::AST::Types::Function
-        self_type = type.self_type ? concat(" [self: ", type_doc(type.self_type, false), "]") : text("")
-        raises = type.raises.empty? ? text("") : concat(" raises ", join(type.raises.map { |exception| type_doc(exception, false) }, " | "))
+        self_type = ty.self_type ? concat(" [self: ", type_doc(ty.self_type, false), "]") : text("")
+        raises_doc = ty.raises.empty? ? text("") : concat(" raises ", join(ty.raises.map { |exception| type_doc(exception, false) }, " | "))
         concat(
-          "λ(", join(type.parameters.map { |parameter| type_doc(parameter, false) }, ", "), ")", self_type, " → ",
-          type_doc(type.return_type, no_union), raises
+          "λ(", join(ty.parameters.map { |parameter| type_doc(parameter, false) }, ", "), ")", self_type, " → ",
+          type_doc(ty.return_type, no_union), raises_doc
         )
       when ::Roupe::AST::Types::Literal
-        value = type.value
+        value = ty.value
         value.is_a?(::Integer) ? text(value.to_s) : text(value.inspect)
       when ::Roupe::AST::Types::Bool then text("bool")
       when ::Roupe::AST::Types::Void then text("void")
@@ -1642,7 +1642,7 @@ module Roupe
       when ::Roupe::AST::Types::Self then text("self")
       when ::Roupe::AST::Types::Instance then text("instance")
       else
-        raise ::ArgumentError.new("unexpected type: #{type.class}")
+        raise ::ArgumentError.new("unexpected type: #{ty.class}")
       end
     end
   end

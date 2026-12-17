@@ -1506,4 +1506,16 @@ end"
     assert_syntax_error "expected `|`, but found `where`", "xs.each { |x :: Integer where x > 0| x }"
     assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
   end
+
+  # The files of the checker are Ruby that Roupe parses too, which is a step to checking them with Roupe
+  def test_files_of_the_checker
+    library = ::File.expand_path("../lib", __dir__)
+    failed = ::Dir.glob("**/*.rb", base: library).sort.filter_map do |name|
+      parse(::File.read(::File.join(library, name)))
+      nil
+    rescue ::Roupe::SyntaxError => error
+      "#{name}: #{error.message}"
+    end
+    assert_equal [], failed
+  end
 end

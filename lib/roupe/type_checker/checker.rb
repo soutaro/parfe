@@ -30,12 +30,12 @@ module Roupe
       :outer, :frame, :rescues, :cleanup, :round_cleanup, :loop_invariants, :loop_decreasing, :keeping, :held, :takes, :in_use, :keeps,
       :during, :isolated
     ) do
-      def initialize(
-        class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil, escaping: nil,
-        frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [], in_use: nil, keeps: false,
-        during: nil, isolated: false, **fields
-      )
-        super
+      def initialize(**fields)
+        super(
+          class_name: nil, method_name: nil, return_type: nil, block: nil, rescued: nil, breaks: nil, nexts: nil, next_type: nil,
+          escaping: nil, frame: nil, round_cleanup: [], loop_invariants: nil, loop_decreasing: nil, keeping: [], held: [], takes: [],
+          in_use: nil, keeps: false, during: nil, isolated: false, **fields
+        )
       end
     end
 
@@ -47,8 +47,8 @@ module Roupe
       :method, :node, :entry, :footprint, :initializer, :invariants, :subclass_invariants, :constraints, :type_context, :return_type,
       :decreasing
     ) do
-      def initialize(decreasing: nil, **fields)
-        super
+      def initialize(**fields)
+        super(decreasing: nil, **fields)
       end
     end
 
@@ -70,8 +70,8 @@ module Roupe
     # A checked exception raised at the location. `locals` is the state where it is raised, when the code between there
     # and a `rescue` clause changes nothing: a clause that takes the exception starts with it.
     Raised = Data.define(:type, :location, :locals) do
-      def initialize(locals: nil, **fields)
-        super
+      def initialize(**fields)
+        super(locals: nil, **fields)
       end
     end
 
@@ -103,8 +103,8 @@ module Roupe
     #
     # `type_arguments` has the types inferred for the type parameters of the method, by their names.
     Called = Data.define(:type, :locals, :inferred, :overload, :values, :block, :broken, :entry, :changes, :type_arguments) do
-      def initialize(block: nil, broken: false, changes: false, type_arguments: {}, **fields)
-        super
+      def initialize(**fields)
+        super(block: nil, broken: false, changes: false, type_arguments: {}, **fields)
       end
     end
 
@@ -114,8 +114,8 @@ module Roupe
     # call, and `kept` the objects that the block does not change, as the method, `callee`, says. `given` are the
     # values that the block is given, `Given`s by the indexes of its parameters, where they are known.
     During = Data.define(:families, :keeps, :receiver, :kept, :callee, :given) do
-      def initialize(receiver: nil, kept: [], callee: nil, given: {}, **fields)
-        super
+      def initialize(**fields)
+        super(receiver: nil, kept: [], callee: nil, given: {}, **fields)
       end
     end
 
@@ -126,8 +126,8 @@ module Roupe
     # An object that a block keeps, with the words for it in an error, and the method that says it. `pairs` are the
     # fields and the states that it keeps, of the objects, with their values where a round of the block begins.
     Keeping = Data.define(:bound, :label, :method_name, :pairs, :hint) do
-      def initialize(method_name: nil, pairs: [], hint: "", **fields)
-        super
+      def initialize(**fields)
+        super(method_name: nil, pairs: [], hint: "", **fields)
       end
     end
 
@@ -232,14 +232,14 @@ module Roupe
         when AST::DefNode
           method_body(node, context)
         when AST::MeasureNode
-          measure = @definitions.resolve_measure(node.name, context.scopes)
-          if measure
-            @verifier.check_measure(measure)
+          measure_definition = @definitions.resolve_measure(node.name, context.scopes)
+          if measure_definition
+            @verifier.check_measure(measure_definition)
           end
         when AST::LemmaNode
-          lemma = @definitions.resolve_lemma(node.name, context.scopes)
-          if lemma
-            @verifier.check_lemma(lemma.with(node: node), context.scopes, task.group)
+          lemma_definition = @definitions.resolve_lemma(node.name, context.scopes)
+          if lemma_definition
+            @verifier.check_lemma(lemma_definition.with(node: node), context.scopes, task.group)
           end
         end
       end
@@ -285,16 +285,16 @@ module Roupe
       # `Hash` say, and a model of a set of the members of such a `Set`
       def check_hashed_models
         @definitions.class_definitions.each do |definition|
-          definition.models.each_value do |model|
-            name = model.variable
+          definition.models.each_value do |declared_model|
+            name = declared_model.variable
             variable = name ? definition.instance_variables[name] : nil
             hash = variable ? variable.type : nil
-            mapped = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && @verifier.map_types(model.type)
-            setted = hash.is_a?(Types::ClassInstance) && hash.name == [:Set] && @verifier.set_members(model.type)
+            mapped = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && @verifier.map_types(declared_model.type)
+            setted = hash.is_a?(Types::ClassInstance) && hash.name == [:Set] && @verifier.set_members(declared_model.type)
             keys = hash.is_a?(Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
             if keys && !hashed_by_identity?(keys)
               what = mapped ? "entries" : "members"
-              error("the #{what} of `#{name}` are not known for the model `#{model.name}`: #{mapped ? "a hash" : "a set"} finds #{mapped ? "keys" : "members"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", model.location)
+              error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash" : "a set"} finds #{mapped ? "keys" : "members"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
             end
           end
         end
@@ -319,13 +319,13 @@ module Roupe
           blocks: block ? { block.name => BlockFunction.new } : nil
         )
         return_type = method_type.return_type
-        result = Bound.new(term: @verifier.fresh("result", return_type), type: @subtyping.bounded(return_type))
+        result_bound = Bound.new(term: @verifier.fresh("result", return_type), type: @subtyping.bounded(return_type))
         node.contract.each do |clause|
           case clause
           when AST::RequiresNode
             @verifier.check_declared_formula(clause.formula, entry)
           when AST::EnsuresNode
-            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
+            @verifier.check_declared_formula(clause.formula, entry.with(post: pre, result: result_bound, blocks: block_functions(method, nil, false, pre, nil) || entry.blocks))
           when AST::RaisesNode
             formula = clause.formula
             if formula
@@ -469,15 +469,15 @@ module Roupe
           when AST::SelfTypeNode, AST::ExternNode, AST::ModelNode, AST::ModelValueNode
             nil
           when AST::MeasureNode
-            measure = @definitions.resolve_measure(statement.name, current_context.scopes)
-            if measure && measure.node.equal?(statement)
+            measure_definition = @definitions.resolve_measure(statement.name, current_context.scopes)
+            if measure_definition && measure_definition.node.equal?(statement)
               add_task(statement, current_context, nil)
             end
           when AST::LemmaNode
             # A lemma of a specification is checked where the implementation proves it
-            lemma = @definitions.resolve_lemma(statement.name, current_context.scopes)
-            if lemma && lemma.node.equal?(statement)
-              group = @lemma_calls.group(lemma)
+            lemma_definition = @definitions.resolve_lemma(statement.name, current_context.scopes)
+            if lemma_definition && lemma_definition.node.equal?(statement)
+              group = @lemma_calls.group(lemma_definition)
               add_task(statement, current_context, group ? group.map { |member| member.name } : nil)
             end
           when AST::CallNode
@@ -1405,8 +1405,8 @@ module Roupe
       # Where a new object goes where `frozen T` is expected, and the place does not freeze it, as an element or an
       # argument of a method of `extern`
       private def freeze_hint(given_type, expected)
-        frozen = members(expected).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
-        frozen && new?(given_type) ? ": write `.freeze`, as the Ruby does not freeze it here" : ""
+        freezing = members(expected).any? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
+        freezing && new?(given_type) ? ": write `.freeze`, as the Ruby does not freeze it here" : ""
       end
 
       # A new collection, which can become the representation or shared as a new object, and which the method that
@@ -2308,7 +2308,7 @@ module Roupe
           # The method that writes has the errors of the one that reads, of the receiver and of the indexes
           return Typed.new(type: invalid, locals: synthesize(node.value, read.locals, context).locals)
         end
-        result =
+        stored =
           if node.operator == :"||" || node.operator == :"&&"
             # The value at the right is stored only where the member is not there, or is: `h[k] ||= v` writes where
             # `h[k]` is nil or false, and keeps it where it is not
@@ -2333,7 +2333,7 @@ module Roupe
             )
             Typed.new(type: applied.type, locals: written.locals, value: optional ? nil : applied_value)
           end
-        optional ? result.with(type: Types.optional(result.type)) : result
+        optional ? stored.with(type: Types.optional(stored.type)) : stored
       end
 
       # The value at the right of `x ||= v` and `x &&= v`, which is of `taken` when the variable takes only such values
@@ -3164,8 +3164,8 @@ module Roupe
       private def report_cleanup(cleanup)
         cleanup.found.each do |left|
           diagnostic = left.diagnostic
-          proof = failed_proof(diagnostic.message)
-          known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == proof }
+          failed_part = failed_proof(diagnostic.message)
+          known = @diagnostics.any? { |reported| reported.location == diagnostic.location && failed_proof(reported.message) == failed_part }
           unless known
             # How the code has left is said once, before the values
             failed, values = diagnostic.message.split(Verifier::VALUES_MARK, 2)
@@ -3190,11 +3190,11 @@ module Roupe
       # object that the body gives is only read in the clause.
       private def raise_locals(exception_type, raised, locals, read)
         classes = members(exception_type)
-        own = classes.all? do |member|
+        owned = classes.all? do |member|
           declaration = member.is_a?(Types::ClassInstance) ? @definitions.environment.declaration(member.name) : nil
           member.is_a?(Types::ClassInstance) && checked?(member) && !declaration.nil? && !declaration.extern
         end
-        unless own
+        unless owned
           return nil
         end
         joined = nil
@@ -3960,9 +3960,9 @@ module Roupe
             error("`#{name}` is private", name_location)
           end
           # Ruby calls a protected method of another object only where `self` is an object of the module of the method
-          protected = visibilities.find { |found_method| found_method.visibility == :protected && !protected_caller?(found_method.owner, context) }
-          if protected
-            error("`#{name}` is protected, and is called on another object only where `self` is a `#{protected.owner.join("::")}`", name_location)
+          protected_method = visibilities.find { |found_method| found_method.visibility == :protected && !protected_caller?(found_method.owner, context) }
+          if protected_method
+            error("`#{name}` is protected, and is called on another object only where `self` is a `#{protected_method.owner.join("::")}`", name_location)
           end
         end
         # `with` of a data with `private new` is used only in its methods, as `new`
@@ -4691,7 +4691,7 @@ module Roupe
       private def frozen_given(typed, expected)
         targets = members(expected).select { |member| member.is_a?(Types::ClassInstance) }
         changed = false
-        type = Types.union(members(typed.type).map do |member|
+        ty = Types.union(members(typed.type).map do |member|
           accepting = member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : []
           if member.is_a?(Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.ownership == :freezing }
             changed = true
@@ -4700,14 +4700,14 @@ module Roupe
             member
           end
         end)
-        changed ? typed.with(type: type, locals: frozen_state(typed.locals, type, typed.value)) : typed
+        changed ? typed.with(type: ty, locals: frozen_state(typed.locals, ty, typed.value)) : typed
       end
 
       # A frozen object has the state of its version `frozen` in every state. The contract of a method whose parameter
       # is not `frozen`, as a `view`, reads the state of the argument where the method is called, which is so the state
       # that the caller reads.
-      private def frozen_state(locals, type, value)
-        classes = members(type)
+      private def frozen_state(locals, ty, value)
+        classes = members(ty)
         unless value && !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen && @verifier.observed?(member.name) }
           return locals
         end
@@ -5134,7 +5134,7 @@ module Roupe
           variables: {}, heap: {}, facts: [], fresh: [receiver], receiver: receiver, owner: nil, taken: [], lent: [], written: [],
           unassigned: [], began: nil
         )
-        listed.each { |name, type| inner = inner.declare(name, :let, type) }
+        listed.each { |name, ty| inner = inner.declare(name, :let, ty) }
         # A variable from outside is read as one with an error, which the body does not declare again
         outside.each do |variable|
           unless variable.is_a?(AST::LocalVariableTargetNode)
@@ -5153,8 +5153,8 @@ module Roupe
         raised.each do |exception|
           error("`#{exception.type}` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there", exception.location)
         end
-        result = given || widen(Types.union([body.type] + nexts))
-        created_type = Types::ClassInstance.new(name: [:Ractor], arguments: [result], ownership: :fresh)
+        value_type = given || widen(Types.union([body.type] + nexts))
+        created_type = Types::ClassInstance.new(name: [:Ractor], arguments: [value_type], ownership: :fresh)
         name = @values.fresh("ractor", created_type)
         @values.declare_created(name)
         Typed.new(type: created_type, locals: locals.created(name), value: SMT.name(name))
@@ -5173,8 +5173,8 @@ module Roupe
         unless expected
           return nil
         end
-        ractor = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [:Ractor] }
-        ractor ? ractor.arguments.fetch(0, nil) : nil
+        ractor_type = members(expected).find { |member| member.is_a?(Types::ClassInstance) && member.name == [:Ractor] }
+        ractor_type ? ractor_type.arguments.fetch(0, nil) : nil
       end
 
       # The names of the parameters of a block or a lambda
@@ -5462,12 +5462,12 @@ module Roupe
       # `super` without a block gives the method of the superclass the block of the method, as Ruby does: it is
       # `super(&blk)` where both methods have a block parameter
       private def given_block(method, node, context)
-        own = context.block
-        unless own && method.overloads.fetch(0).block
+        own_block = context.block
+        unless own_block && method.overloads.fetch(0).block
           return nil
         end
         # A block that does not escape is not given after the method
-        if context.escaping && !own.escaping
+        if context.escaping && !own_block.escaping
           error("`super` gives the block of the method, which does not escape, and cannot be used in an escaping block or a lambda", node.location)
         end
         frame = context.frame
@@ -5887,11 +5887,11 @@ module Roupe
       # The values of the parameters of the method, which are those of the parameters of `other`, which it overrides: by
       # the order of the parameters, and by the names of the keywords
       private def same_parameters(method, other, given, locals)
-        own = parameter_bounds(method, nil, locals, {})
+        own_parameters = parameter_bounds(method, nil, locals, {})
         names = positional_names(method)
         other_names = positional_names(other)
         shared = {}
-        own.each do |name, parameter|
+        own_parameters.each do |name, parameter|
           index = names.index(name)
           other_name = index ? other_names[index] : name
           value = other_name ? given[other_name] : nil
@@ -5914,9 +5914,9 @@ module Roupe
       # The state with the invariants of a class for the object
       private def assume_class_invariants(invariants, bound, locals, types)
         current = locals
-        invariants.each do |invariant|
+        invariants.each do |invariant_definition|
           scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: types, narrowed: {})
-          term = translate(invariant.node.formula, scope, {}, false)
+          term = translate(invariant_definition.node.formula, scope, {}, false)
           if term
             current = current.assume(term)
           end
@@ -6295,9 +6295,9 @@ module Roupe
       # objects that it created are its own.
       private def check_unchanged(frame, locals, exception, location)
         entry = frame.entry
-        own = locals.receiver
+        own_receiver = locals.receiver
         (locals.written - entry.written).each do |family, object|
-          if object.is_a?(SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own))
+          if object.is_a?(SMT::Name) && (locals.fresh.include?(object.name) || (frame.initializer && object.name == own_receiver))
             next
           end
           path, name = family.split("@", 2)
@@ -6355,26 +6355,26 @@ module Roupe
       # object, as `Locals#read` says: the others have the values that they had for every object.
       private def began(frame, locals)
         entry = frame.entry
-        unknown = {}
+        unknowns = {}
         left = {}
         changed_since(frame, locals).each do |family|
           before = @values.version(entry.version(family))
           after = @values.version(locals.version(family))
-          unknown[family] = @values.old_version(family, Types.union([before, after].filter_map { |version| version ? version.type : nil }))
+          unknowns[family] = @values.old_version(family, Types.union([before, after].filter_map { |version| version ? version.type : nil }))
           left[family] = locals.version(family)
         end
-        entry.with(began: Began.new(unknown: unknown, left: left, making: frame.initializer))
+        entry.with(began: Began.new(unknown: unknowns, left: left, making: frame.initializer))
       end
 
       # The state where the method leaves, with what the versions of `began` for the objects that are not known are: a
       # proof finds that such an object is one that was there, or one that the method created, by what it is equal to
       private def leaving(frame, locals)
         entry = frame.entry
-        view = began(frame, locals).began
+        beginning = began(frame, locals).began
         current = locals
-        if view
-          view.unknown.each do |family, unknown|
-            versions = [unknown, entry.version(family), locals.version(family)]
+        if beginning
+          beginning.unknown.each do |family, unknown_function|
+            versions = [unknown_function, entry.version(family), locals.version(family)]
             current = current.assume(SMT.apply("=old", versions.map { |version| SMT.name(version) }))
           end
         end
@@ -6395,22 +6395,22 @@ module Roupe
         unless receiver
           return
         end
-        frame.subclass_invariants.each do |invariant, definition|
+        frame.subclass_invariants.each do |invariant_definition, definition|
           if making && !definition.methods.key?(:initialize)
             next
           end
           bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
           inside = locals.assume(@verifier.instance_of(definition.name, bound.term))
-          scope = SpecScope.new(variables: {}, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant.type_context, narrowed: {})
-          formula = invariant.node.formula
+          scope = SpecScope.new(variables: {}, receiver: bound, state: inside, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {})
+          formula = invariant_definition.node.formula
           message = "the invariant `#{text_of(formula)}` of `#{definition.name.join("::")}` does not hold #{place}"
           prove_formula(inside, formula, scope, message, location)
         end
       end
 
       private def check_own_invariants(frame, locals, place, location)
-        frame.invariants.each do |invariant|
-          formula = invariant.node.formula
+        frame.invariants.each do |invariant_definition|
+          formula = invariant_definition.node.formula
           scope = SpecScope.new(variables: {}, receiver: receiver_bound(locals), state: locals, post: nil, result: nil, type_context: frame.type_context, narrowed: {})
           prove_formula(locals, formula, scope, "the invariant `#{text_of(formula)}` does not hold #{place}", location)
         end
@@ -6426,7 +6426,7 @@ module Roupe
         found = []
         @definitions.class_definitions.each do |other|
           if inherits?(other, definition.name)
-            other.invariants.each { |invariant| found << [invariant, other] }
+            other.invariants.each { |invariant_definition| found << [invariant_definition, other] }
           end
         end
         @subclass_invariants[definition.name] = found
@@ -6457,9 +6457,9 @@ module Roupe
       # The state with the facts of the invariants of the class
       private def assume_invariants(frame, locals)
         current = locals
-        frame.invariants.each do |invariant|
+        frame.invariants.each do |invariant_definition|
           scope = SpecScope.new(variables: {}, receiver: receiver_bound(current), state: current, post: nil, result: nil, type_context: frame.type_context, narrowed: {})
-          term = translate(invariant.node.formula, scope, {}, false)
+          term = translate(invariant_definition.node.formula, scope, {}, false)
           if term
             current = current.assume(term)
           end
@@ -6476,13 +6476,13 @@ module Roupe
         unless receiver
           return current
         end
-        frame.subclass_invariants.each do |invariant, definition|
+        frame.subclass_invariants.each do |invariant_definition, definition|
           if making && !definition.methods.key?(:initialize)
             next
           end
           bound = Bound.new(term: SMT.name(receiver), type: definition.self_type)
-          scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: invariant.type_context, narrowed: {})
-          term = translate(invariant.node.formula, scope, {}, false)
+          scope = SpecScope.new(variables: {}, receiver: bound, state: current, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {})
+          term = translate(invariant_definition.node.formula, scope, {}, false)
           if term
             current = current.assume(SMT.implication(@verifier.instance_of(definition.name, bound.term), term))
           end
@@ -6529,8 +6529,8 @@ module Roupe
         created = method.name == :initialize
         unless created
           # The invariants of the class hold where the method begins
-          definition.invariants.each do |invariant|
-            term = translate(invariant.node.formula, state_scope(before, types), {}, false)
+          definition.invariants.each do |invariant_definition|
+            term = translate(invariant_definition.node.formula, state_scope(before, types), {}, false)
             if term
               before = before.assume(term)
             end
@@ -6656,13 +6656,13 @@ module Roupe
         unless pure_call?(method, bound.type)
           current = current.forget_families(represented(bound.type.name), @verifier.kept(object, false, current))
         end
-        constraints.each do |constraint, constraint_type|
+        constraints.each do |constraint_definition, constraint_type|
           kept_scope = SpecScope.new(
             variables: {}, receiver: Bound.new(term: object, type: constraint_type), state: pre, post: current, result: nil,
-            type_context: constraint.type_context,
+            type_context: constraint_definition.type_context,
             narrowed: {}
           )
-          term = translate(constraint.node.formula, kept_scope, {}, false)
+          term = translate(constraint_definition.node.formula, kept_scope, {}, false)
           if term
             current = current.assume(term)
           end
@@ -6670,9 +6670,9 @@ module Roupe
         returned = current
         read = parameters.empty? ? @verifier.accessor(bound.type, method.name) : nil
         value = read ? read.read(current, object) : @verifier.fresh(method.name.to_s, method_type.return_type)
-        result = Bound.new(term: value, type: @subtyping.bounded(method_type.return_type))
+        result_bound = Bound.new(term: value, type: @subtyping.bounded(method_type.return_type))
         if method_types
-          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result, type_context: method_types, narrowed: {})
+          scope = SpecScope.new(variables: parameters, receiver: bound, state: pre, post: current, result: result_bound, type_context: method_types, narrowed: {})
           contract.each do |clause|
             term = clause.is_a?(AST::EnsuresNode) ? translate(clause.formula, scope, {}, false) : nil
             if term
@@ -6691,7 +6691,7 @@ module Roupe
             end
           end
         end
-        InheritedCall.new(pre: pre, returned: returned, raised: raised, result: result)
+        InheritedCall.new(pre: pre, returned: returned, raised: raised, result: result_bound)
       end
 
       # Whether the constraints of its class bind the method: one of the objects that is not `pure`, private, or
@@ -6709,7 +6709,7 @@ module Roupe
         @subtyping.ancestors(receiver_type).each do |ancestor|
           definition = @definitions.class_definition(ancestor.name)
           if definition
-            definition.constraints.each { |constraint| found << [constraint, ancestor] }
+            definition.constraints.each { |constraint_definition| found << [constraint_definition, ancestor] }
           end
         end
         found
@@ -6723,13 +6723,13 @@ module Roupe
         end
         old = began(frame, locals)
         left = leaving(frame, locals)
-        frame.constraints.each do |constraint, self_type|
+        frame.constraints.each do |constraint_definition, self_type|
           scope = SpecScope.new(
             variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: old, post: locals, result: nil,
-            type_context: constraint.type_context,
+            type_context: constraint_definition.type_context,
             narrowed: {}
           )
-          formula = constraint.node.formula
+          formula = constraint_definition.node.formula
           prove_left(frame, left, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", location)
         end
       end
@@ -6741,13 +6741,13 @@ module Roupe
           return current
         end
         after = current
-        class_constraints(object_type).each do |constraint, self_type|
+        class_constraints(object_type).each do |constraint_definition, self_type|
           scope = SpecScope.new(
             variables: {}, receiver: Bound.new(term: object, type: self_type), state: pre, post: current, result: nil,
-            type_context: constraint.type_context,
+            type_context: constraint_definition.type_context,
             narrowed: {}
           )
-          term = keeps?(method, self_type) ? translate(constraint.node.formula, scope, {}, false) : nil
+          term = keeps?(method, self_type) ? translate(constraint_definition.node.formula, scope, {}, false) : nil
           if term
             after = after.assume(term)
           end
@@ -6782,25 +6782,25 @@ module Roupe
             field = :"@#{argument.value}"
             receiver = @values.fresh("self", definition.self_type)
             before = Locals.empty(@values).with(receiver: receiver, owner: definition.name)
-            definition.invariants.each do |invariant|
-              term = translate(invariant.node.formula, state_scope(before, types), {}, false)
+            definition.invariants.each do |invariant_definition|
+              term = translate(invariant_definition.node.formula, state_scope(before, types), {}, false)
               if term
                 before = before.assume(term)
               end
             end
             after = before.havoc_fields([field])
             place = "after `#{argument.value}=`, which assigns any value of its type to `#{field}`"
-            definition.invariants.each do |invariant|
-              formula = invariant.node.formula
+            definition.invariants.each do |invariant_definition|
+              formula = invariant_definition.node.formula
               prove_formula(after, formula, state_scope(after, types), "the invariant `#{text_of(formula)}` does not hold #{place}", argument.location)
             end
-            constraints.each do |constraint, self_type|
+            constraints.each do |constraint_definition, self_type|
               scope = SpecScope.new(
                 variables: {}, receiver: Bound.new(term: SMT.name(receiver), type: self_type), state: before, post: after, result: nil,
-                type_context: constraint.type_context,
+                type_context: constraint_definition.type_context,
                 narrowed: {}
               )
-              formula = constraint.node.formula
+              formula = constraint_definition.node.formula
               prove_formula(after, formula, scope, "the constraint `#{text_of(formula)}` does not hold #{place}", argument.location)
             end
           end
@@ -7017,7 +7017,7 @@ module Roupe
       # `blk(x)`. A block of one expression that a formula says too is that formula, in the state of the call, where a
       # `pure` method, which changes nothing, calls it. Another block is not known, so what the postconditions say with
       # it is not either. It is nil for a method that declares no block, or that is not of `extern`.
-      private def block_functions(method, block, pure, locals, context)
+      private def block_functions(method, block, pure_method, locals, context)
         function = block_declaration(method)
         unless function
           return nil
@@ -7028,7 +7028,7 @@ module Roupe
         unless declared
           return nil
         end
-        names = block && pure ? BlockFormula.parameters(block) : nil
+        names = block && pure_method ? BlockFormula.parameters(block) : nil
         read = names ? BlockFormula.new(locals.variables.keys + names) : nil
         body = block && read ? read.term(block.body) : nil
         text = block && read ? read.text(block.body) : nil
@@ -7239,9 +7239,9 @@ module Roupe
       end
 
       # Whether the class says `implements` of the interface
-      private def implements?(path, interface)
+      private def implements?(path, interface_name)
         definition = @definitions.class_definition(path)
-        definition ? definition.implements.any? { |implemented| implemented.is_a?(Types::Interface) && implemented.name == interface } : false
+        definition ? definition.implements.any? { |implemented| implemented.is_a?(Types::Interface) && implemented.name == interface_name } : false
       end
 
       # The classes whose instance variables an object of the class, the module, or the interface can have: those of
@@ -7659,13 +7659,13 @@ module Roupe
           related_classes(member.name).each do |related|
             definition = @definitions.class_definition(related)
             below = definition && (related == member.name || @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == member.name })
-            instance = related == member.name ? member : definition && definition.self_type
-            inspected = below ? lookup(instance, :inspect) : nil
+            instance_type = related == member.name ? member : definition && definition.self_type
+            inspected = below ? lookup(instance_type, :inspect) : nil
             unless inspected && inspected.method.owner == [:Object]
               next
             end
             unknowns = related == member.name ? {} : @subtyping.mapping(definition.type_parameters, [])
-            @subtyping.ancestors(instance).each do |ancestor|
+            @subtyping.ancestors(instance_type).each do |ancestor|
               declared = @definitions.class_definition(ancestor.name)
               mapping = declared ? @subtyping.mapping(declared.type_parameters, ancestor.arguments) : {}
               (declared ? declared.instance_variables.values : []).each do |variable|
@@ -7681,8 +7681,8 @@ module Roupe
       end
 
       # The type of the values of `calls m of T`, with the type arguments of the receiver and of the call
-      private def callback_type(method, type, receiver, inferred)
-        subject = Types.substitute(@definitions.resolve(type, method.type_context), inferred)
+      private def callback_type(method, ty, receiver, inferred)
+        subject = Types.substitute(@definitions.resolve(ty, method.type_context), inferred)
         definition = @definitions.class_definition(method.owner)
         unless definition && receiver
           return subject
@@ -7756,9 +7756,9 @@ module Roupe
         if clauses.size > 1
           error("a method has one `diverges`", clauses.fetch(1).location)
         end
-        decreases = decreases_clause(node)
-        if decreases
-          error("`#{node.name}` `diverges`, and has no `decreases`", decreases.location)
+        decreasing = decreases_clause(node)
+        if decreasing
+          error("`#{node.name}` `diverges`, and has no `decreases`", decreasing.location)
         end
         if node.formula
           error("`#{node.name}` has a formula, which it returns, so it ends and is not `diverges`", clauses.fetch(0).location)
@@ -7776,8 +7776,8 @@ module Roupe
           return false
         end
         frame = context.frame
-        diverges = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : ""
-        error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges}", location)
+        diverges_hint = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : ""
+        error("`#{method.name}` of a range without an end does not end: give it an end that is not nil#{diverges_hint}", location)
         true
       end
 
@@ -7794,7 +7794,7 @@ module Roupe
             next
           end
           subject = callback_type(method, clause.type, Bound.new(term: nil, type: member), {})
-          unknown = members(subject).find do |value|
+          unknown_function = members(subject).find do |value|
             case value
             when Types::Nil, Types::Literal, Types::Bool, Types::Bottom
               false
@@ -7805,10 +7805,10 @@ module Roupe
               true
             end
           end
-          if unknown
+          if unknown_function
             frame = context.frame
-            diverges = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : ""
-            error("`#{method.name}` of `#{member}` calls `succ` of `#{unknown}` until it reaches the end, which is not known to come#{diverges}", location)
+            diverges_hint = frame && context.escaping.nil? ? ", or say `diverges` of `#{frame.node.name}`" : ""
+            error("`#{method.name}` of `#{member}` calls `succ` of `#{unknown_function}` until it reaches the end, which is not known to come#{diverges_hint}", location)
             return
           end
         end
@@ -7837,10 +7837,10 @@ module Roupe
               end
             end
           end
-          type = declared ? prepare.call(declared) : unknown_type
+          ty = declared ? prepare.call(declared) : unknown_type
           term = argument ? values[argument] || simple_value(argument, locals) : nil
           Keeping.new(
-            bound: Bound.new(term: term || @verifier.fresh(object.name.to_s, type), type: type),
+            bound: Bound.new(term: term || @verifier.fresh(object.name.to_s, ty), type: ty),
             label: argument ? "`#{text_of(argument)}`" : "`#{object.name}`", method_name: name
           )
         end
@@ -8250,8 +8250,8 @@ module Roupe
         end
         entry = frame.entry
         footprint = frame.footprint
-        own = entry.receiver
-        if own && object == SMT.name(own) && footprint.whole
+        own_receiver = entry.receiver
+        if own_receiver && object == SMT.name(own_receiver) && footprint.whole
           return nil
         end
         named = nil
@@ -8663,8 +8663,8 @@ module Roupe
         if term
           answer = @verifier.prove(left.facts, term, labels)
           reads = answer.status == :unsat ? [] : @verifier.unknown_reads(labels)
-          unknown = reads.find { |_, read| !settled?(left, scope.state, read) }
-          hint = unknown ? "`#{unknown.fetch(0)}` without `′` is not known, as its object is not known to be there where `#{frame.method.name}` begins, or to be created by it" : nil
+          unsettled = reads.find { |_, read| !settled?(left, scope.state, read) }
+          hint = unsettled ? "`#{unsettled.fetch(0)}` without `′` is not known, as its object is not known to be there where `#{frame.method.name}` begins, or to be created by it" : nil
           @verifier.report(answer, hint ? "#{message}: #{hint}" : message, location, labels)
         end
       end
@@ -8673,12 +8673,12 @@ module Roupe
       # where the method began as `began` gives it: the object is equal to one that is known, in each case of the facts
       private def settled?(left, old, read)
         version = @values.version(read.function)
-        view = old.began
+        beginning = old.began
         object = read.arguments[0]
-        unless version && view && object
+        unless version && beginning && object
           return true
         end
-        versions = [old.version(version.family), view.left[version.family]].compact
+        versions = [old.version(version.family), beginning.left[version.family]].compact
         known = SMT.disjunction(versions.map { |found| SMT.equality(read, SMT.apply(found, [object])) })
         @verifier.prove(left.facts, known, {}).status == :unsat
       end
@@ -8770,9 +8770,9 @@ module Roupe
           else
             found = []
             @definitions.class_definitions.each { |definition| found.concat(method_families(definition, name)) }
-            unique = found.uniq
-            @called[name] = unique
-            families.concat(unique)
+            distinct = found.uniq
+            @called[name] = distinct
+            families.concat(distinct)
           end
         end
         # The calls on `self` are of the methods of its class, of its ancestors, and of the classes that inherit it

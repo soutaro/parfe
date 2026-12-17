@@ -206,14 +206,14 @@ module Roupe
       reported = spliced(around.reported, tasks.map { |task| task.reported }, outcomes.map { |outcome| outcome.reported })
       called = spliced(around.trusted, tasks.map { |task| task.trusted }, outcomes.map { |outcome| outcome.trusted })
       # A method is trusted once, where it is called first
-      trusted = {}
-      trusted.compare_by_identity
-      called.each { |method| trusted[method.node] = method }
+      trusted_methods = {}
+      trusted_methods.compare_by_identity
+      called.each { |method| trusted_methods[method.node] = method }
       # Z3 did not run: one error says so, after the others
       unavailable = ([around] + outcomes).map { |outcome| outcome.unavailable }.compact.first(1)
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
-      Checked.new(diagnostics: (declared + reported + unavailable).uniq, trusted: trusted.values, tasks: tasks.size, known: 0)
+      Checked.new(diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, tasks: tasks.size, known: 0)
     end
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the

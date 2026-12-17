@@ -38,16 +38,16 @@ module Roupe
       # the function of a least predicate whose derivations of a height the function is, of its arguments after the
       # height, which it implies, or nil.
       Function = Data.define(:name, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(link: nil, **fields)
-          super
+        def initialize(**fields)
+          super(link: nil, **fields)
         end
       end
 
       # A term of a measure of a group, with the names of the functions of the measures of its group in the calls,
       # before it has its own name
       Template = Data.define(:measure, :parameters, :body, :sort, :type, :decreases, :link) do
-        def initialize(link: nil, **fields)
-          super
+        def initialize(**fields)
+          super(link: nil, **fields)
         end
       end
 
@@ -66,8 +66,8 @@ module Roupe
       end
 
       # The name of the function of a measure in the calls of a term before it has one
-      def self.placeholder(measure)
-        "rec?#{measure.join("::")}"
+      def self.placeholder(measure_name)
+        "rec?#{measure_name.join("::")}"
       end
 
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its

@@ -185,14 +185,14 @@ module Roupe
         return lex_heredoc_start(start, space)
       end
 
-      type =
+      ty =
         lex_word(mode) || lex_variable(start) || lex_number(start) || lex_quote(mode, start, space) ||
         lex_colon(mode, start) || lex_operator(mode, start)
-      unless type
+      unless ty
         raise_unexpected_character(start)
       end
 
-      make_token(type, start, space)
+      make_token(ty, start, space)
     end
 
     def save
@@ -223,10 +223,10 @@ module Roupe
       !@scanner.skip(pattern).nil?
     end
 
-    private def make_token(type, start, space)
-      @last_type = type
+    private def make_token(ty, start, space)
+      @last_type = ty
       ::Roupe::Token.new(
-        type: type,
+        type: ty,
         value: @source.content.byteslice(start, @scanner.pos - start),
         location: location(start, @scanner.pos),
         space_before: space
@@ -315,13 +315,13 @@ module Roupe
     end
 
     private def lex_number(start)
-      type =
+      ty =
         if @scanner.skip(::Roupe::Lexer::FLOAT)
           :float
         elsif @scanner.skip(::Roupe::Lexer::INTEGER)
           :integer
         end
-      unless type
+      unless ty
         return nil
       end
 
@@ -330,7 +330,7 @@ module Roupe
         kind = suffix == "r" ? "rational" : "imaginary"
         raise ::Roupe::SyntaxError.new("#{kind} literals are not supported", location(start, @scanner.pos))
       end
-      type
+      ty
     end
 
     private def lex_quote(mode, start, space)
@@ -415,10 +415,10 @@ module Roupe
     end
 
     # Keeps track of `{ }` inside string interpolation and of `⟦ ⟧`
-    private def bracket(type, start)
+    private def bracket(ty, start)
       frame = @frames.last
 
-      case type
+      case ty
       when :"⟦"
         @frames.push(::Roupe::Lexer::RubyExprFrame.new(start_pos: start))
       when :"⟧"
@@ -439,7 +439,7 @@ module Roupe
         end
       end
 
-      type
+      ty
     end
 
     private def lex_percent_start(start)
@@ -514,11 +514,11 @@ module Roupe
 
     private def next_literal_part(frame)
       start = @scanner.pos
-      type = lex_literal_part(frame)
-      unless type
+      ty = lex_literal_part(frame)
+      unless ty
         raise_unterminated(frame)
       end
-      make_token(type, start, false)
+      make_token(ty, start, false)
     end
 
     private def lex_literal_part(frame)

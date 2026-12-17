@@ -39,7 +39,7 @@ module Roupe
         ractors = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
         waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
-        ractors.each { |ractor| ractor.send(waiting.shift) }
+        ractors.each { |worker| worker.send(waiting.shift) }
         outcomes = {}
         while outcomes.size < tasks.size
           message = results.receive
@@ -50,16 +50,16 @@ module Roupe
             ractors.fetch(message.worker).send(waiting.shift)
           else
             # A Ractor has ended, which the port is told as it monitors them
-            ractor, ending = message
+            worker, ending = message
             if ending == :aborted
               ractors.each { |other| stop(other) }
               # Raises the exception of the worker
-              ractor.value
+              worker.value
             end
           end
         end
         # Each worker is sent nil after its last task, and stops Z3
-        ractors.each { |ractor| ractor.join }
+        ractors.each { |worker| worker.join }
         tasks.each_index.map { |index| outcomes.fetch(index) }
       end
 
@@ -86,11 +86,11 @@ module Roupe
         Warning[:experimental] = false
         begin
           @count.times.map do |number|
-            ractor = Ractor.new(@definitions, tasks, results, number) do |definitions, shared, port, own|
-              Workers.work(definitions, shared, port, own)
+            worker = Ractor.new(@definitions, tasks, results, number) do |definitions, shared, port, index|
+              Workers.work(definitions, shared, port, index)
             end
-            ractor.monitor(results)
-            ractor
+            worker.monitor(results)
+            worker
           end
         ensure
           Warning[:experimental] = experimental
@@ -98,9 +98,9 @@ module Roupe
       end
 
       # Has the worker end after the task that it checks, unless it has ended
-      private def stop(ractor)
+      private def stop(worker)
         begin
-          ractor.send(nil)
+          worker.send(nil)
         rescue Ractor::ClosedError
           nil
         end

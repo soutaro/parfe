@@ -4,23 +4,23 @@ module Roupe
   module TypeChecker
     # `T`, `out T`, `U < Comparable⟨U⟩`
     TypeParameter = Data.define(:name, :variance, :upper_bound) do
-      def initialize(variance: nil, upper_bound: nil, **fields)
-        super
+      def initialize(**fields)
+        super(variance: nil, upper_bound: nil, **fields)
       end
     end
 
     # The parameters of a method
     Parameters = Data.define(:requireds, :optionals, :rest, :required_keywords, :optional_keywords, :keyword_rest) do
-      def initialize(rest: nil, keyword_rest: nil, **fields)
-        super
+      def initialize(**fields)
+        super(rest: nil, keyword_rest: nil, **fields)
       end
     end
 
     # The block of a method. `function` is nil when the method takes no block. `kept` are the objects that the block
     # does not change each time it is called, as `blk keeps self, xs` says.
     Block = Data.define(:function, :required, :escaping, :kept) do
-      def initialize(kept: [], **fields)
-        super
+      def initialize(**fields)
+        super(kept: [], **fields)
       end
     end
 
@@ -29,8 +29,8 @@ module Roupe
     KeptObject = Data.define(:name, :index)
 
     MethodType = Data.define(:type_parameters, :parameters, :block, :return_type, :raises) do
-      def initialize(block: nil, **fields)
-        super
+      def initialize(**fields)
+        super(block: nil, **fields)
       end
     end
 
@@ -39,8 +39,8 @@ module Roupe
     # read. The methods of `attr_reader` and `attr_writer` have their instance variable in `attribute`, and the readers
     # of the fields of `data` their fields.
     MethodDefinition = Data.define(:name, :owner, :singleton, :visibility, :overloads, :node, :type_context, :attribute, :overload_nodes) do
-      def initialize(node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields)
-        super
+      def initialize(**fields)
+        super(node: nil, type_context: nil, attribute: nil, overload_nodes: nil, **fields)
       end
 
       # The method of one of the overloads, with its declaration
@@ -68,8 +68,8 @@ module Roupe
     # `model state :: T` with `model state = @state`: a name that the contracts read for the value of the instance
     # variable. `type` is nil without the declaration, and `variable` without the instance variable.
     Model = Data.define(:name, :type, :variable, :location) do
-      def initialize(type: nil, variable: nil, **fields)
-        super
+      def initialize(**fields)
+        super(type: nil, variable: nil, **fields)
       end
     end
 
@@ -106,8 +106,8 @@ module Roupe
     # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
     # optional keyword
     FieldDefinition = Data.define(:name, :type, :visibility, :default, :optional) do
-      def initialize(default: nil, optional: false, **fields)
-        super
+      def initialize(**fields)
+        super(default: nil, optional: false, **fields)
       end
     end
 
@@ -159,20 +159,20 @@ module Roupe
         @instance_variables[variable.name] = variable
       end
 
-      def add_invariant(invariant)
-        @invariants << invariant
+      def add_invariant(invariant_definition)
+        @invariants << invariant_definition
       end
 
-      def add_constraint(constraint)
-        @constraints << constraint
+      def add_constraint(constraint_definition)
+        @constraints << constraint_definition
       end
 
       def add_field(field)
         @fields << field
       end
 
-      def set_model(model)
-        @models[model.name] = model
+      def set_model(declared_model)
+        @models[declared_model.name] = declared_model
       end
 
       def add_mixin(mixin)
@@ -378,7 +378,7 @@ module Roupe
       def elide
         @linkage = Ractor.make_shareable(Linker::Linkage.new)
         @classes = Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
-        @lemmas = Ractor.make_shareable(@lemmas.transform_values { |lemma| lemma.outline })
+        @lemmas = Ractor.make_shareable(@lemmas.transform_values { |lemma_definition| lemma_definition.outline })
         restart
       end
 
@@ -756,9 +756,9 @@ module Roupe
       # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
       # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
       private def difference(subject, expanding)
-        type = subject.arguments.fetch(0)
+        ty = subject.arguments.fetch(0)
         removed = subject.arguments.fetch(1)
-        members = flat_members(type, expanding)
+        members = flat_members(ty, expanding)
         taken = flat_members(removed, expanding)
         unless members && taken
           return [Types::Invalid.new, "`#{subject}` is a member of itself", true]
@@ -803,9 +803,9 @@ module Roupe
           end
           inner = expanding + [subject]
           if subject.name == Types::DIFFERENCE
-            result = difference(subject, inner)
+            split = difference(subject, inner)
             # The error of a difference that is not a cycle is reported where it is written
-            return result.fetch(2) ? nil : flat_members(result.fetch(0), inner)
+            return split.fetch(2) ? nil : flat_members(split.fetch(0), inner)
           end
           flat_members(expand(subject), inner)
         when Types::Union
@@ -904,24 +904,24 @@ module Roupe
 
       def check_models
         @classes.each_value do |definition|
-          definition.models.each_value do |model|
-            name = model.variable
-            declared = model.type
+          definition.models.each_value do |declared_model|
+            name = declared_model.variable
+            declared = declared_model.type
             variable = name ? definition.instance_variables[name] : nil
-            if definition.methods.key?(model.name)
-              error("`#{model.name}` is a method of `#{definition.name.join("::")}`, and a model has another name", model.location)
+            if definition.methods.key?(declared_model.name)
+              error("`#{declared_model.name}` is a method of `#{definition.name.join("::")}`, and a model has another name", declared_model.location)
             elsif declared.nil?
-              error("the model `#{model.name}` is not declared: `model #{model.name} :: T`", model.location)
+              error("the model `#{declared_model.name}` is not declared: `model #{declared_model.name} :: T`", declared_model.location)
             elsif name.nil?
               # A model of a class of `extern` is of the state of its objects, as the elements of an `Array`
               declaration = @environment.declaration(definition.name)
               unless declaration && declaration.extern
-                error("the model `#{model.name}` has no instance variable: `model #{model.name} = @#{model.name}`", model.location)
+                error("the model `#{declared_model.name}` has no instance variable: `model #{declared_model.name} = @#{declared_model.name}`", declared_model.location)
               end
             elsif variable.nil?
-              error("`#{name}` of the model `#{model.name}` is not declared in the class", model.location)
+              error("`#{name}` of the model `#{declared_model.name}` is not declared in the class", declared_model.location)
             elsif shared(variable.type) != shared(declared) && !elements_of?(declared, variable.type) && !entries_of?(declared, variable.type)
-              error("the model `#{model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", model.location)
+              error("the model `#{declared_model.name}` is `#{declared}`, and `#{name}` is `#{variable.type}`", declared_model.location)
             end
           end
         end
@@ -949,9 +949,9 @@ module Roupe
       def model_variable(path, name)
         definition = @classes[path]
         while definition
-          model = definition.models[name]
-          if model
-            return model.variable
+          declared_model = definition.models[name]
+          if declared_model
+            return declared_model.variable
           end
           superclass = definition.superclass
           definition = superclass ? @classes[superclass.name] : nil

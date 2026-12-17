@@ -25,8 +25,8 @@ module Roupe
     # - `began` is of the state where a method began as the formulas of the state where it leaves read it, and nil of
     #   another state.
     Locals = Data.define(:variables, :heap, :facts, :values, :receiver, :owner, :fresh, :taken, :lent, :written, :unassigned, :began) do
-      def initialize(receiver: nil, owner: nil, taken: [], lent: [], written: [], unassigned: [], began: nil, **fields)
-        super
+      def initialize(**fields)
+        super(receiver: nil, owner: nil, taken: [], lent: [], written: [], unassigned: [], began: nil, **fields)
       end
 
       def self.empty(values)
@@ -100,15 +100,15 @@ module Roupe
       # that it has where the method leaves for an object that the method created; for another object, which can be
       # either, it is of a version that no fact is of.
       def read(family, object)
-        view = began
-        unknown = view ? view.unknown[family] : nil
-        left = view ? view.left[family] : nil
-        if unknown.nil? || left.nil? || values.old?(object, view.making)
+        beginning = began
+        unknown_function = beginning ? beginning.unknown[family] : nil
+        left = beginning ? beginning.left[family] : nil
+        if unknown_function.nil? || left.nil? || values.old?(object, beginning.making)
           SMT.apply(version(family), [object])
         elsif object.is_a?(SMT::Name) && values.made?(object.name)
           SMT.apply(left, [object])
         else
-          SMT.apply(unknown, [object])
+          SMT.apply(unknown_function, [object])
         end
       end
 
@@ -211,12 +211,12 @@ module Roupe
       end
 
       def created(object)
-        with(fresh: fresh + [object])
+        with(fresh: self.fresh + [object])
       end
 
       # Whether the value is of an object that the method created, which it changes without `modifies`
       def created?(value)
-        value.is_a?(SMT::Name) && fresh.include?(value.name)
+        value.is_a?(SMT::Name) && self.fresh.include?(value.name)
       end
 
       # A local variable takes the object of the instance variable
@@ -294,7 +294,7 @@ module Roupe
         end
         fact = SMT.disjunction([SMT.conjunction(mine), SMT.conjunction(theirs)])
         with(
-          variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (fresh + other.fresh + created).uniq,
+          variables: joined, heap: joined_heap, facts: facts.take(common) + (SMT.true?(fact) ? [] : [fact]), fresh: (self.fresh + other.fresh + created).uniq,
           taken: (taken + other.taken).uniq, lent: (lent + other.lent).uniq, written: (written + other.written).uniq,
           unassigned: (unassigned + other.unassigned).uniq
         )
@@ -315,16 +315,16 @@ module Roupe
     # `variable` is the local variable of a new object that the value is: the variable where it is read, and the
     # result of a method that returns `self` of it, which is not another new object.
     Typed = Data.define(:type, :locals, :value, :variable) do
-      def initialize(value: nil, variable: nil, **fields)
-        super
+      def initialize(**fields)
+        super(value: nil, variable: nil, **fields)
       end
     end
 
     # The type of a condition, the variables after it is true and after it is false, and the SMT term of its value when
     # the checker knows it
     Condition = Data.define(:type, :truthy, :falsy, :value) do
-      def initialize(value: nil, **fields)
-        super
+      def initialize(**fields)
+        super(value: nil, **fields)
       end
     end
 

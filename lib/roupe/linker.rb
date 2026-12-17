@@ -75,11 +75,11 @@ module Roupe
             error("`#{method_name(specified.path, declaration)}` has no implementation", declaration.name_location)
           end
         end
-        specified.models.each do |name, model|
+        specified.models.each do |name, declared_model|
           unless specified.modeled[name]
             error(
               "the model `#{name}` of `#{specified.path.join("::")}` has no instance variable: write `model #{name} = @#{name}` in the implementation",
-              model.name_location
+              declared_model.name_location
             )
           end
         end

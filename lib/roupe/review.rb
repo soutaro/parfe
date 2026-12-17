@@ -144,15 +144,15 @@ module Roupe
 
     # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
     # program, unless `extern` is true.
-    private def declared_methods(statements, namespace, extern)
+    private def declared_methods(statements, namespace, external)
       found = []
       statements.body.each do |statement|
         case statement
         when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
-          found.concat(declared_methods(statement.body, namespace + [statement.name], extern))
+          found.concat(declared_methods(statement.body, namespace + [statement.name], external))
         when AST::ExternNode
-          if extern
-            found.concat(declared_methods(statement.statements, namespace, extern))
+          if external
+            found.concat(declared_methods(statement.statements, namespace, external))
           end
         when AST::DefNode
           found << [namespace, statement]
