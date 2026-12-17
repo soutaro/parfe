@@ -2,7 +2,7 @@
 
 module Roupe
   data Source(name :: frozen String, content :: frozen String, line_starts :: frozen Array⟨Integer⟩)
-    def self.from_string(content :: frozen String, name: :: frozen String) → Source
+    pure def self.from_string(content :: frozen String, name: :: frozen String) → Source
       let line_starts = [0].dup
       var index = content.byteindex("\n")
       while index

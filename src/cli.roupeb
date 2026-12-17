@@ -78,6 +78,7 @@ module Roupe
 
     private def run_build(arguments :: view Array⟨String⟩) → Integer
       raises IOError, SystemCallError
+      diverges
       unless arguments.size <= 1
         @stderr.puts "Usage: roupe build [CONFIG]"
         return 1

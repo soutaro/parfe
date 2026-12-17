@@ -78,6 +78,7 @@ module Roupe
 
     private def run_build(arguments)
 
+
       unless arguments.size <= 1
         @stderr.puts "Usage: roupe build [CONFIG]".freeze
         return 1

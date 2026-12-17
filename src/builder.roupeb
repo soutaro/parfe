@@ -130,38 +130,52 @@ module Roupe
     SPECIFICATION = ".roupe" :: frozen String
     IMPLEMENTATION = ".roupeb" :: frozen String
 
+    # A file of the project as it is read: its path, its name in the project, which the locations have, its text, and
+    # whether it is a specification
+    data Text(path :: frozen String, name :: frozen String, content :: frozen String, specification :: bool)
+    end
+
+    # The syntax tree of a file, or the error of its syntax
+    data Parsed(program :: AST::ProgramNode?, diagnostic :: Diagnostic?)
+    end
+
     def load → Loaded
       raises SystemCallError
+      diverges
       let diagnostics = new Array⟨Diagnostic⟩()
       let environment = new ::Roupe::Environment()
       let programs = new Array⟨AST::ProgramNode⟩()
       let externs = ([::Roupe::Project::CORE] :: frozen Array⟨view String⟩) + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
-      externs.each do |path|
-        let program = parse(path, true, diagnostics)
-        if program
-          environment.add(program)
-          programs << program
-        end
-      end
+      let specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
+      let implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
+      let texts = (
+        externs.map { |path| read(path, true) } + specification_files.map { |path| read(path, true) } +
+          implementation_files.map { |path| read(path, false) }
+      ).freeze
+      let parsed = parse_all(texts)
       let units = new Array⟨Unit⟩()
       let specifications = new Array⟨AST::ProgramNode⟩()
-      let specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
-      specification_files.each do |path|
-        let program = parse(path, true, diagnostics)
-        if program
-          environment.add(program)
-          specifications << program
-          units << unit(path, program)
-        end
-      end
       let implementations = new Array⟨AST::ProgramNode⟩()
-      let implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
-      implementation_files.each do |path|
-        let program = parse(path, false, diagnostics)
+      texts.each_with_index do |text, index|
+        let outcome = parsed.fetch(index)
+        let diagnostic = outcome.diagnostic
+        if diagnostic
+          diagnostics << diagnostic
+        end
+        let program = outcome.program
         if program
-          environment.add_implementation(program)
-          implementations << program
-          units << unit(path, program)
+          if index < externs.size
+            environment.add(program)
+            programs << program
+          elsif text.specification
+            environment.add(program)
+            specifications << program
+            units << unit(text.path, program)
+          else
+            environment.add_implementation(program)
+            implementations << program
+            units << unit(text.path, program)
+          end
         end
       end
       diagnostics.concat(environment.diagnostics)
@@ -181,6 +195,7 @@ module Roupe
 
     def build → Result
       raises SystemCallError
+      diverges
       let loaded = load
       let environment = loaded.environment
       let units = loaded.units
@@ -219,14 +234,47 @@ module Roupe
       ::Dir.glob("**/*#{suffix}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
-    private def parse(path :: view String, specification :: bool, diagnostics :: Array⟨Diagnostic⟩) → AST::ProgramNode?
-      modifies diagnostics
+    private def read(path :: view String, specification :: bool) → Text
       raises SystemCallError
-      let source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8"), name: @project.relative(path))
-      ::Roupe::Parser.parse(source, specification: specification).program
+      new ::Roupe::Builder::Text(
+        path: path.dup, name: @project.relative(path), content: ::File.read(path, encoding: "UTF-8"), specification: specification
+      )
+    end
+
+    # The files parsed at the same time in Ractors, as many as the processors, which take the files from the largest in
+    # turn: the syntax trees are frozen, and the Ractors give them as they are
+    private def parse_all(texts :: frozen Array⟨Text⟩) → fresh Array⟨Parsed⟩
+      diverges
+      let count = [::Etc.nprocessors, texts.size].min || 1
+      if count <= 1
+        return texts.map { |text| Builder.parse(text) }
+      end
+      let order = (0...texts.size).to_a.sort_by { |index| [-texts.fetch(index).content.bytesize, index] }
+      let positions = new Hash⟨Integer, Integer⟩()
+      order.each_with_index { |index, position| positions[index] = position }
+      # Ruby warns once that the Ractors are experimental, which is not about the program that is built
+      let experimental = Warning[:experimental]
+      Warning[:experimental] = false
+      let ractors =
+        begin
+          (0...count).map do |number|
+            let taken = order.select { |index| positions.fetch(index) % count == number }.freeze
+            ractor [texts, taken] { taken.map { |index| [index, Builder.parse(texts.fetch(index))] :: [Integer, Parsed] } }
+          end
+        ensure
+          Warning[:experimental] = experimental
+        end
+      let found = new Hash⟨Integer, Parsed⟩()
+      ractors.each { |worker| worker.value.each { |index, parsed| found[index] = parsed } }
+      (0...texts.size).map { |index| found.fetch(index) }
+    end
+
+    # The syntax tree of the file, or the error of its syntax
+    pure def self.parse(text :: Text) → Parsed
+      let source = ::Roupe::Source.from_string(text.content, name: text.name)
+      new ::Roupe::Builder::Parsed(program: ::Roupe::Parser.parse(source, specification: text.specification).program, diagnostic: nil)
     rescue ::Roupe::SyntaxError => error
-      diagnostics << new ::Roupe::Diagnostic(message: error.message.dup, location: error.location)
-      nil
+      new ::Roupe::Builder::Parsed(program: nil, diagnostic: new ::Roupe::Diagnostic(message: error.message.dup, location: error.location))
     end
 
     # The indexes of the units, each after the ones it needs when it is loaded.

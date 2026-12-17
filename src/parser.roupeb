@@ -158,7 +158,7 @@ module Roupe
 
     # A `specification` is a `.roupe` file, which has the declarations and no code: its methods have no bodies, which
     # are in the `.roupeb` files
-    def self.parse(source :: Source, specification: false :: bool) → ParseResult
+    pure def self.parse(source :: Source, specification: false :: bool) → ParseResult
       raises SyntaxError
       new ::Roupe::Parser(source, specification: specification).parse
     end

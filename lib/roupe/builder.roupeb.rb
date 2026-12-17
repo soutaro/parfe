@@ -130,38 +130,52 @@ module Roupe
     SPECIFICATION = ".roupe".freeze
     IMPLEMENTATION = ".roupeb".freeze
 
+    # A file of the project as it is read: its path, its name in the project, which the locations have, its text, and
+    # whether it is a specification
+    ::Roupe::Builder::Text = ::Data.define(:path, :name, :content, :specification); class ::Roupe::Builder::Text; def initialize(path:, name:, content:, specification:) = super(path: path.freeze, name: name.freeze, content: content.freeze, specification: specification)
+    end
+
+    # The syntax tree of a file, or the error of its syntax
+    ::Roupe::Builder::Parsed = ::Data.define(:program, :diagnostic); class ::Roupe::Builder::Parsed; def initialize(program: nil, diagnostic: nil) = super(program: program, diagnostic: diagnostic)
+    end
+
     def load
+
 
       diagnostics = ::Array.new()
       environment = ::Roupe::Environment.new()
       programs = ::Array.new()
       externs = ([::Roupe::Project::CORE].freeze) + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
-      externs.each do |path|
-        program = parse(path, true, diagnostics)
-        if program
-          environment.add(program)
-          programs << program
-        end
-      end
+      specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
+      implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
+      texts = (
+        externs.map { |path| read(path, true) } + specification_files.map { |path| read(path, true) } +
+          implementation_files.map { |path| read(path, false) }
+      ).freeze
+      parsed = parse_all(texts)
       units = ::Array.new()
       specifications = ::Array.new()
-      specification_files = files(@project.source, ::Roupe::Builder::SPECIFICATION)
-      specification_files.each do |path|
-        program = parse(path, true, diagnostics)
-        if program
-          environment.add(program)
-          specifications << program
-          units << unit(path, program)
-        end
-      end
       implementations = ::Array.new()
-      implementation_files = files(@project.source, ::Roupe::Builder::IMPLEMENTATION)
-      implementation_files.each do |path|
-        program = parse(path, false, diagnostics)
+      texts.each_with_index do |text, index|
+        outcome = parsed.fetch(index)
+        diagnostic = outcome.diagnostic
+        if diagnostic
+          diagnostics << diagnostic
+        end
+        program = outcome.program
         if program
-          environment.add_implementation(program)
-          implementations << program
-          units << unit(path, program)
+          if index < externs.size
+            environment.add(program)
+            programs << program
+          elsif text.specification
+            environment.add(program)
+            specifications << program
+            units << unit(text.path, program)
+          else
+            environment.add_implementation(program)
+            implementations << program
+            units << unit(text.path, program)
+          end
         end
       end
       diagnostics.concat(environment.diagnostics)
@@ -180,6 +194,7 @@ module Roupe
     end
 
     def build
+
 
       loaded = load
       environment = loaded.environment
@@ -219,14 +234,47 @@ module Roupe
       ::Dir.glob("**/*#{suffix}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
-    private def parse(path, specification, diagnostics)
+    private def read(path, specification)
 
+      ::Roupe::Builder::Text.new(
+        path: path.dup, name: @project.relative(path), content: ::File.read(path, encoding: "UTF-8".freeze), specification: specification
+      )
+    end
 
-      source = ::Roupe::Source.from_string(::File.read(path, encoding: "UTF-8".freeze), name: @project.relative(path))
-      ::Roupe::Parser.parse(source, specification: specification).program
+    # The files parsed at the same time in Ractors, as many as the processors, which take the files from the largest in
+    # turn: the syntax trees are frozen, and the Ractors give them as they are
+    private def parse_all(texts); texts.freeze
+
+      count = [::Etc.nprocessors, texts.size].freeze.min || 1
+      if count <= 1
+        return texts.map { |text| ::Roupe::Builder.parse(text) }
+      end
+      order = (0...texts.size).to_a.sort_by { |index| [-texts.fetch(index).content.bytesize, index].freeze }
+      positions = ::Hash.new()
+      order.each_with_index { |index, position| positions[index] = position }
+      # Ruby warns once that the Ractors are experimental, which is not about the program that is built
+      experimental = ::Warning[:experimental]
+      ::Warning[:experimental] = false
+      ractors =
+        begin
+          (0...count).map do |number|
+            taken = order.select { |index| positions.fetch(index) % count == number }.freeze
+            ::Ractor.new(texts, taken) { |texts, taken| begin; ::Roupe::StandardStream.install($stdout, $stderr) if defined?(::Roupe::StandardStream); begin; taken.map { |index| [index, ::Roupe::Builder.parse(texts.fetch(index))].freeze } ; end; rescue ::Exception; $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); end }
+          end
+        ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
+          ::Warning[:experimental] = experimental
+        end
+      found = ::Hash.new()
+      ractors.each { |worker| worker.value.each { |index, parsed| found[index] = parsed } }
+      (0...texts.size).map { |index| found.fetch(index) }
+    end
+
+    # The syntax tree of the file, or the error of its syntax
+    def self.parse(text)
+      source = ::Roupe::Source.from_string(text.content, name: text.name)
+      ::Roupe::Builder::Parsed.new(program: ::Roupe::Parser.parse(source, specification: text.specification).program, diagnostic: nil)
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::Roupe::SyntaxError => error
-      diagnostics << ::Roupe::Diagnostic.new(message: error.message.dup, location: error.location)
-      nil
+      ::Roupe::Builder::Parsed.new(program: nil, diagnostic: ::Roupe::Diagnostic.new(message: error.message.dup, location: error.location))
     end
 
     # The indexes of the units, each after the ones it needs when it is loaded.
