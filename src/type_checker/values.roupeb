@@ -45,7 +45,7 @@ module Roupe
       def declare_family(family)
         unless @families.key?(family.name)
           @families[family.name] = family
-          @versions[base(family.name)] = Version.new(family: family.name, type: family.type)
+          @versions[base(family.name)] = new Version(family: family.name, type: family.type)
           @stamps[base(family.name)] = 0
         end
       end
@@ -56,9 +56,9 @@ module Roupe
 
       # The version of the states of the frozen objects of the class, which is one, as they do not change
       def frozen_version(family)
-        version = "#{family}frozen"
+        let version = "#{family}frozen"
         unless @versions.key?(version)
-          @versions[version] = Version.new(family: family, type: Types::Unknown.new)
+          @versions[version] = new Version(family: family, type: new Types::Unknown())
         end
         version
       end
@@ -70,8 +70,8 @@ module Roupe
       # The version of the field where a method began, as the formulas of the state where it leaves read it without
       # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
       def old_version(family, subject)
-        version = "#{family}.old"
-        @versions[version] = Version.new(family: family, type: subject)
+        let version = "#{family}.old"
+        @versions[version] = new Version(family: family, type: subject)
         version
       end
 
@@ -96,14 +96,14 @@ module Roupe
 
       # The version of the field at the entry of a method, or the only one of a field that does not change
       def base(name)
-        found = @families[name]
+        let found = @families[name]
         found && !found.mutable ? name : "#{name}.0"
       end
 
       # A new version of a field
       def fresh_version(name, subject)
-        version = "#{name}.#{@counter += 1}"
-        @versions[version] = Version.new(family: name, type: subject)
+        let version = "#{name}.#{@counter += 1}"
+        @versions[version] = new Version(family: name, type: subject)
         @stamps[version] = @counter
         @history[name] = (@history[name] || []) + [@counter]
         version
@@ -113,12 +113,12 @@ module Roupe
       # made before, and the code that is checked between them makes no other version of the field. The code is
       # checked in the order it runs, but for the branches, so it can be the one when this is false.
       def current?(name, time)
-        found = @versions[name]
-        made = @stamps[name]
+        let found = @versions[name]
+        let made = @stamps[name]
         unless found && made
           return false
         end
-        from = made > @entered ? made : @entered
+        let from = made > @entered ? made : @entered
         made < time && (@history[found.family] || []).none? { |stamp| from < stamp && stamp < time }
       end
 
@@ -138,7 +138,7 @@ module Roupe
 
       # A new name of a value of the type
       def fresh(label, subject)
-        name = "#{label}.#{@counter += 1}"
+        let name = "#{label}.#{@counter += 1}"
         @types[name] = subject
         @labels[name] = label
         @stamps[name] = @counter
@@ -207,15 +207,15 @@ module Roupe
         when SMT::Name
           @stamps[term.name] == 0
         when SMT::Apply
-          inner = term.arguments[0]
+          let inner = term.arguments[0]
           unless inner && old?(inner, making)
             return false
           end
           if term.function == "seq.nth" || term.function == "seq.of"
             return true
           end
-          found = @versions[term.function]
-          field = found ? @families[found.family] : nil
+          let found = @versions[term.function]
+          let field = found ? @families[found.family] : nil
           if @observers.key?(term.function)
             true
           elsif found && field

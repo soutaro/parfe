@@ -52,7 +52,7 @@ module Roupe
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor].freeze
 
     def self.link(specifications, implementations)
-      ::Roupe::Linker.new.link(specifications, implementations)
+      ::Roupe::Linker.new().link(specifications, implementations)
     end
 
     def initialize
@@ -60,7 +60,7 @@ module Roupe
       # The lemmas of the specifications by their paths, and whether each has a body in an implementation
       @lemmas = ::Hash.new()
       @proved = ::Hash.new()
-      @linkage = ::Roupe::Linker::Linkage.new
+      @linkage = ::Roupe::Linker::Linkage.new()
       @diagnostics = ::Array.new()
     end
 

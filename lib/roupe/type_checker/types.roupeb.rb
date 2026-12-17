@@ -199,14 +199,14 @@ module Roupe
           end
         end
         if members.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
-          return ::Roupe::TypeChecker::Types::Invalid.new
+          return ::Roupe::TypeChecker::Types::Invalid.new()
         end
         if members.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Unknown) }
-          return ::Roupe::TypeChecker::Types::Unknown.new
+          return ::Roupe::TypeChecker::Types::Unknown.new()
         end
         case members.size
         when 0
-          ::Roupe::TypeChecker::Types::Bottom.new
+          ::Roupe::TypeChecker::Types::Bottom.new()
         when 1
           members.fetch(0)
         else
@@ -215,7 +215,7 @@ module Roupe
       end
 
       def self.optional(subject)
-        union([subject, ::Roupe::TypeChecker::Types::Nil.new].freeze)
+        union([subject, ::Roupe::TypeChecker::Types::Nil.new()].freeze)
       end
 
       # Replaces the type variables

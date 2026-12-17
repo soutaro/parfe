@@ -73,25 +73,25 @@ module Roupe
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
       def define(templates)
-        key = templates.map do |template|
+        let key = templates.map do |template|
           "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || []).join(" ")} #{template.link}"
         end.join("\n")
-        found = @groups[key]
+        let found = @groups[key]
         if found
           return found
         end
-        number = @groups.size
-        names = new Hash()
+        let number = @groups.size
+        let names = new Hash()
         templates.each { |template| names[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}" }
         templates.each do |template|
-          name = names.fetch(Recursions.placeholder(template.measure))
-          body = rename(template.body, names)
-          @functions[name] = Function.new(
+          let name = names.fetch(Recursions.placeholder(template.measure))
+          let body = rename(template.body, names)
+          @functions[name] = new Function(
             name: name, parameters: template.parameters, body: body, sort: template.sort, type: template.type, decreases: template.decreases,
             link: template.link
           )
         end
-        named = new Hash()
+        let named = new Hash()
         templates.each { |template| named[template.measure] = names.fetch(Recursions.placeholder(template.measure)) }
         @groups[key] = named
         named
@@ -105,31 +105,31 @@ module Roupe
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
       # `ending`
       def expand(assertions, ending)
-        origins = new Array()
-        written = assertions
-        pending = assertions.map { |assertion| Pending.new(term: assertion, numbers: nil) }
-        defined = new Hash()
-        round = 0
+        let origins = new Array()
+        var written = assertions
+        var pending = assertions.map { |assertion| new Pending(term: assertion, numbers: nil) }
+        let defined = new Hash()
+        var round = 0
         until pending.empty?
-          unfolded = new Array()
+          let unfolded = new Array()
           pending.each do |entry|
-            calls = new Array()
+            let calls = new Array()
             collect(entry.term, calls)
             calls.each do |call|
-              key = call.to_s
+              let key = call.to_s
               if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
                 next
               end
-              numbers = numbers(call)
-              computed = numbers && (entry.numbers.nil? || smaller?(numbers, entry.numbers))
+              let numbers = numbers(call)
+              let computed = numbers && (entry.numbers.nil? || smaller?(numbers, entry.numbers))
               if round >= ROUNDS && !computed
                 next
               end
               defined[key] = true
-              unfolded << Pending.new(term: definition(call, origins), numbers: computed ? numbers : nil)
-              function = @functions.fetch(call.function)
+              unfolded << new Pending(term: definition(call, origins), numbers: computed ? numbers : nil)
+              let function = @functions.fetch(call.function)
               if function.link
-                unfolded << Pending.new(term: linked(function, call), numbers: nil)
+                unfolded << new Pending(term: linked(function, call), numbers: nil)
               end
             end
           end
@@ -137,7 +137,7 @@ module Roupe
           pending = unfolded
           round += 1
         end
-        Expanded.new(assertions: written + taller(written), origins: origins, defined: defined)
+        new Expanded(assertions: written + taller(written), origins: origins, defined: defined)
       end
 
       # What a quantifier writes for an element has what the measures that call themselves are of its calls:
@@ -159,17 +159,17 @@ module Roupe
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
       # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
       def unfold(term, ending, defined, origins)
-        calls = new Array()
+        let calls = new Array()
         collect(term, calls)
-        written = new Array()
+        let written = new Array()
         calls.each do |call|
-          key = call.to_s
+          let key = call.to_s
           if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
             next
           end
           defined[key] = true
           written << definition(call, origins)
-          function = @functions.fetch(call.function)
+          let function = @functions.fetch(call.function)
           if function.link
             written << linked(function, call)
           end
@@ -180,7 +180,7 @@ module Roupe
       # That the derivation of a height of the call is one of its least predicate, or that a least function has the
       # value of a derivation of a height
       private def linked(function, call)
-        whole = SMT.apply(function.link, call.arguments.drop(1))
+        let whole = SMT.apply(function.link, call.arguments.drop(1))
         function.sort == "Bool" ? SMT.implication(call, whole) : SMT.implication(derived(call), SMT.equality(whole, call))
       end
 
@@ -195,17 +195,17 @@ module Roupe
       # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
       # function of the derivations of the same predicate in the assertions, whose arguments can be the same
       private def taller(assertions)
-        calls = new Array()
+        let calls = new Array()
         assertions.each { |assertion| collect(assertion, calls) }
-        derivations = calls.uniq { |call| call.to_s }.select { |call| @functions.fetch(call.function).link }
-        facts = new Array()
+        let derivations = calls.uniq { |call| call.to_s }.select { |call| @functions.fetch(call.function).link }
+        let facts = new Array()
         derivations.each do |lower|
           derivations.each do |higher|
             if facts.size >= TALLER || lower.equal?(higher) || lower.function != higher.function
               next
             end
-            same = lower.arguments.drop(1).zip(higher.arguments.drop(1)).map { |left, right| SMT.equality(left, right) }
-            heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))])
+            let same = lower.arguments.drop(1).zip(higher.arguments.drop(1)).map { |left, right| SMT.equality(left, right) }
+            let heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))])
             facts <<
               if @functions.fetch(lower.function).sort == "Bool"
                 SMT.implication(SMT.conjunction([heights] + same + [lower]), higher)
@@ -219,11 +219,11 @@ module Roupe
 
       # The integers of `decreases` of the call, which it computes of its arguments, or nil when one is not a number
       private def numbers(call)
-        found = @functions.fetch(call.function)
+        let found = @functions.fetch(call.function)
         unless found.decreases
           return nil
         end
-        numbers = found.decreases.map do |term|
+        let numbers = found.decreases.map do |term|
           found.parameters.each_with_index do |parameter, index|
             term = SMT.substitute(term, parameter, call.arguments.fetch(index), [])
           end
@@ -243,8 +243,8 @@ module Roupe
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
       private def definition(call, origins)
-        found = @functions.fetch(call.function)
-        body = found.body
+        let found = @functions.fetch(call.function)
+        var body = found.body
         found.parameters.each_with_index do |parameter, index|
           body = SMT.substitute(body, parameter, call.arguments.fetch(index), origins)
         end
@@ -272,11 +272,11 @@ module Roupe
         when SMT::Apply
           case subject.function
           when "v.int", "v.text", "v.seq"
-            inner = value_of(subject.arguments.fetch(0))
+            let inner = value_of(subject.arguments.fetch(0))
             inner && [subject.function, inner]
           when "seq.unit", "seq.++"
-            found = elements(subject)
-            values = found && found.map { |element| value_of(element) }
+            let found = elements(subject)
+            let values = found && found.map { |element| value_of(element) }
             values && values.all? { |value| value } ? [:sequence, values] : nil
           end
         end
@@ -293,7 +293,7 @@ module Roupe
           when "seq.unit"
             [subject.arguments.fetch(0)]
           when "seq.++"
-            parts = subject.arguments.map { |argument| elements(argument) }
+            let parts = subject.arguments.map { |argument| elements(argument) }
             parts.all? { |part| part } ? parts.flat_map { |part| part } : nil
           end
         end
@@ -324,11 +324,11 @@ module Roupe
         unless subject.is_a?(SMT::Apply)
           return subject
         end
-        arguments = subject.arguments.map { |argument| compute(argument) }
-        numbers = arguments.all? { |argument| argument.is_a?(SMT::Number) }
+        let arguments = subject.arguments.map { |argument| compute(argument) }
+        let numbers = arguments.all? { |argument| argument.is_a?(SMT::Number) }
         case subject.function
         when "ite"
-          condition = arguments.fetch(0)
+          let condition = arguments.fetch(0)
           if SMT.true?(condition)
             return arguments.fetch(1)
           end
@@ -336,25 +336,25 @@ module Roupe
             return arguments.fetch(2)
           end
         when "int.of"
-          inner = arguments.fetch(0)
+          let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Apply) && inner.function == "v.int"
             return inner.arguments.fetch(0)
           end
         when "+", "*"
           if numbers
-            values = arguments.map { |argument| argument.value }
+            let values = arguments.map { |argument| argument.value }
             return SMT.number(subject.function == "+" ? values.sum : values.inject(1) { |product, value| product * value })
           end
         when "-"
           if numbers
-            values = arguments.map { |argument| argument.value }
+            let values = arguments.map { |argument| argument.value }
             return SMT.number(values.size == 1 ? -values.fetch(0) : values.drop(1).inject(values.fetch(0)) { |difference, value| difference - value })
           end
         when "<", "<=", ">", ">="
           if numbers && arguments.size == 2
-            left = arguments.fetch(0).value
-            right = arguments.fetch(1).value
-            held =
+            let left = arguments.fetch(0).value
+            let right = arguments.fetch(1).value
+            let held =
               case subject.function
               when "<" then left < right
               when "<=" then left <= right
@@ -364,30 +364,30 @@ module Roupe
             return held ? SMT.truth : SMT.falsity
           end
         when "="
-          values = arguments.map { |argument| value_of(argument) }
+          let values = arguments.map { |argument| value_of(argument) }
           if arguments.size == 2 && values.all? { |value| value }
             return values.fetch(0) == values.fetch(1) ? SMT.truth : SMT.falsity
           end
         when "seq.of", "text.of"
-          inner = arguments.fetch(0)
+          let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Apply) && inner.function == (subject.function == "seq.of" ? "v.seq" : "v.text")
             return inner.arguments.fetch(0)
           end
         when "seq.len"
-          found = elements(arguments.fetch(0))
+          let found = elements(arguments.fetch(0))
           if found
             return SMT.number(found.size)
           end
         when "seq.nth"
-          found = elements(arguments.fetch(0))
-          index = arguments.fetch(1)
+          let found = elements(arguments.fetch(0))
+          let index = arguments.fetch(1)
           if found && index.is_a?(SMT::Number) && index.value >= 0 && index.value < found.size
             return found.fetch(index.value)
           end
         when "seq.extract"
-          found = elements(arguments.fetch(0))
-          offset = arguments.fetch(1)
-          count = arguments.fetch(2)
+          let found = elements(arguments.fetch(0))
+          let offset = arguments.fetch(1)
+          let count = arguments.fetch(2)
           if found && offset.is_a?(SMT::Number) && count.is_a?(SMT::Number)
             if offset.value < 0 || offset.value >= found.size || count.value <= 0
               return SMT.empty_sequence
@@ -395,7 +395,7 @@ module Roupe
             return sequence(found[offset.value, count.value])
           end
         when "seq.++"
-          found = elements(SMT.apply("seq.++", arguments))
+          let found = elements(SMT.apply("seq.++", arguments))
           if found
             return sequence(found)
           end
@@ -404,12 +404,12 @@ module Roupe
             return SMT.characters(arguments.map { |argument| argument.value }.join)
           end
         when "str.len"
-          inner = arguments.fetch(0)
+          let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Characters)
             return SMT.number(inner.value.size)
           end
         when "str.from_int", "int.text"
-          inner = arguments.fetch(0)
+          let inner = arguments.fetch(0)
           if inner.is_a?(SMT::Number)
             return SMT.characters(subject.function == "int.text" ? inner.value.to_s : digits(inner.value))
           end
@@ -442,7 +442,7 @@ module Roupe
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
       # with `?`
       private def bound?(subject)
-        found = new Hash()
+        let found = new Hash()
         SMT.names(subject, found)
         found.keys.any? { |name| name.start_with?("?") }
       end

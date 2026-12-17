@@ -140,7 +140,7 @@ module Roupe
       def mapping(parameters, arguments)
         mapping = ::Hash.new()
         parameters.each_with_index do |parameter, index|
-          mapping[parameter.name] = arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new
+          mapping[parameter.name] = arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new()
         end
         mapping
       end

@@ -17,7 +17,7 @@ module Roupe
         end
 
         def to_s
-          ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
+          let ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
           "#{ownership_text}#{Types.name_with_arguments(name, arguments)}"
         end
       end
@@ -41,10 +41,10 @@ module Roupe
       Alias = Data.define(:name, :arguments) do
         def to_s
           if name == DIFFERENCE
-            ty = arguments.fetch(0)
-            removed = arguments.fetch(1)
-            removed_text = removed.is_a?(Union) || removed.is_a?(Function) || Types.difference?(removed) ? "(#{removed})" : removed.to_s
-            type_text = ty.is_a?(Union) || ty.is_a?(Function) ? "(#{ty})" : ty.to_s
+            let ty = arguments.fetch(0)
+            let removed = arguments.fetch(1)
+            let removed_text = removed.is_a?(Union) || removed.is_a?(Function) || Types.difference?(removed) ? "(#{removed})" : removed.to_s
+            let type_text = ty.is_a?(Union) || ty.is_a?(Function) ? "(#{ty})" : ty.to_s
             return "#{type_text} ∖ #{removed_text}"
           end
           Types.name_with_arguments(name, arguments)
@@ -55,7 +55,7 @@ module Roupe
       DIFFERENCE = [:"∖"].freeze
 
       def self.difference(ty, removed)
-        Alias.new(name: DIFFERENCE, arguments: [ty, removed])
+        new Alias(name: DIFFERENCE, arguments: [ty, removed])
       end
 
       def self.difference?(subject)
@@ -96,8 +96,8 @@ module Roupe
         end
 
         def to_s
-          binding = self_type ? " [self: #{self_type}]" : ""
-          exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
+          let binding = self_type ? " [self: #{self_type}]" : ""
+          let exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
           "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ")})#{binding} → #{return_type}#{exceptions}"
         end
       end
@@ -177,18 +177,18 @@ module Roupe
 
       # Written without the leading `::`, as in the source
       def self.name_with_arguments(name, arguments)
-        path = name.join("::")
+        let path = name.join("::")
         arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ")}⟩"
       end
 
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
       def self.union(types)
-        members = new Array()
+        let members = new Array()
         # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
-        large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
-        seen = new Hash()
+        let large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
+        let seen = new Hash()
         types.each do |each_type|
-          flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
+          let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
           flattened.each do |member|
             unless member.is_a?(Bottom) || (large ? seen.key?(member) : members.include?(member))
               if large
@@ -199,23 +199,23 @@ module Roupe
           end
         end
         if members.any? { |member| member.is_a?(Invalid) }
-          return Invalid.new
+          return new Invalid()
         end
         if members.any? { |member| member.is_a?(Unknown) }
-          return Unknown.new
+          return new Unknown()
         end
         case members.size
         when 0
-          Bottom.new
+          new Bottom()
         when 1
           members.fetch(0)
         else
-          Union.new(types: members)
+          new Union(types: members)
         end
       end
 
       def self.optional(subject)
-        union([subject, Nil.new])
+        union([subject, new Nil()])
       end
 
       # Replaces the type variables
@@ -225,7 +225,7 @@ module Roupe
         end
         case subject
         when Variable
-          argument = mapping.fetch(subject.name, nil)
+          let argument = mapping.fetch(subject.name, nil)
           if argument.nil?
             subject
           else
@@ -242,13 +242,13 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| substitute(member, mapping) })
         when Record
-          fields = new Hash()
+          let fields = new Hash()
           subject.fields.each { |name, field| fields[name] = substitute(field, mapping) }
           subject.with(fields: fields)
         when Refinement
           subject.with(base: substitute(subject.base, mapping))
         when Function
-          binding = subject.self_type
+          let binding = subject.self_type
           subject.with(
             parameters: subject.parameters.map { |parameter| substitute(parameter, mapping) },
             self_type: binding ? substitute(binding, mapping) : nil,
@@ -295,7 +295,7 @@ module Roupe
       def self.adapt(subject, from, to)
         case subject
         when ClassInstance
-          arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
+          let arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
           subject.with(arguments: arguments, ownership: subject.ownership == from ? to : subject.ownership)
         when Interface
           subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
@@ -306,7 +306,7 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| adapt(member, from, to) })
         when Record
-          fields = new Hash()
+          let fields = new Hash()
           subject.fields.each { |name, field| fields[name] = adapt(field, from, to) }
           subject.with(fields: fields)
         when Refinement
@@ -327,8 +327,8 @@ module Roupe
       def self.read(subject)
         case subject
         when ClassInstance
-          arguments = subject.arguments.map { |argument| read(argument) }
-          ownership = subject.ownership
+          let arguments = subject.arguments.map { |argument| read(argument) }
+          var ownership = subject.ownership
           if ownership == :own || (ownership.nil? && arguments != subject.arguments)
             ownership = :view
           end
@@ -342,7 +342,7 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| read(member) })
         when Record
-          fields = new Hash()
+          let fields = new Hash()
           subject.fields.each { |name, field| fields[name] = read(field) }
           subject.with(fields: fields)
         when Refinement
@@ -363,11 +363,11 @@ module Roupe
       def self.substitute_read(subject, mapping, kept)
         case subject
         when Variable
-          argument = substitute(subject, mapping)
+          let argument = substitute(subject, mapping)
           kept.include?(subject.name) ? argument : read(argument)
         when ClassInstance
-          arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
-          ownership = subject.ownership
+          let arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
+          var ownership = subject.ownership
           if (ownership.nil? || ownership == :own) && arguments != subject.arguments.map { |argument| substitute(argument, mapping) }
             ownership = :view
           end
@@ -381,13 +381,13 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
         when Record
-          fields = new Hash()
+          let fields = new Hash()
           subject.fields.each { |name, field| fields[name] = substitute_read(field, mapping, kept) }
           subject.with(fields: fields)
         when Refinement
           subject.with(base: substitute_read(subject.base, mapping, kept))
         when Function
-          binding = subject.self_type
+          let binding = subject.self_type
           subject.with(
             parameters: subject.parameters.map { |parameter| substitute_read(parameter, mapping, kept) },
             self_type: binding ? substitute_read(binding, mapping, kept) : nil,

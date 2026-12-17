@@ -25,7 +25,7 @@ module Roupe
 
       # The measures of the group of the measure, in the order they are declared, or nil when it does not call itself
       def group(definition)
-        groups = @groups
+        var groups = @groups
         unless groups
           groups = groups_of_measures
           @groups = groups
@@ -35,16 +35,16 @@ module Roupe
 
       # The calls in the term of the measure of the measures of its group
       def sites(definition, group)
-        names = new Hash()
+        let names = new Hash()
         group.each { |member| names[member.name] = member }
-        found = new Array()
+        let found = new Array()
         walk_terms(definition, found)
         found.select { |site| names.key?(site.callee.name) }
       end
 
       # The calls of the measures in the terms, which are written in the measure
       def calls(terms, definition)
-        found = new Array()
+        let found = new Array()
         terms.each { |term| walk(term, definition, bound_names(definition), [], [], false, found) }
         found
       end
@@ -52,20 +52,20 @@ module Roupe
       # The groups, by the names of their measures: the strongly connected components of the calls, by Tarjan's
       # algorithm, of a measure that calls itself or of more than one measure
       private def groups_of_measures
-        definitions = @definitions.measure_definitions
-        calls = new Hash()
+        let definitions = @definitions.measure_definitions
+        let calls = new Hash()
         definitions.each do |definition|
-          found = new Array()
+          let found = new Array()
           walk_terms(definition, found)
           calls[definition.name] = found.map { |site| site.callee }.uniq
         end
-        state = Tarjan.new(calls)
+        let state = new Tarjan(calls)
         definitions.each { |definition| state.visit(definition) }
-        groups = new Hash()
+        let groups = new Hash()
         state.components.each do |component|
-          recursive = component.size > 1 || calls.fetch(component.fetch(0).name).any? { |callee| callee.name == component.fetch(0).name }
+          let recursive = component.size > 1 || calls.fetch(component.fetch(0).name).any? { |callee| callee.name == component.fetch(0).name }
           if recursive
-            ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
+            let ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
@@ -73,7 +73,7 @@ module Roupe
       end
 
       private def bound_names(definition)
-        names = new Hash()
+        let names = new Hash()
         definition.node.parameters.each { |parameter| names[parameter.name] = true }
         names
       end
@@ -81,13 +81,13 @@ module Roupe
       # The calls in the term of the measure, or in the rules of a least predicate, whose variables are the names of
       # their conclusions
       private def walk_terms(definition, found)
-        rules = definition.node.rules
+        let rules = definition.node.rules
         unless rules
           walk(definition.node.body, definition, bound_names(definition), [], [], false, found)
           return
         end
         rules.each do |rule|
-          bound = MeasureCalls.rule_variables(rule)
+          let bound = MeasureCalls.rule_variables(rule)
           rule.conclusion.arguments.each { |argument| walk(argument, definition, bound, [], [], false, found) }
           walk(rule.premises, definition, bound, [], [], false, found)
           walk(rule.value, definition, bound, [], [], false, found)
@@ -97,10 +97,10 @@ module Roupe
       # The names of the variables of a rule: those of its conclusion, and those that the equations of its premises
       # give, as `full` of `placed(n) = full`
       def self.rule_variables(rule)
-        bound = new Hash()
+        let bound = new Hash()
         rule.conclusion.arguments.each { |argument| variables(argument, bound) }
         conjuncts(rule.premises).each do |conjunct|
-          equation = binding(conjunct, bound)
+          let equation = binding(conjunct, bound)
           if equation
             variables(equation.fetch(0), bound)
           end
@@ -122,13 +122,13 @@ module Roupe
         unless conjunct.is_a?(AST::Spec::Comparison) && conjunct.operators == [:"="]
           return nil
         end
-        left, right = conjunct.operands
-        left_names = new Hash()
-        right_names = new Hash()
+        let left, right = conjunct.operands
+        let left_names = new Hash()
+        let right_names = new Hash()
         variables(left, left_names)
         variables(right, right_names)
-        left_new = left_names.keys.any? { |name| !bound.key?(name) }
-        right_new = right_names.keys.any? { |name| !bound.key?(name) }
+        let left_new = left_names.keys.any? { |name| !bound.key?(name) }
+        let right_new = right_names.keys.any? { |name| !bound.key?(name) }
         if left_new && !right_new
           [left, right]
         elsif right_new && !left_new
@@ -147,7 +147,7 @@ module Roupe
         when AST::Spec::Unary
           variables(node.operand, found)
         when AST::Spec::Call
-          receiver = node.receiver
+          let receiver = node.receiver
           if receiver
             variables(receiver, found)
           end
@@ -163,7 +163,7 @@ module Roupe
       private def walk(node, definition, bound, conditions, lets, quantified, found)
         case node
         when AST::Spec::Quantifier, AST::Spec::Sum
-          inner = bound.dup
+          let inner = bound.dup
           node.binders.each do |binder|
             walk(binder.domain, definition, inner, conditions, lets, quantified, found)
             inner[binder.name] = true
@@ -171,16 +171,16 @@ module Roupe
           walk(node.body, definition, inner, conditions, lets, true, found)
         when AST::Spec::Comprehension
           walk(node.binder.domain, definition, bound, conditions, lets, quantified, found)
-          inner = bound.dup
+          let inner = bound.dup
           inner[node.binder.name] = true
           walk(node.body, definition, inner, conditions, lets, true, found)
         when AST::Spec::Binary
           walk(node.left, definition, bound, conditions, lets, quantified, found)
           case node.operator
           when :"∧", :"⇒"
-            walk(node.right, definition, bound, conditions + [Condition.new(formula: node.left, holds: true, lets: lets.size)], lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: true, lets: lets.size)], lets, quantified, found)
           when :"∨"
-            walk(node.right, definition, bound, conditions + [Condition.new(formula: node.left, holds: false, lets: lets.size)], lets, quantified, found)
+            walk(node.right, definition, bound, conditions + [new Condition(formula: node.left, holds: false, lets: lets.size)], lets, quantified, found)
           else
             walk(node.right, definition, bound, conditions, lets, quantified, found)
           end
@@ -195,30 +195,30 @@ module Roupe
           walk(node.subject, definition, bound, conditions, lets, quantified, found)
         when AST::Spec::If
           walk(node.condition, definition, bound, conditions, lets, quantified, found)
-          walk(node.then_branch, definition, bound, conditions + [Condition.new(formula: node.condition, holds: true, lets: lets.size)], lets, quantified, found)
-          walk(node.else_branch, definition, bound, conditions + [Condition.new(formula: node.condition, holds: false, lets: lets.size)], lets, quantified, found)
+          walk(node.then_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: true, lets: lets.size)], lets, quantified, found)
+          walk(node.else_branch, definition, bound, conditions + [new Condition(formula: node.condition, holds: false, lets: lets.size)], lets, quantified, found)
         when AST::Spec::Let
           walk(node.value, definition, bound, conditions, lets, quantified, found)
-          inner = bound.dup
+          let inner = bound.dup
           inner[node.name] = true
           walk(node.body, definition, inner, conditions, lets + [node], quantified, found)
         when AST::Spec::Call
-          receiver = node.receiver
+          let receiver = node.receiver
           if receiver
             walk(receiver, definition, bound, conditions, lets, quantified, found)
           end
           node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
-          callee = receiver.nil? && !bound.key?(node.name) ? @definitions.resolve_measure(node.name, definition.scopes) : nil
+          let callee = receiver.nil? && !bound.key?(node.name) ? @definitions.resolve_measure(node.name, definition.scopes) : nil
           if callee
-            found << Site.new(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
           end
         when AST::Spec::Variable
-          callee = bound.key?(node.name) ? nil : @definitions.resolve_measure(node.name, definition.scopes)
+          let callee = bound.key?(node.name) ? nil : @definitions.resolve_measure(node.name, definition.scopes)
           if callee
-            found << Site.new(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
+            found << new Site(callee: callee, node: node, conditions: conditions, lets: lets, quantified: quantified)
           end
         when AST::Spec::InstanceVariable
-          receiver = node.receiver
+          let receiver = node.receiver
           if receiver
             walk(receiver, definition, bound, conditions, lets, quantified, found)
           end
@@ -266,9 +266,9 @@ module Roupe
             end
           end
           if @low.fetch(definition.name) == @index.fetch(definition.name)
-            component = new Array()
+            let component = new Array()
             loop do
-              member = @stack.pop
+              let member = @stack.pop
               @on_stack[member.name] = false
               component << member
               break if member.name == definition.name

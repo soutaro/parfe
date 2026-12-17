@@ -58,7 +58,7 @@ module Roupe
       def frozen_version(family)
         version = "#{family}frozen"
         unless @versions.key?(version)
-          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: ::Roupe::TypeChecker::Types::Unknown.new)
+          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: ::Roupe::TypeChecker::Types::Unknown.new())
         end
         version
       end

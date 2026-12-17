@@ -282,7 +282,7 @@ module Roupe
           else
             found = values.version(version)
             other_found = other.values.version(other_version)
-            merged_type = ::Roupe::TypeChecker::Types.union([found ? found.type : ::Roupe::TypeChecker::Types::Unknown.new, other_found ? other_found.type : ::Roupe::TypeChecker::Types::Unknown.new].freeze)
+            merged_type = ::Roupe::TypeChecker::Types.union([found ? found.type : ::Roupe::TypeChecker::Types::Unknown.new(), other_found ? other_found.type : ::Roupe::TypeChecker::Types::Unknown.new()].freeze)
             merged = values.fresh_version(family, merged_type)
             if lacking?(family) || other.lacking?(family)
               values.declare_stale(merged)

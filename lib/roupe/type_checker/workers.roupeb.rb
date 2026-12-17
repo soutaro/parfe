@@ -40,7 +40,7 @@ module Roupe
 
       # The outcomes of the tasks, in their order
       def check(tasks)
-        results = ::Ractor::Port.new
+        results = ::Ractor::Port.new()
         workers = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
         waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index].freeze }
@@ -73,9 +73,9 @@ module Roupe
       # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
       # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
       def self.work(definitions, tasks, results, number)
-        inbox = ::Ractor::Port.new
+        inbox = ::Ractor::Port.new()
         begin
-          solver = ::Roupe::TypeChecker::SMT::Solver.new
+          solver = ::Roupe::TypeChecker::SMT::Solver.new()
           begin
             worker = ::Roupe::TypeChecker::Worker.new(definitions, solver)
             results.send(::Roupe::TypeChecker::Workers::Ready.new(worker: number, inbox: inbox))

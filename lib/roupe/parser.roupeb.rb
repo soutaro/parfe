@@ -602,11 +602,11 @@ module Roupe
       unless lefts.empty?
         expect(:",")
       end
-      lefts, rest, rights = parse_targets(lefts, false)
+      all_lefts, rest, rights = parse_targets(lefts, false)
       expect(:"=")
       skip_newlines
       value = parse_multiple_values
-      ::Roupe::AST::MultiWriteNode.new(lefts: lefts, rest: rest, rights: rights, value: value, location: location_from(start)).tap do |node|
+      ::Roupe::AST::MultiWriteNode.new(lefts: all_lefts, rest: rest, rights: rights, value: value, location: location_from(start)).tap do |node|
         declare_targets(node)
       end
     end
@@ -978,7 +978,8 @@ module Roupe
     end
 
     # `.foo`, `&.foo`, `::Foo`, `[i]` after an expression
-    private def parse_postfix(node, start)
+    private def parse_postfix(operand, start)
+      node = operand
       while true
         case peek.type
         when :".", :"&."
@@ -1956,13 +1957,15 @@ module Roupe
       start = peek.location.start_pos
       advance(:expr_end)
       check_command_argument
-      arguments = [].freeze
-      if peek.type == :"(" && !peek.space_before
-        advance
-        arguments, block = allowing_do_block { parse_arguments(:")") }
-      elsif command_argument_start?
-        arguments, block = forbidding_do_block { parse_argument_list(nil) }
-      end
+      arguments, block =
+        if peek.type == :"(" && !peek.space_before
+          advance
+          allowing_do_block { parse_arguments(:")") }
+        elsif command_argument_start?
+          forbidding_do_block { parse_argument_list(nil) }
+        else
+          [[].freeze, nil].freeze
+        end
       if block
         raise_error("a block argument cannot be passed to `yield`".freeze, @previous)
       end
@@ -1973,17 +1976,16 @@ module Roupe
       start = peek.location.start_pos
       keyword = advance(:expr_end)
       check_command_argument
-      if peek.type == :"(" && !peek.space_before
-        advance
-        arguments, block = allowing_do_block { parse_arguments(:")") }
-      elsif command_argument_start?
-        arguments, block = parse_command_arguments
-      else
-        raise_error("`super` without arguments is not supported; pass the arguments explicitly".freeze, keyword)
-      end
-      if block.nil?
-        block = parse_block
-      end
+      arguments, given =
+        if peek.type == :"(" && !peek.space_before
+          advance
+          allowing_do_block { parse_arguments(:")") }
+        elsif command_argument_start?
+          parse_command_arguments
+        else
+          raise_error("`super` without arguments is not supported; pass the arguments explicitly".freeze, keyword)
+        end
+      block = given.nil? ? parse_block : given
       ::Roupe::AST::SuperNode.new(arguments: arguments, block: block, location: location_from(start))
     end
 

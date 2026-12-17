@@ -31,7 +31,7 @@ module Roupe
       ::Ractor.make_shareable(programs)
       ::Ractor.make_shareable(sources)
       definitions = ::Roupe::TypeChecker::Definitions.build(environment, programs, linkage)
-      solver = ::Roupe::TypeChecker::SMT::Solver.new
+      solver = ::Roupe::TypeChecker::SMT::Solver.new()
       checker = ::Roupe::TypeChecker::Checker.new(definitions, solver)
       sources.each { |source| checker.check_program(source) }
       checker.check_declared_contracts
@@ -96,7 +96,7 @@ module Roupe
 
     # The digest of the files of the checker, with the declarations of the core, by their names
     def self.library_digest
-      digest = ::Digest::SHA256.new
+      digest = ::Digest::SHA256.new()
       ::Dir.glob(::File.join("**".freeze, "*".freeze), base: ::Roupe::TypeChecker::LIBRARY).sort.each do |name|
         path = ::File.join(::Roupe::TypeChecker::LIBRARY, name)
         if ::File.file?(path)
@@ -189,7 +189,7 @@ module Roupe
     # The numbers of the tasks that are checked for the errors of their calls, which are not read: the cache has their
     # outcomes, without those errors, and the calls are of methods that call each other, of which they are reported
     def self.unread(outcomes)
-      calls = ::Roupe::TypeChecker::MethodCalls.new
+      calls = ::Roupe::TypeChecker::MethodCalls.new()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       grouped, _ = calls.groups
       reported = grouped.flat_map { |group| calls.sites(group) }.select { |site| site.diagnostics.nil? }

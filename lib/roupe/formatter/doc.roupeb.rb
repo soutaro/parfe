@@ -159,7 +159,8 @@ module Roupe
         end
 
         # Whether `item` and what follows it fit in `remaining` columns, up to the next line break
-        private def fits?(item, rest, remaining)
+        private def fits?(item, rest, width)
+          remaining = width
           stack = [item].freeze.dup
           rest_index = rest.size - 1
           while remaining >= 0

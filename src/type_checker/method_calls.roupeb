@@ -34,10 +34,10 @@ module Roupe
 
       # The method has a body, whose calls are read
       def enter(method)
-        node = method.node
-        found = @vertices[node]
+        let node = method.node
+        var found = @vertices[node]
         unless found
-          found = Vertex.new(name: @vertices.size, method: method)
+          found = new Vertex(name: @vertices.size, method: method)
           @vertices[node] = found
           @calls[found.name] = new Array()
         end
@@ -45,18 +45,18 @@ module Roupe
       end
 
       def add(caller, callee, diagnostics)
-        from = enter(caller)
-        to = enter(callee)
-        callees = @calls.fetch(from.name)
+        let from = enter(caller)
+        let to = enter(callee)
+        let callees = @calls.fetch(from.name)
         unless callees.include?(to)
           callees << to
         end
-        @sites << Site.new(caller: caller, callee: callee, diagnostics: diagnostics)
+        @sites << new Site(caller: caller, callee: callee, diagnostics: diagnostics)
       end
 
       # The methods and the calls that are read
       def calls
-        Calls.new(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
+        new Calls(methods: @vertices.each_value.map { |vertex| vertex.method }, sites: @sites.dup)
       end
 
       # Reads the methods and the calls that another has read, after its own
@@ -68,12 +68,12 @@ module Roupe
       # The groups of the methods that call each other, each in the order the methods are read, and the methods that
       # are in no group
       def groups
-        state = MeasureCalls::Tarjan.new(@calls)
+        let state = new MeasureCalls::Tarjan(@calls)
         @vertices.each_value { |vertex| state.visit(vertex) }
-        grouped = new Array()
-        alone = new Array()
+        let grouped = new Array()
+        let alone = new Array()
         state.components.each do |component|
-          first = component.fetch(0)
+          let first = component.fetch(0)
           if component.size > 1 || @calls.fetch(first.name).include?(first)
             grouped << component.sort_by { |vertex| vertex.name }.map { |vertex| vertex.method }
           else
@@ -85,7 +85,7 @@ module Roupe
 
       # The calls between the methods of the group
       def sites(group)
-        nodes = new Hash().compare_by_identity
+        let nodes = new Hash().compare_by_identity
         group.each { |method| nodes[method.node] = true }
         @sites.select { |site| nodes.key?(site.caller.node) && nodes.key?(site.callee.node) }
       end

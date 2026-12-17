@@ -38,8 +38,8 @@ module Roupe
       # line, of ASCII, and Z3 reads no escape that the text does not have
       Characters = Data.define(:value) do
         def to_s
-          parts = value.each_char.map do |character|
-            number = character.ord
+          let parts = value.each_char.map do |character|
+            let number = character.ord
             if character == "\""
               "\"\""
             elsif number < 32 || number > 126 || character == "\\"
@@ -93,14 +93,14 @@ module Roupe
       # The text of the term, where an application that is in it more than once, as the same object, is written once,
       # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term
       def self.shared_text(subject)
-        counts = new Hash().compare_by_identity
-        order = new Array()
+        let counts = new Hash().compare_by_identity
+        let order = new Array()
         count_terms(subject, counts, order)
-        shared = order.select { |term| counts[term] > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
-        names = new Hash().compare_by_identity
-        text = +""
+        let shared = order.select { |term| counts[term] > 1 && term.arguments.any? { |argument| argument.is_a?(Apply) } }
+        let names = new Hash().compare_by_identity
+        let text = +""
         shared.each_with_index do |term, index|
-          name = "|shared #{index}|"
+          let name = "|shared #{index}|"
           text << "(let ((" << name << " "
           write_named(term, text, names)
           text << ")) "
@@ -126,7 +126,7 @@ module Roupe
 
       # Adds the term to the text, with the names of the terms that have them
       def self.write_named(subject, text, names)
-        name = names[subject]
+        let name = names[subject]
         if name
           return text << name
         end
@@ -144,7 +144,7 @@ module Roupe
       # The symbol of SMT-LIB of the name, which is in `| |` when it is not a simple symbol. Different names are
       # different symbols, and a symbol is on one line, as the answers of Z3 are read by the line.
       def self.quote(name)
-        escaped = escape(name)
+        let escaped = escape(name)
         escaped.match?(/\A[A-Za-z~!@$%^&*_+=<>.?\/-][A-Za-z0-9~!@$%^&*_+=<>.?\/-]*\z/) ? escaped : "|#{escaped}|"
       end
 
@@ -154,23 +154,23 @@ module Roupe
         if name.match?(/\A[ -$&-\[\]-{}~]*\z/)
           return name
         end
-        parts = name.bytes.map do |byte|
-          plain = 32 <= byte && byte <= 126 && byte != 37 && byte != 92 && byte != 124
+        let parts = name.bytes.map do |byte|
+          let plain = 32 <= byte && byte <= 126 && byte != 37 && byte != 92 && byte != 124
           plain ? byte.chr : "%#{byte.to_s(16).upcase.rjust(2, "0")}"
         end
         parts.join
       end
 
       def self.name(name)
-        Name.new(name: name)
+        new Name(name: name)
       end
 
       def self.apply(function, arguments)
-        Apply.new(function: function, arguments: arguments)
+        new Apply(function: function, arguments: arguments)
       end
 
       def self.number(value)
-        Number.new(value: value)
+        new Number(value: value)
       end
 
       # The `Value` of the number
@@ -201,7 +201,7 @@ module Roupe
 
       # The characters of a text that is written
       def self.characters(value)
-        Characters.new(value: value)
+        new Characters(value: value)
       end
 
       # The `Value` of the text, whose characters are of the sort `String`
@@ -276,7 +276,7 @@ module Roupe
 
       # `(and a b)`, without `true`
       def self.conjunction(terms)
-        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
+        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "and" ? operand.arguments : [operand] }.reject { |operand| true?(operand) }
         if operands.any? { |operand| false?(operand) }
           return falsity
         end
@@ -292,7 +292,7 @@ module Roupe
 
       # `(or a b)`, without `false`
       def self.disjunction(terms)
-        operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
+        let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }
         if operands.any? { |operand| true?(operand) }
           return truth
         end
@@ -398,7 +398,7 @@ module Roupe
         when Name
           subject.name == variable ? value : subject
         when Apply
-          replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
+          let replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
           if subject.function == "seq.nth" && replaced != subject
             origins << [replaced.to_s, subject.to_s]
           end
@@ -444,7 +444,7 @@ module Roupe
 
         # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
         def self.version
-          text = IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }
+          let text = IO.popen(["z3", "--version"], err: File::NULL) { |io| io.read }
           text.start_with?("Z3 version") ? text.strip : nil
         rescue SystemCallError
           nil
@@ -461,19 +461,19 @@ module Roupe
         # Whether the commands, the declarations and the assertions, are satisfiable, with the values of the terms,
         # written in SMT-LIB, when they are
         def check(commands, terms)
-          io = start
+          let io = start
           unless io
-            return Answer.new(status: :failed, values: {}, message: @failure)
+            return new Answer(status: :failed, values: {}, message: @failure)
           end
           begin
-            problem = "(push 1)\n#{commands.join("\n")}\n"
-            lines = new Array()
+            let problem = "(push 1)\n#{commands.join("\n")}\n"
+            var lines = new Array()
             # The limit is of `(check-sat)` only: Z3 has it for each command, and for those after `(reset)` too
             unless ask(io, "#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n", lines)
               return stopped(io, lines.join("\n"))
             end
-            status = status_of(lines)
-            again = status == :unknown
+            var status = status_of(lines)
+            let again = status == :unknown
             if again
               lines = new Array()
               unless ask(io, "(reset)\n#{OPTIONS}#{problem}(check-sat)\n", lines)
@@ -481,10 +481,10 @@ module Roupe
               end
               status = status_of(lines)
             end
-            values = new Hash()
+            let values = new Hash()
             if status == :sat
               terms.each do |term|
-                answered = new Array()
+                let answered = new Array()
                 unless ask(io, "(get-value (#{term}))\n", answered)
                   return stopped(io, answered.join("\n"))
                 end
@@ -494,7 +494,7 @@ module Roupe
             io.write(again ? "(reset)\n#{OPTIONS}" : "(pop 1)\n")
             io.flush
             @asked = !again
-            Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
+            new Answer(status: status, values: values, message: status == :rejected ? lines.join("\n") : nil)
           rescue SystemCallError => error
             stopped(io, error.message)
           end
@@ -503,7 +503,7 @@ module Roupe
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,
         # whatever those before them were
         def forget
-          io = @io
+          let io = @io
           if io && @asked
             @asked = false
             begin
@@ -515,7 +515,7 @@ module Roupe
         end
 
         def close
-          io = @io
+          let io = @io
           @io = nil
           if io
             begin
@@ -530,12 +530,12 @@ module Roupe
         end
 
         private def start
-          current = @io
+          let current = @io
           if current || @failure
             return current
           end
           begin
-            io = IO.popen(["z3", "-in"], "r+")
+            let io = IO.popen(["z3", "-in"], "r+")
             io.write(OPTIONS)
             @io = io
             @asked = false
@@ -549,14 +549,14 @@ module Roupe
         # Z3 does not answer any more, after `output`
         private def stopped(io, output)
           @io = nil
-          failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
+          let failure = output.empty? ? "`z3 -in` stopped" : "`z3 -in` stopped: #{output}"
           @failure = failure
           begin
             io.close
           rescue SystemCallError
             nil
           end
-          Answer.new(status: :failed, values: {}, message: failure)
+          new Answer(status: :failed, values: {}, message: failure)
         end
 
         # The answer to `(check-sat)` is one line. Z3 writes the errors of the commands before it.
@@ -581,7 +581,7 @@ module Roupe
 
         # Reads the lines until `end` into `lines`. It is false when Z3 stops before it.
         private def read_lines(io, lines)
-          line = io.gets
+          var line = io.gets
           while line && line.chomp != "end"
             lines << line.chomp
             line = io.gets

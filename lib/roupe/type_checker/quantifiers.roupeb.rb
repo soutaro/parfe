@@ -144,7 +144,7 @@ module Roupe
       private def atom_of(quantifier, side)
         name = @atoms[quantifier]
         unless name
-          name = @values.fresh("quantifier".freeze, ::Roupe::TypeChecker::Types::Bool.new)
+          name = @values.fresh("quantifier".freeze, ::Roupe::TypeChecker::Types::Bool.new())
           @atoms[quantifier] = name
         end
         atom = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.name(name), ::Roupe::TypeChecker::SMT.name("v.true".freeze))
@@ -169,7 +169,7 @@ module Roupe
         end
         if quantifier.set
           # A member of the set, whose type the query says of the members of its set
-          found = ::Roupe::TypeChecker::SMT.name(@values.fresh("member".freeze, ::Roupe::TypeChecker::Types::Unknown.new))
+          found = ::Roupe::TypeChecker::SMT.name(@values.fresh("member".freeze, ::Roupe::TypeChecker::Types::Unknown.new()))
           @members[found.to_s] = found
           within, matter = instance(quantifier, holds, found)
           guard = holds ? ::Roupe::TypeChecker::SMT.negation(atom) : atom

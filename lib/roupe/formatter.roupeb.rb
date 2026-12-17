@@ -214,7 +214,8 @@ module Roupe
     end
 
     # Adds the comments before `pos` to `items`, and returns the last line of what has been added
-    private def take_comments_before(items, pos, last_line)
+    private def take_comments_before(items, pos, line)
+      last_line = line
       while next_comment && next_comment.start_pos < pos
         comment = next_comment
         @next_comment += 1
@@ -264,8 +265,8 @@ module Roupe
       nodes.each do |node|
         last_line = take_comments_before(items, node.location.start_pos, last_line)
         blank = !last_line.nil? && node.location.start_line > last_line + 1
-        doc, last_line = with_trailing_comments(yield(node), node.location, limit)
-        last_line = [last_line, heredoc_end_line(node)].freeze.compact.max
+        doc, trailing_line = with_trailing_comments(yield(node), node.location, limit)
+        last_line = [trailing_line, heredoc_end_line(node)].freeze.compact.max
         items << [doc, blank].freeze
       end
       take_comments_before(items, limit, last_line)

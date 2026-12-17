@@ -261,16 +261,17 @@ module Roupe
         names.unshift(current.name)
         current = current.parent
       end
-      case current
-      when nil
-        path = resolve(names, true, node.location, context)
-      when ::Roupe::AST::ConstantReadNode
-        path = resolve([current.name].freeze + names, false, node.location, context)
-      else
-        # `expression::Name` is left as it is
-        visit(current, context)
-        return
-      end
+      path =
+        case current
+        when nil
+          resolve(names, true, node.location, context)
+        when ::Roupe::AST::ConstantReadNode
+          resolve([current.name].freeze + names, false, node.location, context)
+        else
+          # `expression::Name` is left as it is
+          visit(current, context)
+          return
+        end
       if path
         replace(node.location.start_pos, node.location.end_pos, absolute(path))
       end

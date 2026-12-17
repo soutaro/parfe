@@ -376,7 +376,7 @@ module Roupe
 
       # The bodies and the proofs are left out, with the links to them
       def elide
-        @linkage = ::Ractor.make_shareable(::Roupe::Linker::Linkage.new)
+        @linkage = ::Ractor.make_shareable(::Roupe::Linker::Linkage.new())
         @classes = ::Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
         @lemmas = ::Ractor.make_shareable(@lemmas.transform_values { |lemma_definition| lemma_definition.outline })
         restart
@@ -633,10 +633,10 @@ module Roupe
         parameters = ::Roupe::TypeChecker::Parameters.new(
           requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: required_keywords, optional_keywords: optional_keywords, keyword_rest: nil
         )
-        constructor = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new, raises: [].freeze)
+        constructor = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new(), raises: [].freeze)
         definition.define_method(method_with_type(:initialize, name, false, :public, constructor))
         with_parameters = parameters.with(required_keywords: {}.freeze, optional_keywords: required_keywords.merge(optional_keywords))
-        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: ::Roupe::TypeChecker::Types::SelfType.new)))
+        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: ::Roupe::TypeChecker::Types::SelfType.new())))
         define_members(definition, node.body, inner)
       end
 
@@ -761,14 +761,14 @@ module Roupe
         members = flat_members(ty, expanding)
         taken = flat_members(removed, expanding)
         unless members && taken
-          return [::Roupe::TypeChecker::Types::Invalid.new, "`#{subject}` is a member of itself", true].freeze
+          return [::Roupe::TypeChecker::Types::Invalid.new(), "`#{subject}` is a member of itself", true].freeze
         end
         if (members + taken).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
-          return [::Roupe::TypeChecker::Types::Invalid.new, nil, false].freeze
+          return [::Roupe::TypeChecker::Types::Invalid.new(), nil, false].freeze
         end
         taken.each do |member|
           unless member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) || member.is_a?(::Roupe::TypeChecker::Types::Nil) || member.is_a?(::Roupe::TypeChecker::Types::Literal) || member.is_a?(::Roupe::TypeChecker::Types::Bool)
-            return [::Roupe::TypeChecker::Types::Invalid.new, "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false].freeze
+            return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false].freeze
           end
         end
         subtyping = @difference_subtyping || ::Roupe::TypeChecker::Subtyping.new(self)
@@ -776,7 +776,7 @@ module Roupe
         members.each do |member|
           classes = value_classes(member, subtyping)
           unless classes
-            return [::Roupe::TypeChecker::Types::Invalid.new, "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false].freeze
+            return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false].freeze
           end
           inside = false
           taken.each do |away|
@@ -784,7 +784,7 @@ module Roupe
             when :all
               inside = true
             when :some
-              return [::Roupe::TypeChecker::Types::Invalid.new, "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false].freeze
+              return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false].freeze
             end
           end
           unless inside
@@ -852,26 +852,27 @@ module Roupe
       # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
       private def removal(member, classes, away, subtyping)
         base = member.is_a?(::Roupe::TypeChecker::Types::Refinement) ? member.base : member
-        case away
-        when ::Roupe::TypeChecker::Types::Literal
-          if base.is_a?(::Roupe::TypeChecker::Types::Literal)
-            return base.value == away.value ? :all : :none
+        away_classes =
+          case away
+          when ::Roupe::TypeChecker::Types::Literal
+            if base.is_a?(::Roupe::TypeChecker::Types::Literal)
+              return base.value == away.value ? :all : :none
+            end
+            if base.is_a?(::Roupe::TypeChecker::Types::Bool) && (away.value == true || away.value == false)
+              return :some
+            end
+            inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
+            return inherits ? :some : :none
+          when ::Roupe::TypeChecker::Types::Nil
+            [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass].freeze, arguments: [].freeze)].freeze
+          when ::Roupe::TypeChecker::Types::Bool
+            if base.is_a?(::Roupe::TypeChecker::Types::Literal) && (base.value == true || base.value == false)
+              return :all
+            end
+            [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass].freeze, arguments: [].freeze), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass].freeze, arguments: [].freeze)].freeze
+          else
+            [away].freeze
           end
-          if base.is_a?(::Roupe::TypeChecker::Types::Bool) && (away.value == true || away.value == false)
-            return :some
-          end
-          inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
-          return inherits ? :some : :none
-        when ::Roupe::TypeChecker::Types::Nil
-          away_classes = [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass].freeze, arguments: [].freeze)].freeze
-        when ::Roupe::TypeChecker::Types::Bool
-          if base.is_a?(::Roupe::TypeChecker::Types::Literal) && (base.value == true || base.value == false)
-            return :all
-          end
-          away_classes = [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass].freeze, arguments: [].freeze), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass].freeze, arguments: [].freeze)].freeze
-        else
-          away_classes = [away].freeze
-        end
         # A value is of one of the classes: it is taken where an ancestor of its class is taken away, and an object of a
         # class that has both as ancestors is some of the values
         if base.is_a?(::Roupe::TypeChecker::Types::Literal)
@@ -1028,7 +1029,7 @@ module Roupe
           type_parameters: type_parameters,
           parameters: parameters_type(node.parameters, inner),
           block: block_type(node, inner),
-          return_type: return_type ? resolve(return_type, inner) : ::Roupe::TypeChecker::Types::Invalid.new,
+          return_type: return_type ? resolve(return_type, inner) : ::Roupe::TypeChecker::Types::Invalid.new(),
           raises: raised_types(node).map { |exception| resolve(exception, inner) }
         )
         if node.visibility == :public
@@ -1172,7 +1173,7 @@ module Roupe
       private def parameter_type(node, location, context)
         unless node
           error("the parameter needs its type: `#{location.text} :: T`", location)
-          return ::Roupe::TypeChecker::Types::Invalid.new
+          return ::Roupe::TypeChecker::Types::Invalid.new()
         end
         resolve(node, context)
       end
@@ -1182,7 +1183,7 @@ module Roupe
         if array.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && array.name == [:Array].freeze && array.arguments.size == 1
           array.arguments.fetch(0)
         else
-          ::Roupe::TypeChecker::Types::Unknown.new
+          ::Roupe::TypeChecker::Types::Unknown.new()
         end
       end
 
@@ -1191,7 +1192,7 @@ module Roupe
         if hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && hash.arguments.size == 2
           hash.arguments.fetch(1)
         else
-          ::Roupe::TypeChecker::Types::Unknown.new
+          ::Roupe::TypeChecker::Types::Unknown.new()
         end
       end
 
@@ -1216,10 +1217,10 @@ module Roupe
         when ::Roupe::AST::RegularExpressionNode, ::Roupe::AST::InterpolatedRegularExpressionNode
           ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Regexp].freeze, arguments: [].freeze)
         when ::Roupe::AST::TrueNode, ::Roupe::AST::FalseNode
-          ::Roupe::TypeChecker::Types::Bool.new
+          ::Roupe::TypeChecker::Types::Bool.new()
         else
           error("the constant needs its type: `#{node.name} = ... :: T`", node.location)
-          ::Roupe::TypeChecker::Types::Invalid.new
+          ::Roupe::TypeChecker::Types::Invalid.new()
         end
       end
 
@@ -1275,17 +1276,17 @@ module Roupe
         when ::Roupe::AST::Types::Literal
           ::Roupe::TypeChecker::Types::Literal.new(value: node.value)
         when ::Roupe::AST::Types::Bool
-          ::Roupe::TypeChecker::Types::Bool.new
+          ::Roupe::TypeChecker::Types::Bool.new()
         when ::Roupe::AST::Types::Void
-          ::Roupe::TypeChecker::Types::Void.new
+          ::Roupe::TypeChecker::Types::Void.new()
         when ::Roupe::AST::Types::Unknown
-          ::Roupe::TypeChecker::Types::Unknown.new
+          ::Roupe::TypeChecker::Types::Unknown.new()
         when ::Roupe::AST::Types::Nil
-          ::Roupe::TypeChecker::Types::Nil.new
+          ::Roupe::TypeChecker::Types::Nil.new()
         when ::Roupe::AST::Types::Self
-          ::Roupe::TypeChecker::Types::SelfType.new
+          ::Roupe::TypeChecker::Types::SelfType.new()
         else
-          ::Roupe::TypeChecker::Types::InstanceType.new
+          ::Roupe::TypeChecker::Types::InstanceType.new()
         end
       end
 
@@ -1329,7 +1330,7 @@ module Roupe
           name = resolve_alias(path, node.absolute, context.scopes)
           unless name
             error("cannot find the type `#{path.join("::".freeze)}`", node.location)
-            return ::Roupe::TypeChecker::Types::Invalid.new
+            return ::Roupe::TypeChecker::Types::Invalid.new()
           end
           check_visible(name, node.location, context.scopes)
           return ::Roupe::TypeChecker::Types::Alias.new(name: name, arguments: arguments)
@@ -1338,7 +1339,7 @@ module Roupe
         declaration = name ? @environment.declaration(name) : nil
         unless name && declaration
           error("cannot find the type `#{path.join("::".freeze)}`", node.location)
-          return ::Roupe::TypeChecker::Types::Invalid.new
+          return ::Roupe::TypeChecker::Types::Invalid.new()
         end
         check_visible(name, node.location, context.scopes)
         if @environment.internal?(name) && !@environment.implementation_source?(node.location.source)
@@ -1349,7 +1350,7 @@ module Roupe
           ::Roupe::TypeChecker::Types::Interface.new(name: name, arguments: arguments)
         when :constant
           error("`#{name.join("::".freeze)}` is a constant, not a type", node.location)
-          ::Roupe::TypeChecker::Types::Invalid.new
+          ::Roupe::TypeChecker::Types::Invalid.new()
         else
           ::Roupe::TypeChecker::Types::ClassInstance.new(name: name, arguments: arguments)
         end
@@ -1447,7 +1448,7 @@ module Roupe
         context = ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)
         mapping = ::Hash.new()
         definition.type_parameters.each_with_index do |parameter, index|
-          mapping[parameter] = alias_type.arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new
+          mapping[parameter] = alias_type.arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new()
         end
         expanded = ::Roupe::TypeChecker::Types.substitute(resolve(definition.node.type, context), mapping)
         @expanded.store(alias_type, expanded)

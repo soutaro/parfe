@@ -175,7 +175,7 @@ module Roupe
         @subtyping = ::Roupe::TypeChecker::Subtyping.new(definitions)
         @diagnostics = ::Array.new()
         @counter = 0
-        @values = ::Roupe::TypeChecker::Values.new
+        @values = ::Roupe::TypeChecker::Values.new()
         # The contracts are read without the type parameters of the code
         @verifier = ::Roupe::TypeChecker::Verifier.new(definitions, ::Roupe::TypeChecker::Subtyping.new(definitions), @values, @diagnostics, solver)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
@@ -202,7 +202,7 @@ module Roupe
         @tasks = ::Array.new()
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
         # by the method that the call reads, its singleton, and the class of the receiver
-        @method_calls = ::Roupe::TypeChecker::MethodCalls.new
+        @method_calls = ::Roupe::TypeChecker::MethodCalls.new()
         @dispatched = ::Hash.new()
         # The types of the arguments of the calls, by their nodes, which a method of `extern` can call methods of
         @argument_types = ::Hash.new().compare_by_identity
@@ -324,7 +324,7 @@ module Roupe
           variables: parameter_bounds(method, nil, pre, {}.freeze), receiver: ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("self".freeze, self_type), type: self_type),
           state: pre, post: nil, result: nil, type_context: types, narrowed: {}.freeze,
           # The contract calls the block of the method in the postconditions of a method of `extern` only
-          blocks: block ? { block.name => ::Roupe::TypeChecker::BlockFunction.new }.freeze : nil
+          blocks: block ? { block.name => ::Roupe::TypeChecker::BlockFunction.new() }.freeze : nil
         )
         return_type = method_type.return_type
         result_bound = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("result".freeze, return_type), type: @subtyping.bounded(return_type))
@@ -396,16 +396,16 @@ module Roupe
       end
 
       private def nil_type
-        ::Roupe::TypeChecker::Types::Nil.new
+        ::Roupe::TypeChecker::Types::Nil.new()
       end
 
       private def unknown_type
-        ::Roupe::TypeChecker::Types::Unknown.new
+        ::Roupe::TypeChecker::Types::Unknown.new()
       end
 
       # The type of an expression with an error
       private def invalid
-        ::Roupe::TypeChecker::Types::Invalid.new
+        ::Roupe::TypeChecker::Types::Invalid.new()
       end
 
       private def subtype?(sub, sup)
@@ -1941,7 +1941,7 @@ module Roupe
         case subject
         when ::Roupe::TypeChecker::Types::Literal
           value = subject.value
-          value == true || value == false ? ::Roupe::TypeChecker::Types::Bool.new : @subtyping.literal_class(subject)
+          value == true || value == false ? ::Roupe::TypeChecker::Types::Bool.new() : @subtyping.literal_class(subject)
         when ::Roupe::TypeChecker::Types::Union
           ::Roupe::TypeChecker::Types.union(subject.types.map { |member| widen(member) })
         when ::Roupe::TypeChecker::Types::ClassInstance
@@ -2874,7 +2874,7 @@ module Roupe
           if else_clause
             statements(else_clause.statements, else_locals, context, expected)
           elsif exhaustive
-            ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: else_locals)
+            ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: else_locals)
           elsif expected
             check_type(nil_type, expected, else_locals, node.location)
           else
@@ -2992,7 +2992,7 @@ module Roupe
         else
           error("`break` is outside a loop or a block".freeze, node.location)
         end
-        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: typed.locals)
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: typed.locals)
       end
 
       # `next` gives a value of the block, and starts the next round of a loop. In a lambda, it returns from the lambda.
@@ -3038,7 +3038,7 @@ module Roupe
 
       # The jump does not return
       private def to_bottom(typed)
-        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: typed.locals)
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: typed.locals)
       end
 
       private def return_node(node, locals, context)
@@ -3062,7 +3062,7 @@ module Roupe
         if left && frame && context.escaping.nil?
           check_exit(frame, left, returned, node.location)
         end
-        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: current)
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: current)
       end
 
       private def begin_node(node, locals, context, expected)
@@ -3348,7 +3348,7 @@ module Roupe
         receiver = node.receiver
         if receiver && node.name == :! && node.arguments.empty?
           inner = condition(receiver, locals, context)
-          return ::Roupe::TypeChecker::Condition.new(type: ::Roupe::TypeChecker::Types::Bool.new, truthy: inner.falsy, falsy: inner.truthy)
+          return ::Roupe::TypeChecker::Condition.new(type: ::Roupe::TypeChecker::Types::Bool.new(), truthy: inner.falsy, falsy: inner.truthy)
         end
         typed = synthesize(node, locals, context)
         base = value_condition(typed)
@@ -3612,7 +3612,7 @@ module Roupe
         end
         defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
         if defining
-          value = @verifier.fresh(node.name.to_s, ::Roupe::TypeChecker::Types::Bool.new)
+          value = @verifier.fresh(node.name.to_s, ::Roupe::TypeChecker::Types::Bool.new())
           defined = ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.equality(value, @verifier.true_value), defining)
           return ::Roupe::TypeChecker::Typed.new(type: result_type, locals: called.locals.assume(defined), value: value)
         end
@@ -3919,7 +3919,7 @@ module Roupe
           context.raised << ::Roupe::TypeChecker::Raised.new(type: member, location: node.location, locals: current)
           exceptional_exit(member, current, node.location, context)
         end
-        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: current)
+        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: current)
       end
 
       # The checked exceptions that a raised value of the type can be: those of its classes, and any of them, as
@@ -3953,7 +3953,7 @@ module Roupe
       private def call_method(receiver_type, name, arguments, argument_types, block, receiver, name_location, location, locals, context, expected, receiver_value = nil, argument_values = {}.freeze)
         receivers = members(receiver_type)
         if receivers.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Bottom) }
-          return ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new, locals: locals)
+          return ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Bottom.new(), locals: locals)
         end
         if receivers.any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
           return ::Roupe::TypeChecker::Typed.new(type: invalid, locals: synthesize_arguments(arguments, block, locals, context))
@@ -5099,7 +5099,7 @@ module Roupe
         end
         # The object is of the type as it is written, with its `own`, which is not the representation of another object
         # that the caller reads: it is of the type with the type parameters only where they are inferred
-        created = inferring.empty? ? ::Roupe::TypeChecker::Types::SelfType.new : receiver
+        created = inferring.empty? ? ::Roupe::TypeChecker::Types::SelfType.new() : receiver
         found = lookup(receiver, :initialize)
         if type_node.is_a?(::Roupe::AST::Types::Self)
           check_initializers(definition, found, type_node.location, context)
@@ -5296,7 +5296,7 @@ module Roupe
       # The `initialize` of `BasicObject`, which a class without one has
       private def implicit_initialize
         parameters = ::Roupe::TypeChecker::Parameters.new(requireds: [].freeze, optionals: [].freeze, rest: nil, required_keywords: {}.freeze, optional_keywords: {}.freeze, keyword_rest: nil)
-        method_type = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new, raises: [].freeze)
+        method_type = ::Roupe::TypeChecker::MethodType.new(type_parameters: [].freeze, parameters: parameters, block: nil, return_type: ::Roupe::TypeChecker::Types::Void.new(), raises: [].freeze)
         ::Roupe::TypeChecker::MethodDefinition.new(name: :initialize, owner: [:BasicObject].freeze, singleton: false, visibility: :private, overloads: [method_type].freeze)
       end
 
@@ -8781,7 +8781,7 @@ module Roupe
           node.contract.each do |clause|
             if clause.is_a?(::Roupe::AST::ModifiesNode)
               clause.targets.each do |written|
-                target = model_target(written, method.owner, ->(name) { parameter_names(node).include?(name) ? ::Roupe::TypeChecker::Types::Unknown.new : nil })
+                target = model_target(written, method.owner, ->(name) { parameter_names(node).include?(name) ? ::Roupe::TypeChecker::Types::Unknown.new() : nil })
                 if target.is_a?(::Roupe::AST::Spec::InstanceVariable) && target.receiver.nil?
                   names << target.name
                 end

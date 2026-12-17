@@ -52,29 +52,29 @@ module Roupe
 
       # The names of the parameters of the block, or nil for a block that takes more than values by their names
       def self.parameters(block)
-        parameters = block.parameters
+        let parameters = block.parameters
         unless parameters
           return []
         end
         unless parameters.optionals.empty? && parameters.rest.nil? && parameters.keywords.empty? && parameters.keyword_rest.nil? && parameters.block.nil?
           return nil
         end
-        names = parameters.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) && parameter.type.nil? ? parameter.name : nil }
+        let names = parameters.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) && parameter.type.nil? ? parameter.name : nil }
         names.size == parameters.requireds.size ? names : nil
       end
 
       # The formula of the body of a block, or nil for one that a formula does not say
       def term(node)
-        last = returned(node)
-        found = last ? expression(last) : nil
+        let last = returned(node)
+        let found = last ? expression(last) : nil
         found && all_read? ? found : nil
       end
 
       # The text of the string that the body of a block gives, or nil for one that is not known to give a string with a
       # text that a formula says
       def text(node)
-        last = returned(node)
-        found = last ? written(last) : nil
+        let last = returned(node)
+        let found = last ? written(last) : nil
         found && all_read? ? found : nil
       end
 
@@ -95,15 +95,15 @@ module Roupe
         unless node.is_a?(AST::StatementsNode)
           return node
         end
-        body = node.body
+        let body = node.body
         body.take([body.size - 1, 0].max).each do |statement|
-          target = statement.is_a?(AST::LocalVariableDeclarationNode) && statement.kind == :let ? statement.target : nil
+          let target = statement.is_a?(AST::LocalVariableDeclarationNode) && statement.kind == :let ? statement.target : nil
           unless statement.is_a?(AST::LocalVariableDeclarationNode) && target.is_a?(AST::LocalVariableTargetNode)
             return nil
           end
-          name = target.name
-          value = expression(statement.value)
-          text = value ? nil : written(statement.value)
+          let name = target.name
+          let value = expression(statement.value)
+          let text = value ? nil : written(statement.value)
           unless value || text
             return nil
           end
@@ -120,24 +120,24 @@ module Roupe
       private def written(node)
         case node
         when AST::StatementsNode
-          body = node.body
-          first = body[0]
+          let body = node.body
+          let first = body[0]
           body.size == 1 && first ? written(first) : nil
         when AST::ParenthesesNode
-          body = node.body
+          let body = node.body
           body ? written(body) : nil
         when AST::StringNode
-          Characters.new(value: node.value)
+          new Characters(value: node.value)
         when AST::InterpolatedStringNode
-          texts = new Array()
+          let texts = new Array()
           node.parts.each do |part|
-            text =
+            let text =
               case part
               when AST::StringNode
-                Characters.new(value: part.value)
+                new Characters(value: part.value)
               when AST::EmbeddedStatementsNode
-                embedded = part.statements
-                embedded ? printed(embedded) : Characters.new(value: "")
+                let embedded = part.statements
+                embedded ? printed(embedded) : new Characters(value: "")
               else
                 nil
               end
@@ -146,28 +146,28 @@ module Roupe
             end
             texts << text
           end
-          Joined.new(texts: texts)
+          new Joined(texts: texts)
         when AST::IfNode
-          condition = expression(node.predicate)
-          statements = node.statements
-          subsequent = node.subsequent
-          then_text = statements ? written(statements) : nil
-          else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
-          else_text = subsequent.is_a?(AST::IfNode) ? written(subsequent) : (else_statements ? written(else_statements) : nil)
-          condition && then_text && else_text ? Chosen.new(condition: condition, then_text: then_text, else_text: else_text) : nil
+          let condition = expression(node.predicate)
+          let statements = node.statements
+          let subsequent = node.subsequent
+          let then_text = statements ? written(statements) : nil
+          let else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
+          let else_text = subsequent.is_a?(AST::IfNode) ? written(subsequent) : (else_statements ? written(else_statements) : nil)
+          condition && then_text && else_text ? new Chosen(condition: condition, then_text: then_text, else_text: else_text) : nil
         when AST::LocalVariableReadNode
           if @texts.key?(node.name)
             @read << node.name
           end
           @texts[node.name] || read(node)
         when AST::CallNode
-          receiver = node.receiver
-          argument = node.arguments[0]
-          plain = node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
+          let receiver = node.receiver
+          let argument = node.arguments[0]
+          let plain = node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
           if plain && receiver && node.name == :+ && node.arguments.size == 1 && argument
-            left = written(receiver)
-            right = written(argument)
-            return left && right ? Joined.new(texts: [left, right]) : nil
+            let left = written(receiver)
+            let right = written(argument)
+            return left && right ? new Joined(texts: [left, right]) : nil
           end
           if plain && receiver && node.name == :to_s && node.arguments.empty?
             return printed(node)
@@ -183,69 +183,69 @@ module Roupe
       private def printed(node)
         case node
         when AST::StatementsNode
-          body = node.body
-          first = body[0]
+          let body = node.body
+          let first = body[0]
           return body.size == 1 && first ? printed(first) : nil
         when AST::ParenthesesNode
-          body = node.body
+          let body = node.body
           return body ? printed(body) : nil
         when AST::CallNode
-          receiver = node.receiver
+          let receiver = node.receiver
           if receiver && node.name == :to_s && node.arguments.empty? && node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
             return printed(receiver)
           end
         end
-        term = expression(node)
-        term ? Printed.new(term: term) : written(node)
+        let term = expression(node)
+        term ? new Printed(term: term) : written(node)
       end
 
       private def read(node)
-        term = expression(node)
-        term ? Read.new(term: term) : nil
+        let term = expression(node)
+        term ? new Read(term: term) : nil
       end
 
       # The formula of the expression, or nil for one that a formula does not say
       private def expression(node)
         case node
         when AST::StatementsNode
-          body = node.body
-          first = body[0]
+          let body = node.body
+          let first = body[0]
           body.size == 1 && first ? expression(first) : nil
         when AST::ParenthesesNode
-          body = node.body
+          let body = node.body
           body ? expression(body) : nil
         when AST::NilNode
-          AST::Spec::Nil.new(location: node.location)
+          new AST::Spec::Nil(location: node.location)
         when AST::TrueNode
-          AST::Spec::Literal.new(value: true, location: node.location)
+          new AST::Spec::Literal(value: true, location: node.location)
         when AST::FalseNode
-          AST::Spec::Literal.new(value: false, location: node.location)
+          new AST::Spec::Literal(value: false, location: node.location)
         when AST::IntegerNode, AST::SymbolNode
-          AST::Spec::Literal.new(value: node.value, location: node.location)
+          new AST::Spec::Literal(value: node.value, location: node.location)
         when AST::SelfNode
-          AST::Spec::Self.new(location: node.location)
+          new AST::Spec::Self(location: node.location)
         when AST::LocalVariableReadNode
           if @values.key?(node.name)
             @read << node.name
           end
-          @values[node.name] || (@names.include?(node.name) ? AST::Spec::Variable.new(name: node.name, location: node.location) : nil)
+          @values[node.name] || (@names.include?(node.name) ? new AST::Spec::Variable(name: node.name, location: node.location) : nil)
         when AST::InstanceVariableReadNode
-          AST::Spec::InstanceVariable.new(receiver: nil, name: node.name, location: node.location)
+          new AST::Spec::InstanceVariable(receiver: nil, name: node.name, location: node.location)
         when AST::AndNode
           joined(:"∧", node.left, node.right, node.location)
         when AST::OrNode
           joined(:"∨", node.left, node.right, node.location)
         when AST::IfNode
-          condition = expression(node.predicate)
-          statements = node.statements
-          subsequent = node.subsequent
-          then_branch = statements ? expression(statements) : nil
-          else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
-          else_branch = subsequent.is_a?(AST::IfNode) ? expression(subsequent) : (else_statements ? expression(else_statements) : nil)
+          let condition = expression(node.predicate)
+          let statements = node.statements
+          let subsequent = node.subsequent
+          let then_branch = statements ? expression(statements) : nil
+          let else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
+          let else_branch = subsequent.is_a?(AST::IfNode) ? expression(subsequent) : (else_statements ? expression(else_statements) : nil)
           unless condition && then_branch && else_branch
             return nil
           end
-          AST::Spec::If.new(condition: condition, then_branch: then_branch, else_branch: else_branch, location: node.location)
+          new AST::Spec::If(condition: condition, then_branch: then_branch, else_branch: else_branch, location: node.location)
         when AST::CallNode
           call(node)
         else
@@ -254,9 +254,9 @@ module Roupe
       end
 
       private def joined(operator, left_node, right_node, location)
-        left = expression(left_node)
-        right = expression(right_node)
-        left && right ? AST::Spec::Binary.new(operator: operator, left: left, right: right, location: location) : nil
+        let left = expression(left_node)
+        let right = expression(right_node)
+        left && right ? new AST::Spec::Binary(operator: operator, left: left, right: right, location: location) : nil
       end
 
       # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
@@ -268,41 +268,41 @@ module Roupe
         if node.name == :to_s && node.arguments.empty?
           return nil
         end
-        receiver_node = node.receiver
-        receiver = receiver_node ? expression(receiver_node) : AST::Spec::Self.new(location: node.location)
+        let receiver_node = node.receiver
+        let receiver = receiver_node ? expression(receiver_node) : new AST::Spec::Self(location: node.location)
         unless receiver
           return nil
         end
-        arguments = new Array()
+        let arguments = new Array()
         node.arguments.each do |argument_node|
-          argument = expression(argument_node)
+          let argument = expression(argument_node)
           unless argument
             return nil
           end
           arguments << argument
         end
-        location = node.location
-        argument = arguments[0]
+        let location = node.location
+        let argument = arguments[0]
         if receiver_node && arguments.empty?
           case node.name
           when :!
-            return AST::Spec::Unary.new(operator: :"¬", operand: receiver, location: location)
+            return new AST::Spec::Unary(operator: :"¬", operand: receiver, location: location)
           when :-@
-            return AST::Spec::Unary.new(operator: :-, operand: receiver, location: location)
+            return new AST::Spec::Unary(operator: :-, operand: receiver, location: location)
           when :nil?
-            return AST::Spec::Comparison.new(operands: [receiver, AST::Spec::Nil.new(location: location)], operators: [:"="], location: location)
+            return new AST::Spec::Comparison(operands: [receiver, new AST::Spec::Nil(location: location)], operators: [:"="], location: location)
           end
         end
         if receiver_node && arguments.size == 1 && argument
-          compared = COMPARISONS[node.name]
+          let compared = COMPARISONS[node.name]
           if compared
-            return AST::Spec::Comparison.new(operands: [receiver, argument], operators: [compared], location: location)
+            return new AST::Spec::Comparison(operands: [receiver, argument], operators: [compared], location: location)
           end
           if ARITHMETIC.include?(node.name)
-            return AST::Spec::Binary.new(operator: node.name, left: receiver, right: argument, location: location)
+            return new AST::Spec::Binary(operator: node.name, left: receiver, right: argument, location: location)
           end
         end
-        AST::Spec::Call.new(receiver: receiver, name: node.name, name_location: node.name_location, arguments: arguments, location: location)
+        new AST::Spec::Call(receiver: receiver, name: node.name, name_location: node.name_location, arguments: arguments, location: location)
       end
     end
   end

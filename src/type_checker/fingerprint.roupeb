@@ -14,7 +14,7 @@ module Roupe
       def initialize(environment, bodies)
         @environment = environment
         @bodies = bodies
-        @text = String.new(capacity: 4096, encoding: Encoding::BINARY)
+        @text = new String(capacity: 4096, encoding: Encoding::BINARY)
         # Whether each file is an implementation
         @sources = new Hash()
         @sources.compare_by_identity
@@ -34,7 +34,7 @@ module Roupe
         when false
           @text << "f"
         when Symbol
-          name = value.name
+          let name = value.name
           @text.append_as_bytes("y", name.bytesize.to_s, ":", name)
         when String
           @text.append_as_bytes("s", value.bytesize.to_s, ":", value)
@@ -78,7 +78,7 @@ module Roupe
       end
 
       private def write_source(source)
-        known = @sources[source]
+        var known = @sources[source]
         if known.nil?
           known = @environment.implementation_source?(source)
           @sources[source] = known

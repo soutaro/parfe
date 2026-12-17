@@ -118,7 +118,7 @@ module Roupe
         @ancestors = ::Hash.new()
         # The groups of the measures that call each other, and the functions of their terms in the queries
         @measure_calls = ::Roupe::TypeChecker::MeasureCalls.new(definitions)
-        @recursions = ::Roupe::TypeChecker::Recursions.new
+        @recursions = ::Roupe::TypeChecker::Recursions.new()
         # The groups whose terms are being read, with the states: a call of a measure of one is of its placeholder
         @recursing = ::Array.new()
         # The functions of the group whose calls are proved to end, which the queries do not say what they are of
@@ -154,7 +154,7 @@ module Roupe
         # The number of the quantifiers around the formula that is read, which names the variable of the next one
         @binding = 0
         # The functions of the comprehensions that the formulas read
-        @maps = ::Roupe::TypeChecker::Maps.new
+        @maps = ::Roupe::TypeChecker::Maps.new()
         # Whether the formula that is read next is given: a fact, which holds, at a place where a formula that it
         # implies can be written for it
         @given = false
@@ -386,7 +386,7 @@ module Roupe
       # The field of the states of the objects of the class
       def state_family(path)
         family = "#{path.join("::".freeze)}#"
-        @values.declare_family(::Roupe::TypeChecker::Family.new(name: family, type: ::Roupe::TypeChecker::Types::Unknown.new, mutable: true))
+        @values.declare_family(::Roupe::TypeChecker::Family.new(name: family, type: ::Roupe::TypeChecker::Types::Unknown.new(), mutable: true))
         family
       end
 
@@ -468,7 +468,7 @@ module Roupe
             fixed = frozen_ownership?(receiver_type.ownership) ? @values.frozen_version(state) : nil
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
             if (definition.name == [:Hash].freeze && name == :entries) || (definition.name == [:Set].freeze && name == :elements)
-              @hash_keys << (ancestor.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new)
+              @hash_keys << (ancestor.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new())
             end
             return ::Roupe::TypeChecker::Accessor.new(family: state, type: ::Roupe::TypeChecker::Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
@@ -665,7 +665,7 @@ module Roupe
           unless bound
             return nil
           end
-          unless @subtyping.subtype?(bound.type, ::Roupe::TypeChecker::Types::Bool.new)
+          unless @subtyping.subtype?(bound.type, ::Roupe::TypeChecker::Types::Bool.new())
             # A block holds of a value where what it gives is neither `nil` nor `false`, as Ruby reads it
             if node.is_a?(::Roupe::AST::Spec::Call) && block_function(node, scope)
               return truthy(bound.term)
@@ -916,7 +916,7 @@ module Roupe
             # What the subject reads is of the state after, which its text without `′` does not say
             value(node.subject, scope.with(state: post, post: nil), ::Hash.new())
           when ::Roupe::AST::Spec::Nil
-            ::Roupe::TypeChecker::Bound.new(term: nil_value, type: ::Roupe::TypeChecker::Types::Nil.new)
+            ::Roupe::TypeChecker::Bound.new(term: nil_value, type: ::Roupe::TypeChecker::Types::Nil.new())
           when ::Roupe::AST::Spec::Literal
             literal = node.value
             case literal
@@ -1044,7 +1044,7 @@ module Roupe
             variable = scope.variables[node.name]
             if variable && variable.type.is_a?(::Roupe::TypeChecker::Types::Function)
               # The block of a method of the program is not a formula for its callers, whose proofs it would bind
-              return block_value(::Roupe::TypeChecker::BlockFunction.new, node, scope, labels)
+              return block_value(::Roupe::TypeChecker::BlockFunction.new(), node, scope, labels)
             end
             error("`#{node.name}` is not a measure", node.name_location)
             return nil
@@ -1151,7 +1151,7 @@ module Roupe
         found =
           if compares
             condition = formula(body, inner, ::Hash.new())
-            condition ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(condition, true_value, false_value), type: ::Roupe::TypeChecker::Types::Bool.new) : nil
+            condition ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(condition, true_value, false_value), type: ::Roupe::TypeChecker::Types::Bool.new()) : nil
           else
             value(body, inner, ::Hash.new())
           end
@@ -1326,7 +1326,7 @@ module Roupe
         found = members(subject)
         member = found[0]
         if found.size == 1 && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:seq].freeze
-          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new
+          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new()
         end
         nil
       end
@@ -1472,7 +1472,7 @@ module Roupe
         found = members(subject)
         member = found[0]
         if found.size == 1 && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:map].freeze
-          return [member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new, member.arguments[1] || ::Roupe::TypeChecker::Types::Unknown.new].freeze
+          return [member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new(), member.arguments[1] || ::Roupe::TypeChecker::Types::Unknown.new()].freeze
         end
         nil
       end
@@ -1556,7 +1556,7 @@ module Roupe
         @ghost_reads += 1
         term = ::Roupe::TypeChecker::SMT.apply("select".freeze, [::Roupe::TypeChecker::SMT.map_of(object.term), key.term].freeze)
         @map_values[term.to_s] = entries[1]
-        ::Roupe::TypeChecker::Bound.new(term: term, type: ::Roupe::TypeChecker::Types.union([entries[1], ::Roupe::TypeChecker::Types::Nil.new].freeze))
+        ::Roupe::TypeChecker::Bound.new(term: term, type: ::Roupe::TypeChecker::Types.union([entries[1], ::Roupe::TypeChecker::Types::Nil.new()].freeze))
       end
 
       # --- Sets
@@ -1571,7 +1571,7 @@ module Roupe
         found = members(subject)
         member = found[0]
         if found.size == 1 && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:set].freeze
-          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new
+          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new()
         end
         nil
       end
@@ -2066,7 +2066,7 @@ module Roupe
           term = least_formula(definition, scope)
           return term ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(term, true_value, false_value), type: declared) : nil
         end
-        if @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new)
+        if @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new())
           term = formula(node.body, scope, ::Hash.new())
           term ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(term, true_value, false_value), type: declared) : nil
         else
@@ -2088,7 +2088,7 @@ module Roupe
         arguments = definition.node.parameters.map { |parameter| variables.fetch(parameter.name).term }
         application = ::Roupe::TypeChecker::SMT.apply(functions.fetch(definition.name), arguments)
         declared = @definitions.resolve(definition.node.return_type, ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze))
-        if @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new)
+        if @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new())
           ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(application, true_value, false_value), type: declared)
         else
           ::Roupe::TypeChecker::Bound.new(term: application, type: declared)
@@ -2128,7 +2128,7 @@ module Roupe
         end
         decreasing = recursive_decreases(definition, variables, state)
         declared = @definitions.resolve(definition.node.return_type, context)
-        unless @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new)
+        unless @subtyping.subtype?(declared, ::Roupe::TypeChecker::Types::Bool.new())
           return ::Roupe::TypeChecker::Recursions::Template.new(
             measure: definition.name, parameters: parameters, body: found.term, sort: "Value".freeze, type: declared, decreases: decreasing
           )
@@ -2488,9 +2488,7 @@ module Roupe
         definition.node.rules.map do |rule|
           @deriving << deriving
           reading = rule_reading(definition, rule, base)
-          if reading && rule.value
-            bound = value(rule.value, reading.scope, ::Hash.new())
-          end
+          bound = reading && rule.value ? value(rule.value, reading.scope, ::Hash.new()) : nil
           @deriving.pop
           unless reading
             return nil
@@ -2611,7 +2609,8 @@ module Roupe
       # equation: a variable that the term names first is the part of the target where it is, and the formulas hold
       # where the target has the shape of the term. A term is a variable, `s + [x]`, `[x] + s`, `n + 2`, a value of a
       # `data` with its fields, or a term of the variables before it.
-      private def rule_pattern(node, target, reading, definition)
+      private def rule_pattern(node, target, given_reading, definition)
+        reading = given_reading
         location = node.location
         case node
         when ::Roupe::AST::Spec::Variable
@@ -2726,7 +2725,7 @@ module Roupe
         node = definition.node
         if least_function?(definition)
           declared = @definitions.resolve(node.return_type, ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze))
-          unless @subtyping.subtype?(::Roupe::TypeChecker::Types::Nil.new, declared)
+          unless @subtyping.subtype?(::Roupe::TypeChecker::Types::Nil.new(), declared)
             error("`#{node.name}` is nil of the arguments that its rules do not derive, so its type is one with nil, as `#{declared}?`", node.return_type.location)
             return
           end
@@ -3326,7 +3325,7 @@ module Roupe
           return nil
         end
         result_node = ::Roupe::AST::Spec::Result.new(location: term.location)
-        if @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new)
+        if @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new())
           ::Roupe::AST::Spec::Binary.new(operator: :"⇔", left: result_node, right: term, location: term.location)
         elsif array_elements(return_type)
           # The formula of a method that returns an `Array` is the sequence of the elements of the array
@@ -3342,7 +3341,7 @@ module Roupe
         found = members(subject)
         member = found[0]
         if found.size == 1 && member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Array].freeze
-          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new
+          return member.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new()
         end
         nil
       end
@@ -3365,7 +3364,7 @@ module Roupe
         @defining << [method.owner, method.name].freeze
         if return_type.is_a?(::Roupe::TypeChecker::Types::Void)
           error("`#{node.name}` returns nothing, and a method with a formula returns what it is", term.location)
-        elsif @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new)
+        elsif @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new())
           formula(term, scope, ::Hash.new())
         else
           bound = value(term, scope, ::Hash.new())
@@ -3432,7 +3431,7 @@ module Roupe
         ghost_reads = @ghost_reads
         @defining << key
         found =
-          if @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new)
+          if @subtyping.subtype?(return_type, ::Roupe::TypeChecker::Types::Bool.new())
             condition = formula(term, inner, ::Hash.new())
             condition ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(condition, true_value, false_value), type: return_type) : nil
           else
@@ -3670,7 +3669,7 @@ module Roupe
 
       private def constant_type(constant)
         case constant
-        when "v.nil".freeze then ::Roupe::TypeChecker::Types::Nil.new
+        when "v.nil".freeze then ::Roupe::TypeChecker::Types::Nil.new()
         when "v.true".freeze then ::Roupe::TypeChecker::Types::Literal.new(value: true)
         when "v.false".freeze then ::Roupe::TypeChecker::Types::Literal.new(value: false)
         else ::Roupe::TypeChecker::Types::Literal.new(value: constant.delete_prefix("v.:".freeze).to_sym)
@@ -3679,13 +3678,14 @@ module Roupe
 
       # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
       # names, the facts of their types, and the facts of the classes
-      private def query(given, wanted)
+      private def query(given, asked)
+        wanted = asked
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
         # they are written for
         quantifiers = ::Roupe::TypeChecker::Quantifiers.new(@values)
         # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
         # shown are of the functions
-        sums = ::Roupe::TypeChecker::Sums.new
+        sums = ::Roupe::TypeChecker::Sums.new()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
         recursion = @recursions.expand(given, @ending)

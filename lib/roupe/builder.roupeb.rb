@@ -120,7 +120,7 @@ module Roupe
 
     def load
       diagnostics = ::Array.new()
-      environment = ::Roupe::Environment.new
+      environment = ::Roupe::Environment.new()
       programs = ::Array.new()
       externs = [::Roupe::Project::CORE].freeze + @project.extern.flat_map { |directory| files(directory, ::Roupe::Builder::SPECIFICATION) }
       externs.each do |path|

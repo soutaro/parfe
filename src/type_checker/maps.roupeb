@@ -53,12 +53,12 @@ module Roupe
 
       # The name of the function of the term `body` of the element `variable`, which is a name
       def function(variable, body, elements, ty)
-        origins = new Array()
-        term = SMT.substitute(body, variable.name, SMT.name(VARIABLE), origins)
-        key = term.to_s
-        found = @functions[key]
+        let origins = new Array()
+        let term = SMT.substitute(body, variable.name, SMT.name(VARIABLE), origins)
+        let key = term.to_s
+        var found = @functions[key]
         unless found
-          found = Function.new(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: origins)
+          found = new Function(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: origins)
           @functions[key] = found
           @named[found.name] = found
         end
@@ -74,23 +74,23 @@ module Roupe
       # to, as the term of one comprehension can have another, and what the functions of the assertions are of the
       # sequences that the assertions are written with
       def describe(assertions)
-        applications = new Hash()
-        sequences = { SMT.empty_sequence.to_s => SMT.empty_sequence }.dup
+        let applications = new Hash()
+        let sequences = { SMT.empty_sequence.to_s => SMT.empty_sequence }.dup
         assertions.each do |assertion|
           collect(assertion, applications)
           collect_sequences(assertion, sequences)
         end
-        pending = applications.values
-        described = new Hash()
-        used = new Hash()
-        facts = new Array()
-        elements = new Array()
-        origins = new Array()
+        var pending = applications.values
+        let described = new Hash()
+        let used = new Hash()
+        let facts = new Array()
+        let elements = new Array()
+        let origins = new Array()
         until pending.empty? || described.size >= LIMIT
-          application = pending.fetch(0)
+          let application = pending.fetch(0)
           pending = pending.drop(1)
-          function = @named[application.function]
-          sequence = application.arguments[0]
+          let function = @named[application.function]
+          let sequence = application.arguments[0]
           if described.key?(application.to_s) || function.nil? || sequence.nil?
             next
           end
@@ -99,32 +99,32 @@ module Roupe
             used[function.name] = function
             origins.concat(function.origins)
           end
-          index = SMT.name(INDEX)
-          size = SMT.apply("seq.len", [sequence])
-          element = SMT.apply("seq.nth", [sequence, index])
-          mapped = SMT.apply("seq.nth", [application, index])
-          body = SMT.substitute(function.body, VARIABLE, element, origins)
+          let index = SMT.name(INDEX)
+          let size = SMT.apply("seq.len", [sequence])
+          let element = SMT.apply("seq.nth", [sequence, index])
+          let mapped = SMT.apply("seq.nth", [application, index])
+          let body = SMT.substitute(function.body, VARIABLE, element, origins)
           facts << SMT.equality(SMT.apply("seq.len", [application]), size)
-          facts << SMT::Quantifier.new(kind: :forall, variable: index, low: SMT.number(0), high: size, body: SMT.equality(mapped, body))
+          facts << new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: size, body: SMT.equality(mapped, body))
           elements << [element.to_s, function.elements]
           elements << [mapped.to_s, function.type]
-          inner = new Hash()
+          let inner = new Hash()
           collect(body, inner)
           applications.merge!(inner)
           pending += inner.values
         end
         # What the functions are of the sequences that the assertions are written with, and then of the ones that this
         # writes so for a function, for the functions that are applied to what that one is of, as `g` of `(g (f s))`
-        consumed = new Hash()
+        let consumed = new Hash()
         described.each_key { |key| consume(applications[key], consumed) }
-        defined = new Hash()
-        round = 0
-        written = sequences.values.map { |sequence| [sequence, nil] }
+        let defined = new Hash()
+        var round = 0
+        var written = sequences.values.map { |sequence| [sequence, nil] }
         until written.empty? || round >= ROUNDS
-          added = new Array()
+          let added = new Array()
           written.each do |sequence, producer|
             used.each_value do |function|
-              key = "#{function.name} #{sequence}"
+              let key = "#{function.name} #{sequence}"
               unless producer.nil? || consumed.fetch(function.name, {}).key?(producer)
                 next
               end
@@ -132,12 +132,12 @@ module Roupe
                 next
               end
               defined[key] = true
-              mapped = definition(function, sequence, origins)
+              let mapped = definition(function, sequence, origins)
               facts << SMT.equality(SMT.apply(function.name, [sequence]), mapped)
-              found = new Hash()
+              let found = new Hash()
               collect(mapped, found)
               found.each_value { |application| consume(application, consumed) }
-              parts = new Hash()
+              let parts = new Hash()
               collect_sequences(mapped, parts)
               parts.each do |part_key, part|
                 unless sequences.key?(part_key)
@@ -150,22 +150,22 @@ module Roupe
           written = added
           round += 1
         end
-        Described.new(facts: facts, elements: elements, origins: origins)
+        new Described(facts: facts, elements: elements, origins: origins)
       end
 
       # The equalities of the assertions with a comprehension, as pairs of the two values, which are sequences where
       # they are equal
       def equalities(assertions)
-        found = new Hash()
+        let found = new Hash()
         assertions.each { |assertion| collect_equalities(assertion, found) }
         found.values
       end
 
       # The quantifier that says that the two sequences, of the sort `(Seq Value)`, have the same elements
       def self.same_elements(first, second)
-        index = SMT.name(INDEX)
-        same = SMT.equality(SMT.apply("seq.nth", [first, index]), SMT.apply("seq.nth", [second, index]))
-        SMT::Quantifier.new(kind: :forall, variable: index, low: SMT.number(0), high: SMT.apply("seq.len", [first]), body: same)
+        let index = SMT.name(INDEX)
+        let same = SMT.equality(SMT.apply("seq.nth", [first, index]), SMT.apply("seq.nth", [second, index]))
+        new SMT::Quantifier(kind: :forall, variable: index, low: SMT.number(0), high: SMT.apply("seq.len", [first]), body: same)
       end
 
       # The applications of the functions in the term, by their terms, without those that have the variable of a
@@ -198,9 +198,9 @@ module Roupe
 
       # Takes the function of the application as one that is applied to what another function is of, when it is
       private def consume(application, consumed)
-        sequence = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
+        let sequence = application.is_a?(SMT::Apply) ? application.arguments[0] : nil
         if sequence.is_a?(SMT::Apply) && @named.key?(sequence.function)
-          functions = consumed[application.function] || new Hash()
+          let functions = consumed[application.function] || new Hash()
           functions[sequence.function] = true
           consumed[application.function] = functions
         end
@@ -226,9 +226,9 @@ module Roupe
       private def collect_equalities(subject, found)
         case subject
         when SMT::Apply
-          arguments = subject.arguments
-          left = arguments[0]
-          right = arguments[1]
+          let arguments = subject.arguments
+          let left = arguments[0]
+          let right = arguments[1]
           if subject.function == "=" && arguments.size == 2 && left && right && (comprehension?(left) || comprehension?(right)) && !variable?(subject)
             found[subject.to_s] = [left, right]
           end
@@ -243,14 +243,14 @@ module Roupe
         unless subject.is_a?(SMT::Apply) && subject.function == "v.seq"
           return false
         end
-        used = new Hash()
+        let used = new Hash()
         SMT.functions(subject, used)
         used.keys.any? { |name| @named.key?(name) }
       end
 
       # Whether the term has the variable of a quantifier or of a sum, which `Verifier` names `?0`, `?1`, and so on
       private def variable?(subject)
-        names = new Hash()
+        let names = new Hash()
         SMT.names(subject, names)
         names.keys.any? { |name| name.start_with?("?") }
       end

@@ -29,11 +29,11 @@ module Roupe
 
     # The lines of the review
     def lines
-      report = ["Specifications (read these):"].dup
+      let report = ["Specifications (read these):"].dup
       report.concat(listed(specifications.map { |unit| [unit.name] }))
       report << ""
       report << "Trusted, used by the proofs:"
-      rows = trusted_methods.flat_map do |method|
+      let rows = trusted_methods.flat_map do |method|
         method.clauses.each_with_index.map { |clause, index| index == 0 ? [method.origin, method.name, clause] : ["", "", clause] }
       end
       report.concat(listed(rows))
@@ -51,12 +51,12 @@ module Roupe
       if rows.empty?
         return ["  (none)"]
       end
-      widths = new Array()
+      let widths = new Array()
       rows.each do |row|
         row.each_with_index { |cell, index| widths[index] = [widths[index] || 0, cell.length].max }
       end
       rows.map do |row|
-        cells = row.each_with_index.map { |cell, index| index == row.size - 1 ? cell : cell.ljust(widths.fetch(index)) }
+        let cells = row.each_with_index.map { |cell, index| index == row.size - 1 ? cell : cell.ljust(widths.fetch(index)) }
         "  #{cells.join("  ")}".rstrip
       end
     end
@@ -73,25 +73,25 @@ module Roupe
     # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
     # but the methods that it inherits run with its objects as `self`, and call it, which is not checked
     private def trusted_methods
-      called = @checked.trusted.map do |method|
-        node = method.node
-        Trusted.new(
+      let called = @checked.trusted.map do |method|
+        let node = method.node
+        new Trusted(
           origin: origin(node.location.source.name), name: method_name(method.owner, node),
           clauses: [signature(node)] + node.contract.map { |clause| one_line(clause.location.text) }
         )
       end
-      declared = new Array()
+      let declared = new Array()
       specifications.each do |unit|
         declared_methods(unit.program.statements, [], false).each do |path, node|
           if node.trusted
-            declared << Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked"])
+            declared << new Trusted(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked"])
           end
         end
       end
       (specifications + implementations).each do |unit|
         declared_methods(unit.program.statements, [], false).each do |path, node|
           if node.modifier == :redefine
-            declared << Trusted.new(
+            declared << new Trusted(
               origin: unit.name, name: method_name(path, node),
               clauses: ["redefine, which the methods that the class inherits call unchecked"]
             )
@@ -107,17 +107,17 @@ module Roupe
 
     # `Array#last(count)`, `Email.parse(text)`
     private def method_name(path, node)
-      parameters = node.parameters
-      names = new Array()
+      let parameters = node.parameters
+      let names = new Array()
       if parameters
         names.concat(parameters.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name.to_s : nil })
         names.concat(parameters.optionals.map { |parameter| parameter.name.to_s })
-        rest = parameters.rest
+        let rest = parameters.rest
         if rest
           names << "*#{rest.name}"
         end
         names.concat(parameters.keywords.map { |parameter| "#{parameter.name}:" })
-        block = parameters.block
+        let block = parameters.block
         if block
           names << "&#{block.name}"
         end
@@ -127,8 +127,8 @@ module Roupe
 
     # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
     private def signature(node)
-      return_type = node.return_type
-      words = new Array()
+      let return_type = node.return_type
+      let words = new Array()
       if node.pure
         words << "pure"
       end
@@ -145,7 +145,7 @@ module Roupe
     # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
     # program, unless `extern` is true.
     private def declared_methods(statements, namespace, external)
-      found = new Array()
+      let found = new Array()
       statements.body.each do |statement|
         case statement
         when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
@@ -164,7 +164,7 @@ module Roupe
     # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
     # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
     private def thin_methods
-      rows = new Array()
+      let rows = new Array()
       specifications.each do |unit|
         declared_methods(unit.program.statements, [], false).each do |path, node|
           if node.visibility == :public && thin?(node)
@@ -179,7 +179,7 @@ module Roupe
       if node.formula
         return false
       end
-      return_type = node.return_type
+      let return_type = node.return_type
       if node.pure && (return_type.nil? || return_type.location.text == "void")
         return false
       end
@@ -191,7 +191,7 @@ module Roupe
     # The files with code at the top, which no specification says anything of
     private def unspecified
       implementations.filter_map do |unit|
-        code = unit.program.statements.body.any? { |statement| DECLARATIONS.none? { |klass| statement.is_a?(klass) } }
+        let code = unit.program.statements.body.any? { |statement| DECLARATIONS.none? { |klass| statement.is_a?(klass) } }
         code ? [unit.name, "top-level code"] : nil
       end
     end

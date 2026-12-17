@@ -51,15 +51,15 @@ module Roupe
         unless assertions.any? { |assertion| SMT.summed?(assertion) }
           return assertions
         end
-        written = assertions.map { |assertion| replace(assertion) }
-        pending = written
-        round = 0
+        var written = assertions.map { |assertion| replace(assertion) }
+        var pending = written
+        var round = 0
         until pending.empty? || round >= ROUNDS
           pending.each { |assertion| collect_sequences(assertion) }
           pending = new Array()
           @summands.values.each do |summand|
             @sequences.to_a.each do |key, sequence|
-              defined = "#{summand.function} #{key}"
+              let defined = "#{summand.function} #{key}"
               if @defined.key?(defined) || @count >= LIMIT
                 next
               end
@@ -88,11 +88,11 @@ module Roupe
 
       # The name of the function of the term of the sum
       private def function_of(sum)
-        body = normalize(sum, 0).body
-        key = body.to_s
-        summand = @summands[key]
+        let body = normalize(sum, 0).body
+        let key = body.to_s
+        var summand = @summands[key]
         unless summand
-          summand = Summand.new(function: "sum.#{@summands.size}", body: body)
+          summand = new Summand(function: "sum.#{@summands.size}", body: body)
           @summands[key] = summand
           @sequences[SMT.empty_sequence.to_s] = SMT.empty_sequence
         end
@@ -103,9 +103,9 @@ module Roupe
       private def normalize(subject, depth)
         case subject
         when SMT::Sum
-          variable = SMT.name("?.#{depth}")
-          body = SMT.substitute(subject.body, subject.variable.name, variable, [])
-          SMT::Sum.new(variable: variable, sequence: normalize(subject.sequence, depth), body: normalize(body, depth + 1))
+          let variable = SMT.name("?.#{depth}")
+          let body = SMT.substitute(subject.body, subject.variable.name, variable, [])
+          new SMT::Sum(variable: variable, sequence: normalize(subject.sequence, depth), body: normalize(body, depth + 1))
         when SMT::Apply
           SMT.summed?(subject) ? SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
         else
@@ -115,7 +115,7 @@ module Roupe
 
       # What the function is of the sequence, which is written with its elements or its parts
       private def definition(summand, sequence)
-        applied = SMT.apply(summand.function, [sequence])
+        let applied = SMT.apply(summand.function, [sequence])
         unless sequence.is_a?(SMT::Apply)
           return SMT.equality(applied, SMT.number(0))
         end

@@ -13,16 +13,16 @@ module Roupe
       # The paths of the classes and the modules whose methods give `self`. The objects of `data` do not change.
       def classes
         # The methods that give their receiver back, as `tap` and `then`: a call of one on `self` has `self` as a value
-        handing = new Hash()
+        let handing = new Hash()
         @definitions.class_definitions.each do |definition|
           definition.methods.each do |name, method|
-            nodes = method.overload_nodes || [method.node]
+            let nodes = method.overload_nodes || [method.node]
             if nodes.any? { |node| node ? self_type_in?(node.return_type) || self_type_in?(node.parameters) : false }
               handing[name] = true
             end
           end
         end
-        found = new Array()
+        let found = new Array()
         @definitions.class_definitions.each do |definition|
           if definition.kind != :data && definition.methods.values.any? { |method| method_gives_self?(method, handing) }
             found << definition.name
@@ -48,8 +48,8 @@ module Roupe
       end
 
       private def method_gives_self?(method, handing)
-        node = method.node
-        body = node ? node.body : nil
+        let node = method.node
+        let body = node ? node.body : nil
         unless node && body
           return false
         end
@@ -66,7 +66,7 @@ module Roupe
         when AST::SelfNode
           true
         when AST::CallNode
-          receiver = value.receiver
+          let receiver = value.receiver
           if (receiver.nil? || receiver.is_a?(AST::SelfNode)) && handing.key?(value.name)
             return true
           end

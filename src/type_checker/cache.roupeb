@@ -22,9 +22,9 @@ module Roupe
 
       # What is kept of the task of the key, which is read now, or nil of a task that is not kept
       def read(key)
-        path = path(key)
+        let path = path(key)
         begin
-          content = File.read(path, encoding: "UTF-8")
+          let content = File.read(path, encoding: "UTF-8")
         rescue SystemCallError
           return nil
         end
@@ -39,8 +39,8 @@ module Roupe
 
       # The task of the key is proved, and `content` is kept of it. The file is whole when it has its name.
       def store(key, content)
-        path = path(key)
-        partial = "#{path}.#{Process.pid}"
+        let path = path(key)
+        let partial = "#{path}.#{Process.pid}"
         FileUtils.mkdir_p(File.dirname(path))
         File.write(partial, content)
         File.rename(partial, path)
@@ -50,7 +50,7 @@ module Roupe
 
       # Removes the proofs that no check has read for `DAYS` days before `now`, once a day
       def prune(now)
-        stamp = File.join(@directory, "pruned")
+        let stamp = File.join(@directory, "pruned")
         if File.file?(stamp) && File.mtime(stamp) > now - DAY
           return
         end

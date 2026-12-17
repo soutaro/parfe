@@ -3,24 +3,24 @@
 module Roupe
   data Source(name :: String, content :: String, line_starts :: frozen Array⟨Integer⟩)
     def self.from_string(content, name:)
-      line_starts = [0].dup
-      index = content.byteindex("\n")
+      let line_starts = [0].dup
+      var index = content.byteindex("\n")
       while index
         line_starts << index + 1
         index = content.byteindex("\n", index + 1)
       end
-      ::Roupe::Source.new(name: name, content: content, line_starts: line_starts)
+      new ::Roupe::Source(name: name, content: content, line_starts: line_starts)
     end
 
     # The 1-origin line number of the byte offset
     def line(pos)
-      index = line_starts.bsearch_index { |start| start > pos }
+      let index = line_starts.bsearch_index { |start| start > pos }
       index || line_starts.size
     end
 
     # The 0-origin column of the byte offset, counted in characters
     def column(pos)
-      start = line_starts[line(pos) - 1]
+      let start = line_starts[line(pos) - 1]
       content.byteslice(start, pos - start).length
     end
 

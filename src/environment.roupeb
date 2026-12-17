@@ -83,7 +83,7 @@ module Roupe
     # Whether the constant at the absolute path is of the core: declared in `extern` without a feature, as the classes
     # of Ruby that every program has
     def core?(path)
-      declaration = @declarations[path]
+      let declaration = @declarations[path]
       !declaration.nil? && declaration.extern && declaration.feature.nil?
     end
 
@@ -98,11 +98,11 @@ module Roupe
     # exception of a class that no file declares, as `Encoding::CompatibilityError`, is as the nearest of its ancestors
     # that a file declares, and so the nearest of these.
     def exception_boundaries
-      unchecked = new Array()
-      checked = new Array()
+      let unchecked = new Array()
+      let checked = new Array()
       @declarations.each_value do |declaration|
-        path = declaration.path
-        superclass = superclass_path(path)
+        let path = declaration.path
+        let superclass = superclass_path(path)
         if declaration.kind == :class && superclass && standard_error?(path)
           if unchecked?(path) && !unchecked?(superclass)
             unchecked << path
@@ -138,7 +138,7 @@ module Roupe
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first
     # name is looked up in `scopes`, innermost first, unless the path is `absolute`.
     def resolve(names, absolute, scopes)
-      path = absolute ? [names[0]] : resolve_name(names[0], scopes)
+      var path = absolute ? [names[0]] : resolve_name(names[0], scopes)
       if path.nil? || !@declarations.key?(path)
         return nil
       end
@@ -153,8 +153,8 @@ module Roupe
 
     # Whether `ancestor` is the class at the path or one of its superclasses
     def inherits?(path, ancestor)
-      seen = new Hash()
-      current = path
+      let seen = new Hash()
+      var current = path
       while current && !seen.key?(current)
         if current == ancestor
           return true
@@ -167,23 +167,23 @@ module Roupe
 
     # The absolute path of the superclass of the class at the path, looked up from the namespaces around it
     def superclass_path(path)
-      written = @superclasses[path]
+      let written = @superclasses[path]
       unless written
         return nil
       end
-      name, namespace = written
-      scopes = (0..namespace.size).map { |size| ::Roupe::Environment::Scope.new(namespace: namespace.first(size), imports: {}) }
+      let name, namespace = written
+      let scopes = (0..namespace.size).map { |size| new ::Roupe::Environment::Scope(namespace: namespace.first(size), imports: {}) }
       resolve(name.path, name.absolute, scopes.reverse)
     end
 
     # A name is looked up in each namespace and then in its imports, and the inheritance is not looked at
     private def resolve_name(name, scopes)
       scopes.each do |scope|
-        path = scope.namespace + [name]
+        let path = scope.namespace + [name]
         if @declarations.key?(path)
           return path
         end
-        imported = scope.imports[name]
+        let imported = scope.imports[name]
         if imported
           return imported
         end
@@ -195,15 +195,15 @@ module Roupe
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::ClassNode
-          path = namespace + [statement.name]
-          definition = !statement.superclass.nil? || members?(statement.body)
+          let path = namespace + [statement.name]
+          let definition = !statement.superclass.nil? || members?(statement.body)
           if statement.superclass && !@superclasses.key?(path)
             @superclasses[path] = [statement.superclass, namespace]
           end
           declare(path, :class, external, feature, definition, statement.name_location)
           if statement.unchecked
             if @implementation && !@internal.key?(path)
-              @diagnostics << ::Roupe::Diagnostic.new(
+              @diagnostics << new ::Roupe::Diagnostic(
                 message: "`unchecked` is written in the specification of `#{path.join("::")}`",
                 location: statement.name_location
               )
@@ -213,11 +213,11 @@ module Roupe
           end
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::ModuleNode
-          path = namespace + [statement.name]
+          let path = namespace + [statement.name]
           declare(path, :module, external, feature, members?(statement.body), statement.name_location)
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::DataNode
-          path = namespace + [statement.name]
+          let path = namespace + [statement.name]
           declare(path, :data, external, feature, true, statement.name_location)
           collect(statement.body, path, external, feature)
         when ::Roupe::AST::InterfaceNode
@@ -239,24 +239,24 @@ module Roupe
     end
 
     private def declare(path, kind, external, feature, definition, location)
-      declaration = ::Roupe::Environment::Declaration.new(
+      let declaration = new ::Roupe::Environment::Declaration(
         path: path, kind: kind, extern: external, feature: feature, definition: definition, location: location
       )
-      existing = @declarations[path]
-      name = path.join("::")
+      let existing = @declarations[path]
+      let name = path.join("::")
       if @implementation && existing && !@internal.key?(path)
         # The implementation of a class of a specification, which is `class` for `data` too
         if existing.extern
-          @diagnostics << ::Roupe::Diagnostic.new(message: "`#{name}` is of `extern`, which has no implementation", location: location)
+          @diagnostics << new ::Roupe::Diagnostic(message: "`#{name}` is of `extern`, which has no implementation", location: location)
         elsif kind == :class && (existing.kind == :class || existing.kind == :data) || kind == :module && existing.kind == :module
           if definition
-            files = (@implementations[path] ||= new Array())
+            let files = (@implementations[path] ||= new Array())
             unless files.include?(location.source.name)
               files << location.source.name
             end
           end
         else
-          @diagnostics << ::Roupe::Diagnostic.new(
+          @diagnostics << new ::Roupe::Diagnostic(
             message: "`#{name}` is declared as a #{existing.kind} at #{existing.location}", location: location
           )
         end
@@ -268,11 +268,11 @@ module Roupe
       if existing.nil?
         @declarations[path] = declaration
       elsif existing.kind != kind
-        @diagnostics << ::Roupe::Diagnostic.new(
+        @diagnostics << new ::Roupe::Diagnostic(
           message: "`#{name}` is declared as a #{existing.kind} at #{existing.location}", location: location
         )
       elsif existing.definition && definition
-        @diagnostics << ::Roupe::Diagnostic.new(
+        @diagnostics << new ::Roupe::Diagnostic(
           message: "`#{name}` is already defined at #{existing.location}", location: location
         )
       elsif definition

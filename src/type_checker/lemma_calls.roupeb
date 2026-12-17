@@ -12,7 +12,7 @@ module Roupe
 
       # The lemmas of the group of the lemma, in the order they are declared, or nil when it does not call itself
       def group(definition)
-        groups = @groups
+        var groups = @groups
         unless groups
           groups = groups_of_lemmas
           @groups = groups
@@ -23,21 +23,21 @@ module Roupe
       # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
       # names of their lemmas
       private def groups_of_lemmas
-        definitions = @definitions.lemma_definitions
-        calls = new Hash()
+        let definitions = @definitions.lemma_definitions
+        let calls = new Hash()
         definitions.each do |definition|
-          found = new Array()
+          let found = new Array()
           collect(definition.node.body || [], definition, found)
           calls[definition.name] = found.uniq { |callee| callee.name }
         end
-        state = MeasureCalls::Tarjan.new(calls)
+        let state = new MeasureCalls::Tarjan(calls)
         definitions.each { |definition| state.visit(definition) }
-        groups = new Hash()
+        let groups = new Hash()
         state.components.each do |component|
-          first = component.fetch(0)
-          recursive = component.size > 1 || calls.fetch(first.name).any? { |callee| callee.name == first.name }
+          let first = component.fetch(0)
+          let recursive = component.size > 1 || calls.fetch(first.name).any? { |callee| callee.name == first.name }
           if recursive
-            ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
+            let ordered = definitions.select { |definition| component.any? { |member| member.name == definition.name } }
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
@@ -49,8 +49,8 @@ module Roupe
         statements.each do |statement|
           case statement
           when AST::AssertNode
-            lemma_use = statement.lemma
-            callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
+            let lemma_use = statement.lemma
+            let callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
             if callee
               found << callee
             end

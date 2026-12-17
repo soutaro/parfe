@@ -14,7 +14,7 @@ module Roupe
       # What the check of the task finds
       def check(task)
         @solver.forget
-        checker = Checker.new(@definitions.fresh, @solver)
+        let checker = new Checker(@definitions.fresh, @solver)
         checker.check_task(task)
         checker.outcome
       end
@@ -40,25 +40,25 @@ module Roupe
 
       # The outcomes of the tasks, in their order
       def check(tasks)
-        results = Ractor::Port.new
-        workers = start(tasks, results)
+        let results = new Ractor::Port()
+        let workers = start(tasks, results)
         # The tasks that take long are the first, so that the last ones that the workers take are small
-        waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
-        inboxes = new Hash()
-        outcomes = new Hash()
+        let waiting = tasks.each_index.sort_by { |index| [-tasks.fetch(index).size, index] }
+        let inboxes = new Hash()
+        let outcomes = new Hash()
         # The workers that have not been sent nil, after which a worker stops Z3 and ends
-        running = workers.size
+        var running = workers.size
         while running > 0
-          message = results.receive
+          let message = results.receive
           case message
           when Ready
             inboxes[message.worker] = message.inbox
-            task = waiting.shift
+            let task = waiting.shift
             give(message.inbox, task)
             running -= task ? 0 : 1
           when Done
             outcomes[message.index] = message.outcome
-            task = waiting.shift
+            let task = waiting.shift
             give(inboxes.fetch(message.worker), task)
             running -= task ? 0 : 1
           when Failed
@@ -73,15 +73,15 @@ module Roupe
       # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
       # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
       def self.work(definitions, tasks, results, number)
-        inbox = Ractor::Port.new
+        let inbox = new Ractor::Port()
         begin
-          solver = SMT::Solver.new
+          let solver = new SMT::Solver()
           begin
-            worker = Worker.new(definitions, solver)
-            results.send(Ready.new(worker: number, inbox: inbox))
-            index = inbox.receive
+            let worker = new Worker(definitions, solver)
+            results.send(new Ready(worker: number, inbox: inbox))
+            var index = inbox.receive
             while index
-              results.send(Done.new(worker: number, index: index, outcome: worker.check(tasks.fetch(index))))
+              results.send(new Done(worker: number, index: index, outcome: worker.check(tasks.fetch(index))))
               index = inbox.receive
             end
           ensure
@@ -92,7 +92,7 @@ module Roupe
           nil
         rescue StandardError => error
           # The Ractor that checks the tasks raises it
-          report(results, Failed.new(worker: number, error: error))
+          report(results, new Failed(worker: number, error: error))
         end
       end
 
@@ -108,11 +108,11 @@ module Roupe
       # The Ractors of the workers
       private def start(tasks, results)
         # Ruby warns once that the Ractors are experimental, which is not about the program that is checked
-        experimental = Warning[:experimental]
+        let experimental = Warning[:experimental]
         Warning[:experimental] = false
         begin
           @count.times.map do |number|
-            Ractor.new(@definitions, tasks, results, number) do |definitions, shared, port, index|
+            new Ractor(@definitions, tasks, results, number) do |definitions, shared, port, index|
               Workers.work(definitions, shared, port, index)
             end
           end

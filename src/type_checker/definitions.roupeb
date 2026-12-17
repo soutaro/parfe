@@ -45,8 +45,8 @@ module Roupe
 
       # The method of one of the overloads, with its declaration
       def overload(index)
-        nodes = overload_nodes
-        found = overloads[index]
+        let nodes = overload_nodes
+        let found = overloads[index]
         unless nodes && found
           return self
         end
@@ -55,11 +55,11 @@ module Roupe
 
       # The method as it is declared, without its body
       def outline
-        declared = node
+        let declared = node
         unless declared && declared.body
           return self
         end
-        with(node: declared.with(body: AST::ElidedNode.new(location: declared.location)))
+        with(node: declared.with(body: new AST::ElidedNode(location: declared.location)))
       end
     end
 
@@ -90,7 +90,7 @@ module Roupe
     LemmaDefinition = Data.define(:name, :node, :scopes) do
       # The lemma as it is stated, without its proof
       def outline
-        node.body ? with(node: node.with(body: AST::ElidedNode.new(location: node.location))) : self
+        node.body ? with(node: node.with(body: new AST::ElidedNode(location: node.location))) : self
       end
     end
 
@@ -140,9 +140,9 @@ module Roupe
 
       # A method of `def`, which is an overload of the method before it in `extern`
       def add_method(method, node)
-        methods = node.singleton ? @singleton_methods : @methods
-        existing = methods[method.name]
-        existing_node = existing ? existing.node : nil
+        let methods = node.singleton ? @singleton_methods : @methods
+        let existing = methods[method.name]
+        let existing_node = existing ? existing.node : nil
         if existing && node.body.nil? && existing_node && existing_node.body.nil?
           methods[method.name] = existing.with(overloads: (existing.overloads + method.overloads).freeze, overload_nodes: (existing.overload_nodes || [existing_node]) + [node])
         else
@@ -185,12 +185,12 @@ module Roupe
 
       # The instance type with its own type parameters
       def self_type
-        Types::ClassInstance.new(name: @name, arguments: @type_parameters.map { |parameter| Types::Variable.new(name: parameter.name) })
+        new Types::ClassInstance(name: @name, arguments: @type_parameters.map { |parameter| new Types::Variable(name: parameter.name) })
       end
 
       # The class as it is declared, with its methods without their bodies
       def outline
-        definition = dup
+        let definition = dup
         definition.elide
         Ractor.make_shareable(definition)
       end
@@ -214,7 +214,7 @@ module Roupe
     class Definitions
       # `linkage` has the methods of the implementations for their declarations in the specifications
       def self.build(environment, programs, linkage = Linker::Linkage.new)
-        definitions = Definitions.new(environment, linkage)
+        let definitions = new Definitions(environment, linkage)
         programs.each { |program| definitions.declare(program.statements, [], definitions.top_scopes) }
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
@@ -256,7 +256,7 @@ module Roupe
         unless private_type?(name)
           return true
         end
-        namespace = name.take(name.size - 1)
+        let namespace = name.take(name.size - 1)
         scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
@@ -287,11 +287,11 @@ module Roupe
       # The measure of the name, which is looked up like a type alias: in each namespace and then in its imports
       def resolve_measure(name, scopes)
         scopes.each do |scope|
-          path = scope.namespace + [name]
+          let path = scope.namespace + [name]
           if @measures.key?(path)
             return @measures[path]
           end
-          imported = scope.imports[name]
+          let imported = scope.imports[name]
           if imported && @measures.key?(imported)
             return @measures[imported]
           end
@@ -311,11 +311,11 @@ module Roupe
       # The lemma of the name, which is looked up as a measure is
       def resolve_lemma(name, scopes)
         scopes.each do |scope|
-          path = scope.namespace + [name]
+          let path = scope.namespace + [name]
           if @lemmas.key?(path)
             return @lemmas[path]
           end
-          imported = scope.imports[name]
+          let imported = scope.imports[name]
           if imported && @lemmas.key?(imported)
             return @lemmas[imported]
           end
@@ -324,18 +324,18 @@ module Roupe
       end
 
       def top_scopes
-        [Environment::Scope.new(namespace: [], imports: {})].freeze
+        [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
       def error(message, location)
-        @diagnostics << Diagnostic.new(message: message, location: location)
+        @diagnostics << new Diagnostic(message: message, location: location)
       end
 
       # The definitions of the same declarations with no error reported: they report the errors of the types that are
       # read with them, those that are reported here too. So what a check that begins with them finds is what it finds
       # whatever was checked before it.
       def fresh
-        definitions = dup
+        let definitions = dup
         definitions.restart
         definitions
       end
@@ -346,7 +346,7 @@ module Roupe
         @expanded = new Hash()
         @diagnostics = new Array()
         if @difference_subtyping
-          @difference_subtyping = Subtyping.new(self)
+          @difference_subtyping = new Subtyping(self)
         end
       end
 
@@ -361,7 +361,7 @@ module Roupe
         Ractor.make_shareable(@lemmas)
         Ractor.make_shareable(@constants)
         Ractor.make_shareable(@private_types)
-        @self_givers = Ractor.make_shareable(SelfGivers.new(self).classes)
+        @self_givers = Ractor.make_shareable(new SelfGivers(self).classes)
       end
 
       # The definitions of the declarations only, with no error reported: the methods are without their bodies and the
@@ -369,14 +369,14 @@ module Roupe
       # whose methods give `self`, is as it was read. The check of a body or of a proof reads them and the code that
       # it checks, so what it finds is the same whatever the other bodies and proofs are.
       def outline
-        definitions = dup
+        let definitions = dup
         definitions.elide
         definitions
       end
 
       # The bodies and the proofs are left out, with the links to them
       def elide
-        @linkage = Ractor.make_shareable(Linker::Linkage.new)
+        @linkage = Ractor.make_shareable(new Linker::Linkage())
         @classes = Ractor.make_shareable(@classes.transform_values { |definition| definition.outline })
         @lemmas = Ractor.make_shareable(@lemmas.transform_values { |lemma_definition| lemma_definition.outline })
         restart
@@ -392,7 +392,7 @@ module Roupe
       # --- The first pass: the names and the type parameters
 
       def declare(statements, namespace, scopes)
-        current = scopes
+        var current = scopes
         statements.body.each do |statement|
           case statement
           when AST::ImportNode
@@ -406,32 +406,32 @@ module Roupe
           when AST::InterfaceNode
             declare_class(namespace + [statement.name], :interface, statement.visibility, statement.type_parameters, statement.body, current)
           when AST::TypeAliasNode
-            name = namespace + [statement.name]
+            let name = namespace + [statement.name]
             if Parser::SPEC_TYPES.include?(statement.name.to_s)
               error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
             end
             if statement.visibility != :public
               @private_types[name] = true
             end
-            @aliases[name] = AliasDefinition.new(
+            @aliases[name] = new AliasDefinition(
               name: name, type_parameters: statement.type_parameters.map { |parameter| parameter.name }, node: statement, scopes: current
             )
           when AST::MeasureNode
-            name = namespace + [statement.name]
+            let name = namespace + [statement.name]
             if @measures.key?(name) || @aliases.key?(name) || @lemmas.key?(name)
               error("`#{name.join("::")}` is already declared", statement.name_location)
             else
-              @measures[name] = MeasureDefinition.new(name: name, node: statement, scopes: current)
+              @measures[name] = new MeasureDefinition(name: name, node: statement, scopes: current)
             end
           when AST::LemmaNode
             # The lemma of a specification is the one with the proof of the implementation, which is not declared again
             unless @linkage.linked?(statement)
-              name = namespace + [statement.name]
+              let name = namespace + [statement.name]
               if @measures.key?(name) || @lemmas.key?(name)
                 error("`#{name.join("::")}` is already declared", statement.name_location)
               else
-                node = @linkage.implementation(statement) || statement
-                @lemmas[name] = LemmaDefinition.new(name: name, node: node, scopes: current)
+                let node = @linkage.implementation(statement) || statement
+                @lemmas[name] = new LemmaDefinition(name: name, node: node, scopes: current)
               end
             end
           when AST::ExternNode
@@ -441,32 +441,32 @@ module Roupe
       end
 
       private def declare_class(name, kind, visibility, parameters, body, scopes)
-        definition = @classes[name] || ClassDefinition.new(name, kind)
+        let definition = @classes[name] || new ClassDefinition(name, kind)
         @classes[name] = definition
         if visibility != :public
           @private_types[name] = true
         end
         if definition.type_parameters.empty? && !parameters.empty?
           # The bounds are resolved in the second pass, when every name is known
-          definition.type_parameters = parameters.map { |parameter| TypeParameter.new(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
+          definition.type_parameters = parameters.map { |parameter| new TypeParameter(name: parameter.name, variance: parameter.variance, upper_bound: nil) }
         end
         declare(body, name, inner_scopes(name, scopes))
       end
 
       def inner_scopes(name, scopes)
-        ([Environment::Scope.new(namespace: name, imports: {})] + scopes).freeze
+        ([new Environment::Scope(namespace: name, imports: {})] + scopes).freeze
       end
 
       # `import A::B` adds `B` to the innermost scope
       def with_import(node, scopes)
-        names, absolute = constant_names(node.namespace)
-        base = @environment.resolve(names, absolute, scopes)
+        let names, absolute = constant_names(node.namespace)
+        let base = @environment.resolve(names, absolute, scopes)
         unless base
           return scopes
         end
-        imports = scopes.fetch(0).imports.dup
+        let imports = scopes.fetch(0).imports.dup
         node.names.each do |imported|
-          path = base + [imported.name]
+          let path = base + [imported.name]
           if @environment.declaration(path) || @aliases.key?(path) || @measures.key?(path) || @lemmas.key?(path)
             imports[imported.alias_name || imported.name] = path
           end
@@ -476,8 +476,8 @@ module Roupe
 
       # The names of `A::B` and whether it starts with `::`
       def constant_names(node)
-        names = new Array()
-        current = node
+        let names = new Array()
+        var current = node
         while current.is_a?(AST::ConstantPathNode)
           names.unshift(current.name)
           current = current.parent
@@ -492,7 +492,7 @@ module Roupe
       # --- The second pass: the members
 
       def define(statements, scopes)
-        current = scopes
+        var current = scopes
         statements.body.each do |statement|
           case statement
           when AST::ImportNode
@@ -512,20 +512,20 @@ module Roupe
           when AST::ConstantWriteNode
             @constants[current.fetch(0).namespace + [statement.name]] = constant_type(statement, current)
           when AST::ConstantDeclarationNode
-            @constants[current.fetch(0).namespace + [statement.name]] = resolve(statement.type, TypeContext.new(scopes: current, variables: []))
+            @constants[current.fetch(0).namespace + [statement.name]] = resolve(statement.type, new TypeContext(scopes: current, variables: []))
           end
         end
       end
 
       private def define_class(node, scopes)
-        name = scopes.fetch(0).namespace + [node.name]
-        definition = @classes.fetch(name)
-        superclass = node.superclass
+        let name = scopes.fetch(0).namespace + [node.name]
+        let definition = @classes.fetch(name)
+        let superclass = node.superclass
         if superclass
           # The type parameters of the class are seen in the superclass, but not the names in the class
-          context = TypeContext.new(scopes: scopes, variables: definition.type_parameters.map { |parameter| parameter.name })
-          resolved = resolve(superclass, context)
-          inherited = resolved.is_a?(Types::ClassInstance) ? @classes[resolved.name] : nil
+          let context = new TypeContext(scopes: scopes, variables: definition.type_parameters.map { |parameter| parameter.name })
+          let resolved = resolve(superclass, context)
+          let inherited = resolved.is_a?(Types::ClassInstance) ? @classes[resolved.name] : nil
           if inherited && inherited.kind == :data
             # Two values of a `data` with the same fields are the same value, which they are not with what a class adds
             error("`#{resolved}` is a `data`, and a class does not inherit from one", superclass.location)
@@ -539,9 +539,9 @@ module Roupe
       end
 
       private def define_namespace(name, parameters, body, scopes)
-        path = scopes.fetch(0).namespace + [name]
-        definition = @classes.fetch(path)
-        inner = inner_scopes(path, scopes)
+        let path = scopes.fetch(0).namespace + [name]
+        let definition = @classes.fetch(path)
+        let inner = inner_scopes(path, scopes)
         define_bounds(definition, parameters, inner)
         define_members(definition, body, inner)
       end
@@ -551,27 +551,27 @@ module Roupe
         if parameters.empty?
           return
         end
-        context = TypeContext.new(scopes: scopes, variables: parameters.map { |parameter| parameter.name })
+        let context = new TypeContext(scopes: scopes, variables: parameters.map { |parameter| parameter.name })
         definition.type_parameters = type_parameters(parameters, context)
       end
 
       # The type parameters with their upper bounds, which can refer to the parameters. A parameter whose bound is the
       # parameter itself, through the bounds of the others, has no bound.
       private def type_parameters(nodes, context)
-        bounds = new Hash()
+        let bounds = new Hash()
         nodes.each do |node|
-          bound = node.upper_bound
+          let bound = node.upper_bound
           if bound
             bounds[node.name] = resolve(bound, context)
           end
         end
         nodes.map do |node|
-          reached = [node.name]
-          seen = new Array()
-          circular = false
+          var reached = [node.name]
+          let seen = new Array()
+          var circular = false
           until reached.empty?
-            nexts = reached.flat_map do |name|
-              bound = bounds[name]
+            let nexts = reached.flat_map do |name|
+              let bound = bounds[name]
               bound ? bound_variables(bound) : []
             end
             circular ||= nexts.include?(node.name)
@@ -581,7 +581,7 @@ module Roupe
           if circular
             error("the upper bound of `#{node.name}` is `#{node.name}` itself", node.location)
           end
-          TypeParameter.new(name: node.name, variance: node.variance, upper_bound: circular ? nil : bounds[node.name])
+          new TypeParameter(name: node.name, variance: node.variance, upper_bound: circular ? nil : bounds[node.name])
         end
       end
 
@@ -602,27 +602,27 @@ module Roupe
       end
 
       private def define_data(node, scopes)
-        name = scopes.fetch(0).namespace + [node.name]
-        definition = @classes.fetch(name)
-        definition.superclass = Types::ClassInstance.new(name: [:Data], arguments: [])
-        inner = inner_scopes(name, scopes)
+        let name = scopes.fetch(0).namespace + [node.name]
+        let definition = @classes.fetch(name)
+        definition.superclass = new Types::ClassInstance(name: [:Data], arguments: [])
+        let inner = inner_scopes(name, scopes)
         define_bounds(definition, node.type_parameters, inner)
-        context = TypeContext.new(scopes: inner, variables: definition.type_parameters.map { |parameter| parameter.name })
-        required_keywords = new Hash()
-        optional_keywords = new Hash()
+        let context = new TypeContext(scopes: inner, variables: definition.type_parameters.map { |parameter| parameter.name })
+        let required_keywords = new Hash()
+        let optional_keywords = new Hash()
         if node.new_visibility == :private
           definition.private_new = true
         end
         node.fields.each do |field|
-          field_type = resolve(field.type, context)
+          let field_type = resolve(field.type, context)
           if field.visibility == :public
             check_public_signature(name, "field `#{field.name}`", [field_type], field.location)
           end
           definition.define_method(method_with_type(field.name, name, false, field.visibility, simple_method([], field_type)).with(attribute: field.name))
           # A field of a type that has nil as it is written is nil where `new` does not give it, as the Ruby has it. One
           # of an alias of such a type is given, as the Ruby, which does not read the alias, needs it.
-          optional = !field.value.nil? || AST::Types.nilable?(field.type)
-          definition.add_field(FieldDefinition.new(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional))
+          let optional = !field.value.nil? || AST::Types.nilable?(field.type)
+          definition.add_field(new FieldDefinition(name: field.name, type: field_type, visibility: field.visibility, default: field.value, optional: optional))
           if optional
             optional_keywords[field.name] = field_type
           else
@@ -630,20 +630,20 @@ module Roupe
           end
         end
         # `new Point(x: 1, y: 2)` calls `initialize` with keywords only
-        parameters = Parameters.new(
+        let parameters = new Parameters(
           requireds: [], optionals: [], rest: nil, required_keywords: required_keywords, optional_keywords: optional_keywords, keyword_rest: nil
         )
-        constructor = MethodType.new(type_parameters: [], parameters: parameters, block: nil, return_type: Types::Void.new, raises: [])
+        let constructor = new MethodType(type_parameters: [], parameters: parameters, block: nil, return_type: new Types::Void(), raises: [])
         definition.define_method(method_with_type(:initialize, name, false, :public, constructor))
-        with_parameters = parameters.with(required_keywords: {}, optional_keywords: required_keywords.merge(optional_keywords))
-        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: Types::SelfType.new)))
+        let with_parameters = parameters.with(required_keywords: {}, optional_keywords: required_keywords.merge(optional_keywords))
+        definition.define_method(method_with_type(:with, name, false, :public, constructor.with(parameters: with_parameters, return_type: new Types::SelfType())))
         define_members(definition, node.body, inner)
       end
 
       private def define_extension(node, scopes)
-        names = node.type.path
-        path = @environment.resolve(names, node.type.absolute, scopes)
-        definition = path ? @classes[path] : nil
+        let names = node.type.path
+        let path = @environment.resolve(names, node.type.absolute, scopes)
+        let definition = path ? @classes[path] : nil
         unless path && definition
           error("cannot find `#{names.join("::")}`", node.type.location)
           return
@@ -653,11 +653,11 @@ module Roupe
 
       # The methods, the instance variables, and the other members in the body of a class or a module
       private def define_members(definition, body, scopes)
-        current = scopes
-        variables = definition.type_parameters.map { |parameter| parameter.name }
-        attributes = new Array()
+        var current = scopes
+        let variables = definition.type_parameters.map { |parameter| parameter.name }
+        let attributes = new Array()
         body.body.each do |statement|
-          context = TypeContext.new(scopes: current, variables: variables)
+          let context = new TypeContext(scopes: current, variables: variables)
           case statement
           when AST::ImportNode
             current = with_import(statement, current)
@@ -666,46 +666,46 @@ module Roupe
             if @linkage.linked?(statement)
               next
             end
-            method = method_definition(statement, definition.name, context)
+            let method = method_definition(statement, definition.name, context)
             if statement.modifier == :redefine
               definition.redefines = true
             end
-            implementation = @linkage.implementation(statement)
+            let implementation = @linkage.implementation(statement)
             if implementation
               definition.add_method(method.with(node: implementation), implementation)
             else
               definition.add_method(method, statement)
             end
           when AST::InstanceVariableDeclarationNode
-            definition.add_instance_variable(InstanceVariable.new(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
+            definition.add_instance_variable(new InstanceVariable(name: statement.name, kind: statement.kind, type: resolve(statement.type, context)))
           when AST::InvariantNode
-            definition.add_invariant(Invariant.new(node: statement, type_context: context))
+            definition.add_invariant(new Invariant(node: statement, type_context: context))
           when AST::ConstraintNode
-            definition.add_constraint(Constraint.new(node: statement, type_context: context))
+            definition.add_constraint(new Constraint(node: statement, type_context: context))
           when AST::ModelNode
-            existing = definition.models[statement.name]
+            let existing = definition.models[statement.name]
             if existing && existing.type
               error("the model `#{statement.name}` is already declared", statement.name_location)
             else
-              declared = resolve(statement.type, context)
-              definition.set_model(existing ? existing.with(type: declared, location: statement.name_location) : Model.new(name: statement.name, type: declared, location: statement.name_location))
+              let declared = resolve(statement.type, context)
+              definition.set_model(existing ? existing.with(type: declared, location: statement.name_location) : new Model(name: statement.name, type: declared, location: statement.name_location))
             end
           when AST::ModelValueNode
-            existing = definition.models[statement.name]
+            let existing = definition.models[statement.name]
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else
-              definition.set_model(existing ? existing.with(variable: statement.variable) : Model.new(name: statement.name, variable: statement.variable, location: statement.name_location))
+              definition.set_model(existing ? existing.with(variable: statement.variable) : new Model(name: statement.name, variable: statement.variable, location: statement.name_location))
             end
           when AST::MixNode
-            mixed = resolve(statement.type, context)
+            let mixed = resolve(statement.type, context)
             if mixed.is_a?(Types::ClassInstance)
-              definition.add_mixin(Mixin.new(kind: statement.kind, type: mixed))
+              definition.add_mixin(new Mixin(kind: statement.kind, type: mixed))
             else
               error("only a module can be mixed: `#{mixed}`", statement.type.location)
             end
           when AST::ImplementsNode
-            implemented = resolve(statement.type, context)
+            let implemented = resolve(statement.type, context)
             if implemented.is_a?(Types::Interface)
               definition.add_implements(implemented)
             else
@@ -736,14 +736,14 @@ module Roupe
       # A model is declared with its type, and is the value of an instance variable of this type
       # The differences, which read the ancestors of the classes, are checked after the definitions
       def check_differences
-        @difference_subtyping = Subtyping.new(self)
+        @difference_subtyping = new Subtyping(self)
         @differences.each { |difference, location| check_difference(difference, location) }
         @differences.clear
       end
 
       private def check_difference(difference, location)
         @checking_difference = true
-        message = difference(difference, [difference]).fetch(1)
+        let message = difference(difference, [difference]).fetch(1)
         if message
           error(message, location)
         end
@@ -756,35 +756,35 @@ module Roupe
       # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
       # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
       private def difference(subject, expanding)
-        ty = subject.arguments.fetch(0)
-        removed = subject.arguments.fetch(1)
-        members = flat_members(ty, expanding)
-        taken = flat_members(removed, expanding)
+        let ty = subject.arguments.fetch(0)
+        let removed = subject.arguments.fetch(1)
+        let members = flat_members(ty, expanding)
+        let taken = flat_members(removed, expanding)
         unless members && taken
-          return [Types::Invalid.new, "`#{subject}` is a member of itself", true]
+          return [new Types::Invalid(), "`#{subject}` is a member of itself", true]
         end
         if (members + taken).any? { |member| member.is_a?(Types::Invalid) }
-          return [Types::Invalid.new, nil, false]
+          return [new Types::Invalid(), nil, false]
         end
         taken.each do |member|
           unless member.is_a?(Types::ClassInstance) || member.is_a?(Types::Nil) || member.is_a?(Types::Literal) || member.is_a?(Types::Bool)
-            return [Types::Invalid.new, "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false]
+            return [new Types::Invalid(), "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false]
           end
         end
-        subtyping = @difference_subtyping || Subtyping.new(self)
-        kept = new Array()
+        let subtyping = @difference_subtyping || new Subtyping(self)
+        let kept = new Array()
         members.each do |member|
-          classes = value_classes(member, subtyping)
+          let classes = value_classes(member, subtyping)
           unless classes
-            return [Types::Invalid.new, "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false]
+            return [new Types::Invalid(), "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false]
           end
-          inside = false
+          var inside = false
           taken.each do |away|
             case removal(member, classes, away, subtyping)
             when :all
               inside = true
             when :some
-              return [Types::Invalid.new, "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false]
+              return [new Types::Invalid(), "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false]
             end
           end
           unless inside
@@ -801,17 +801,17 @@ module Roupe
           if expanding.include?(subject)
             return nil
           end
-          inner = expanding + [subject]
+          let inner = expanding + [subject]
           if subject.name == Types::DIFFERENCE
-            split = difference(subject, inner)
+            let split = difference(subject, inner)
             # The error of a difference that is not a cycle is reported where it is written
             return split.fetch(2) ? nil : flat_members(split.fetch(0), inner)
           end
           flat_members(expand(subject), inner)
         when Types::Union
-          members = new Array()
+          let members = new Array()
           subject.types.each do |member|
-            found = flat_members(member, expanding)
+            let found = flat_members(member, expanding)
             unless found
               return nil
             end
@@ -831,19 +831,19 @@ module Roupe
         when Types::ClassInstance
           [member]
         when Types::Nil
-          [Types::ClassInstance.new(name: [:NilClass], arguments: [])]
+          [new Types::ClassInstance(name: [:NilClass], arguments: [])]
         when Types::Bool
-          [Types::ClassInstance.new(name: [:TrueClass], arguments: []), Types::ClassInstance.new(name: [:FalseClass], arguments: [])]
+          [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])]
         when Types::Literal
           [subtyping.literal_class(member)]
         when Types::Tuple
-          [Types::ClassInstance.new(name: [:Array], arguments: [])]
+          [new Types::ClassInstance(name: [:Array], arguments: [])]
         when Types::Record
-          [Types::ClassInstance.new(name: [:Hash], arguments: [])]
+          [new Types::ClassInstance(name: [:Hash], arguments: [])]
         when Types::Function
-          [Types::ClassInstance.new(name: [:Proc], arguments: [])]
+          [new Types::ClassInstance(name: [:Proc], arguments: [])]
         when Types::ClassSingleton
-          [Types::ClassInstance.new(name: [:Class], arguments: [])]
+          [new Types::ClassInstance(name: [:Class], arguments: [])]
         when Types::Refinement
           value_classes(member.base, subtyping)
         end
@@ -851,53 +851,54 @@ module Roupe
 
       # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
       private def removal(member, classes, away, subtyping)
-        base = member.is_a?(Types::Refinement) ? member.base : member
-        case away
-        when Types::Literal
-          if base.is_a?(Types::Literal)
-            return base.value == away.value ? :all : :none
+        let base = member.is_a?(Types::Refinement) ? member.base : member
+        let away_classes =
+          case away
+          when Types::Literal
+            if base.is_a?(Types::Literal)
+              return base.value == away.value ? :all : :none
+            end
+            if base.is_a?(Types::Bool) && (away.value == true || away.value == false)
+              return :some
+            end
+            let inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
+            return inherits ? :some : :none
+          when Types::Nil
+            [new Types::ClassInstance(name: [:NilClass], arguments: [])]
+          when Types::Bool
+            if base.is_a?(Types::Literal) && (base.value == true || base.value == false)
+              return :all
+            end
+            [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])]
+          else
+            [away]
           end
-          if base.is_a?(Types::Bool) && (away.value == true || away.value == false)
-            return :some
-          end
-          inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
-          return inherits ? :some : :none
-        when Types::Nil
-          away_classes = [Types::ClassInstance.new(name: [:NilClass], arguments: [])]
-        when Types::Bool
-          if base.is_a?(Types::Literal) && (base.value == true || base.value == false)
-            return :all
-          end
-          away_classes = [Types::ClassInstance.new(name: [:TrueClass], arguments: []), Types::ClassInstance.new(name: [:FalseClass], arguments: [])]
-        else
-          away_classes = [away]
-        end
         # A value is of one of the classes: it is taken where an ancestor of its class is taken away, and an object of a
         # class that has both as ancestors is some of the values
         if base.is_a?(Types::Literal)
           return classes.all? { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } } ? :all : :none
         end
-        taken_count = classes.count { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } }
+        let taken_count = classes.count { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } }
         if taken_count == classes.size
           return :all
         end
         if taken_count > 0
           return :some
         end
-        shared = away_classes.any? do |taken|
+        let shared = away_classes.any? do |taken|
           classes.any? { |each_class| sharing_class?(each_class, taken, subtyping) }
         end
         shared ? :some : :none
       end
 
       private def ancestor_names(subject, subtyping)
-        subtyping.supertypes(Types::ClassInstance.new(name: subject.name, arguments: [])).map { |ancestor| ancestor.name }
+        subtyping.supertypes(new Types::ClassInstance(name: subject.name, arguments: [])).map { |ancestor| ancestor.name }
       end
 
       # Whether a class of the program has both as ancestors
       private def sharing_class?(left, right, subtyping)
-        ([right] + @classes.keys.map { |name| Types::ClassInstance.new(name: name, arguments: []) }).any? do |candidate|
-          names = ancestor_names(candidate, subtyping)
+        ([right] + @classes.keys.map { |name| new Types::ClassInstance(name: name, arguments: []) }).any? do |candidate|
+          let names = ancestor_names(candidate, subtyping)
           names.include?(left.name) && names.include?(right.name)
         end
       end
@@ -905,16 +906,16 @@ module Roupe
       def check_models
         @classes.each_value do |definition|
           definition.models.each_value do |declared_model|
-            name = declared_model.variable
-            declared = declared_model.type
-            variable = name ? definition.instance_variables[name] : nil
+            let name = declared_model.variable
+            let declared = declared_model.type
+            let variable = name ? definition.instance_variables[name] : nil
             if definition.methods.key?(declared_model.name)
               error("`#{declared_model.name}` is a method of `#{definition.name.join("::")}`, and a model has another name", declared_model.location)
             elsif declared.nil?
               error("the model `#{declared_model.name}` is not declared: `model #{declared_model.name} :: T`", declared_model.location)
             elsif name.nil?
               # A model of a class of `extern` is of the state of its objects, as the elements of an `Array`
-              declaration = @environment.declaration(definition.name)
+              let declaration = @environment.declaration(definition.name)
               unless declaration && declaration.extern
                 error("the model `#{declared_model.name}` has no instance variable: `model #{declared_model.name} = @#{declared_model.name}`", declared_model.location)
               end
@@ -947,13 +948,13 @@ module Roupe
 
       # The instance variable of the model of the class, or nil when the class has no model of the name
       def model_variable(path, name)
-        definition = @classes[path]
+        var definition = @classes[path]
         while definition
-          declared_model = definition.models[name]
+          let declared_model = definition.models[name]
           if declared_model
             return declared_model.variable
           end
-          superclass = definition.superclass
+          let superclass = definition.superclass
           definition = superclass ? @classes[superclass.name] : nil
         end
         nil
@@ -966,19 +967,19 @@ module Roupe
             error("the arguments of `#{call.name}` are symbols", argument.location)
             next
           end
-          variable = definition.instance_variables[:"@#{argument.value}"]
+          let variable = definition.instance_variables[:"@#{argument.value}"]
           unless variable
             error("`@#{argument.value}` is not declared", argument.location)
             next
           end
           if call.name == :attr_reader || call.name == :attr_accessor
-            reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], reading(variable.type)))
+            let reader = method_with_type(argument.value, definition.name, false, :public, simple_method([], reading(variable.type)))
             check_declared_attribute(definition, reader, argument)
             definition.define_method(reader.with(attribute: variable.name))
           end
           if call.name == :attr_writer || call.name == :attr_accessor
             # The writer stores its argument, which is a new object for an instance variable of `own T`
-            writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)], reading(variable.type)))
+            let writer = method_with_type(:"#{argument.value}=", definition.name, false, :public, simple_method([taking(variable.type)], reading(variable.type)))
             check_declared_attribute(definition, writer, argument)
             definition.define_method(writer.with(attribute: variable.name))
           end
@@ -1000,41 +1001,41 @@ module Roupe
 
       # A reader or a writer that a specification declares has the type of its declaration
       private def check_declared_attribute(definition, attribute, argument)
-        declared = definition.methods[attribute.name]
-        node = declared ? declared.node : nil
+        let declared = definition.methods[attribute.name]
+        let node = declared ? declared.node : nil
         if declared && node && node.body.nil? && declared.overloads != attribute.overloads
           error("`#{attribute.name}` is `#{node.location.text}` in the specification, and `#{argument.location.text}` is not of this type", argument.location)
         end
       end
 
       private def method_with_type(name, owner, singleton, visibility, method_type)
-        MethodDefinition.new(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type].freeze, node: nil)
+        new MethodDefinition(name: name, owner: owner, singleton: singleton, visibility: visibility, overloads: [method_type].freeze, node: nil)
       end
 
       # A method with positional parameters and no block
       def simple_method(requireds, return_type)
-        parameters = Parameters.new(requireds: requireds, optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
-        MethodType.new(type_parameters: [], parameters: parameters, block: nil, return_type: return_type, raises: [])
+        let parameters = new Parameters(requireds: requireds, optionals: [], rest: nil, required_keywords: {}, optional_keywords: {}, keyword_rest: nil)
+        new MethodType(type_parameters: [], parameters: parameters, block: nil, return_type: return_type, raises: [])
       end
 
       private def method_definition(node, owner, context)
-        inner = context.with(variables: context.variables + node.type_parameters.map { |parameter| parameter.name })
-        type_parameters = type_parameters(node.type_parameters, inner)
-        return_type = node.return_type
+        let inner = context.with(variables: context.variables + node.type_parameters.map { |parameter| parameter.name })
+        let type_parameters = type_parameters(node.type_parameters, inner)
+        let return_type = node.return_type
         unless return_type
           error("the method needs its return type: `def #{node.name} → T`", node.name_location)
         end
-        method_type = MethodType.new(
+        let method_type = new MethodType(
           type_parameters: type_parameters,
           parameters: parameters_type(node.parameters, inner),
           block: block_type(node, inner),
-          return_type: return_type ? resolve(return_type, inner) : Types::Invalid.new,
+          return_type: return_type ? resolve(return_type, inner) : new Types::Invalid(),
           raises: raised_types(node).map { |exception| resolve(exception, inner) }
         )
         if node.visibility == :public
           check_public_signature(owner, "method `#{node.name}`", method_types(method_type), node.name_location)
         end
-        MethodDefinition.new(
+        new MethodDefinition(
           name: node.name, owner: owner, singleton: node.singleton, visibility: node.visibility, overloads: [method_type].freeze, node: node,
           type_context: inner
         )
@@ -1046,12 +1047,12 @@ module Roupe
       end
 
       private def parameters_type(node, context)
-        requireds = new Array()
-        optionals = new Array()
-        rest = nil
-        required_keywords = new Hash()
-        optional_keywords = new Hash()
-        keyword_rest = nil
+        let requireds = new Array()
+        let optionals = new Array()
+        var rest = nil
+        let required_keywords = new Hash()
+        let optional_keywords = new Hash()
+        var keyword_rest = nil
         if node
           node.requireds.each do |parameter|
             if parameter.is_a?(AST::RequiredParameterNode)
@@ -1059,7 +1060,7 @@ module Roupe
             end
           end
           node.optionals.each { |parameter| optionals << parameter_type(parameter.type, parameter.name_location, context) }
-          rest_parameter = node.rest
+          let rest_parameter = node.rest
           if rest_parameter
             rest = element_type(parameter_type(rest_parameter.type, rest_parameter.name_location, context))
           end
@@ -1071,12 +1072,12 @@ module Roupe
               optional_keywords[parameter.name] = parameter_type(parameter.type, parameter.name_location, context)
             end
           end
-          keyword_rest_parameter = node.keyword_rest
+          let keyword_rest_parameter = node.keyword_rest
           if keyword_rest_parameter
             keyword_rest = value_type(parameter_type(keyword_rest_parameter.type, keyword_rest_parameter.name_location, context))
           end
         end
-        Parameters.new(
+        new Parameters(
           requireds: requireds,
           optionals: optionals,
           rest: rest,
@@ -1087,25 +1088,25 @@ module Roupe
       end
 
       private def block_type(definition, context)
-        node = definition.parameters
-        parameter = node ? node.block : nil
-        keeps = definition.contract.select { |clause| clause.is_a?(AST::KeepsNode) }
-        takes = definition.contract.select { |clause| clause.is_a?(AST::TakesNode) }
+        let node = definition.parameters
+        let parameter = node ? node.block : nil
+        let keeps = definition.contract.select { |clause| clause.is_a?(AST::KeepsNode) }
+        let takes = definition.contract.select { |clause| clause.is_a?(AST::TakesNode) }
         unless parameter
           keeps.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} keeps` is of", clause.block_location) }
           takes.each { |clause| error("`#{definition.name}` takes no block, which `#{clause.block} takes` is of", clause.block_location) }
           return nil
         end
-        block = parameter_type(parameter.type, parameter.name_location, context)
+        let block = parameter_type(parameter.type, parameter.name_location, context)
         # `&blk :: (λ() → void)?` is an optional block
-        members = block.is_a?(Types::Union) ? block.types : [block]
-        function = members.find { |member| member.is_a?(Types::Function) }
+        let members = block.is_a?(Types::Union) ? block.types : [block]
+        let function = members.find { |member| member.is_a?(Types::Function) }
         unless function.is_a?(Types::Function)
           error("the type of a block is a function: `&#{parameter.name} :: λ() → void`", parameter.name_location)
           return nil
         end
         check_takes(definition, parameter, function, takes)
-        Block.new(
+        new Block(
           function: function, required: !members.any? { |member| member.is_a?(Types::Nil) }, escaping: parameter.escaping,
           kept: kept_objects(definition, parameter, keeps)
         )
@@ -1120,7 +1121,7 @@ module Roupe
           elsif index > 0
             error("`#{clause.block} takes` is written once, with what each parameter of the block is given", clause.location)
           elsif clause.targets.size > function.parameters.size
-            count = function.parameters.size
+            let count = function.parameters.size
             error("`#{clause.block}` takes #{count} #{count == 1 ? "argument" : "arguments"}, and `#{clause.block} takes` gives #{clause.targets.size}", clause.location)
           end
         end
@@ -1128,7 +1129,7 @@ module Roupe
 
       # The objects of `blk keeps self, xs`, which the block of the method does not change each time it is called
       private def kept_objects(definition, parameter, keeps)
-        kept = new Array()
+        let kept = new Array()
         keeps.each do |clause|
           if clause.block != parameter.name
             error("the block of `#{definition.name}` is `#{parameter.name}`: write `#{parameter.name} keeps`", clause.block_location)
@@ -1139,7 +1140,7 @@ module Roupe
             next
           end
           clause.targets.each do |target|
-            found = kept_object(definition, target)
+            let found = kept_object(definition, target)
             if found.nil?
               error("`#{target.name}` is not a parameter of `#{definition.name}`, and `#{clause.block}` keeps `self` and the parameters", target.location)
             elsif kept.include?(found)
@@ -1154,25 +1155,25 @@ module Roupe
 
       private def kept_object(definition, target)
         if target.is_a?(AST::Spec::Self)
-          return KeptObject.new(name: :self, index: nil)
+          return new KeptObject(name: :self, index: nil)
         end
-        parameters = definition.parameters
+        let parameters = definition.parameters
         unless parameters
           return nil
         end
-        positional = parameters.requireds.select { |parameter| parameter.is_a?(AST::RequiredParameterNode) } + parameters.optionals
-        index = positional.index { |parameter| parameter.name == target.name }
+        let positional = parameters.requireds.select { |parameter| parameter.is_a?(AST::RequiredParameterNode) } + parameters.optionals
+        let index = positional.index { |parameter| parameter.name == target.name }
         if index
-          return KeptObject.new(name: target.name, index: index)
+          return new KeptObject(name: target.name, index: index)
         end
-        keyword = parameters.keywords.find { |parameter| parameter.name == target.name }
-        keyword ? KeptObject.new(name: target.name, index: nil) : nil
+        let keyword = parameters.keywords.find { |parameter| parameter.name == target.name }
+        keyword ? new KeptObject(name: target.name, index: nil) : nil
       end
 
       private def parameter_type(node, location, context)
         unless node
           error("the parameter needs its type: `#{location.text} :: T`", location)
-          return Types::Invalid.new
+          return new Types::Invalid()
         end
         resolve(node, context)
       end
@@ -1182,7 +1183,7 @@ module Roupe
         if array.is_a?(Types::ClassInstance) && array.name == [:Array] && array.arguments.size == 1
           array.arguments.fetch(0)
         else
-          Types::Unknown.new
+          new Types::Unknown()
         end
       end
 
@@ -1191,35 +1192,35 @@ module Roupe
         if hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && hash.arguments.size == 2
           hash.arguments.fetch(1)
         else
-          Types::Unknown.new
+          new Types::Unknown()
         end
       end
 
       # `MAX = 100 :: Integer`. A literal of a number, a string, a symbol, a regexp, `true`, or `false` tells the type,
       # and a string literal is frozen, as an interpolation is not.
       private def constant_type(node, scopes)
-        value = node.value
+        let value = node.value
         case value
         when AST::AnnotationNode
-          resolve(value.type, TypeContext.new(scopes: scopes, variables: []))
+          resolve(value.type, new TypeContext(scopes: scopes, variables: []))
         when AST::IntegerNode
-          Types::ClassInstance.new(name: [:Integer], arguments: [])
+          new Types::ClassInstance(name: [:Integer], arguments: [])
         when AST::FloatNode
-          Types::ClassInstance.new(name: [:Float], arguments: [])
+          new Types::ClassInstance(name: [:Float], arguments: [])
         when AST::StringNode
-          Types::ClassInstance.new(name: [:String], arguments: [], ownership: :frozen)
+          new Types::ClassInstance(name: [:String], arguments: [], ownership: :frozen)
         when AST::InterpolatedStringNode
-          written = value.parts.all?(AST::StringNode)
-          Types::ClassInstance.new(name: [:String], arguments: [], ownership: written ? :frozen : nil)
+          let written = value.parts.all?(AST::StringNode)
+          new Types::ClassInstance(name: [:String], arguments: [], ownership: written ? :frozen : nil)
         when AST::SymbolNode
-          Types::ClassInstance.new(name: [:Symbol], arguments: [])
+          new Types::ClassInstance(name: [:Symbol], arguments: [])
         when AST::RegularExpressionNode, AST::InterpolatedRegularExpressionNode
-          Types::ClassInstance.new(name: [:Regexp], arguments: [])
+          new Types::ClassInstance(name: [:Regexp], arguments: [])
         when AST::TrueNode, AST::FalseNode
-          Types::Bool.new
+          new Types::Bool()
         else
           error("the constant needs its type: `#{node.name} = ... :: T`", node.location)
-          Types::Invalid.new
+          new Types::Invalid()
         end
       end
 
@@ -1248,7 +1249,7 @@ module Roupe
         when AST::Types::Union
           Types.union(node.types.map { |member| resolve(member, context) })
         when AST::Types::Difference
-          difference = Types.difference(resolve(node.type, context), resolve(node.removed, context))
+          let difference = Types.difference(resolve(node.type, context), resolve(node.removed, context))
           if !@difference_subtyping
             @differences << [difference, node.location]
           elsif !@checking_difference
@@ -1257,41 +1258,41 @@ module Roupe
           end
           difference
         when AST::Types::Tuple
-          Types::Tuple.new(types: node.types.map { |member| resolve(member, context) })
+          new Types::Tuple(types: node.types.map { |member| resolve(member, context) })
         when AST::Types::Record
-          fields = new Hash()
+          let fields = new Hash()
           node.fields.each { |field| fields[field.name] = resolve(field.type, context) }
-          Types::Record.new(fields: fields)
+          new Types::Record(fields: fields)
         when AST::Types::Refinement
-          Types::Refinement.new(base: resolve(node.type, context), name: node.name, formula: node.formula, context: context)
+          new Types::Refinement(base: resolve(node.type, context), name: node.name, formula: node.formula, context: context)
         when AST::Types::Function
-          binding = node.self_type
-          Types::Function.new(
+          let binding = node.self_type
+          new Types::Function(
             parameters: node.parameters.map { |parameter| resolve(parameter, context) },
             self_type: binding ? resolve(binding, context) : nil,
             return_type: resolve(node.return_type, context),
             raises: node.raises.map { |exception| resolve(exception, context) }
           )
         when AST::Types::Literal
-          Types::Literal.new(value: node.value)
+          new Types::Literal(value: node.value)
         when AST::Types::Bool
-          Types::Bool.new
+          new Types::Bool()
         when AST::Types::Void
-          Types::Void.new
+          new Types::Void()
         when AST::Types::Unknown
-          Types::Unknown.new
+          new Types::Unknown()
         when AST::Types::Nil
-          Types::Nil.new
+          new Types::Nil()
         when AST::Types::Self
-          Types::SelfType.new
+          new Types::SelfType()
         else
-          Types::InstanceType.new
+          new Types::InstanceType()
         end
       end
 
       private def resolve_name(node, context)
-        resolved = resolve_plain_name(node, context)
-        ownership = node.ownership
+        let resolved = resolve_plain_name(node, context)
+        let ownership = node.ownership
         if ownership.nil?
           return resolved
         end
@@ -1312,33 +1313,33 @@ module Roupe
       end
 
       private def resolve_plain_name(node, context)
-        path = node.path
-        arguments = node.arguments.map { |argument| resolve(argument, context) }
+        let path = node.path
+        let arguments = node.arguments.map { |argument| resolve(argument, context) }
         if !node.absolute && path.size == 1 && context.variables.include?(path[0])
-          return Types::Variable.new(name: path.fetch(0))
+          return new Types::Variable(name: path.fetch(0))
         end
-        last = path[-1].to_s
+        let last = path[-1].to_s
         # A type of the specifications, as `seq⟨T⟩`, which `extern` declares in lower case
         if !node.absolute && path.size == 1 && Parser::SPEC_TYPES.include?(last)
-          spec = @environment.declaration(path)
+          let spec = @environment.declaration(path)
           if spec && spec.kind == :class
-            return Types::ClassInstance.new(name: path, arguments: arguments)
+            return new Types::ClassInstance(name: path, arguments: arguments)
           end
         end
         if last.match?(/\A[a-z_]/)
-          name = resolve_alias(path, node.absolute, context.scopes)
+          let name = resolve_alias(path, node.absolute, context.scopes)
           unless name
             error("cannot find the type `#{path.join("::")}`", node.location)
-            return Types::Invalid.new
+            return new Types::Invalid()
           end
           check_visible(name, node.location, context.scopes)
-          return Types::Alias.new(name: name, arguments: arguments)
+          return new Types::Alias(name: name, arguments: arguments)
         end
-        name = @environment.resolve(path, node.absolute, context.scopes)
-        declaration = name ? @environment.declaration(name) : nil
+        let name = @environment.resolve(path, node.absolute, context.scopes)
+        let declaration = name ? @environment.declaration(name) : nil
         unless name && declaration
           error("cannot find the type `#{path.join("::")}`", node.location)
-          return Types::Invalid.new
+          return new Types::Invalid()
         end
         check_visible(name, node.location, context.scopes)
         if @environment.internal?(name) && !@environment.implementation_source?(node.location.source)
@@ -1346,12 +1347,12 @@ module Roupe
         end
         case declaration.kind
         when :interface
-          Types::Interface.new(name: name, arguments: arguments)
+          new Types::Interface(name: name, arguments: arguments)
         when :constant
           error("`#{name.join("::")}` is a constant, not a type", node.location)
-          Types::Invalid.new
+          new Types::Invalid()
         else
-          Types::ClassInstance.new(name: name, arguments: arguments)
+          new Types::ClassInstance(name: name, arguments: arguments)
         end
       end
 
@@ -1366,7 +1367,7 @@ module Roupe
         if private_type?(owner)
           return
         end
-        hidden = types.flat_map { |member_type| Types.names(member_type) }.select { |name| private_type?(name) }.uniq
+        let hidden = types.flat_map { |member_type| Types.names(member_type) }.select { |name| private_type?(name) }.uniq
         unless hidden.empty?
           error("the public #{member} has the private type #{hidden.map { |name| "`#{name.join("::")}`" }.join(", ")}", location)
         end
@@ -1374,30 +1375,30 @@ module Roupe
 
       # The types in a method type
       private def method_types(method_type)
-        parameters = method_type.parameters
-        types = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
-        rest = parameters.rest
-        keyword_rest = parameters.keyword_rest
-        block = method_type.block
+        let parameters = method_type.parameters
+        let types = parameters.requireds + parameters.optionals + parameters.required_keywords.values + parameters.optional_keywords.values
+        let rest = parameters.rest
+        let keyword_rest = parameters.keyword_rest
+        let block = method_type.block
         types + (rest ? [rest] : []) + (keyword_rest ? [keyword_rest] : []) + (block ? [block.function] : []) + [method_type.return_type] + method_type.raises
       end
 
       # A type alias is looked up like a constant: in each namespace and then in its imports
       private def resolve_alias(path, absolute, scopes)
         if path.size > 1
-          namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
-          name = namespace ? namespace + [path.fetch(-1)] : nil
+          let namespace = @environment.resolve(path.take(path.size - 1), absolute, scopes)
+          let name = namespace ? namespace + [path.fetch(-1)] : nil
           return name && @aliases.key?(name) ? name : nil
         end
         if absolute
           return @aliases.key?(path) ? path : nil
         end
         scopes.each do |scope|
-          name = scope.namespace + path
+          let name = scope.namespace + path
           if @aliases.key?(name)
             return name
           end
-          imported = scope.imports[path.fetch(0)]
+          let imported = scope.imports[path.fetch(0)]
           if imported && @aliases.key?(imported)
             return imported
           end
@@ -1419,7 +1420,7 @@ module Roupe
         when Types::Tuple
           subject.with(types: subject.types.map { |member| taking(member) })
         when Types::Record
-          fields = new Hash()
+          let fields = new Hash()
           subject.fields.each { |name, field| fields[name] = taking(field) }
           subject.with(fields: fields)
         when Types::ClassInstance
@@ -1431,25 +1432,25 @@ module Roupe
 
       # The type of the alias, with its type arguments
       def expand(alias_type)
-        known = @expanded[alias_type]
+        let known = @expanded[alias_type]
         if known
           return known
         end
         if alias_type.name == Types::DIFFERENCE
-          expanded = difference(alias_type, [alias_type]).fetch(0)
+          let expanded = difference(alias_type, [alias_type]).fetch(0)
           # The ancestors of the classes are known after the definitions
           if @difference_subtyping
             @expanded.store(alias_type, expanded)
           end
           return expanded
         end
-        definition = @aliases.fetch(alias_type.name)
-        context = TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)
-        mapping = new Hash()
+        let definition = @aliases.fetch(alias_type.name)
+        let context = new TypeContext(scopes: definition.scopes, variables: definition.type_parameters)
+        let mapping = new Hash()
         definition.type_parameters.each_with_index do |parameter, index|
-          mapping[parameter] = alias_type.arguments[index] || Types::Unknown.new
+          mapping[parameter] = alias_type.arguments[index] || new Types::Unknown()
         end
-        expanded = Types.substitute(resolve(definition.node.type, context), mapping)
+        let expanded = Types.substitute(resolve(definition.node.type, context), mapping)
         @expanded.store(alias_type, expanded)
         expanded
       end
