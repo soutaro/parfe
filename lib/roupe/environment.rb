@@ -191,7 +191,7 @@ module Roupe
       nil
     end
 
-    private def collect(statements, namespace, extern, feature)
+    private def collect(statements, namespace, external, feature)
       statements.body.each do |statement|
         case statement
         when ::Roupe::AST::ClassNode
@@ -200,7 +200,7 @@ module Roupe
           if statement.superclass && !@superclasses.key?(path)
             @superclasses[path] = [statement.superclass, namespace]
           end
-          declare(path, :class, extern, feature, definition, statement.name_location)
+          declare(path, :class, external, feature, definition, statement.name_location)
           if statement.unchecked
             if @implementation && !@internal.key?(path)
               @diagnostics << ::Roupe::Diagnostic.new(
@@ -211,19 +211,19 @@ module Roupe
               @unchecked[path] = true
             end
           end
-          collect(statement.body, path, extern, feature)
+          collect(statement.body, path, external, feature)
         when ::Roupe::AST::ModuleNode
           path = namespace + [statement.name]
-          declare(path, :module, extern, feature, members?(statement.body), statement.name_location)
-          collect(statement.body, path, extern, feature)
+          declare(path, :module, external, feature, members?(statement.body), statement.name_location)
+          collect(statement.body, path, external, feature)
         when ::Roupe::AST::DataNode
           path = namespace + [statement.name]
-          declare(path, :data, extern, feature, true, statement.name_location)
-          collect(statement.body, path, extern, feature)
+          declare(path, :data, external, feature, true, statement.name_location)
+          collect(statement.body, path, external, feature)
         when ::Roupe::AST::InterfaceNode
-          declare(namespace + [statement.name], :interface, extern, feature, true, statement.name_location)
+          declare(namespace + [statement.name], :interface, external, feature, true, statement.name_location)
         when ::Roupe::AST::ConstantWriteNode, ::Roupe::AST::ConstantDeclarationNode
-          declare(namespace + [statement.name], :constant, extern, feature, true, statement.location)
+          declare(namespace + [statement.name], :constant, external, feature, true, statement.location)
         when ::Roupe::AST::ExternNode
           collect(statement.statements, namespace, true, statement.feature)
         when ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode
@@ -238,9 +238,9 @@ module Roupe
       end
     end
 
-    private def declare(path, kind, extern, feature, definition, location)
+    private def declare(path, kind, external, feature, definition, location)
       declaration = ::Roupe::Environment::Declaration.new(
-        path: path, kind: kind, extern: extern, feature: feature, definition: definition, location: location
+        path: path, kind: kind, extern: external, feature: feature, definition: definition, location: location
       )
       existing = @declarations[path]
       name = path.join("::")

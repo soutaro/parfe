@@ -35,15 +35,15 @@ module Roupe
     # The `location` of a heredoc is of `<<~EOS`, and `heredoc_location` of its body and of the line of `EOS`, which come
     # after the line of `<<~EOS`. It is nil for the other literals.
     StringNode = ::Data.define(:value, :location, :heredoc_location) do
-      def initialize(heredoc_location: nil, **fields)
-        super
+      def initialize(**fields)
+        super(heredoc_location: nil, **fields)
       end
     end
 
     # `"a#{b}c"`, `"a" "b"`, and a heredoc with interpolation. `parts` are `StringNode`s and `EmbeddedStatementsNode`s.
     InterpolatedStringNode = ::Data.define(:parts, :location, :heredoc_location) do
-      def initialize(heredoc_location: nil, **fields)
-        super
+      def initialize(**fields)
+        super(heredoc_location: nil, **fields)
       end
     end
 
@@ -269,8 +269,8 @@ module Roupe
     # `x :: Integer`, `private note :: String?`, and `taken = [] :: Array⟨Symbol⟩` in the header of `data`, whose
     # `value` is the default value of the field, a literal
     DataFieldNode = ::Data.define(:name, :type, :visibility, :value, :location) do
-      def initialize(value: nil, **fields)
-        super
+      def initialize(**fields)
+        super(value: nil, **fields)
       end
     end
 
@@ -299,8 +299,8 @@ module Roupe
       :name, :name_location, :singleton, :visibility, :modifier, :final, :pure, :trusted, :type_parameters,
       :type_parameters_location, :parameters, :return_type, :formula, :contract, :contract_location, :body, :location
     ) do
-      def initialize(formula: nil, **fields)
-        super
+      def initialize(**fields)
+        super(formula: nil, **fields)
       end
     end
 
@@ -365,8 +365,8 @@ module Roupe
     # `raises Overdraft when amount > balance` has `condition` instead, the condition at the entry of the method with
     # which it raises one of them, before it changes anything, and without which it does not.
     RaisesNode = ::Data.define(:types, :formula, :condition, :location) do
-      def initialize(condition: nil, **fields)
-        super
+      def initialize(**fields)
+        super(condition: nil, **fields)
       end
     end
 
@@ -408,8 +408,8 @@ module Roupe
     # of no others. `return_type` is its `bool`. `least function means(n :: Symbol) → Symbol?` is a measure whose
     # rules give its values, of the arguments that they derive, and that is nil of the others.
     MeasureNode = ::Data.define(:name, :name_location, :parameters, :return_type, :body, :decreases, :rules, :location) do
-      def initialize(decreases: nil, rules: nil, **fields)
-        super
+      def initialize(**fields)
+        super(decreases: nil, rules: nil, **fields)
       end
     end
 
@@ -419,8 +419,8 @@ module Roupe
     # means(n) = means(aliases[n])`, has the term of its `value` too, which the function is of the arguments of the
     # conclusion.
     RuleNode = ::Data.define(:premises, :conclusion, :value, :location) do
-      def initialize(value: nil, **fields)
-        super
+      def initialize(**fields)
+        super(value: nil, **fields)
       end
     end
 

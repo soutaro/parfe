@@ -49,8 +49,8 @@ module Roupe
         statements.each do |statement|
           case statement
           when AST::AssertNode
-            lemma = statement.lemma
-            callee = lemma && @definitions.resolve_lemma(lemma.name, definition.scopes)
+            lemma_use = statement.lemma
+            callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
             if callee
               found << callee
             end

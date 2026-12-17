@@ -183,7 +183,7 @@ module Roupe
       when ::Roupe::AST::DynamicNode
         dynamic(node, context)
       when ::Roupe::AST::RactorNode
-        ractor(node, context)
+        ractor_node(node, context)
       when ::Roupe::AST::StatementsNode
         statements(node, context)
       when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
@@ -267,20 +267,20 @@ module Roupe
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
     private def new_instance(node, context)
-      type = node.type
+      ty = node.type
       replacement =
-        case type
+        case ty
         when ::Roupe::AST::Types::Self
           context.singleton ? "self.new" : "self.class.new"
         when ::Roupe::AST::Types::Name
-          path = resolve_type(type, context)
+          path = resolve_type(ty, context)
           path ? "#{absolute(path)}.new" : nil
         else
-          error("`new` needs a class", type.location)
+          error("`new` needs a class", ty.location)
           nil
         end
       if replacement
-        replace(node.location.start_pos, type.location.end_pos, replacement)
+        replace(node.location.start_pos, ty.location.end_pos, replacement)
       end
       visit(node.arguments, context)
       visit(node.block, context)
@@ -520,10 +520,10 @@ module Roupe
         end
       end
       # A field of `frozen T` freezes its value
-      frozen = node.fields.select { |field| ::Roupe::AST::Types.frozen?(field.type) }.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
-      if !frozen.empty?
+      freezing = node.fields.select { |field| ::Roupe::AST::Types.frozen?(field.type) }.map { |field| "#{field.name}: fields.fetch(:#{field.name}).freeze" }
+      if !freezing.empty?
         given = defaults.empty? ? "" : "fields = { #{defaults.join}**fields }; "
-        header += "; def initialize(**fields); #{given}super(**fields, #{frozen.join(", ")}); end"
+        header += "; def initialize(**fields); #{given}super(**fields, #{freezing.join(", ")}); end"
       elsif !defaults.empty?
         header += "; def initialize(**fields) = super(#{defaults.join}**fields)"
       end
@@ -716,7 +716,7 @@ module Roupe
     # The other Ractor has its own standard streams, which the body makes stop the program where a write fails, as
     # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
     # this Ractor, and not the other Ractor only.
-    private def ractor(node, context)
+    private def ractor_node(node, context)
       list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(")
       replace(list.end_pos - 1, list.end_pos, ")")
@@ -762,8 +762,8 @@ module Roupe
 
     # --- Names
 
-    private def resolve_type(type, context)
-      resolve(type.path, type.absolute, type.location, context)
+    private def resolve_type(ty, context)
+      resolve(ty.path, ty.absolute, ty.location, context)
     end
 
     # The absolute path of a constant, which is recorded as a reference, or nil after reporting an error
@@ -843,9 +843,9 @@ module Roupe
     end
 
     # `:: T` after what `before` is the location of
-    private def erase_annotation(before, type)
-      if type
-        erase(before.end_pos, type.location.end_pos)
+    private def erase_annotation(before, ty)
+      if ty
+        erase(before.end_pos, ty.location.end_pos)
       end
     end
 

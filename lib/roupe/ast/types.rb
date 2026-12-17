@@ -48,16 +48,16 @@ module Roupe
       # Whether `frozen` is written in the type, of a class, of a member of a union, or of the base of a refinement,
       # without its aliases: a parameter, an instance variable, a field, the value of a method, or an annotation of the
       # type freezes what it takes, which the emitter writes and the type checker reads
-      def self.frozen?(type)
-        case type
+      def self.frozen?(ty)
+        case ty
         when ::Roupe::AST::Types::Name
-          type.ownership == :frozen
+          ty.ownership == :frozen
         when ::Roupe::AST::Types::Optional
-          frozen?(type.type)
+          frozen?(ty.type)
         when ::Roupe::AST::Types::Union
-          type.types.any? { |member| frozen?(member) }
+          ty.types.any? { |member| frozen?(member) }
         when ::Roupe::AST::Types::Refinement
-          frozen?(type.type)
+          frozen?(ty.type)
         else
           false
         end
@@ -65,16 +65,16 @@ module Roupe
 
       # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
       # `data` of such a type takes nil where `new` does not give it
-      def self.nilable?(type)
-        case type
+      def self.nilable?(ty)
+        case ty
         when ::Roupe::AST::Types::Optional, ::Roupe::AST::Types::Nil
           true
         when ::Roupe::AST::Types::Union
-          type.types.any? { |member| nilable?(member) }
+          ty.types.any? { |member| nilable?(member) }
         when ::Roupe::AST::Types::Refinement
-          nilable?(type.type)
+          nilable?(ty.type)
         when ::Roupe::AST::Types::Difference
-          nilable?(type.type) && !nilable?(type.removed)
+          nilable?(ty.type) && !nilable?(ty.removed)
         else
           false
         end

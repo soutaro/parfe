@@ -58,8 +58,8 @@ module Roupe
       # `low` and `high`: `∀ x. (select set x) ⇒ body`. A query is written without it, with the numbers and the values
       # that it has for the variable, so Z3 does not read it.
       Quantifier = Data.define(:kind, :variable, :low, :high, :body, :set) do
-        def initialize(kind:, variable:, body:, low: nil, high: nil, set: nil)
-          super
+        def initialize(**fields)
+          super(low: nil, high: nil, set: nil, **fields)
         end
 
         def to_s
@@ -425,8 +425,8 @@ module Roupe
       # Z3 answers another thing to the query, as an error of a command, and `:failed` when Z3 does not run: `message`
       # has what it answers, or why it does not run.
       Answer = Data.define(:status, :values, :message) do
-        def initialize(message: nil, **fields)
-          super
+        def initialize(**fields)
+          super(message: nil, **fields)
         end
       end
 

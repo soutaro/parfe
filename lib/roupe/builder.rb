@@ -175,7 +175,7 @@ module Roupe
 
       freezing = ::Roupe::Emitter.freezing(units.map { |unit| unit.program }, loaded.linkage)
       results = units.map { |unit| ::Roupe::Emitter.emit(environment, unit.program, freezing) }
-      results.each { |result| diagnostics.concat(result.diagnostics) }
+      results.each { |compiled| diagnostics.concat(compiled.diagnostics) }
       order = load_order(units, results, environment, diagnostics)
       unless diagnostics.empty?
         return ::Roupe::Builder::Result.new(files: [], diagnostics: diagnostics)
@@ -187,8 +187,8 @@ module Roupe
         ::File.write(path, results[index].ruby)
         path
       end
-      features = results.flat_map do |result|
-        result.references.filter_map do |path|
+      features = results.flat_map do |compiled|
+        compiled.references.filter_map do |path|
           declaration = environment.declaration(path)
           declaration && declaration.extern ? declaration.feature : nil
         end
@@ -199,8 +199,8 @@ module Roupe
       ::Roupe::Builder::Result.new(files: files + [loader], diagnostics: [])
     end
 
-    private def files(directory, extension)
-      ::Dir.glob("**/*#{extension}", base: directory).sort.map { |path| ::File.join(directory, path) }
+    private def files(directory, suffix)
+      ::Dir.glob("**/*#{suffix}", base: directory).sort.map { |path| ::File.join(directory, path) }
     end
 
     private def parse(path, specification, diagnostics)
@@ -222,14 +222,14 @@ module Roupe
       indexes = {}
       units.each_with_index { |unit, index| indexes[unit.name] = index }
       ancestors = {}
-      results.each do |result|
-        result.ancestors.each { |pair| (ancestors[pair[0]] ||= []) << pair[1] }
+      results.each do |compiled|
+        compiled.ancestors.each { |pair| (ancestors[pair[0]] ||= []) << pair[1] }
       end
-      dependencies = results.each_with_index.map do |result, index|
-        used = result.load_references.flat_map { |path| with_methods(path, environment, indexes) }
-        created = result.ancestors.map { |pair| creating(pair[1], environment, indexes) }
+      dependencies = results.each_with_index.map do |compiled, index|
+        used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
+        created = compiled.ancestors.map { |pair| creating(pair[1], environment, indexes) }
         implementation = units[index].name.end_with?(::Roupe::Builder::IMPLEMENTATION)
-        opened = result.namespaces.flat_map do |path|
+        opened = compiled.namespaces.flat_map do |path|
           inherited = implementation ? (ancestors[path] || []).flat_map { |ancestor| with_methods(ancestor, environment, indexes) } : []
           [defining(path, environment, indexes)] + inherited
         end
