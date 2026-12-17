@@ -284,10 +284,17 @@ module Roupe
     def self.unread(outcomes :: frozen Array⟨Outcome⟩) → fresh Array⟨Integer⟩
       let calls = new MethodCalls()
       outcomes.each { |outcome| calls.read(outcome.calls) }
-      let grouped, _ = calls.groups
+      # The groups whose calls `Checker#check_terminations` reports: of the calls that do not go through a method that
+      # `decreases trusted` takes to end, without the groups with a method that `diverges`
+      let all_grouped, _all_alone = calls.groups
+      let trusting = all_grouped.flat_map { |group| group.select { |method| MethodCalls.trusted_end?(method) } }.freeze
+      let grouped, _alone = calls.groups(trusting)
       # The calls by the methods that make them and that they call
       let reported = new Hash⟨[[frozen String, Integer], [frozen String, Integer]], bool⟩()
       grouped.each do |group|
+        if group.any? { |method| MethodCalls.diverges?(method) }
+          next
+        end
         calls.sites(group).each do |site|
           if site.diagnostics.nil?
             reported[[MethodCalls.identity(site.caller), MethodCalls.identity(site.callee)]] = true

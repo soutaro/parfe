@@ -284,10 +284,17 @@ module Roupe
     def self.unread(outcomes); outcomes.freeze
       calls = ::Roupe::TypeChecker::MethodCalls.new()
       outcomes.each { |outcome| calls.read(outcome.calls) }
-      grouped, _ = calls.groups
+      # The groups whose calls `Checker#check_terminations` reports: of the calls that do not go through a method that
+      # `decreases trusted` takes to end, without the groups with a method that `diverges`
+      all_grouped, _all_alone = calls.groups
+      trusting = all_grouped.flat_map { |group| group.select { |method| ::Roupe::TypeChecker::MethodCalls.trusted_end?(method) } }.freeze
+      grouped, _alone = calls.groups(trusting)
       # The calls by the methods that make them and that they call
       reported = ::Hash.new()
       grouped.each do |group|
+        if group.any? { |method| ::Roupe::TypeChecker::MethodCalls.diverges?(method) }
+          next
+        end
         calls.sites(group).each do |site|
           if site.diagnostics.nil?
             reported[[::Roupe::TypeChecker::MethodCalls.identity(site.caller), ::Roupe::TypeChecker::MethodCalls.identity(site.callee)].freeze] = true

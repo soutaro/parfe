@@ -7716,8 +7716,7 @@ module Roupe
       # Whether the method says `decreases trusted`: that it ends is not proved. Its calls that make it call itself and
       # the loops of its body, without a lambda or an escaping block, which end, are taken to end.
       private def trusted_end?(method)
-        clause = decreases_clause(method.node)
-        clause ? clause.trusted : false
+        ::Roupe::TypeChecker::MethodCalls.trusted_end?(method)
       end
 
       # Whether the code is of a method that says `decreases trusted`, and not of a lambda or an escaping block in it
@@ -8118,8 +8117,7 @@ module Roupe
 
       # Whether the method may not end: `diverges`
       private def diverges?(method)
-        node = method.node
-        node ? node.contract.any? { |clause| clause.is_a?(::Roupe::AST::DivergesNode) } : false
+        ::Roupe::TypeChecker::MethodCalls.diverges?(method)
       end
 
       # Whether the code may not end: a method that `diverges`, the code at the top of a file or in the body of a class,

@@ -55,6 +55,20 @@ module Roupe
         ::Roupe::AST.key(node)
       end
 
+      # Whether the method says `decreases trusted`: that it ends is not proved, and the calls through it do not make the
+      # methods call each other
+      def self.trusted_end?(method)
+        node = method.node
+        found = node ? node.contract.find { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) } : nil
+        found.is_a?(::Roupe::AST::DecreasesNode) ? found.trusted : false
+      end
+
+      # Whether the method says `diverges`
+      def self.diverges?(method)
+        node = method.node
+        node ? node.contract.any? { |clause| clause.is_a?(::Roupe::AST::DivergesNode) } : false
+      end
+
       # The method has a body, whose calls are read: its number
       def enter(method)
         identity = ::Roupe::TypeChecker::MethodCalls.identity(method)
