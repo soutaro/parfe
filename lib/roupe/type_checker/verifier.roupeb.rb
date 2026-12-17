@@ -4412,14 +4412,14 @@ module Roupe
       private def class_intervals(paths)
 
         classes = (paths.select { |path| class?(path) } + [[:NilClass].freeze, [:TrueClass].freeze, [:FalseClass].freeze, [:Symbol].freeze].freeze).uniq
-        # The parent of a class is its nearest ancestor among the classes, which has the most ancestors among them
-        depths = ::Hash.new()
-        classes.each { |path| depths[path] = classes.count { |other| other != path && ancestor?(path, other) } }
+        present = ::Hash.new()
+        classes.each { |path| present[path] = true }
         children = ::Hash.new()
         roots = ::Array.new()
         classes.each do |path|
-          depth = depths.fetch(path, 0)
-          parent = classes.find { |other| other != path && ancestor?(path, other) && depths.fetch(other, 0) == depth - 1 }
+          # The parent of a class is its nearest ancestor among the classes: the first of them in its ancestors, which
+          # are in the order that Ruby looks up the methods in
+          parent = ancestor_names(path).find { |other| other != path && present.key?(other) }
           child = path.join("::".freeze).freeze
           if parent
             name = parent.join("::".freeze).freeze
@@ -5467,14 +5467,20 @@ module Roupe
 
       private def ancestor?(sub, sup)
 
-        known = @ancestors[sub]
+        ancestor_names(sub).include?(sup)
+      end
+
+      # The names of the ancestors of the class, in the order that Ruby looks up the methods in
+      private def ancestor_names(path)
+
+        known = @ancestors[path]
         if known
-          return known.include?(sup)
+          return (known).freeze
         end
-        key = sub.dup.freeze
+        key = path.dup.freeze
         names = @subtyping.ancestors(::Roupe::TypeChecker::Types::ClassInstance.new(name: key, arguments: [].freeze)).map { |ancestor| ancestor.name }.freeze
         @ancestors[key] = names
-        names.include?(sup)
+        (names).freeze
       end
 
       private def class?(path)

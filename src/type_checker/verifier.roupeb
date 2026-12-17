@@ -4412,14 +4412,14 @@ module Roupe
       private def class_intervals(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → Hash⟨frozen String, [Integer, Integer]⟩
         modifies self
         let classes = (paths.select { |path| class?(path) } + [[:NilClass], [:TrueClass], [:FalseClass], [:Symbol]]).uniq
-        # The parent of a class is its nearest ancestor among the classes, which has the most ancestors among them
-        let depths = new Hash⟨frozen Array⟨Symbol⟩, Integer⟩()
-        classes.each { |path| depths[path] = classes.count { |other| other != path && ancestor?(path, other) } }
+        let present = new Hash⟨frozen Array⟨Symbol⟩, bool⟩()
+        classes.each { |path| present[path] = true }
         let children = new Hash⟨frozen String, frozen Array⟨frozen String⟩⟩()
         let roots = new Array⟨frozen String⟩()
         classes.each do |path|
-          let depth = depths.fetch(path, 0)
-          let parent = classes.find { |other| other != path && ancestor?(path, other) && depths.fetch(other, 0) == depth - 1 }
+          # The parent of a class is its nearest ancestor among the classes: the first of them in its ancestors, which
+          # are in the order that Ruby looks up the methods in
+          let parent = ancestor_names(path).find { |other| other != path && present.key?(other) }
           let child = path.join("::").freeze
           if parent
             let name = parent.join("::").freeze
@@ -5467,14 +5467,20 @@ module Roupe
 
       private def ancestor?(sub :: view Array⟨Symbol⟩, sup :: view Array⟨Symbol⟩) → bool
         modifies self
-        let known = @ancestors[sub]
+        ancestor_names(sub).include?(sup)
+      end
+
+      # The names of the ancestors of the class, in the order that Ruby looks up the methods in
+      private def ancestor_names(path :: view Array⟨Symbol⟩) → frozen Array⟨frozen Array⟨Symbol⟩⟩
+        modifies self
+        let known = @ancestors[path]
         if known
-          return known.include?(sup)
+          return known
         end
-        let key = sub.dup.freeze
+        let key = path.dup.freeze
         let names = @subtyping.ancestors(new Types::ClassInstance(name: key, arguments: [])).map { |ancestor| ancestor.name }.freeze
         @ancestors[key] = names
-        names.include?(sup)
+        names
       end
 
       private pure def class?(path :: view Array⟨Symbol⟩) → bool
