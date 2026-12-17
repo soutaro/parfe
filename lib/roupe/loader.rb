@@ -86,6 +86,7 @@ require "strscan"
 require "yaml"
 
 require_relative "shared.roupe.rb"
+require_relative "source.roupe.rb"
 require_relative "ast.roupeb.rb"
 require_relative "ast/spec.roupeb.rb"
 require_relative "ast/types.roupeb.rb"
