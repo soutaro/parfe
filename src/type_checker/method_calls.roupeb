@@ -17,8 +17,11 @@ module Roupe
     class MethodCalls
       let @numbers :: own Hash⟨[frozen String, Integer], Integer⟩
       let @methods :: own Array⟨MethodDefinition⟩
+      let @identities :: own Array⟨[frozen String, Integer]⟩
       let @edges :: own Array⟨own Array⟨Integer⟩⟩
       let @sites :: own Array⟨Site⟩
+      let @made :: own Array⟨own Array⟨Integer⟩⟩
+      let @callees :: own Array⟨Integer⟩
 
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
@@ -33,9 +36,13 @@ module Roupe
         # The numbers of the methods, in the order they are read, by the keys of their declarations
         @numbers = new Hash()
         @methods = new Array()
+        @identities = new Array()
         # The numbers of the methods that each method calls
         @edges = new Array()
         @sites = new Array()
+        # The numbers of the calls that each method makes, and the number of the method of each call
+        @made = new Array()
+        @callees = new Array()
       end
 
       # The methods are the same where their declarations are, as a definition and its outline, and its copies in
@@ -58,7 +65,9 @@ module Roupe
         let number = @methods.size
         @numbers[identity] = number
         @methods << method
+        @identities << identity
         @edges << new Array⟨Integer⟩()
+        @made << new Array⟨Integer⟩()
         number
       end
 
@@ -68,6 +77,8 @@ module Roupe
         unless @edges.fetch(from).include?(to)
           @edges.fetch(from) << to
         end
+        @made.fetch(from) << @sites.size
+        @callees << to
         @sites << new Site(caller: caller, callee: callee, diagnostics: diagnostics)
       end
 
@@ -90,17 +101,17 @@ module Roupe
         let left = new Hash⟨[frozen String, Integer], bool⟩()
         left_out.each { |method| left[MethodCalls.identity(method)] = true }
         let edges = (0...@methods.size).map do |number|
-          if left.key?(MethodCalls.identity(@methods.fetch(number)))
+          if left.key?(@identities.fetch(number))
             [] :: frozen Array⟨Integer⟩
           else
-            @edges.fetch(number).reject { |callee| left.key?(MethodCalls.identity(@methods.fetch(callee))) }.freeze
+            @edges.fetch(number).reject { |callee| left.key?(@identities.fetch(callee)) }.freeze
           end
         end
         let grouped = new Array⟨frozen Array⟨Integer⟩⟩()
         let alone = new Array⟨Integer⟩()
         MeasureCalls::Tarjan.components(edges).each do |component|
           let first = component.fetch(0)
-          if left.key?(MethodCalls.identity(@methods.fetch(first)))
+          if left.key?(@identities.fetch(first))
             next
           end
           if component.size > 1 || edges.fetch(first).include?(first)
@@ -114,11 +125,17 @@ module Roupe
         [groups.freeze, others.freeze] :: [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
       end
 
-      # The calls between the methods of the group
+      # The calls between the methods of the group, in the order they are read
       pure def sites(group :: view Array⟨MethodDefinition⟩) → fresh Array⟨Site⟩
-        let members = new Hash⟨[frozen String, Integer], bool⟩()
-        group.each { |method| members[MethodCalls.identity(method)] = true }
-        @sites.select { |site| members.key?(MethodCalls.identity(site.caller)) && members.key?(MethodCalls.identity(site.callee)) }
+        let members = new Hash⟨Integer, bool⟩()
+        group.each do |method|
+          let number = @numbers[MethodCalls.identity(method)]
+          if number
+            members[number] = true
+          end
+        end
+        let indexes = members.keys.flat_map { |number| @made.fetch(number).select { |index| members.key?(@callees.fetch(index)) } }
+        indexes.sort.map { |index| @sites.fetch(index) }
       end
     end
   end

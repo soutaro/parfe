@@ -285,10 +285,18 @@ module Roupe
       let calls = new MethodCalls()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       let grouped, _ = calls.groups
-      let reported = grouped.flat_map { |group| calls.sites(group) }.select { |site| site.diagnostics.nil? }
+      # The calls by the methods that make them and that they call
+      let reported = new Hash⟨[[frozen String, Integer], [frozen String, Integer]], bool⟩()
+      grouped.each do |group|
+        calls.sites(group).each do |site|
+          if site.diagnostics.nil?
+            reported[[MethodCalls.identity(site.caller), MethodCalls.identity(site.callee)]] = true
+          end
+        end
+      end
       (0...outcomes.size).to_a.select do |index|
         outcomes.fetch(index).calls.sites.any? do |site|
-          site.diagnostics.nil? && reported.any? { |other| other.caller.node.equal?(site.caller.node) && other.callee.node.equal?(site.callee.node) }
+          site.diagnostics.nil? && reported.key?([MethodCalls.identity(site.caller), MethodCalls.identity(site.callee)])
         end
       end
     end

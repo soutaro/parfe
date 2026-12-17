@@ -285,10 +285,18 @@ module Roupe
       calls = ::Roupe::TypeChecker::MethodCalls.new()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       grouped, _ = calls.groups
-      reported = grouped.flat_map { |group| calls.sites(group) }.select { |site| site.diagnostics.nil? }
+      # The calls by the methods that make them and that they call
+      reported = ::Hash.new()
+      grouped.each do |group|
+        calls.sites(group).each do |site|
+          if site.diagnostics.nil?
+            reported[[::Roupe::TypeChecker::MethodCalls.identity(site.caller), ::Roupe::TypeChecker::MethodCalls.identity(site.callee)].freeze] = true
+          end
+        end
+      end
       (0...outcomes.size).to_a.select do |index|
         outcomes.fetch(index).calls.sites.any? do |site|
-          site.diagnostics.nil? && reported.any? { |other| other.caller.node.equal?(site.caller.node) && other.callee.node.equal?(site.callee.node) }
+          site.diagnostics.nil? && reported.key?([::Roupe::TypeChecker::MethodCalls.identity(site.caller), ::Roupe::TypeChecker::MethodCalls.identity(site.callee)].freeze)
         end
       end
     end

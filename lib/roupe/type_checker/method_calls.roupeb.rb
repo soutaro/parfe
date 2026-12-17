@@ -20,6 +20,9 @@ module Roupe
 
 
 
+
+
+
       # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
       # decreases there
       ::Roupe::TypeChecker::MethodCalls::Site = ::Data.define(:caller, :callee, :diagnostics); class ::Roupe::TypeChecker::MethodCalls::Site; def initialize(caller:, callee:, diagnostics: nil) = super(caller: caller, callee: callee, diagnostics: diagnostics.freeze)
@@ -33,9 +36,13 @@ module Roupe
         # The numbers of the methods, in the order they are read, by the keys of their declarations
         @numbers = ::Hash.new()
         @methods = ::Array.new()
+        @identities = ::Array.new()
         # The numbers of the methods that each method calls
         @edges = ::Array.new()
         @sites = ::Array.new()
+        # The numbers of the calls that each method makes, and the number of the method of each call
+        @made = ::Array.new()
+        @callees = ::Array.new()
       end
 
       # The methods are the same where their declarations are, as a definition and its outline, and its copies in
@@ -58,7 +65,9 @@ module Roupe
         number = @methods.size
         @numbers[identity] = number
         @methods << method
+        @identities << identity
         @edges << ::Array.new()
+        @made << ::Array.new()
         number
       end
 
@@ -68,6 +77,8 @@ module Roupe
         unless @edges.fetch(from).include?(to)
           @edges.fetch(from) << to
         end
+        @made.fetch(from) << @sites.size
+        @callees << to
         @sites << ::Roupe::TypeChecker::MethodCalls::Site.new(caller: caller, callee: callee, diagnostics: diagnostics)
       end
 
@@ -90,17 +101,17 @@ module Roupe
         left = ::Hash.new()
         left_out.each { |method| left[::Roupe::TypeChecker::MethodCalls.identity(method)] = true }
         edges = (0...@methods.size).map do |number|
-          if left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(number)))
+          if left.key?(@identities.fetch(number))
             [].freeze
           else
-            @edges.fetch(number).reject { |callee| left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(callee))) }.freeze
+            @edges.fetch(number).reject { |callee| left.key?(@identities.fetch(callee)) }.freeze
           end
         end
         grouped = ::Array.new()
         alone = ::Array.new()
         ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
           first = component.fetch(0)
-          if left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(first)))
+          if left.key?(@identities.fetch(first))
             next
           end
           if component.size > 1 || edges.fetch(first).include?(first)
@@ -114,11 +125,17 @@ module Roupe
         [groups.freeze, others.freeze].freeze
       end
 
-      # The calls between the methods of the group
+      # The calls between the methods of the group, in the order they are read
       def sites(group)
         members = ::Hash.new()
-        group.each { |method| members[::Roupe::TypeChecker::MethodCalls.identity(method)] = true }
-        @sites.select { |site| members.key?(::Roupe::TypeChecker::MethodCalls.identity(site.caller)) && members.key?(::Roupe::TypeChecker::MethodCalls.identity(site.callee)) }
+        group.each do |method|
+          number = @numbers[::Roupe::TypeChecker::MethodCalls.identity(method)]
+          if number
+            members[number] = true
+          end
+        end
+        indexes = members.keys.flat_map { |number| @made.fetch(number).select { |index| members.key?(@callees.fetch(index)) } }
+        indexes.sort.map { |index| @sites.fetch(index) }
       end
     end
   end
