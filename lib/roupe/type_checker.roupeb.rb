@@ -4,9 +4,12 @@ module Roupe
   # Checks the types of Roupe programs
   module TypeChecker
     # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
-    # whose types and contracts the proofs take as they are declared. `tasks` is the number of the method bodies, the
-    # lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not checked.
-    ::Roupe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :tasks, :known); class ::Roupe::TypeChecker::Checked; def initialize(**fields); super(**fields, diagnostics: fields.fetch(:diagnostics).freeze, trusted: fields.fetch(:trusted).freeze); end
+    # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
+    # `decreases trusted`, which are taken to end, by their files and their places. `tasks` is the number of the method
+    # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
+    # checked.
+    ::Roupe::TypeChecker::Checked = ::Data.define(:diagnostics, :trusted, :loops, :tasks, :known); class ::Roupe::TypeChecker::Checked; def initialize(**fields); super(**fields, diagnostics: fields.fetch(:diagnostics).freeze, trusted: fields.fetch(:trusted).freeze, loops: fields.fetch(:loops).freeze); end
+
 
 
 
@@ -32,7 +35,7 @@ module Roupe
     end
 
     # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
-    # that the bodies of the tasks that it has call are not among them.
+    # that the bodies of the tasks that it has call, and their loops, are not among them.
     def self.run(environment, programs, sources, linkage, jobs: 1, cache: nil)
 
       definitions = ::Roupe::TypeChecker::Definitions.build(environment, programs, linkage)
@@ -306,9 +309,24 @@ module Roupe
       end
       # Z3 did not run: one error says so, after the others
       unavailable = ([around].freeze + outcomes).filter_map { |outcome| outcome.unavailable }.first(1)
+      # A loop is read again where the rounds of a loop around it are
+      loops = ::Array.new()
+      seen = ::Hash.new()
+      ([around].freeze + outcomes).each do |outcome|
+        outcome.loops.each do |location|
+          key = ([location.source.name, location.start_pos].freeze)
+          unless seen.key?(key)
+            seen[key] = true
+            loops << location
+          end
+        end
+      end
+      sorted = loops.sort_by { |location| ([location.source.name, location.start_pos].freeze) }
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
-      ::Roupe::TypeChecker::Checked.new(diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, tasks: tasks.size, known: 0)
+      ::Roupe::TypeChecker::Checked.new(
+        diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: sorted, tasks: tasks.size, known: 0
+      )
     end
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the

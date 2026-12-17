@@ -674,8 +674,9 @@ module Roupe
     )
     end
 
-    # `decreases n`, `decreases xs.size, i`
-    data DecreasesNode(terms :: frozen Array⟨Spec::node⟩, location :: Location)
+    # `decreases n`, `decreases xs.size, i`. `decreases trusted` of a method or of a loop has no terms, and is
+    # `trusted`: that the method or the loop ends is not proved, and `roupe review` lists it.
+    data DecreasesNode(terms :: frozen Array⟨Spec::node⟩, location :: Location, trusted = false :: bool)
     end
 
     # `diverges` of a method that may not end, which its callers say too

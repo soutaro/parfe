@@ -12001,6 +12001,189 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `decreases trusted` of a method takes it to end without a proof: the calls through it are not of methods that call
+  # each other, and the loops of its body, but those of a lambda or an escaping block, need no `decreases`. A method
+  # that does not call itself and has no such loop has no `decreases trusted`. Of a loop, it takes the loop to end.
+  def test_decreases_trusted
+    assert_errors(
+      [
+        "94:4: `Count.forever` may not end (`diverges`), so `calls_forever`, which calls it, says `diverges` too",
+        "109:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
+        "100:4: `both` `diverges`, and has no `decreases`",
+        "34:4: `Count.plain` does not call itself, and has no loop without `decreases`, so it has no `decreases trusted`",
+        "40:4: `Count.counted` does not call itself, and has no loop without `decreases`, so it has no `decreases trusted`",
+        "71:11: `Count.c` calls itself through `Count.d`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "75:11: `Count.d` calls itself through `Count.c`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "61:4: `Count.a` calls itself only through `Count.b`, which `decreases trusted` takes to end, so it has no `decreases`"
+      ],
+      <<~ROUPE
+        module Count
+          # Trusted: it calls itself with the same number
+          def self.spin(n :: Integer) → Integer
+            decreases trusted
+            if n == 0
+              0
+            else
+              spin(n)
+            end
+          end
+        
+          # Calls itself through `back`, which is trusted
+          def self.forth(n :: Integer) → Integer
+            back(n) + 1
+          end
+        
+          def self.back(n :: Integer) → Integer
+            decreases trusted
+            n > 0 ? forth(n) : 0
+          end
+        
+          # A loop without decreases in a trusted method
+          def self.scan(n :: Integer) → Integer
+            decreases trusted
+            var i = 0
+            while i != n
+              i += 1
+            end
+            i
+          end
+        
+          # Not needed
+          def self.plain(n :: Integer) → Integer
+            decreases trusted
+            n + 1
+          end
+        
+          # Not needed: the loop has decreases
+          def self.counted(n :: Integer) → Integer
+            decreases trusted
+            var i = 0
+            while i < n
+              decreases n - i
+              i += 1
+            end
+            i
+          end
+        
+          # A trusted loop
+          def self.loops(n :: Integer) → Integer
+            var i = 0
+            while i != n
+              decreases trusted
+              i += 1
+            end
+            i
+          end
+        
+          # decreases of a method that calls itself only through a trusted one
+          def self.a(n :: Integer) → Integer
+            decreases n
+            b(n - 1)
+          end
+        
+          def self.b(n :: Integer) → Integer
+            decreases trusted
+            a(n)
+          end
+        
+          # Still a group: c and d call each other without the trusted e
+          def self.c(n :: Integer) → Integer
+            n > 0 ? d(n) + e(n) : 0
+          end
+        
+          def self.d(n :: Integer) → Integer
+            c(n - 1)
+          end
+        
+          def self.e(n :: Integer) → Integer
+            decreases trusted
+            c(n)
+          end
+        
+          # A trusted method that calls one that diverges
+          def self.forever → Integer
+            diverges
+            while true
+            end
+            0
+          end
+        
+          def self.calls_forever → Integer
+            decreases trusted
+            forever + calls_forever
+          end
+        
+          # Both
+          def self.both → Integer
+            diverges
+            decreases trusted
+            both
+          end
+        
+          # A loop in a lambda of a trusted method is not trusted
+          def self.lambdas(n :: Integer) → Integer
+            decreases trusted
+            let f = ->(m :: Integer) {
+              var i = 0
+              while i != m
+                i += 1
+              end
+              i
+            }
+            lambdas(n) + f.call(n)
+          end
+        
+          # A trusted loop in a lambda
+          def self.lambda_loop(n :: Integer) → Integer
+            let f = ->(m :: Integer) {
+              var i = 0
+              while i != m
+                decreases trusted
+                i += 1
+              end
+              i
+            }
+            f.call(n)
+          end
+        
+          # In a block of a call
+          def self.in_block(n :: Integer) → Integer
+            decreases trusted
+            var total = 0
+            [1, 2].each do |x|
+              var i = 0
+              while i != n
+                i += 1
+              end
+              total += i
+            end
+            total
+          end
+        end
+
+        # An override that is taken to end, which `run` can call
+        class Base
+          def run(n :: Integer) → Integer
+            decreases n, 0
+            n > 0 ? step(n - 1) : 0
+          end
+
+          overridable def step(n :: Integer) → Integer
+            decreases n, 1
+            run(n)
+          end
+        end
+
+        class Sub < Base
+          override def step(n :: Integer) → Integer
+            decreases trusted
+            run(n + 1)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # A method says what its block does not change each time it is called, `blk keeps self, xs`, which the block of a
   # call shows where each round ends and at `next`, and which the method knows after `yield`. `each` of `Array` keeps
   # the array, as it reads its size again in each round.

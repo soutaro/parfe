@@ -3545,7 +3545,7 @@ module Roupe
           parse_calls_clause
         end
       else
-        ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+        parse_decreases(start)
       end
     end
 
@@ -3670,8 +3670,20 @@ module Roupe
         advance(:spec)
         ::Roupe::AST::InvariantNode.new(formula: parse_formula, location: location_from(start))
       else
-        ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
+        parse_decreases(start)
       end
+    end
+
+    # `decreases` of a method or of a loop: its terms, or `trusted`, which says that it ends without a proof
+    private def parse_decreases(start)
+
+
+      if peek_second(:spec).type == :trusted
+        advance(:spec)
+        advance(:spec)
+        return ::Roupe::AST::DecreasesNode.new(terms: [].freeze, trusted: true, location: location_from(start))
+      end
+      ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(start))
     end
 
     # The terms after `decreases`, which are compared in order
@@ -3794,6 +3806,9 @@ module Roupe
       if measure_decreases?
         skip_newlines
         decreases_start = peek.location.start_pos
+        if peek_second(:spec).type == :trusted
+          raise syntax_error("a measure that calls itself is proved to end, as one that does not could say what is false: `decreases trusted` is of methods and loops".freeze, peek)
+        end
         decreasing = ::Roupe::AST::DecreasesNode.new(terms: parse_decreases_terms, location: location_from(decreases_start))
       end
       switch_mode(:expr_end)
@@ -4006,6 +4021,9 @@ module Roupe
       skip_separators
       contract = ::Array.new()
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
+        if peek.type == :decreases && peek_second(:spec).type == :trusted
+          raise syntax_error("a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops".freeze, peek)
+        end
         contract << parse_method_clause
         end_pos = previous.location.end_pos
         end_clause

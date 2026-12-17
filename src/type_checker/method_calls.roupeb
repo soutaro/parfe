@@ -83,13 +83,26 @@ module Roupe
       end
 
       # The groups of the methods that call each other, each in the order the methods are read, in the order of their
-      # first methods, and the methods that are in no group
-      def groups → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
-        let edges = @edges.map { |callees| callees.dup.freeze }
+      # first methods, and the methods that are in no group. The methods of `left_out`, and the calls of them and in
+      # them, are not read: a method that says `decreases trusted` is taken to end, so the methods that call each other
+      # only through it do not.
+      def groups(left_out = [] :: frozen Array⟨MethodDefinition⟩) → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
+        let left = new Hash⟨[frozen String, Integer], bool⟩()
+        left_out.each { |method| left[MethodCalls.identity(method)] = true }
+        let edges = (0...@methods.size).map do |number|
+          if left.key?(MethodCalls.identity(@methods.fetch(number)))
+            [] :: frozen Array⟨Integer⟩
+          else
+            @edges.fetch(number).reject { |callee| left.key?(MethodCalls.identity(@methods.fetch(callee))) }.freeze
+          end
+        end
         let grouped = new Array⟨frozen Array⟨Integer⟩⟩()
         let alone = new Array⟨Integer⟩()
         MeasureCalls::Tarjan.components(edges).each do |component|
           let first = component.fetch(0)
+          if left.key?(MethodCalls.identity(@methods.fetch(first)))
+            next
+          end
           if component.size > 1 || edges.fetch(first).include?(first)
             grouped << component.sort.freeze
           else

@@ -674,8 +674,9 @@ module Roupe
 
     end
 
-    # `decreases n`, `decreases xs.size, i`
-    ::Roupe::AST::DecreasesNode = ::Data.define(:terms, :location); class ::Roupe::AST::DecreasesNode; def initialize(**fields); super(**fields, terms: fields.fetch(:terms).freeze); end
+    # `decreases n`, `decreases xs.size, i`. `decreases trusted` of a method or of a loop has no terms, and is
+    # `trusted`: that the method or the loop ends is not proved, and `roupe review` lists it.
+    ::Roupe::AST::DecreasesNode = ::Data.define(:terms, :location, :trusted); class ::Roupe::AST::DecreasesNode; def initialize(**fields); fields = { trusted: false, **fields }; super(**fields, terms: fields.fetch(:terms).freeze); end
     end
 
     # `diverges` of a method that may not end, which its callers say too

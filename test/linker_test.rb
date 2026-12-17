@@ -1014,6 +1014,55 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # `decreases trusted` is written in the specification or in the implementation, as `decreases` is
+  def test_decreases_trusted
+    specification = <<~ROUPE
+      class Reader
+        def self.read(n :: Integer) → Integer
+          decreases trusted
+
+        def self.skip(n :: Integer) → Integer
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Reader
+        def self.read(n)
+          n > 0 ? read(n) : 0
+        end
+
+        def self.skip(n)
+          n > 0 ? skip(n) : 0
+        end
+      end
+    ROUPE
+    main = <<~ROUPE
+      puts Reader.read(1) + Reader.skip(1)
+    ROUPE
+    assert_equal(
+      ["src/reader.roupeb:6:11: `Reader.skip` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"],
+      check({ "reader.roupe" => specification, "reader.roupeb" => implementation, "main.roupeb" => main })
+    )
+    assert_equal(
+      [],
+      check({
+        "reader.roupe" => specification,
+        "reader.roupeb" => implementation.sub("def self.skip(n)\n", "def self.skip(n)\n    decreases trusted\n"),
+        "main.roupeb" => main
+      })
+    )
+    assert_equal(
+      [
+        "src/reader.roupeb:3:4: a method has one `decreases`",
+        "src/reader.roupeb:7:11: `Reader.skip` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+      ],
+      check({
+        "reader.roupe" => specification,
+        "reader.roupeb" => implementation.sub("def self.read(n)\n", "def self.read(n)\n    decreases trusted\n"),
+        "main.roupeb" => main
+      })
+    )
+  end
+
   # `blk keeps self` is a clause of the specification: the block of a call does not change the bag, and `each` knows
   # its array after the block
   def test_keeps

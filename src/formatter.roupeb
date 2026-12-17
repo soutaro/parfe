@@ -1325,6 +1325,9 @@ module Roupe
           concat(keyword, types)
         end
       when ::Roupe::AST::DecreasesNode
+        if node.trusted
+          return concat(keyword, "trusted")
+        end
         concat(keyword, join(node.terms.map { |term| spec_doc(term, ::Roupe::Formatter::SPEC_QUANTIFIER) }, ", "))
       else
         raise new ::ArgumentError("unexpected clause: #{node.class}")

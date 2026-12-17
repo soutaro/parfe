@@ -83,13 +83,26 @@ module Roupe
       end
 
       # The groups of the methods that call each other, each in the order the methods are read, in the order of their
-      # first methods, and the methods that are in no group
-      def groups
-        edges = @edges.map { |callees| callees.dup.freeze }
+      # first methods, and the methods that are in no group. The methods of `left_out`, and the calls of them and in
+      # them, are not read: a method that says `decreases trusted` is taken to end, so the methods that call each other
+      # only through it do not.
+      def groups(left_out = [].freeze); left_out.freeze
+        left = ::Hash.new()
+        left_out.each { |method| left[::Roupe::TypeChecker::MethodCalls.identity(method)] = true }
+        edges = (0...@methods.size).map do |number|
+          if left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(number)))
+            [].freeze
+          else
+            @edges.fetch(number).reject { |callee| left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(callee))) }.freeze
+          end
+        end
         grouped = ::Array.new()
         alone = ::Array.new()
         ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
           first = component.fetch(0)
+          if left.key?(::Roupe::TypeChecker::MethodCalls.identity(@methods.fetch(first)))
+            next
+          end
           if component.size > 1 || edges.fetch(first).include?(first)
             grouped << component.sort.freeze
           else

@@ -237,9 +237,11 @@ module Roupe
     end
 
     # What a checker has found: the errors of the definitions and its own, the methods of `extern` that the code calls,
-    # the error of the first proof that Z3 did not run for, and the calls of the methods of the program in the bodies
-    # that it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other
-    ::Roupe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls); class ::Roupe::TypeChecker::Outcome; def initialize(**fields); fields = { unavailable: nil, **fields }; super(**fields, declared: fields.fetch(:declared).freeze, reported: fields.fetch(:reported).freeze, trusted: fields.fetch(:trusted).freeze); end
+    # the error of the first proof that Z3 did not run for, the calls of the methods of the program in the bodies that
+    # it has checked, a `MethodCalls::Calls`, with the errors that are reported of the methods that call each other,
+    # and the locations of the loops with `decreases trusted`, whose end is not proved
+    ::Roupe::TypeChecker::Outcome = ::Data.define(:declared, :reported, :trusted, :unavailable, :calls, :loops); class ::Roupe::TypeChecker::Outcome; def initialize(**fields); fields = { unavailable: nil, loops: [].freeze, **fields }; super(**fields, declared: fields.fetch(:declared).freeze, reported: fields.fetch(:reported).freeze, trusted: fields.fetch(:trusted).freeze, loops: fields.fetch(:loops).freeze); end
+
 
 
 
@@ -252,6 +254,7 @@ module Roupe
     class Checker
       # How deep the walks of the syntax trees go
       DEPTH = 10_000
+
 
 
 
@@ -306,6 +309,8 @@ module Roupe
         @called = ::Roupe::Shared::Table.new()
         # The methods of `extern` that the bodies of the methods call, by the keys of their declarations (`AST.key`)
         @trusted = ::Roupe::Shared::Table.new()
+        # The locations of the loops with `decreases trusted`
+        @trusted_loops = ::Roupe::Shared::Log.new()
         # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
         @tasks = ::Roupe::Shared::Log.new()
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
@@ -322,7 +327,7 @@ module Roupe
       def outcome
         ::Roupe::TypeChecker::Outcome.new(
           declared: @definitions.diagnostics.to_a, reported: @diagnostics.to_a, trusted: @trusted.values, unavailable: @verifier.unavailable,
-          calls: @method_calls.calls
+          calls: @method_calls.calls, loops: @trusted_loops.to_a
         )
       end
 
@@ -7680,7 +7685,7 @@ module Roupe
           error("a method has one `decreases`".freeze, clauses.fetch(1).location)
         end
         clause = clauses[0]
-        unless clause && !diverges?(frame.method)
+        unless clause && !clause.trusted && !diverges?(frame.method)
           return nil
         end
         labels = ::Roupe::Shared::Table.new()
@@ -7695,6 +7700,19 @@ module Roupe
         end
         found = node.contract.find { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) }
         found.is_a?(::Roupe::AST::DecreasesNode) ? found : nil
+      end
+
+      # Whether the method says `decreases trusted`: that it ends is not proved. Its calls that make it call itself and
+      # the loops of its body, without a lambda or an escaping block, which end, are taken to end.
+      private def trusted_end?(method)
+        clause = decreases_clause(method.node)
+        clause ? clause.trusted : false
+      end
+
+      # Whether the code is of a method that says `decreases trusted`, and not of a lambda or an escaping block in it
+      private def trusting?(context)
+        frame = context.frame
+        frame && context.escaping.nil? ? trusted_end?(frame.method) : false
       end
 
       # A call in a method, or in a block of a call there, is of the method: it calls the methods of the program that it
@@ -7720,7 +7738,8 @@ module Roupe
         candidates.each do |candidate|
           diagnostics = [].freeze
           clause = decreases_clause(candidate.node)
-          if decreasing && clause && clause.terms.size == decreasing.terms.size && candidate.type_context
+          # A method that says `decreases trusted` is taken to end, and so are the calls of it
+          if decreasing && clause && !clause.trusted && clause.terms.size == decreasing.terms.size && candidate.type_context
             owner = @definitions.class_definition(candidate.owner)
             # A method of a class that inherits the class of the receiver reads its object as one of its own class
             object = owner && !candidate.singleton && !(method && candidate.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
@@ -8352,15 +8371,22 @@ module Roupe
           error("a loop has one `decreases`".freeze, clauses.fetch(1).location)
         end
         clause = clauses[0]
+        frame = context.frame
         unless clause
-          unless diverging?(context)
-            frame = context.frame
+          if frame && trusting?(context)
+            # A round is read as a call of the method itself, which its `decreases trusted` takes to end
+            @method_calls.add(frame.method, frame.method, [].freeze)
+          elsif !diverging?(context)
             if frame && context.escaping.nil?
               error("the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `#{frame.node.name}`", location)
             else
               error("the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends".freeze, location)
             end
           end
+          return nil
+        end
+        if clause.trusted
+          @trusted_loops << location
           return nil
         end
         terms = @verifier.decreases_terms(clause.terms, state_scope(round, type_context(context)), "a loop".freeze)
@@ -8389,9 +8415,23 @@ module Roupe
       # The methods that call each other have `decreases`, with as many terms, which each call between them makes
       # smaller, and a method that does not call itself has no `decreases`. The calls are those that the checks of the
       # tasks have read, in `outcomes`, in the order of the tasks.
+      #
+      # A method that says `decreases trusted` is taken to end: the calls through it are not of methods that call each
+      # other. It calls itself, or has a loop without `decreases`, whose rounds are read as calls of itself.
       def check_terminations(outcomes)
         outcomes.dup.freeze.each { |outcome| @method_calls.read(outcome.calls) }
-        grouped, alone = @method_calls.groups
+        all_grouped, all_alone = @method_calls.groups
+        all_alone.each do |method|
+          written = decreases_clause(method.node)
+          if written && written.trusted && !diverges?(method)
+            error(
+              "`#{method_label(method)}` does not call itself, and has no loop without `decreases`, so it has no `decreases trusted`",
+              written.location
+            )
+          end
+        end
+        trusting = all_grouped.flat_map { |group| group.select { |method| trusted_end?(method) } }.freeze
+        grouped, alone = @method_calls.groups(trusting)
         grouped.each do |group|
           # A method that does not diverge and calls one that does is an error at the call, so a group with one is
           # left to them
@@ -8424,8 +8464,18 @@ module Roupe
         end
         alone.each do |method|
           clause = decreases_clause(method.node)
-          if clause && !diverges?(method)
+          unless clause && !clause.trusted && !diverges?(method)
+            next
+          end
+          # It calls itself only through methods that are taken to end
+          identity = ::Roupe::TypeChecker::MethodCalls.identity(method)
+          group = all_grouped.find { |members| members.any? { |member| ::Roupe::TypeChecker::MethodCalls.identity(member) == identity } }
+          through = group ? group.select { |member| trusted_end?(member) } : ::Array.new()
+          if through.empty?
             error("`#{method_label(method)}` does not call itself, and has no `decreases`", clause.location)
+          else
+            names = through.map { |member| "`#{method_label(member)}`" }.join(", ".freeze)
+            error("`#{method_label(method)}` calls itself only through #{names}, which `decreases trusted` takes to end, so it has no `decreases`", clause.location)
           end
         end
       end

@@ -823,6 +823,27 @@ class ParserTest < Minitest::Test
     statement("assert #{text}")[1][:formula]
   end
 
+  # `decreases trusted` of a method or of a loop says that it ends, which is not proved: a measure and a lemma are
+  # proved to end
+  def test_decreases_trusted
+    assert_equal(
+      [[:DecreasesNode, { trusted: true }], [:EnsuresNode, { formula: compare([:Result], :>, spec_int(0)) }]],
+      statement("def parse → Integer\n  decreases trusted\n  ensures result > 0\n  parse\nend")[1][:contract]
+    )
+    assert_equal(
+      [[:InvariantNode, { formula: compare(spec_var(:i), :"≥", spec_int(0)) }], [:DecreasesNode, { trusted: true }]],
+      statement("var i = 3\nwhile i > 0\n  invariant i ≥ 0\n  decreases trusted\n  i -= 1\nend")[1][:contract]
+    )
+    assert_syntax_error(
+      "a measure that calls itself is proved to end, as one that does not could say what is false: `decreases trusted` is of methods and loops",
+      "measure count(n :: Integer) → Integer ≜ count(n - 1)\n  decreases trusted"
+    )
+    assert_syntax_error(
+      "a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops",
+      "lemma same(n :: Integer)\n  decreases trusted\n  ensures n = n\nend"
+    )
+  end
+
   def test_method_contract
     assert_equal(
       [
