@@ -297,9 +297,9 @@ module Roupe
         @giving = ::Roupe::Shared::Table.new()
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
-        @related = ::Roupe::Shared::Table.new()
+        @related = definitions.memos.related
         # The classes whose instance variables an object of each class, module, or interface can have
-        @field_classes = ::Roupe::Shared::Table.new()
+        @field_classes = definitions.memos.field_classes
         # The invariants of the classes that inherit each class
         @subclass_invariants = ::Roupe::Shared::Table.new()
         # What `==` of the objects of each class compares, by the path of the class
@@ -316,7 +316,7 @@ module Roupe
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = ::Roupe::TypeChecker::MethodCalls.new()
-        @dispatched = ::Roupe::Shared::Table.new()
+        @dispatched = definitions.memos.dispatched
         # The lemmas that call each other in their proofs, which are read where the files are
         @lemma_calls = ::Roupe::TypeChecker::LemmaCalls.new(definitions)
       end
@@ -7822,16 +7822,7 @@ module Roupe
           return (known).freeze
         end
         found = ::Array.new()
-        @definitions.class_definitions.freeze.each do |definition|
-          related =
-            if singleton
-              definition.name == path || inherits?(definition, path)
-            else
-              @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
-            end
-          unless related
-            next
-          end
+        dispatching_classes(singleton, path).each do |definition|
           running = singleton ? singleton_lookup(definition.name, name) : lookup(definition.self_type, name)
           node = running ? running.method.node : nil
           if node && node.body && found.none? { |other| other.node.equal?(node) }
@@ -7841,6 +7832,27 @@ module Roupe
         methods = found.freeze
         @dispatched[key] = methods
         (methods).freeze
+      end
+
+      # The classes whose objects a value of the class, the module, or the interface can be, or of whose singletons
+      # with `singleton`: those that inherit it, mix it in, or implement it, and itself
+      private def dispatching_classes(singleton, path); path.freeze
+        key = [singleton, path].freeze
+        memos = @definitions.memos
+        known = memos.dispatching[key]
+        if known
+          return (known).freeze
+        end
+        found = @definitions.class_definitions.select do |definition|
+          if singleton
+            definition.name == path || inherits?(definition, path)
+          else
+            @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
+          end
+        end
+        classes = found.freeze
+        memos.dispatching[key] = classes
+        (classes).freeze
       end
 
       # The methods of the program with bodies of the name that a method of `extern` calls of a value of the type: those

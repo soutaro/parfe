@@ -218,6 +218,32 @@ module Roupe
       end
     end
 
+    # What the checks compute of the declarations only, which is the same in every check that reads them, so the checks
+    # of the tasks that a worker checks one after another compute it once: the ancestors of the classes, the classes
+    # related to each class and those whose instance variables its objects can have, the classes whose objects a value
+    # of a class can be, and the methods of the program that a call of a name can run on an object of a class. The
+    # definitions of the declarations only, which a worker has, keep their own, with the methods without their bodies.
+    data Memos(
+      ancestors :: Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩,
+      supertypes :: Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩,
+      related :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩,
+      field_classes :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩,
+      dispatched :: Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩,
+      dispatching :: Shared::Table⟨[bool, frozen Array⟨Symbol⟩], frozen Array⟨ClassDefinition⟩⟩
+    )
+      # Memos that have nothing
+      pure def self.empty → Memos
+        new Memos(
+          ancestors: new Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩(),
+          supertypes: new Shared::Table⟨Types::ClassInstance, frozen Array⟨Types::ClassInstance⟩⟩(),
+          related: new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩(),
+          field_classes: new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩(),
+          dispatched: new Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩(),
+          dispatching: new Shared::Table⟨[bool, frozen Array⟨Symbol⟩], frozen Array⟨ClassDefinition⟩⟩()
+        )
+      end
+    end
+
     # The tables of the definitions, by the absolute paths of the names: what the declarations declare, the types of
     # the type aliases, which are resolved once the names are declared, and the names of the classes that each class is
     # a subtype of, and that are subtypes of it, which the differences read once the classes are known. The definitions
@@ -231,7 +257,8 @@ module Roupe
       private_types :: Shared::Table⟨frozen Array⟨Symbol⟩, bool⟩,
       alias_types :: Shared::Table⟨frozen Array⟨Symbol⟩, Types::ty⟩,
       supertype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩,
-      subtype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      subtype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩,
+      memos :: Memos
     )
       # Tables that have nothing
       pure def self.empty → Tables
@@ -244,7 +271,8 @@ module Roupe
           private_types: new Shared::Table⟨frozen Array⟨Symbol⟩, bool⟩(),
           alias_types: new Shared::Table⟨frozen Array⟨Symbol⟩, Types::ty⟩(),
           supertype_names: new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩(),
-          subtype_names: new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩()
+          subtype_names: new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩(),
+          memos: Memos.empty
         )
       end
     end
@@ -265,6 +293,7 @@ module Roupe
       let @differences :: Shared::Log⟨[Types::Alias, Location]⟩
       let @supertype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @subtype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      let @memos :: Memos
       var @differences_checked :: bool
 
       # How deep the types of the aliases and the ancestors of the classes are read
@@ -302,6 +331,7 @@ module Roupe
         @differences = new Shared::Log⟨[Types::Alias, Location]⟩()
         @supertype_names = tables.supertype_names
         @subtype_names = tables.subtype_names
+        @memos = tables.memos
         @differences_checked = differences_checked
       end
 
@@ -318,7 +348,7 @@ module Roupe
         scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
-      attr_reader :environment, :diagnostics, :self_givers
+      attr_reader :environment, :diagnostics, :self_givers, :memos
 
       # The type of the constant at the absolute path
       pure def constant(path :: view Array⟨Symbol⟩) → Types::ty?
@@ -397,7 +427,7 @@ module Roupe
       private pure def tables → Tables
         new Tables(
           classes: @classes, aliases: @aliases, measures: @measures, lemmas: @lemmas, constants: @constants, private_types: @private_types,
-          alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names
+          alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names, memos: @memos
         )
       end
 
@@ -424,12 +454,13 @@ module Roupe
         @classes.values.each { |definition| classes[definition.name] = definition.outline }
         let lemmas = new Shared::Table⟨frozen Array⟨Symbol⟩, LemmaDefinition⟩()
         @lemmas.values.each { |lemma_definition| lemmas[lemma_definition.name] = lemma_definition.outline }
-        new Definitions(@environment, new Linker::Linkage(), tables.with(classes: classes, lemmas: lemmas), @self_givers, @differences_checked)
+        new Definitions(@environment, new Linker::Linkage(), tables.with(classes: classes, lemmas: lemmas, memos: Memos.empty), @self_givers, @differences_checked)
       end
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, which are of the declarations, and the ancestors of the classes that the differences read
+      # aliases, which are of the declarations, the ancestors of the classes that the differences read, and the memos of
+      # the checks
       pure def contents → frozen Array⟨unknown⟩
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end

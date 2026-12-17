@@ -3,11 +3,9 @@
 module Roupe
   module TypeChecker
     # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
-    # implements. What it keeps, the bounds of the scope and the ancestors that it has found, is in shared tables, so
-    # its methods are `pure`.
+    # implements. What it keeps, the bounds of the scope and the ancestors that it has found, which the memos of the
+    # definitions keep, is in shared tables, so its methods are `pure`.
     class Subtyping
-
-
 
 
 
@@ -19,9 +17,6 @@ module Roupe
         @definitions = definitions
         # The upper bounds of the type parameters where the checked code is, which `scope` sets
         @bounds = ::Roupe::Shared::Table.new()
-        # The ancestors of the classes, which do not change after the definitions are read
-        @ancestors = ::Roupe::Shared::Table.new()
-        @supertypes = ::Roupe::Shared::Table.new()
         # The pairs of types with an alias whose subtyping is being decided, which hold where they are met again
         @assumed = ::Roupe::Shared::Log.new()
       end
@@ -110,7 +105,9 @@ module Roupe
       # `depth`
       private def collect_ancestors(subject, subtyping, depth)
 
-        known = subtyping ? @supertypes[subject] : @ancestors[subject]
+        # The ancestors of the classes do not change after the definitions are read
+        memos = @definitions.memos
+        known = subtyping ? memos.supertypes[subject] : memos.ancestors[subject]
         if known
           return (known).freeze
         end
@@ -142,9 +139,9 @@ module Roupe
         end
         ancestors = found.dup.freeze
         if subtyping
-          @supertypes[subject] = ancestors
+          memos.supertypes[subject] = ancestors
         else
-          @ancestors[subject] = ancestors
+          memos.ancestors[subject] = ancestors
         end
         (ancestors).freeze
       end

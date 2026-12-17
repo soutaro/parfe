@@ -263,8 +263,8 @@ module Roupe
       let @verifier :: own Verifier
       let @represented :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen String⟩⟩
       let @giving :: own Shared::Table⟨[frozen String, Integer], bool⟩
-      let @related :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
-      let @field_classes :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      let @related :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      let @field_classes :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @subclass_invariants :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨[Invariant, ClassDefinition]⟩⟩
       let @equalities :: own Shared::Table⟨frozen Array⟨Symbol⟩, :contents | :identity | :unknown⟩
       let @copied :: own Shared::Table⟨frozen Array⟨Symbol⟩, frozen String | nil⟩
@@ -273,7 +273,7 @@ module Roupe
       let @tasks :: own Shared::Log⟨Task⟩
       let @trusted_loops :: own Shared::Log⟨Location⟩
       let @method_calls :: own MethodCalls
-      let @dispatched :: own Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩
+      let @dispatched :: Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩
       let @lemma_calls :: own LemmaCalls
 
       # The calls in class bodies that declare members, which the definitions have read
@@ -297,9 +297,9 @@ module Roupe
         @giving = new Shared::Table⟨[frozen String, Integer], bool⟩()
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
-        @related = new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩()
+        @related = definitions.memos.related
         # The classes whose instance variables an object of each class, module, or interface can have
-        @field_classes = new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩()
+        @field_classes = definitions.memos.field_classes
         # The invariants of the classes that inherit each class
         @subclass_invariants = new Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨[Invariant, ClassDefinition]⟩⟩()
         # What `==` of the objects of each class compares, by the path of the class
@@ -316,7 +316,7 @@ module Roupe
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
         # by the method that the call reads, its singleton, and the class of the receiver
         @method_calls = new MethodCalls()
-        @dispatched = new Shared::Table⟨[Symbol, bool, frozen Array⟨Symbol⟩], frozen Array⟨MethodDefinition⟩⟩()
+        @dispatched = definitions.memos.dispatched
         # The lemmas that call each other in their proofs, which are read where the files are
         @lemma_calls = new LemmaCalls(definitions)
       end
@@ -7822,16 +7822,7 @@ module Roupe
           return known
         end
         let found = new Array⟨MethodDefinition⟩()
-        @definitions.class_definitions.freeze.each do |definition|
-          let related =
-            if singleton
-              definition.name == path || inherits?(definition, path)
-            else
-              @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
-            end
-          unless related
-            next
-          end
+        dispatching_classes(singleton, path).each do |definition|
           let running = singleton ? singleton_lookup(definition.name, name) : lookup(definition.self_type, name)
           let node = running ? running.method.node : nil
           if node && node.body && found.none? { |other| other.node.equal?(node) }
@@ -7841,6 +7832,27 @@ module Roupe
         let methods = found.freeze
         @dispatched[key] = methods
         methods
+      end
+
+      # The classes whose objects a value of the class, the module, or the interface can be, or of whose singletons
+      # with `singleton`: those that inherit it, mix it in, or implement it, and itself
+      private pure def dispatching_classes(singleton :: bool, path :: frozen Array⟨Symbol⟩) → frozen Array⟨ClassDefinition⟩
+        let key = [singleton, path] :: [bool, frozen Array⟨Symbol⟩]
+        let memos = @definitions.memos
+        let known = memos.dispatching[key]
+        if known
+          return known
+        end
+        let found = @definitions.class_definitions.select do |definition|
+          if singleton
+            definition.name == path || inherits?(definition, path)
+          else
+            @subtyping.ancestors(definition.self_type).any? { |ancestor| ancestor.name == path || implements?(ancestor.name, path) }
+          end
+        end
+        let classes = found.freeze
+        memos.dispatching[key] = classes
+        classes
       end
 
       # The methods of the program with bodies of the name that a method of `extern` calls of a value of the type: those

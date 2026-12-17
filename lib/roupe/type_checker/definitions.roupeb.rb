@@ -218,11 +218,38 @@ module Roupe
       end
     end
 
+    # What the checks compute of the declarations only, which is the same in every check that reads them, so the checks
+    # of the tasks that a worker checks one after another compute it once: the ancestors of the classes, the classes
+    # related to each class and those whose instance variables its objects can have, the classes whose objects a value
+    # of a class can be, and the methods of the program that a call of a name can run on an object of a class. The
+    # definitions of the declarations only, which a worker has, keep their own, with the methods without their bodies.
+    ::Roupe::TypeChecker::Memos = ::Data.define(:ancestors, :supertypes, :related, :field_classes, :dispatched, :dispatching); class ::Roupe::TypeChecker::Memos
+
+
+
+
+
+
+
+      # Memos that have nothing
+      def self.empty
+        ::Roupe::TypeChecker::Memos.new(
+          ancestors: ::Roupe::Shared::Table.new(),
+          supertypes: ::Roupe::Shared::Table.new(),
+          related: ::Roupe::Shared::Table.new(),
+          field_classes: ::Roupe::Shared::Table.new(),
+          dispatched: ::Roupe::Shared::Table.new(),
+          dispatching: ::Roupe::Shared::Table.new()
+        )
+      end
+    end
+
     # The tables of the definitions, by the absolute paths of the names: what the declarations declare, the types of
     # the type aliases, which are resolved once the names are declared, and the names of the classes that each class is
     # a subtype of, and that are subtypes of it, which the differences read once the classes are known. The definitions
     # that `Definitions#fresh` and `Definitions#outline` make have them too.
-    ::Roupe::TypeChecker::Tables = ::Data.define(:classes, :aliases, :measures, :lemmas, :constants, :private_types, :alias_types, :supertype_names, :subtype_names); class ::Roupe::TypeChecker::Tables
+    ::Roupe::TypeChecker::Tables = ::Data.define(:classes, :aliases, :measures, :lemmas, :constants, :private_types, :alias_types, :supertype_names, :subtype_names, :memos); class ::Roupe::TypeChecker::Tables
+
 
 
 
@@ -244,13 +271,15 @@ module Roupe
           private_types: ::Roupe::Shared::Table.new(),
           alias_types: ::Roupe::Shared::Table.new(),
           supertype_names: ::Roupe::Shared::Table.new(),
-          subtype_names: ::Roupe::Shared::Table.new()
+          subtype_names: ::Roupe::Shared::Table.new(),
+          memos: ::Roupe::TypeChecker::Memos.empty
         )
       end
     end
 
     # The classes, the modules, the interfaces, and the type aliases of a program, from all its files
     class Definitions
+
 
 
 
@@ -302,6 +331,7 @@ module Roupe
         @differences = ::Roupe::Shared::Log.new()
         @supertype_names = tables.supertype_names
         @subtype_names = tables.subtype_names
+        @memos = tables.memos
         @differences_checked = differences_checked
       end
 
@@ -318,7 +348,7 @@ module Roupe
         scopes.fetch(0).namespace.take(namespace.size) == namespace
       end
 
-      attr_reader :environment, :diagnostics, :self_givers
+      attr_reader :environment, :diagnostics, :self_givers, :memos
 
       # The type of the constant at the absolute path
       def constant(path)
@@ -397,7 +427,7 @@ module Roupe
       private def tables
         ::Roupe::TypeChecker::Tables.new(
           classes: @classes, aliases: @aliases, measures: @measures, lemmas: @lemmas, constants: @constants, private_types: @private_types,
-          alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names
+          alias_types: @alias_types, supertype_names: @supertype_names, subtype_names: @subtype_names, memos: @memos
         )
       end
 
@@ -424,12 +454,13 @@ module Roupe
         @classes.values.each { |definition| classes[definition.name] = definition.outline }
         lemmas = ::Roupe::Shared::Table.new()
         @lemmas.values.each { |lemma_definition| lemmas[lemma_definition.name] = lemma_definition.outline }
-        ::Roupe::TypeChecker::Definitions.new(@environment, ::Roupe::Linker::Linkage.new(), tables.with(classes: classes, lemmas: lemmas), @self_givers, @differences_checked)
+        ::Roupe::TypeChecker::Definitions.new(@environment, ::Roupe::Linker::Linkage.new(), tables.with(classes: classes, lemmas: lemmas, memos: ::Roupe::TypeChecker::Memos.empty), @self_givers, @differences_checked)
       end
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, which are of the declarations, and the ancestors of the classes that the differences read
+      # aliases, which are of the declarations, the ancestors of the classes that the differences read, and the memos of
+      # the checks
       def contents
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers].freeze
       end
