@@ -81,9 +81,6 @@ extern
     # type checker reads, as `calls` cannot name them
     pure def inspect → view String
     pure def hash → Integer
-    # A number of the object, which no other object has, and which is not given again after the object is gone: a
-    # hash of them finds objects by identity, as `compare_by_identity`, which is left out, would
-    pure def object_id → Integer
     pure def eql?(other :: unknown) → bool
     pure def ===(other :: unknown) → bool
       calls == of self
