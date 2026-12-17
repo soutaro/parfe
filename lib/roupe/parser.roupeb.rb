@@ -31,7 +31,6 @@ module Roupe
 
 
 
-
     # The arguments of a call, and its block argument or block
 
 
@@ -187,16 +186,6 @@ module Roupe
       @heredoc_refusal = (nil).freeze
       @scopes = ::Array.new()
       @scopes << ::Roupe::Parser::Scope.new(true)
-      # The methods and the lemmas that are read, whose number is the `id` of the next one
-      @declarations = 0
-    end
-
-    # The `id` of the next method or lemma of the file
-    private def declaration_id
-
-      id = @declarations
-      @declarations += 1
-      id
     end
 
     def parse
@@ -2483,7 +2472,6 @@ module Roupe
         end
 
         ::Roupe::AST::DefNode.new(
-          id: declaration_id,
           name: name,
           name_location: name_location,
           singleton: singleton,
@@ -4032,7 +4020,7 @@ module Roupe
         end_pos = previous.location.end_pos
       end
       ::Roupe::AST::LemmaNode.new(
-        id: declaration_id, name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
+        name: name.value.to_sym, name_location: name.location, parameters: parameters, contract: contract, body: body,
         location: location(start, end_pos)
       )
     end

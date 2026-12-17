@@ -343,8 +343,9 @@ class ParserTest < Minitest::Test
     assert_equal [:SuperNode, { arguments: [int(1)] }], statement("super(1)")
   end
 
-  def test_declaration_ids
-    program = parse(<<~ROUPE).program
+  # A method or a lemma is found in a table by the name of its file and where it begins there
+  def test_declaration_keys
+    text = <<~ROUPE
       class A
         def a → void
         end
@@ -357,9 +358,11 @@ class ParserTest < Minitest::Test
         end
       end
     ROUPE
-    body = program.statements.body.first.body.body
-    assert_equal [0, 1, 2], body.map(&:id)
-    assert_equal [["test.roupe", 0], ["test.roupe", 2]], [body.first, body.last].map { |node| Roupe::AST.key(node) }
+    body = parse(text).program.statements.body.first.body.body
+    assert_equal(
+      [["test.roupe", text.byteindex("def a")], ["test.roupe", text.byteindex("lemma")], ["test.roupe", text.byteindex("def self.b")]],
+      body.map { |node| Roupe::AST.key(node) }
+    )
   end
 
   def test_def

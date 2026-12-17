@@ -59,8 +59,9 @@ module Roupe
         unless assertions.any? { |assertion| SMT.summed?(assertion) }
           return assertions.dup
         end
-        let written = assertions.map { |assertion| replace(assertion) }
-        var pending = written.dup
+        # The block changes the sums, which the assertions are not
+        let written = assertions.dup.freeze.map { |assertion| replace(assertion) }
+        var pending = written.dup.freeze :: frozen Array⟨SMT::term⟩
         var round = 0
         let rounds = ROUNDS
         while !pending.empty? && round < rounds
@@ -83,10 +84,11 @@ module Roupe
             end
           end
           written.concat(found)
-          pending = found
+          pending = found.dup.freeze
           round += 1
         end
-        written
+        # The variable is read in the loop, so it is not new there
+        written.dup
       end
 
       # The term without sums
@@ -126,7 +128,7 @@ module Roupe
         case subject
         when SMT::Sum
           let variable = SMT.named("?.#{depth}")
-          let body = SMT.substitute(normalize(subject.body, depth + 1), subject.variable.name, variable, new Array⟨[frozen String, frozen String]⟩())
+          let body = SMT.substituted(normalize(subject.body, depth + 1), subject.variable.name, variable).term
           new SMT::Sum(variable: variable, sequence: normalize(subject.sequence, depth), body: body)
         when SMT::Apply
           SMT.summed?(subject) ? SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
@@ -142,7 +144,9 @@ module Roupe
           return SMT.equality(applied, SMT.number(0))
         end
         if sequence.function == "seq.unit"
-          return SMT.equality(applied, SMT.substitute(summand.body, VARIABLE, sequence.arguments.fetch(0), @origins))
+          let written = SMT.substituted(summand.body, VARIABLE, sequence.arguments.fetch(0))
+          @origins.concat(written.origins)
+          return SMT.equality(applied, written.term)
         end
         SMT.equality(applied, SMT.apply("+", sequence.arguments.map { |part| SMT.apply(summand.function, [part]) }))
       end

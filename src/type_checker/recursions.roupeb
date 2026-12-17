@@ -27,7 +27,7 @@ module Roupe
     # measure is of a call that the terms of the calls do not reach in `ROUNDS`, or that a sum or a comprehension of the
     # query writes for an element, after this.
     class Recursions
-      let @groups :: own Hash⟨frozen String, Hash⟨Array⟨unknown⟩, frozen String⟩⟩
+      let @groups :: own Hash⟨frozen String, frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩⟩
       let @functions :: own Hash⟨frozen String, Function⟩
 
       ROUNDS = 2 :: Integer
@@ -70,12 +70,27 @@ module Roupe
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
-      # `defined` has the calls whose terms are written, by their texts, which `unfold` adds to, as it adds to `origins`.
+      # `defined` has the calls whose terms are written, by their texts.
       data Expanded(
         assertions :: frozen Array⟨SMT::term⟩,
-        origins :: frozen Array⟨frozen Array⟨frozen String⟩⟩,
-        defined :: Hash⟨String, bool⟩
+        origins :: frozen Array⟨[frozen String, frozen String]⟩,
+        defined :: frozen Hash⟨frozen String, bool⟩
       )
+      end
+
+      # What `unfold` writes of a term: the facts, the calls whose terms they have, by their texts, and the elements
+      # that they write, as `Expanded` has them
+      data Unfolded(
+        facts :: frozen Array⟨SMT::term⟩,
+        defined :: frozen Array⟨frozen String⟩,
+        origins :: frozen Array⟨[frozen String, frozen String]⟩
+      )
+      end
+
+      # What a quantifier writes for an element has what the measures that call themselves are of its calls:
+      # `Quantifiers#expand` is given one, with the calls that a query has written, `defined` of `Recursions#expand`,
+      # which it adds to
+      data Unfolding(recursions :: view Recursions, ending :: frozen Array⟨frozen String⟩, defined :: frozen Hash⟨frozen String, bool⟩)
       end
 
       def initialize → void
@@ -85,23 +100,23 @@ module Roupe
       end
 
       # The name of the function of a measure in the calls of a term before it has one
-      def self.placeholder(measure_name :: view Array⟨Symbol⟩) → fresh String
-        "rec?#{measure_name.join("::")}"
+      pure def self.placeholder(measure_name :: view Array⟨Symbol⟩) → frozen String
+        "rec?#{measure_name.join("::")}".freeze
       end
 
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
-      def define(templates :: view Array⟨Template⟩) → fresh Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
+      def define(templates :: view Array⟨Template⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
         let key = templates.map do |template|
-          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || []).join(" ")} #{template.link}"
-        end.join("\n")
+          "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || ([] :: frozen Array⟨SMT::term⟩)).join(" ")} #{template.link}"
+        end.join("\n").freeze
         let found = @groups[key]
         if found
           return found
         end
         let number = @groups.size
         let names = new Hash⟨frozen String, frozen String⟩()
-        templates.each { |template| names[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}" }
+        templates.each { |template| names[Recursions.placeholder(template.measure)] = "rec.#{number}.#{template.measure.join("::")}".freeze }
         templates.each do |template|
           let name = names.fetch(Recursions.placeholder(template.measure))
           let body = rename(template.body, names)
@@ -112,104 +127,94 @@ module Roupe
         end
         let named = new Hash⟨frozen Array⟨Symbol⟩, frozen String⟩()
         templates.each { |template| named[template.measure] = names.fetch(Recursions.placeholder(template.measure)) }
-        @groups[key] = named
-        named
+        let defined = named.freeze
+        @groups[key] = defined
+        defined
       end
 
-      def function(name :: view String) → void
+      pure def function(name :: view String) → Function?
         @functions[name]
       end
 
       # What the functions are of the calls of the assertions, and of the calls of what this writes, `ROUNDS` times,
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
       # `ending`
-      def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩) → Expanded
-        let origins = new Array()
-        var written = assertions
-        var pending = assertions.map { |assertion| new Pending(term: assertion, numbers: nil) }
+      pure def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩) → Expanded
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        let written = new Array⟨SMT::term⟩()
+        written.concat(assertions)
+        var pending = assertions.map { |assertion| new Pending(term: assertion, numbers: nil) }.freeze :: frozen Array⟨Pending⟩
         let defined = new Hash⟨frozen String, bool⟩()
         var round = 0
-        until pending.empty?
-          let unfolded = new Array()
+        # Each round but the last defines a call, and there are `LIMIT` of them at most
+        var fuel = LIMIT + 1
+        until pending.empty? || fuel <= 0
+          decreases fuel
+          fuel -= 1
+          let unfolded = new Array⟨Pending⟩()
           pending.each do |entry|
-            let calls = new Array()
-            collect(entry.term, calls)
-            calls.each do |call|
-              let key = call.to_s
+            calls_of(entry.term).each do |call|
+              let key = call.to_s.freeze
               if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
                 next
               end
-              let numbers = numbers(call)
-              let computed = numbers && (entry.numbers.nil? || smaller?(numbers, entry.numbers))
-              if round >= ROUNDS && !computed
+              let numbers = numbers(call) :: frozen Array⟨Integer⟩?
+              let before = entry.numbers
+              let computed = numbers && (before.nil? || smaller?(numbers, before)) ? numbers : nil
+              if round >= ROUNDS && computed.nil?
                 next
               end
               defined[key] = true
-              unfolded << new Pending(term: definition(call, origins), numbers: computed ? numbers : nil)
+              let definition = definition(call)
+              origins.concat(definition.origins)
+              unfolded << new Pending(term: definition.term, numbers: computed)
               let function = @functions.fetch(call.function)
-              if function.link
-                unfolded << new Pending(term: linked(function, call), numbers: nil)
+              let link = function.link
+              if link
+                unfolded << new Pending(term: linked(link, function, call), numbers: nil)
               end
             end
           end
-          written += unfolded.map { |entry| entry.term }
-          pending = unfolded
+          unfolded.each { |entry| written << entry.term }
+          pending = unfolded.dup.freeze
           round += 1
         end
-        new Expanded(assertions: written + taller(written), origins: origins, defined: defined)
-      end
-
-      # What a quantifier writes for an element has what the measures that call themselves are of its calls:
-      # `Quantifiers#expand` is given one, with the calls that a query has written, `defined`, and the terms that the
-      # elements are written for, `origins`, of `Recursions#expand`, which it adds to
-      class Unfolding
-        let @recursions :: Recursions
-        let @ending :: Array⟨frozen String⟩
-        let @defined :: Hash⟨frozen String, bool⟩
-        let @origins :: Array⟨unknown⟩
-
-        def initialize(recursions :: Recursions, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩, origins :: view Array⟨unknown⟩) → void
-          @recursions = recursions
-          @ending = ending
-          @defined = defined
-          @origins = origins
-        end
-
-        def unfold(term :: SMT::Apply) → unknown
-          @recursions.unfold(term, @ending, @defined, @origins)
-        end
+        new Expanded(assertions: written + taller(written), origins: origins.dup, defined: defined.dup)
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
       # `ending`: their terms, whose calls are not unfolded, of a term that a quantifier writes for an element
-      def unfold(term :: SMT::Apply, ending :: view Array⟨unknown⟩, defined :: Hash⟨frozen String, bool⟩, origins :: view Array⟨unknown⟩) → fresh Array⟨SMT::Apply⟩
-        let calls = new Array⟨SMT::Apply⟩()
-        collect(term, calls)
-        let written = new Array⟨SMT::Apply⟩()
-        calls.each do |call|
-          let key = call.to_s
-          if defined.key?(key) || defined.size >= LIMIT || ending.include?(call.function)
+      pure def unfold(term :: SMT::term, ending :: view Array⟨frozen String⟩, defined :: view Hash⟨frozen String, bool⟩) → Unfolded
+        let facts = new Array⟨SMT::term⟩()
+        let added = new Hash⟨frozen String, bool⟩()
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        calls_of(term).each do |call|
+          let key = call.to_s.freeze
+          if defined.key?(key) || added.key?(key) || defined.size + added.size >= LIMIT || ending.include?(call.function)
             next
           end
-          defined[key] = true
-          written << definition(call, origins)
+          added[key] = true
+          let definition = definition(call)
+          origins.concat(definition.origins)
+          facts << definition.term
           let function = @functions.fetch(call.function)
-          if function.link
-            written << linked(function, call)
+          let link = function.link
+          if link
+            facts << linked(link, function, call)
           end
         end
-        written
+        new Unfolded(facts: facts, defined: added.keys, origins: origins)
       end
 
-      # That the derivation of a height of the call is one of its least predicate, or that a least function has the
-      # value of a derivation of a height
-      private def linked(function :: Function, call :: SMT::Apply) → SMT::Apply
-        let whole = SMT.apply(function.link, call.arguments.drop(1))
+      # That the derivation of a height of the call is one of its least predicate, `link`, or that a least function
+      # has the value of a derivation of a height
+      private pure def linked(link :: frozen String, function :: Function, call :: SMT::Apply) → SMT::term
+        let whole = SMT.apply(link, call.arguments.drop(1))
         function.sort == "Bool" ? SMT.implication(call, whole) : SMT.implication(derived(call), SMT.equality(whole, call))
       end
 
       # That a call of a least function has a value
-      private def derived(call :: SMT::Apply) → SMT::Apply
+      private pure def derived(call :: SMT::Apply) → SMT::term
         SMT.negation(SMT.equality(call, SMT.named("v.nil")))
       end
 
@@ -218,18 +223,26 @@ module Roupe
 
       # That the derivations of a least predicate of a height are of any greater height, of each two calls of the
       # function of the derivations of the same predicate in the assertions, whose arguments can be the same
-      private def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::Apply⟩
+      private pure def taller(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         let calls = new Array⟨SMT::Apply⟩()
-        assertions.each { |assertion| collect(assertion, calls) }
-        let derivations = calls.uniq { |call| call.to_s }.select { |call| @functions.fetch(call.function).link }
-        let facts = new Array⟨SMT::Apply⟩()
+        assertions.each { |assertion| calls.concat(calls_of(assertion)) }
+        let seen = new Hash⟨frozen String, bool⟩()
+        let derivations = new Array⟨SMT::Apply⟩()
+        calls.each do |call|
+          let key = call.to_s.freeze
+          if !seen.key?(key) && @functions.fetch(call.function).link
+            seen[key] = true
+            derivations << call
+          end
+        end
+        let facts = new Array⟨SMT::term⟩()
         derivations.each do |lower|
           derivations.each do |higher|
             if facts.size >= TALLER || lower.equal?(higher) || lower.function != higher.function
               next
             end
-            let same = lower.arguments.drop(1).zip(higher.arguments.drop(1)).map { |left, right| SMT.equality(left, right) }
-            let heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))])
+            let same = Recursions.equalities(lower.arguments.drop(1), higher.arguments.drop(1))
+            let heights = SMT.apply("<=", [SMT.number_of(lower.arguments.fetch(0)), SMT.number_of(higher.arguments.fetch(0))]) :: SMT::term
             facts <<
               if @functions.fetch(lower.function).sort == "Bool"
                 SMT.implication(SMT.conjunction([heights] + same + [lower]), higher)
@@ -238,98 +251,175 @@ module Roupe
               end
           end
         end
-        facts
+        facts.dup
+      end
+
+      # That each term of the first is the one of the second at its index
+      pure def self.equalities(left :: view Array⟨SMT::term⟩, right :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+        let found = new Array⟨SMT::term⟩()
+        var index = 0
+        while index < left.size && index < right.size
+          decreases left.size - index
+          found << SMT.equality(left.fetch(index), right.fetch(index))
+          index += 1
+        end
+        found
       end
 
       # The integers of `decreases` of the call, which it computes of its arguments, or nil when one is not a number
-      private def numbers(call :: SMT::Apply) → fresh Array⟨Integer⟩ | nil
+      private pure def numbers(call :: SMT::Apply) → fresh Array⟨Integer⟩ | nil
         let found = @functions.fetch(call.function)
-        unless found.decreases
+        let decreasing = found.decreases
+        unless decreasing
           return nil
         end
-        let numbers = found.decreases.map do |term|
-          found.parameters.each_with_index do |parameter, index|
-            term = SMT.substitute(term, parameter, call.arguments.fetch(index), [])
+        let values = new Array⟨Integer⟩()
+        var all = true
+        decreasing.each do |term|
+          let computed = compute(Recursions.substituted(term, found.parameters, call.arguments).term)
+          if computed.is_a?(SMT::Number)
+            values << computed.value
+          else
+            all = false
           end
-          compute(term)
         end
-        numbers.all? { |number| number.is_a?(SMT::Number) } ? numbers.map { |number| number.value } : nil
+        all ? values : nil
       end
 
       # Whether the numbers are smaller than those of the call whose term has the call: one is smaller than the one of
       # the other that is not negative, after the same ones, as the decreases check of the measures proves of the
       # calls that are made
-      private def smaller?(numbers :: view Array⟨Integer⟩, before :: view Array⟨Integer⟩) → bool
-        numbers.each_index.any? do |index|
-          numbers.first(index) == before.first(index) && before.fetch(index) >= 0 && numbers.fetch(index) < before.fetch(index)
+      private pure def smaller?(numbers :: view Array⟨Integer⟩, before :: view Array⟨Integer⟩) → bool
+        var index = 0
+        while index < numbers.size && index < before.size
+          decreases numbers.size - index
+          if numbers.first(index) == before.first(index) && before.fetch(index) >= 0 && numbers.fetch(index) < before.fetch(index)
+            return true
+          end
+          index += 1
         end
+        false
+      end
+
+      # The term with the arguments for the parameters, one after another, as `SMT.substituted` writes each
+      pure def self.substituted(body :: SMT::term, parameters :: view Array⟨frozen String⟩, arguments :: view Array⟨SMT::term⟩) → SMT::Substituted
+        var term = body
+        let origins = new Array⟨[frozen String, frozen String]⟩()
+        var index = 0
+        while index < parameters.size && index < arguments.size
+          decreases parameters.size - index
+          let written = SMT.substituted(term, parameters.fetch(index), arguments.fetch(index))
+          origins.concat(written.origins)
+          term = written.term
+          index += 1
+        end
+        new SMT::Substituted(term: term, origins: origins)
       end
 
       # What the function is of the arguments of the call: its term, with what it computes of the literals
-      private def definition(call :: SMT::Apply, origins :: view Array⟨frozen Array⟨String⟩⟩) → SMT::Apply
+      private pure def definition(call :: SMT::Apply) → SMT::Substituted
         let found = @functions.fetch(call.function)
-        var body = found.body
-        found.parameters.each_with_index do |parameter, index|
-          body = SMT.substitute(body, parameter, call.arguments.fetch(index), origins)
-        end
-        SMT.equality(call, compute(body))
+        let written = Recursions.substituted(found.body, found.parameters, call.arguments)
+        new SMT::Substituted(term: SMT.equality(call, compute(written.term)), origins: written.origins)
       end
 
       # The constants that are distinct values, with those of the symbols, whose names begin with `v.:`
       CONSTANTS = ["v.nil", "v.true", "v.false"] :: frozen Array⟨frozen String⟩
 
-      # What the literal is, as a value that is the same of two literals of the same value and different of two of
-      # different values: a number, the characters of a text, a constant, an integer, a text, or a sequence of them,
-      # whose parts are written in several ways, and `nil` of another term
-      private def value_of(subject :: SMT::term) → view Array⟨Symbol | frozen String | Array⟨Symbol | Array⟨unknown⟩⟩⟩ | nil
+      # What a literal is, as a value that is the same of two literals of the same value and different of two of
+      # different values: a number, the characters of a text, a constant, a sequence of them, or one of them as a
+      # value, `v.int`, `v.text`, or `v.seq`, whose `text` is empty and whose `parts` has it
+      data Literal(kind :: frozen String, text :: frozen String, parts :: frozen Array⟨Literal⟩)
+      end
+
+      # What the literal is, whose parts are written in several ways, and nil of another term
+      private pure def value_of(subject :: SMT::term) → Literal?
+        decreases subject, 1
         case subject
         when SMT::Number
-          [:number, subject.value]
+          new Literal(kind: "number", text: subject.value.to_s, parts: [])
         when SMT::Characters
-          [:characters, subject.value]
+          new Literal(kind: "characters", text: subject.value, parts: [])
         when SMT::Name
           if CONSTANTS.include?(subject.name) || subject.name.start_with?("v.:")
-            [:constant, subject.name]
+            new Literal(kind: "constant", text: subject.name, parts: [])
           elsif subject.name == SMT.empty_sequence.name
-            [:sequence, []]
+            new Literal(kind: "sequence", text: "", parts: [])
           end
         when SMT::Apply
           case subject.function
           when "v.int", "v.text", "v.seq"
-            let inner = value_of(subject.arguments.fetch(0))
-            inner && [subject.function, inner]
+            let inner = subject.arguments.map { |argument| value_of(argument) }.first
+            inner ? new Literal(kind: subject.function, text: "", parts: [inner]) : nil
           when "seq.unit", "seq.++"
-            let found = elements(subject)
-            let values = found && found.map { |element| value_of(element) }
-            values && values.all? { |value| value } ? [:sequence, values] : nil
+            let parts = sequence_values(subject)
+            parts ? new Literal(kind: "sequence", text: "", parts: parts) : nil
+          end
+        end
+      end
+
+      # What the elements of a sequence that is written with them are, of `seq.none`, `seq.unit`, and `seq.++`, and nil
+      # of another term or where one is not a literal
+      private pure def sequence_values(subject :: SMT::term) → fresh Array⟨Literal⟩ | nil
+        decreases subject, 0
+        case subject
+        when SMT::Name
+          subject.name == SMT.empty_sequence.name ? new Array⟨Literal⟩() : nil
+        when SMT::Apply
+          case subject.function
+          when "seq.unit"
+            let value = subject.arguments.map { |argument| value_of(argument) }.first
+            value ? [value].dup : nil
+          when "seq.++"
+            let values = new Array⟨Literal⟩()
+            var all = true
+            subject.arguments.each do |argument|
+              let part = sequence_values(argument)
+              if part
+                values.concat(part)
+              else
+                all = false
+              end
+            end
+            all ? values : nil
           end
         end
       end
 
       # The elements of a sequence that is written with them, of `seq.none`, `seq.unit`, and `seq.++`, and `nil` of
       # another term
-      private def elements(subject :: SMT::Apply) → view Array⟨SMT::Name⟩ | nil
+      private pure def elements(subject :: SMT::term) → fresh Array⟨SMT::term⟩ | nil
+        decreases subject
         case subject
         when SMT::Name
-          subject.name == SMT.empty_sequence.name ? [] : nil
+          subject.name == SMT.empty_sequence.name ? new Array⟨SMT::term⟩() : nil
         when SMT::Apply
           case subject.function
           when "seq.unit"
-            [subject.arguments.fetch(0)]
+            [subject.arguments.fetch(0)].dup
           when "seq.++"
-            let parts = subject.arguments.map { |argument| elements(argument) }
-            parts.all? { |part| part } ? parts.flat_map { |part| part } : nil
+            let found = new Array⟨SMT::term⟩()
+            var all = true
+            subject.arguments.each do |argument|
+              let part = elements(argument)
+              if part
+                found.concat(part)
+              else
+                all = false
+              end
+            end
+            all ? found : nil
           end
         end
       end
 
       # The sequence of the elements
-      private def sequence(found :: view Array⟨SMT::term⟩) → SMT::Apply
+      private pure def sequence(found :: view Array⟨SMT::term⟩) → SMT::term
         case found.size
         when 0
           SMT.empty_sequence
         when 1
-          SMT.apply("seq.unit", found)
+          SMT.apply("seq.unit", found.dup)
         else
           SMT.apply("seq.++", found.map { |element| SMT.apply("seq.unit", [element]) })
         end
@@ -340,16 +430,45 @@ module Roupe
         number >= 0 ? number.to_s : "".dup
       end
 
+      # The numbers of the terms, or nil where one is not a number
+      private pure def numbers_of(terms :: view Array⟨SMT::term⟩) → fresh Array⟨Integer⟩ | nil
+        let values = new Array⟨Integer⟩()
+        var all = true
+        terms.each do |term|
+          if term.is_a?(SMT::Number)
+            values << term.value
+          else
+            all = false
+          end
+        end
+        all ? values : nil
+      end
+
+      # The characters of the terms, or nil where one is not characters
+      private pure def characters_of(terms :: view Array⟨SMT::term⟩) → fresh String | nil
+        let text = "".dup
+        var all = true
+        terms.each do |term|
+          if term.is_a?(SMT::Characters)
+            text << term.value
+          else
+            all = false
+          end
+        end
+        all ? text : nil
+      end
+
       # The term with what it computes of the literals: the numbers of the integers, `+`, `-`, `*`, and the comparisons
       # of numbers, `=` of literals, `¬`, `∧`, `∨`, the branch of `ite` whose condition is a literal, the size, the
       # elements, the parts, and the joining of sequences that are written with their elements, and the joining, the
       # size, and the digits of texts
-      private def compute(subject :: SMT::term) → SMT::term
+      private pure def compute(subject :: SMT::term) → SMT::term
+        decreases subject
         unless subject.is_a?(SMT::Apply)
           return subject
         end
         let arguments = subject.arguments.map { |argument| compute(argument) }
-        let numbers = arguments.all? { |argument| argument.is_a?(SMT::Number) }
+        let numbers = numbers_of(arguments)
         case subject.function
         when "ite"
           let condition = arguments.fetch(0)
@@ -366,18 +485,16 @@ module Roupe
           end
         when "+", "*"
           if numbers
-            let values = arguments.map { |argument| argument.value }
-            return SMT.number(subject.function == "+" ? values.sum : values.inject(1) { |product, value| product * value })
+            return SMT.number(subject.function == "+" ? numbers.inject(0) { |total, value| total + value } : numbers.inject(1) { |product, value| product * value })
           end
         when "-"
-          if numbers
-            let values = arguments.map { |argument| argument.value }
-            return SMT.number(values.size == 1 ? -values.fetch(0) : values.drop(1).inject(values.fetch(0)) { |difference, value| difference - value })
+          if numbers && numbers.size > 0
+            return SMT.number(numbers.size == 1 ? -numbers.fetch(0) : numbers.drop(1).inject(numbers.fetch(0)) { |difference, value| difference - value })
           end
         when "<", "<=", ">", ">="
-          if numbers && arguments.size == 2
-            let left = arguments.fetch(0).value
-            let right = arguments.fetch(1).value
+          if numbers && numbers.size == 2
+            let left = numbers.fetch(0)
+            let right = numbers.fetch(1)
             let held =
               case subject.function
               when "<" then left < right
@@ -388,9 +505,12 @@ module Roupe
             return held ? SMT.truth : SMT.falsity
           end
         when "="
-          let values = arguments.map { |argument| value_of(argument) }
-          if arguments.size == 2 && values.all? { |value| value }
-            return values.fetch(0) == values.fetch(1) ? SMT.truth : SMT.falsity
+          if arguments.size == 2
+            let left = value_of(arguments.fetch(0))
+            let right = value_of(arguments.fetch(1))
+            if left && right
+              return left == right ? SMT.truth : SMT.falsity
+            end
           end
         when "seq.of", "text.of"
           let inner = arguments.fetch(0)
@@ -416,7 +536,7 @@ module Roupe
             if offset.value < 0 || offset.value >= found.size || count.value <= 0
               return SMT.empty_sequence
             end
-            return sequence(found[offset.value, count.value])
+            return sequence(found.drop(offset.value).first(count.value))
           end
         when "seq.++"
           let found = elements(SMT.apply("seq.++", arguments))
@@ -424,8 +544,9 @@ module Roupe
             return sequence(found)
           end
         when "str.++"
-          if arguments.all? { |argument| argument.is_a?(SMT::Characters) }
-            return SMT.characters(arguments.map { |argument| argument.value }.join)
+          let text = characters_of(arguments)
+          if text
+            return SMT.characters(text)
           end
         when "str.len"
           let inner = arguments.fetch(0)
@@ -447,40 +568,54 @@ module Roupe
         SMT.apply(subject.function, arguments)
       end
 
-      # The calls of the functions in the term, without those of the variables of a quantifier or a sum
-      private def collect(subject :: SMT::term, calls :: Array⟨unknown⟩) → void
+      # The calls of the functions in the term, without those of the variables of a quantifier or a sum, each after
+      # the calls in its arguments
+      private pure def calls_of(subject :: SMT::term) → fresh Array⟨SMT::Apply⟩
+        decreases subject
+        let calls = new Array⟨SMT::Apply⟩()
         case subject
         when SMT::Apply
-          subject.arguments.each { |argument| collect(argument, calls) }
+          subject.arguments.each { |argument| calls.concat(calls_of(argument)) }
           if @functions.key?(subject.function) && !bound?(subject)
             calls << subject
           end
         when SMT::Quantifier
-          [subject.low, subject.high, subject.set, subject.body].compact.each { |part| collect(part, calls) }
+          let low = subject.low
+          let high = subject.high
+          let set = subject.set
+          if low
+            calls.concat(calls_of(low))
+          end
+          if high
+            calls.concat(calls_of(high))
+          end
+          if set
+            calls.concat(calls_of(set))
+          end
+          calls.concat(calls_of(subject.body))
         when SMT::Sum
-          collect(subject.sequence, calls)
-          collect(subject.body, calls)
+          calls.concat(calls_of(subject.sequence))
+          calls.concat(calls_of(subject.body))
         end
+        calls
       end
 
       # Whether the term has a variable of a quantifier, of a sum, or of the terms of the functions, whose names begin
       # with `?`
-      private def bound?(subject :: SMT::Apply) → bool
-        let found = new Hash⟨frozen String, bool⟩()
-        SMT.names(subject, found)
-        found.keys.any? { |name| name.start_with?("?") }
+      private pure def bound?(subject :: SMT::Apply) → bool
+        SMT.bound?(subject)
       end
 
       # The term with the names of the functions for the placeholders
-      private def rename(subject :: SMT::term, names :: view Hash⟨frozen String, String⟩) → SMT::term
+      private pure def rename(subject :: SMT::term, names :: view Hash⟨frozen String, frozen String⟩) → SMT::term
+        decreases subject
         case subject
         when SMT::Apply
           SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
         when SMT::Quantifier
-          subject.with(
-            low: subject.low && rename(subject.low, names), high: subject.high && rename(subject.high, names),
-            set: subject.set && rename(subject.set, names), body: rename(subject.body, names)
-          )
+          let high = subject.high
+          let set = subject.set
+          subject.with(high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil, body: rename(subject.body, names))
         when SMT::Sum
           subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
         else

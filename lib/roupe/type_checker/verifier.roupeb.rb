@@ -3761,7 +3761,7 @@ module Roupe
         described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
-        unfolding = ::Roupe::TypeChecker::Recursions::Unfolding.new(@recursions, @ending, recursion.defined, recursion.origins)
+        unfolding = ::Roupe::TypeChecker::Recursions::Unfolding.new(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
         assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), unfolding))
         shown = wanted.map { |term| sums.replace(term) }
         (recursion.origins + described.origins + quantifiers.origins + sums.origins).each do |written, original|

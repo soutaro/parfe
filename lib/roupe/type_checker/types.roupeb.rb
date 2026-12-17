@@ -9,6 +9,9 @@ module Roupe
 
 
 
+      # The ownership of a `ClassInstance`
+
+
       # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
       # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
       # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
@@ -22,8 +25,9 @@ module Roupe
 
 
         def to_s
+
           ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : "".freeze
-          "#{ownership_text}#{::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)}"
+          "#{ownership_text}#{::Roupe::TypeChecker::Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })}"
         end
       end
 
@@ -37,7 +41,8 @@ module Roupe
       # `Each⟨Integer⟩`
       ::Roupe::TypeChecker::Types::Interface = ::Data.define(:name, :arguments); class ::Roupe::TypeChecker::Types::Interface; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
-          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)
+
+          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })
         end
       end
 
@@ -45,14 +50,14 @@ module Roupe
       # of its two arguments, which the definitions expand once they know the classes.
       ::Roupe::TypeChecker::Types::Alias = ::Data.define(:name, :arguments); class ::Roupe::TypeChecker::Types::Alias; def initialize(**fields); super(**fields, name: fields.fetch(:name).freeze, arguments: fields.fetch(:arguments).freeze); end
         def to_s
+
           if name == ::Roupe::TypeChecker::Types::DIFFERENCE
-            ty = arguments.fetch(0)
-            removed = arguments.fetch(1)
-            removed_text = removed.is_a?(::Roupe::TypeChecker::Types::Union) || removed.is_a?(::Roupe::TypeChecker::Types::Function) || ::Roupe::TypeChecker::Types.difference?(removed) ? "(#{removed})" : removed.to_s
-            type_text = ty.is_a?(::Roupe::TypeChecker::Types::Union) || ty.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{ty})" : ty.to_s
-            return "#{type_text} ∖ #{removed_text}"
+            # The texts are written in a block of the arguments, which are smaller than the alias
+            texts = arguments.map { |argument| argument.is_a?(::Roupe::TypeChecker::Types::Union) || argument.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{argument})" : argument.to_s }
+            removed_text = ::Roupe::TypeChecker::Types.difference?(arguments.fetch(1)) ? "(#{texts.fetch(1)})" : texts.fetch(1)
+            return "#{texts.fetch(0)} ∖ #{removed_text}"
           end
-          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments)
+          ::Roupe::TypeChecker::Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })
         end
       end
 
@@ -67,23 +72,63 @@ module Roupe
         subject.is_a?(::Roupe::TypeChecker::Types::Alias) && subject.name == ::Roupe::TypeChecker::Types::DIFFERENCE
       end
 
+      # The class of the values of a literal. A string literal is frozen.
+      def self.literal_class(literal)
+        value = literal.value
+        name =
+          case value
+          when ::Integer then :Integer
+          when ::String then :String
+          when ::Symbol then :Symbol
+          when true then :TrueClass
+          else :FalseClass
+          end
+        ::Roupe::TypeChecker::Types::ClassInstance.new(name: [name].freeze, arguments: [].freeze, ownership: name == :String ? :frozen : nil)
+      end
+
       # Its members are not unions, and are different
       ::Roupe::TypeChecker::Types::Union = ::Data.define(:types); class ::Roupe::TypeChecker::Types::Union; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
         def to_s
+
           types.map { |member| member.is_a?(::Roupe::TypeChecker::Types::Function) ? "(#{member})" : member.to_s }.join(" | ".freeze)
         end
       end
 
       ::Roupe::TypeChecker::Types::Tuple = ::Data.define(:types); class ::Roupe::TypeChecker::Types::Tuple; def initialize(**fields); super(**fields, types: fields.fetch(:types).freeze); end
         def to_s
+
           "[#{types.map { |member| member.to_s }.join(", ".freeze)}]"
         end
       end
 
+      # The fields in their order, each name once. They are an array, not a hash, so that the walks of the types
+      # read each type of a field as smaller than the record.
       ::Roupe::TypeChecker::Types::Record = ::Data.define(:fields); class ::Roupe::TypeChecker::Types::Record; def initialize(**fields); super(**fields, fields: fields.fetch(:fields).freeze); end
         def to_s
-          "{ #{fields.to_a.map { |entry| "#{entry.fetch(0)}: #{entry.fetch(1)}" }.join(", ".freeze)} }"
+
+          "{ #{fields.map { |field| "#{field.name}: #{field.type}" }.join(", ".freeze)} }"
         end
+
+        # The type of the field of the name
+        def field(name)
+          fields.each do |field|
+            if field.name == name
+              return field.type
+            end
+          end
+          nil
+        end
+
+        def names
+          fields.map { |field| field.name }
+        end
+
+        def types
+          fields.map { |field| field.type }
+        end
+      end
+
+      ::Roupe::TypeChecker::Types::RecordField = ::Data.define(:name, :type); class ::Roupe::TypeChecker::Types::RecordField
       end
 
       # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
@@ -95,6 +140,7 @@ module Roupe
 
 
         def to_s
+
           "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ".freeze)} }"
         end
       end
@@ -108,6 +154,7 @@ module Roupe
 
 
         def to_s
+
           binding = self_type ? " [self: #{self_type}]" : "".freeze
           exceptions = self.raises.empty? ? "".freeze : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ".freeze)}"
           "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ".freeze)})#{binding} → #{return_type}#{exceptions}"
@@ -187,7 +234,7 @@ module Roupe
       # Written without the leading `::`, as in the source
       def self.name_with_arguments(name, arguments)
         path = name.join("::".freeze)
-        arguments.empty? ? path : "#{path}⟨#{arguments.map { |argument| argument.to_s }.join(", ".freeze)}⟩"
+        arguments.empty? ? path : "#{path}⟨#{arguments.join(", ".freeze)}⟩"
       end
 
       # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
@@ -270,7 +317,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           subject.with(types: subject.types.map { |member| substitute(member, mapping) })
         when ::Roupe::TypeChecker::Types::Record
-          subject.with(fields: subject.fields.transform_values { |field| substitute(field, mapping) })
+          subject.with(fields: subject.fields.map { |field| field.with(type: substitute(field.type, mapping)) })
         when ::Roupe::TypeChecker::Types::Refinement
           subject.with(base: base(substitute(subject.base, mapping)))
         when ::Roupe::TypeChecker::Types::Function
@@ -336,7 +383,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           subject.with(types: subject.types.map { |member| adapt(member, from, to) })
         when ::Roupe::TypeChecker::Types::Record
-          subject.with(fields: subject.fields.transform_values { |field| adapt(field, from, to) })
+          subject.with(fields: subject.fields.map { |field| field.with(type: adapt(field.type, from, to)) })
         when ::Roupe::TypeChecker::Types::Refinement
           subject.with(base: base(adapt(subject.base, from, to)))
         when ::Roupe::TypeChecker::Types::Function
@@ -371,7 +418,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           subject.with(types: subject.types.map { |member| read(member) })
         when ::Roupe::TypeChecker::Types::Record
-          subject.with(fields: subject.fields.transform_values { |field| read(field) })
+          subject.with(fields: subject.fields.map { |field| field.with(type: read(field.type)) })
         when ::Roupe::TypeChecker::Types::Refinement
           subject.with(base: base(read(subject.base)))
         when ::Roupe::TypeChecker::Types::Function
@@ -409,7 +456,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
         when ::Roupe::TypeChecker::Types::Record
-          subject.with(fields: subject.fields.transform_values { |field| substitute_read(field, mapping, kept) })
+          subject.with(fields: subject.fields.map { |field| field.with(type: substitute_read(field.type, mapping, kept)) })
         when ::Roupe::TypeChecker::Types::Refinement
           subject.with(base: base(substitute_read(subject.base, mapping, kept)))
         when ::Roupe::TypeChecker::Types::Function
@@ -459,14 +506,20 @@ module Roupe
       def self.names(subject)
 
         case subject
-        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+        when ::Roupe::TypeChecker::Types::ClassInstance
+          [subject.name].freeze + subject.arguments.flat_map { |argument| names(argument) }
+        when ::Roupe::TypeChecker::Types::Interface
+          [subject.name].freeze + subject.arguments.flat_map { |argument| names(argument) }
+        when ::Roupe::TypeChecker::Types::Alias
           [subject.name].freeze + subject.arguments.flat_map { |argument| names(argument) }
         when ::Roupe::TypeChecker::Types::ClassSingleton
           [subject.name].freeze.dup
-        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.flat_map { |member| names(member) }
+        when ::Roupe::TypeChecker::Types::Tuple
           subject.types.flat_map { |member| names(member) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.values.flat_map { |field| names(field) }
+          subject.fields.flat_map { |field| names(field.type) }
         when ::Roupe::TypeChecker::Types::Refinement
           names(subject.base)
         when ::Roupe::TypeChecker::Types::Function
@@ -482,12 +535,18 @@ module Roupe
         case subject
         when ::Roupe::TypeChecker::Types::Variable
           [subject.name].freeze.dup
-        when ::Roupe::TypeChecker::Types::ClassInstance, ::Roupe::TypeChecker::Types::Interface, ::Roupe::TypeChecker::Types::Alias
+        when ::Roupe::TypeChecker::Types::ClassInstance
           subject.arguments.flat_map { |argument| variables(argument) }
-        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+        when ::Roupe::TypeChecker::Types::Interface
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when ::Roupe::TypeChecker::Types::Alias
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when ::Roupe::TypeChecker::Types::Union
+          subject.types.flat_map { |member| variables(member) }
+        when ::Roupe::TypeChecker::Types::Tuple
           subject.types.flat_map { |member| variables(member) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.values.flat_map { |field| variables(field) }
+          subject.fields.flat_map { |field| variables(field.type) }
         when ::Roupe::TypeChecker::Types::Refinement
           variables(subject.base)
         when ::Roupe::TypeChecker::Types::Function

@@ -108,7 +108,7 @@ module Roupe
 
       # The current version of the field
       def version(family)
-        heap[family] || values.base(family)
+        (heap[family] || values.base(family)).freeze
       end
 
       # The value of the field of the object. Where a method began, as the formulas of the state where it leaves read
@@ -131,7 +131,7 @@ module Roupe
       # The family of an instance variable of `self`
       def own_family(name)
         path = owner
-        path ? "#{path.join("::".freeze)}#{name}" : nil
+        path ? ("#{path.join("::".freeze)}#{name}").freeze : (nil).freeze
       end
 
       # The value of an instance variable of `self`
@@ -143,7 +143,7 @@ module Roupe
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
       # Its values are of the type, with the values of the version before it.
-      def update(family, object, subject)
+      def update(family, object, subject); family.freeze
         previous = version(family)
         found = values.version(previous)
         version_type = found ? ::Roupe::TypeChecker::Types.union([found.type, subject].freeze) : subject
@@ -151,8 +151,8 @@ module Roupe
         if lacking?(family)
           values.declare_stale(updated)
         end
-        change = [family, object].freeze
-        changed = with(heap: heap.merge({ family => updated }.freeze), written: written.include?(change) ? written : written + [change].freeze)
+        present = written.any? { |written_family, written_object| written_family == family && written_object == object }
+        changed = with(heap: heap.merge({ family => updated }.freeze), written: present ? written : written + [[family, object].freeze].freeze)
         object ? changed.assume(::Roupe::TypeChecker::SMT.apply("=frame".freeze, [::Roupe::TypeChecker::SMT.named(updated), ::Roupe::TypeChecker::SMT.named(previous), object].freeze)) : changed
       end
 
@@ -202,8 +202,8 @@ module Roupe
 
       # The fields have unknown values for any object after the block of the method has run, which `written` says once
       def call_block(names)
-        marker = ["yield".freeze, nil].freeze
-        havoc_families(names).with(written: written.include?(marker) ? written : written + [marker].freeze)
+        present = written.any? { |written_family, written_object| written_family == "yield".freeze && written_object.nil? }
+        havoc_families(names).with(written: present ? written : written + [["yield".freeze, nil].freeze].freeze)
       end
 
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
@@ -226,7 +226,7 @@ module Roupe
         ::Roupe::TypeChecker::SMT.true?(fact) ? self : with(facts: facts + [fact].freeze)
       end
 
-      def created(object)
+      def created(object); object.freeze
         with(fresh: self.fresh + [object].freeze)
       end
 
@@ -321,6 +321,7 @@ module Roupe
         count = 0
         limit = [facts.size, other.facts.size].freeze.min || 0
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))
+
           count += 1
         end
         count

@@ -287,9 +287,8 @@ module Roupe
         @verifier = ::Roupe::TypeChecker::Verifier.new(definitions, ::Roupe::TypeChecker::Subtyping.new(definitions), @values, @diagnostics, solver)
         # The fields of the objects that the objects of each class own, which a call that changes the object can change
         @represented = ::Hash.new()
-        # Whether each `initialize`, by its node, can give `self` to another object
+        # Whether each `initialize`, by the key of its node (`AST.key`), can give `self` to another object
         @giving = ::Hash.new()
-        @giving.compare_by_identity
         # The classes that are related to each class by inheritance, and the fields that the calls of the methods of each
         # name can change, which are computed once
         @related = ::Hash.new()
@@ -302,9 +301,8 @@ module Roupe
         # The instance variable of `own T` that the objects of each class can have, in the words of an error
         @copied = ::Hash.new()
         @called = ::Hash.new()
-        # The methods of `extern` that the bodies of the methods call, by their declarations
+        # The methods of `extern` that the bodies of the methods call, by the keys of their declarations (`AST.key`)
         @trusted = ::Hash.new()
-        @trusted.compare_by_identity
         # The method bodies, the lemmas, and the measures of the files that are read, which are not checked with them
         @tasks = ::Array.new()
         # The calls of the methods of the program in the bodies of the methods, and the methods that each call can run,
@@ -671,7 +669,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           subject.types.each { |member| check_new_types(member, location, false) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.each_value { |field| check_new_types(field, location, false) }
+          subject.fields.each { |field| check_new_types(field.type, location, false) }
         when ::Roupe::TypeChecker::Types::Refinement
           check_new_types(subject.base, location, given, handing)
         when ::Roupe::TypeChecker::Types::Function
@@ -706,7 +704,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
           subject.types.each { |member| check_type_arguments(member, location) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.each_value { |field| check_type_arguments(field, location) }
+          subject.fields.each { |field| check_type_arguments(field.type, location) }
         when ::Roupe::TypeChecker::Types::Refinement
           check_type_arguments(subject.base, location)
         when ::Roupe::TypeChecker::Types::Function
@@ -881,7 +879,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
           subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.values.flat_map { |field| misplaced_variables(field, position, variances, expanded) }
+          subject.fields.flat_map { |field| misplaced_variables(field.type, position, variances, expanded) }
         when ::Roupe::TypeChecker::Types::Refinement
           misplaced_variables(subject.base, position, variances, expanded)
         when ::Roupe::TypeChecker::Types::Function
@@ -974,7 +972,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
           subject.types.flat_map { |member| deep_refinements(member) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.values.flat_map { |field| deep_refinements(field) }
+          subject.fields.flat_map { |field| deep_refinements(field.type) }
         when ::Roupe::TypeChecker::Types::Function
           subject.parameters.flat_map { |parameter| deep_refinements(parameter) } + deep_refinements(subject.return_type)
         else
@@ -1329,9 +1327,9 @@ module Roupe
             return check_typed(literal, expected, node.location, literal: :Array)
           end
         when ::Roupe::AST::HashNode
-          fields = record_fields(expected)
-          if fields
-            return created(record(node, fields, locals, context, expected), "record".freeze, nil, nil)
+          found = record_type(expected)
+          if found
+            return created(record(node, found, locals, context), "record".freeze, nil, nil)
           end
           key = collection_argument(expected, :Hash, 0)
           value = collection_argument(expected, :Hash, 1)
@@ -1726,9 +1724,9 @@ module Roupe
         nil
       end
 
-      private def record_fields(expected)
+      private def record_type(expected)
         found = members(expected).find { |member| member.is_a?(::Roupe::TypeChecker::Types::Record) }
-        found.is_a?(::Roupe::TypeChecker::Types::Record) ? found.fields : nil
+        found.is_a?(::Roupe::TypeChecker::Types::Record) ? found : nil
       end
 
       private def literal_value(node)
@@ -2155,14 +2153,14 @@ module Roupe
       end
 
       # `{ name: "a", age: 1 }` against `{ name: String, age: Integer }`
-      private def record(node, fields, locals, context, expected)
+      private def record(node, expected, locals, context)
         current = locals
         given = ::Array.new()
         node.elements.each do |element|
           key = element.is_a?(::Roupe::AST::AssocNode) ? element.key : nil
           if element.is_a?(::Roupe::AST::AssocNode) && key.is_a?(::Roupe::AST::SymbolNode)
             name = key.value
-            field = fields[name]
+            field = expected.field(name)
             if field
               current = check(element.value, @definitions.taking(field), current, context).locals
               given << name
@@ -2174,11 +2172,11 @@ module Roupe
             error("a record has symbol keys".freeze, element.location)
           end
         end
-        missing = fields.keys - given
+        missing = expected.names - given
         unless missing.empty?
           error("the record needs #{missing.map { |name| "`#{name}`" }.join(", ".freeze)}", node.location)
         end
-        ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types::Record.new(fields: fields), locals: current)
+        ::Roupe::TypeChecker::Typed.new(type: expected, locals: current)
       end
 
       private def range(node, locals, context)
@@ -4453,7 +4451,9 @@ module Roupe
               spread_type = spread_typed.type
               fields = spread_type.is_a?(::Roupe::TypeChecker::Types::Record) ? spread_type.fields : nil
               if fields
-                fields.each do |keyword, field|
+                fields.each do |record_field|
+                  keyword = record_field.name
+                  field = record_field.type
                   parameter = parameters.required_keywords[keyword] || parameters.optional_keywords[keyword] || parameters.keyword_rest
                   if parameter
                     given_names << keyword
@@ -5110,7 +5110,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Tuple
           lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [::Roupe::TypeChecker::Types.union(receiver_type.types)].freeze), name)
         when ::Roupe::TypeChecker::Types::Record
-          lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [class_type(:Symbol), ::Roupe::TypeChecker::Types.union(receiver_type.fields.values)].freeze), name)
+          lookup(::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [class_type(:Symbol), ::Roupe::TypeChecker::Types.union(receiver_type.types)].freeze), name)
         when ::Roupe::TypeChecker::Types::Function
           function_method(receiver_type, name) || lookup(class_type(:Proc), name)
         when ::Roupe::TypeChecker::Types::Variable
@@ -7158,7 +7158,7 @@ module Roupe
         node = method.node
         declaration = @definitions.environment.declaration(method.owner)
         if node && context.frame && declaration && declaration.extern
-          @trusted[node] = method
+          @trusted[::Roupe::AST.key(node)] = method
         end
       end
 
@@ -7453,7 +7453,7 @@ module Roupe
         when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
           subject.types.any? { |member| takes?(member) }
         when ::Roupe::TypeChecker::Types::Record
-          subject.fields.values.any? { |field| takes?(field) }
+          subject.fields.any? { |field| takes?(field.type) }
         when ::Roupe::TypeChecker::Types::Refinement
           takes?(subject.base)
         when ::Roupe::TypeChecker::Types::Variable
@@ -8602,12 +8602,13 @@ module Roupe
 
       # Whether `initialize` can give `self` to another object, which is known once for its body
       private def gives_self?(node, context)
-        unless @giving.key?(node)
+        key = ::Roupe::AST.key(node)
+        unless @giving.key?(key)
           class_name = context.class_name
           definition = class_name ? @definitions.class_definition(class_name) : nil
-          @giving[node] = definition ? given?(node.body, definition.self_type) : true
+          @giving[key] = definition ? given?(node.body, definition.self_type) : true
         end
-        @giving.fetch(node)
+        @giving.fetch(key)
       end
 
       # Whether the code reads `self` as a value, calls a method of `self` that is of the program or that returns `self`,

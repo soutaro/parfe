@@ -62,7 +62,8 @@ module Roupe
       def calls(terms, definition)
         found = ::Array.new()
         terms.each { |term| walk(term, definition, bound_names(definition), [].freeze, [].freeze, false, found) }
-        found
+        # The variable is read in a block, so it is not new there
+        found.dup
       end
 
       # The groups, by the names of their measures: the strongly connected components of the calls, by Tarjan's
@@ -71,10 +72,18 @@ module Roupe
         definitions = @definitions.measure_definitions
         numbers = ::Hash.new()
         (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
-        edges = definitions.map do |definition|
+        edges = ::Array.new()
+        definitions.each do |definition|
           found = ::Array.new()
           walk_terms(definition, found)
-          found.filter_map { |site| numbers[site.callee.name] }.uniq.freeze
+          callees = ::Array.new()
+          found.each do |site|
+            number = numbers[site.callee.name]
+            if number && !callees.include?(number)
+              callees << number
+            end
+          end
+          edges << callees.freeze
         end
         groups = ::Hash.new()
         ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
@@ -84,7 +93,8 @@ module Roupe
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
-        groups
+        # The variable is read in a block, so it is not new there
+        groups.dup
       end
 
       private def bound_names(definition)
@@ -121,7 +131,7 @@ module Roupe
             variables(equation.fetch(0), bound)
           end
         end
-        bound
+        bound.dup
       end
 
       # The formulas that the premises of a rule join with `∧`, in their order
@@ -175,7 +185,9 @@ module Roupe
             variables(receiver, found)
           end
           node.arguments.each { |argument| variables(argument, found) }
-        when ::Roupe::AST::Spec::Sequence, ::Roupe::AST::Spec::Set
+        when ::Roupe::AST::Spec::Sequence
+          node.elements.each { |element| variables(element, found) }
+        when ::Roupe::AST::Spec::Set
           node.elements.each { |element| variables(element, found) }
         when ::Roupe::AST::Spec::Data
           node.arguments.each { |argument| variables(argument, found) }
@@ -187,7 +199,14 @@ module Roupe
 
 
         case node
-        when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
+        when ::Roupe::AST::Spec::Quantifier
+          inner = bound.dup
+          node.binders.each do |binder|
+            walk(binder.domain, definition, inner, conditions, lets, quantified, found)
+            inner[binder.name] = true
+          end
+          walk(node.body, definition, inner, conditions, lets, true, found)
+        when ::Roupe::AST::Spec::Sum
           inner = bound.dup
           node.binders.each do |binder|
             walk(binder.domain, definition, inner, conditions, lets, quantified, found)
@@ -249,7 +268,9 @@ module Roupe
           end
         when ::Roupe::AST::Spec::Post
           walk(node.subject, definition, bound, conditions, lets, quantified, found)
-        when ::Roupe::AST::Spec::Sequence, ::Roupe::AST::Spec::Set
+        when ::Roupe::AST::Spec::Sequence
+          node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
+        when ::Roupe::AST::Spec::Set
           node.elements.each { |element| walk(element, definition, bound, conditions, lets, quantified, found) }
         when ::Roupe::AST::Spec::Map
           node.entries.each do |entry|

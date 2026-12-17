@@ -128,6 +128,11 @@ module Roupe
       end
     end
 
+    # The members of the first argument of a difference without those of the second, with the message of an error, and
+    # whether the error is that the difference is a member of itself
+    ::Roupe::TypeChecker::Split = ::Data.define(:type, :message, :cycle); class ::Roupe::TypeChecker::Split; def initialize(**fields); fields = { message: nil, **fields }; super(**fields, message: fields.fetch(:message).freeze); end
+    end
+
     # Where a type is written: the namespaces for the names, and the type parameters
     ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(**fields); super(**fields, scopes: fields.fetch(:scopes).freeze, variables: fields.fetch(:variables).freeze); end
     end
@@ -170,7 +175,7 @@ module Roupe
 
 
       def initialize(name, kind)
-        @name = name
+        @name = (name.dup).freeze
         @kind = kind
         @type_parameters = [].freeze
         @superclass = nil
@@ -283,10 +288,15 @@ module Roupe
 
 
 
+
+      # How deep the types of the aliases and the ancestors of the classes are read
+      DEPTH = 1000
+
       # `linkage` has the methods of the implementations for their declarations in the specifications
       def self.build(environment, programs, linkage = ::Roupe::Linker::Linkage.new)
         definitions = ::Roupe::TypeChecker::Definitions.new(environment, linkage)
         programs.each { |program| definitions.declare(program.statements, [].freeze, definitions.top_scopes) }
+        definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
@@ -308,14 +318,16 @@ module Roupe
         # The classes and the modules whose methods give `self` to another object, which is read from the bodies of the
         # methods when the declarations are all read
         @self_givers = [].freeze
-        # The types of the aliases, which are resolved once
-        @expanded = ::Hash.new()
+        # The types of the aliases, with their type parameters, which are resolved once the names are declared
+        @alias_types = ::Hash.new()
         @diagnostics = ::Array.new()
         # The differences of the declarations with their locations, which are checked once the classes are known
         @differences = ::Array.new()
-        # The ancestors of the classes that the differences read, once they are known
-        @difference_subtyping = nil
-        @checking_difference = false
+        # The names of the classes that each class is a subtype of, and that are subtypes of it, which the
+        # differences read, once the classes are known
+        @supertype_names = ::Hash.new()
+        @subtype_names = ::Hash.new()
+        @differences_checked = false
       end
 
       def private_type?(name)
@@ -415,14 +427,9 @@ module Roupe
         definitions
       end
 
-      # No error is reported, and no alias is read. The differences read the ancestors of the classes with these
-      # definitions, and not with those that these are a copy of.
+      # No error is reported
       def restart
-        @expanded = ::Hash.new()
         @diagnostics = ::Array.new()
-        if @difference_subtyping
-          @difference_subtyping = ::Roupe::TypeChecker::Subtyping.new(self)
-        end
       end
 
       # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
@@ -436,6 +443,9 @@ module Roupe
         ::Ractor.make_shareable(@lemmas)
         ::Ractor.make_shareable(@constants)
         ::Ractor.make_shareable(@private_types)
+        ::Ractor.make_shareable(@alias_types)
+        ::Ractor.make_shareable(@supertype_names)
+        ::Ractor.make_shareable(@subtype_names)
         @self_givers = ::Ractor.make_shareable(::Roupe::TypeChecker::SelfGivers.new(self).classes)
       end
 
@@ -459,7 +469,7 @@ module Roupe
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, and the ancestors of the classes that the differences read
+      # aliases, which are of the declarations, and the ancestors of the classes that the differences read
       def contents
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers].freeze
       end
@@ -661,18 +671,22 @@ module Roupe
       end
 
       # The type variables that a value of the type can be a value of: the type itself, and the members of a union
-      private def bound_variables(subject)
+      private def bound_variables(subject, depth = ::Roupe::TypeChecker::Definitions::DEPTH)
+
+        if depth <= 0
+          return ::Array.new()
+        end
         case subject
         when ::Roupe::TypeChecker::Types::Variable
-          [subject.name].freeze
+          [subject.name].freeze.dup
         when ::Roupe::TypeChecker::Types::Union
-          subject.types.flat_map { |member| bound_variables(member) }
+          subject.types.flat_map { |member| bound_variables(member, depth - 1) }
         when ::Roupe::TypeChecker::Types::Alias
-          bound_variables(expand(subject))
+          bound_variables(expand(subject), depth - 1)
         when ::Roupe::TypeChecker::Types::Refinement
-          bound_variables(subject.base)
+          bound_variables(subject.base, depth - 1)
         else
-          [].freeze
+          ::Array.new()
         end
       end
 
@@ -810,83 +824,132 @@ module Roupe
 
       # A model is declared with its type, and is the value of an instance variable of this type
       # The differences, which read the ancestors of the classes, are checked after the definitions
+      # The differences are checked once the classes are known, with the names of the classes that each class is a
+      # subtype of
       def check_differences
-        @difference_subtyping = ::Roupe::TypeChecker::Subtyping.new(self)
-        @differences.each { |difference, location| check_difference(difference, location) }
+        names = @classes.keys
+        names.each { |name| @supertype_names[name] = collect_supertype_names(name, ::Roupe::TypeChecker::Definitions::DEPTH).freeze }
+        below = ::Hash.new()
+        names.each do |name|
+          @supertype_names.fetch(name).each do |supertype|
+            found = below[supertype] || ::Array.new()
+            found << name
+            below[supertype] = found
+          end
+        end
+        below.each { |name, found| @subtype_names[name] = found.dup.freeze }
+        @differences_checked = true
+        differences = @differences.dup.freeze
         @differences.clear
+        differences.each { |difference, location| check_difference(difference, location) }
       end
 
       private def check_difference(difference, location)
-        @checking_difference = true
-        message = difference(difference, [difference].freeze).fetch(1)
+        message = difference(difference, [difference].freeze, ::Roupe::TypeChecker::Definitions::DEPTH).message
         if message
           error(message, location)
         end
-      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-        @checking_difference = false
+      end
+
+      # The names of the classes and the modules that a class is a subtype of, as `Subtyping#supertypes` has them: a
+      # class with a `redefine` method is not a subtype of its superclass, but it is an `Object`
+      def supertype_names(name)
+        @supertype_names[name] || collect_supertype_names(name, ::Roupe::TypeChecker::Definitions::DEPTH)
+      end
+
+      # A class that inherits itself, which is an error of its declaration, has the names that are found as deep as
+      # `depth`
+      private def collect_supertype_names(name, depth)
+
+        names = ::Array.new()
+        names << name.dup.freeze
+        definition = @classes[name]
+        if definition.nil? || depth <= 0
+          return names
+        end
+        parents = ::Array.new()
+        definition.mixins.each { |mixin| parents << mixin.type.name }
+        superclass = definition.superclass
+        if superclass && !definition.redefines
+          parents << superclass.name
+        elsif (definition.kind == :class || definition.kind == :data) && name != [:BasicObject].freeze && name != [:Object].freeze
+          parents << [:Object].freeze
+        elsif name == [:Object].freeze
+          parents << [:BasicObject].freeze
+        end
+        parents.each do |parent|
+          collect_supertype_names(parent, depth - 1).each do |found|
+            unless names.include?(found)
+              names << found
+            end
+          end
+        end
+        names
       end
 
       # The members of the first argument of a difference without those of the second, with the message of an error.
       # A member of a class is taken away with its subclasses; one whose values are only some of those of a member
       # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
       # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
-      private def difference(subject, expanding)
+      private def difference(subject, expanding, depth)
+
         ty = subject.arguments.fetch(0)
         removed = subject.arguments.fetch(1)
-        members = flat_members(ty, expanding)
-        taken = flat_members(removed, expanding)
+        members = flat_members(ty, expanding, depth)
+        taken = flat_members(removed, expanding, depth)
         unless members && taken
-          return [::Roupe::TypeChecker::Types::Invalid.new(), "`#{subject}` is a member of itself", true].freeze
+          return ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types::Invalid.new(), message: "`#{subject}` is a member of itself", cycle: true)
         end
         if (members + taken).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Invalid) }
-          return [::Roupe::TypeChecker::Types::Invalid.new(), nil, false].freeze
+          return ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types::Invalid.new(), message: nil, cycle: false)
         end
         taken.each do |member|
           unless member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) || member.is_a?(::Roupe::TypeChecker::Types::Nil) || member.is_a?(::Roupe::TypeChecker::Types::Literal) || member.is_a?(::Roupe::TypeChecker::Types::Bool)
-            return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false].freeze
+            return ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types::Invalid.new(), message: "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", cycle: false)
           end
         end
-        subtyping = @difference_subtyping || ::Roupe::TypeChecker::Subtyping.new(self)
         kept = ::Array.new()
         members.each do |member|
-          classes = value_classes(member, subtyping)
+          classes = value_classes(member)
           unless classes
-            return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false].freeze
+            return ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types::Invalid.new(), message: "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", cycle: false)
           end
           inside = false
           taken.each do |away|
-            case removal(member, classes, away, subtyping)
+            case removal(member, classes, away)
             when :all
               inside = true
             when :some
-              return [::Roupe::TypeChecker::Types::Invalid.new(), "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false].freeze
+              return ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types::Invalid.new(), message: "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", cycle: false)
             end
           end
           unless inside
             kept << member
           end
         end
-        [::Roupe::TypeChecker::Types.union(kept), nil, false].freeze
+        ::Roupe::TypeChecker::Split.new(type: ::Roupe::TypeChecker::Types.union(kept), message: nil, cycle: false)
       end
 
-      # The members of the type, with the aliases expanded, or nil where an alias is a member of itself
-      private def flat_members(subject, expanding)
+      # The members of the type, with the aliases expanded, or nil where an alias is a member of itself, or where the
+      # aliases are deeper than `depth`
+      private def flat_members(subject, expanding, depth)
+
         case subject
         when ::Roupe::TypeChecker::Types::Alias
-          if expanding.include?(subject)
+          if expanding.include?(subject) || depth <= 0
             return nil
           end
           inner = expanding + [subject].freeze
           if subject.name == ::Roupe::TypeChecker::Types::DIFFERENCE
-            split = difference(subject, inner)
+            split = difference(subject, inner, depth - 1)
             # The error of a difference that is not a cycle is reported where it is written
-            return split.fetch(2) ? nil : flat_members(split.fetch(0), inner)
+            return split.cycle ? nil : flat_members(split.type, inner, depth - 1)
           end
-          flat_members(expand(subject), inner)
+          flat_members(expand_alias(subject), inner, depth - 1)
         when ::Roupe::TypeChecker::Types::Union
           members = ::Array.new()
           subject.types.each do |member|
-            found = flat_members(member, expanding)
+            found = flat_members(member, expanding, depth)
             unless found
               return nil
             end
@@ -894,38 +957,41 @@ module Roupe
           end
           members
         when ::Roupe::TypeChecker::Types::Bottom
-          [].freeze
+          ::Array.new()
         else
-          [subject].freeze
+          [subject].freeze.dup
         end
       end
 
       # The classes of the values of a member of a difference, or nil of one of any class
-      private def value_classes(member, subtyping)
+      private def value_classes(member)
+
         case member
         when ::Roupe::TypeChecker::Types::ClassInstance
-          [member].freeze
+          [member].freeze.dup
         when ::Roupe::TypeChecker::Types::Nil
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::Bool
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass].freeze, arguments: [].freeze), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass].freeze, arguments: [].freeze), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::Literal
-          [subtyping.literal_class(member)].freeze
+          [::Roupe::TypeChecker::Types.literal_class(member)].freeze.dup
         when ::Roupe::TypeChecker::Types::Tuple
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::Record
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Hash].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::Function
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Proc].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Proc].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::ClassSingleton
-          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Class].freeze, arguments: [].freeze)].freeze
+          [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Class].freeze, arguments: [].freeze)].freeze.dup
         when ::Roupe::TypeChecker::Types::Refinement
-          value_classes(member.base, subtyping)
+          value_classes(member.base)
+        else
+          nil
         end
       end
 
       # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
-      private def removal(member, classes, away, subtyping)
+      private def removal(member, classes, away)
         base = member.is_a?(::Roupe::TypeChecker::Types::Refinement) ? member.base : member
         away_classes =
           case away
@@ -936,7 +1002,8 @@ module Roupe
             if base.is_a?(::Roupe::TypeChecker::Types::Bool) && (away.value == true || away.value == false)
               return :some
             end
-            inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
+            away_names = supertype_names(::Roupe::TypeChecker::Types.literal_class(away).name)
+            inherits = classes.any? { |each_class| away_names.include?(each_class.name) }
             return inherits ? :some : :none
           when ::Roupe::TypeChecker::Types::Nil
             [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:NilClass].freeze, arguments: [].freeze)].freeze
@@ -945,15 +1012,17 @@ module Roupe
               return :all
             end
             [::Roupe::TypeChecker::Types::ClassInstance.new(name: [:TrueClass].freeze, arguments: [].freeze), ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:FalseClass].freeze, arguments: [].freeze)].freeze
-          else
+          when ::Roupe::TypeChecker::Types::ClassInstance
             [away].freeze
+          else
+            [].freeze
           end
         # A value is of one of the classes: it is taken where an ancestor of its class is taken away, and an object of a
         # class that has both as ancestors is some of the values
         if base.is_a?(::Roupe::TypeChecker::Types::Literal)
-          return classes.all? { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } } ? :all : :none
+          return classes.all? { |each_class| away_classes.any? { |taken| supertype_names(each_class.name).include?(taken.name) } } ? :all : :none
         end
-        taken_count = classes.count { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } }
+        taken_count = classes.count { |each_class| away_classes.any? { |taken| supertype_names(each_class.name).include?(taken.name) } }
         if taken_count == classes.size
           return :all
         end
@@ -961,19 +1030,23 @@ module Roupe
           return :some
         end
         shared = away_classes.any? do |taken|
-          classes.any? { |each_class| sharing_class?(each_class, taken, subtyping) }
+          classes.any? { |each_class| sharing_class?(each_class, taken) }
         end
         shared ? :some : :none
       end
 
-      private def ancestor_names(subject, subtyping)
-        subtyping.supertypes(::Roupe::TypeChecker::Types::ClassInstance.new(name: subject.name, arguments: [].freeze)).map { |ancestor| ancestor.name }
-      end
-
       # Whether a class of the program has both as ancestors
-      private def sharing_class?(left, right, subtyping)
-        ([right].freeze + @classes.keys.map { |name| ::Roupe::TypeChecker::Types::ClassInstance.new(name: name, arguments: [].freeze) }).any? do |candidate|
-          names = ancestor_names(candidate, subtyping)
+      private def sharing_class?(left, right)
+        if supertype_names(right.name).include?(left.name)
+          return true
+        end
+        if @differences_checked
+          below_left = @subtype_names[left.name]
+          below_right = @subtype_names[right.name]
+          return below_left && below_right ? below_left.any? { |name| below_right.include?(name) } : false
+        end
+        @classes.keys.any? do |name|
+          names = supertype_names(name)
           names.include?(left.name) && names.include?(right.name)
         end
       end
@@ -1299,14 +1372,18 @@ module Roupe
         end
       end
 
-      def nilable?(subject)
+      def nilable?(subject, depth = ::Roupe::TypeChecker::Definitions::DEPTH)
+
+        if depth <= 0
+          return false
+        end
         case subject
         when ::Roupe::TypeChecker::Types::Nil
           true
         when ::Roupe::TypeChecker::Types::Union
-          subject.types.any? { |member| nilable?(member) }
+          subject.types.any? { |member| nilable?(member, depth - 1) }
         when ::Roupe::TypeChecker::Types::Alias
-          nilable?(expand(subject))
+          nilable?(expand(subject), depth - 1)
         else
           false
         end
@@ -1325,19 +1402,16 @@ module Roupe
           ::Roupe::TypeChecker::Types.union(node.types.map { |member| resolve(member, context) })
         when ::Roupe::AST::Types::Difference
           difference = ::Roupe::TypeChecker::Types.difference(resolve(node.type, context), resolve(node.removed, context))
-          if !@difference_subtyping
-            @differences << [difference, node.location].freeze
-          elsif !@checking_difference
-            # A difference in an alias that a check expands is checked where the alias is resolved
+          if @differences_checked
             check_difference(difference, node.location)
+          else
+            @differences << [difference, node.location].freeze
           end
           difference
         when ::Roupe::AST::Types::Tuple
           ::Roupe::TypeChecker::Types::Tuple.new(types: node.types.map { |member| resolve(member, context) })
         when ::Roupe::AST::Types::Record
-          fields = ::Hash.new()
-          node.fields.each { |field| fields[field.name] = resolve(field.type, context) }
-          ::Roupe::TypeChecker::Types::Record.new(fields: fields)
+          ::Roupe::TypeChecker::Types::Record.new(fields: node.fields.map { |field| ::Roupe::TypeChecker::Types::RecordField.new(name: field.name, type: resolve(field.type, context)) })
         when ::Roupe::AST::Types::Refinement
           ::Roupe::TypeChecker::Types::Refinement.new(base: resolve(node.type, context), name: node.name, formula: node.formula, context: context)
         when ::Roupe::AST::Types::Function
@@ -1484,20 +1558,22 @@ module Roupe
       # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter
       # of `own T` does from another object: an object that is of the representation already, in another instance
       # variable or in a parameter, stays where it is, so that no two instance variables of `own` have the same object.
-      def taking(subject)
+      def taking(subject, depth = ::Roupe::TypeChecker::Definitions::DEPTH)
+
+        if depth <= 0
+          return subject
+        end
         case subject
         when ::Roupe::TypeChecker::Types::Alias
-          taking(expand(subject))
+          taking(expand(subject), depth - 1)
         when ::Roupe::TypeChecker::Types::Union
-          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| taking(member) })
+          ::Roupe::TypeChecker::Types.union(subject.types.map { |member| taking(member, depth - 1) })
         when ::Roupe::TypeChecker::Types::Refinement
-          subject.with(base: taking(subject.base))
+          subject.with(base: taking(subject.base, depth - 1))
         when ::Roupe::TypeChecker::Types::Tuple
-          subject.with(types: subject.types.map { |member| taking(member) })
+          subject.with(types: subject.types.map { |member| taking(member, depth - 1) })
         when ::Roupe::TypeChecker::Types::Record
-          fields = ::Hash.new()
-          subject.fields.each { |name, field| fields[name] = taking(field) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.map { |field| field.with(type: taking(field.type, depth - 1)) })
         when ::Roupe::TypeChecker::Types::ClassInstance
           subject.ownership == :own ? subject.with(ownership: :unique) : subject
         else
@@ -1505,29 +1581,43 @@ module Roupe
         end
       end
 
+      # The types of the aliases are resolved once the names are declared: the errors of their types are reported
+      # here, whether a type reads them or not
+      def resolve_aliases
+        definitions = @aliases.values.freeze
+        definitions.each do |definition|
+          context = ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)
+          @alias_types[definition.name] = resolve(definition.node.type, context)
+        end
+      end
+
       # The type of the alias, with its type arguments
       def expand(alias_type)
-        known = @expanded[alias_type]
-        if known
-          return known
-        end
         if alias_type.name == ::Roupe::TypeChecker::Types::DIFFERENCE
-          expanded = difference(alias_type, [alias_type].freeze).fetch(0)
-          # The ancestors of the classes are known after the definitions
-          if @difference_subtyping
-            @expanded.store(alias_type, expanded)
-          end
-          return expanded
+          return difference(alias_type, [alias_type].freeze, ::Roupe::TypeChecker::Definitions::DEPTH).type
         end
-        definition = @aliases.fetch(alias_type.name)
-        context = ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)
+        expand_alias(alias_type)
+      end
+
+      # The type of an alias that is not a difference
+      private def expand_alias(alias_type)
+        resolved = @alias_types[alias_type.name]
+        definition = @aliases[alias_type.name]
+        unless resolved && definition
+          return ::Roupe::TypeChecker::Types::Invalid.new()
+        end
+        parameters = definition.type_parameters
+        if parameters.empty?
+          return resolved
+        end
         mapping = ::Hash.new()
-        definition.type_parameters.each_with_index do |parameter, index|
-          mapping[parameter] = alias_type.arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new()
+        index = 0
+        while index < parameters.size
+
+          mapping[parameters.fetch(index)] = alias_type.arguments[index] || ::Roupe::TypeChecker::Types::Unknown.new()
+          index += 1
         end
-        expanded = ::Roupe::TypeChecker::Types.substitute(resolve(definition.node.type, context), mapping)
-        @expanded.store(alias_type, expanded)
-        expanded
+        ::Roupe::TypeChecker::Types.substitute(resolved, mapping)
       end
     end
   end

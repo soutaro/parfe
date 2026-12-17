@@ -3933,10 +3933,10 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_declared_types
     assert_errors(
       [
+        "7:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "4:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "10:18: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
-        "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
-        "7:22: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
+        "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
       ],
       <<~ROUPE
         class Counter
@@ -17533,7 +17533,6 @@ class TypeCheckerTest < Minitest::Test
   def test_differences_of_types
     assert_errors(
       [
-        "86:20: `∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `T`",
         "29:14: `∖` cannot take `nil` away from `Object`, which has other values too: write the members that are left",
         "30:14: `∖` cannot take `:x` away from `Symbol`, which has other values too: write the members that are left",
         "31:12: `∖` cannot take `Sub` away from `Base`, which has other values too: write the members that are left",
@@ -17541,6 +17540,7 @@ class TypeCheckerTest < Minitest::Test
         "33:19: `∖` takes away the values of classes, `nil`, `bool`, and literals, not of `Shape`",
         "34:13: `∖` cannot take `true` away from `bool`, which has other values too: write the members that are left",
         "35:15: `again ∖ Base` is a member of itself",
+        "86:20: `∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `T`",
         "57:19: expected `Named | Bottom`, but `Named | Union`",
         "68:12: expected `:x`, but `(:x | :y | Integer) ∖ :x`"
       ],

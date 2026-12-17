@@ -73,82 +73,64 @@ module Roupe
         end
       end
 
-      # The text of the term in SMT-LIB
+      # The text of the term in SMT-LIB: the text of an application has the texts of its arguments. A quantifier and a
+      # sum are written as `to_s` shows them, which a query does not have.
       def self.text_of_term(subject)
-        text = "".freeze.dup
-        write(subject, text)
-        text
-      end
-
-      # Adds the term to the text, as `to_s` writes it: the text of an application is written once, without the texts
-      # of its arguments on their own, which are in it. A quantifier and a sum are written as `to_s` shows them, which
-      # a query does not have.
-      def self.write(subject, text)
-
 
         case subject
         when ::Roupe::TypeChecker::SMT::Name
-          text << quote(subject.name)
+          quote(subject.name).dup
         when ::Roupe::TypeChecker::SMT::Number
           value = subject.value
-          if value < 0
-            text << "(- ".freeze
-            text << (-value).to_s
-            text << ")".freeze
-          else
-            text << value.to_s
-          end
+          value < 0 ? "(- #{-value})" : value.to_s
         when ::Roupe::TypeChecker::SMT::Characters
-          write_characters(subject.value, text)
+          characters_text(subject.value)
         when ::Roupe::TypeChecker::SMT::Apply
-          text << "(".freeze
-          text << quote(subject.function)
+          text = "(#{quote(subject.function)}"
           subject.arguments.each do |argument|
             text << " ".freeze
-            write(argument, text)
+            text << text_of_term(argument)
           end
           text << ")".freeze
+          text
         when ::Roupe::TypeChecker::SMT::Quantifier
-          text << "(".freeze
-          text << subject.kind.to_s
-          text << " ".freeze
-          write(subject.variable, text)
+          text = "(#{subject.kind} #{text_of_term(subject.variable)} "
           set = subject.set
           low = subject.low
           high = subject.high
           if set
-            text << " ".freeze
-            write(set, text)
+            text << text_of_term(set)
           else
-            text << " ".freeze
             if low
-              write(low, text)
+              text << text_of_term(low)
             end
             text << " ".freeze
             if high
-              write(high, text)
+              text << text_of_term(high)
             end
           end
           text << " ".freeze
-          write(subject.body, text)
+          text << text_of_term(subject.body)
           text << ")".freeze
+          text
         when ::Roupe::TypeChecker::SMT::Sum
-          text << "(sum ".freeze
-          write(subject.variable, text)
-          text << " ".freeze
-          write(subject.sequence, text)
-          text << " ".freeze
-          write(subject.body, text)
-          text << ")".freeze
+          "(sum #{text_of_term(subject.variable)} #{text_of_term(subject.sequence)} #{text_of_term(subject.body)})"
+        else
+          "".freeze.dup
         end
+      end
+
+      # Adds the term to the text, as `to_s` writes it
+      def self.write(subject, text)
+
+        text << text_of_term(subject)
       end
 
       # The characters as a literal of SMT-LIB: `"` is written twice, and `\` and the characters that are not printable
       # ones of ASCII as `\u{…}` with their numbers, so that the literal is on one line, of ASCII, and Z3 reads no
       # escape that the text does not have
-      def self.write_characters(value, text)
-
-        text << "\"".freeze
+      def self.characters_text(value)
+        text = "\"".freeze.dup
         value.each_char do |character|
           number = character.ord
           if character == "\"".freeze
@@ -162,6 +144,7 @@ module Roupe
           end
         end
         text << "\"".freeze
+        text
       end
 
       # The text of the term, where an application that is in it more than once, as the same object, is written once,
@@ -189,7 +172,7 @@ module Roupe
         end
         write_named(subject, text, names)
         text << (")".freeze * shared.size)
-        text
+        text.dup
       end
 
       # The applications in the term, after those in their arguments, with how many times each is in it
@@ -475,6 +458,52 @@ module Roupe
         end
       end
 
+      # Whether the term has a variable of a quantifier, of a sum, or of the term of a function, whose names begin with
+      # `?`, as `Verifier` and `Recursions` name them
+      def self.bound?(subject)
+
+        case subject
+        when ::Roupe::TypeChecker::SMT::Name
+          subject.name.start_with?("?".freeze)
+        when ::Roupe::TypeChecker::SMT::Apply
+          subject.arguments.any? { |argument| bound?(argument) }
+        when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
+          high = subject.high
+          set = subject.set
+          (low ? bound?(low) : false) || (high ? bound?(high) : false) || (set ? bound?(set) : false) || bound?(subject.body)
+        when ::Roupe::TypeChecker::SMT::Sum
+          bound?(subject.sequence) || bound?(subject.body)
+        else
+          false
+        end
+      end
+
+      # The functions in the term, as `functions` finds them, once or more
+      def self.function_list(subject)
+
+        found = ::Array.new()
+        case subject
+        when ::Roupe::TypeChecker::SMT::Apply
+          found << subject.function
+          subject.arguments.each { |argument| found.concat(function_list(argument)) }
+        when ::Roupe::TypeChecker::SMT::Quantifier
+          high = subject.high
+          set = subject.set
+          if high
+            found.concat(function_list(high))
+          end
+          if set
+            found.concat(function_list(set))
+          end
+          found.concat(function_list(subject.body))
+        when ::Roupe::TypeChecker::SMT::Sum
+          found.concat(function_list(subject.sequence))
+          found.concat(function_list(subject.body))
+        end
+        found
+      end
+
       # Whether the term has a quantifier
       def self.quantified?(subject)
 
@@ -512,32 +541,72 @@ module Roupe
       # is written for.
       def self.substitute(subject, variable, value, origins)
 
+        written = substituted(subject, variable, value)
+        origins.concat(written.origins)
+        written.term
+      end
+
+      # A term with a value for a variable, with the elements `(seq.nth s i)` that are written so, as pairs of the two
+      # terms in SMT-LIB: the new one and the one it is written for
+      ::Roupe::TypeChecker::SMT::Substituted = ::Data.define(:term, :origins); class ::Roupe::TypeChecker::SMT::Substituted; def initialize(**fields); super(**fields, origins: fields.fetch(:origins).freeze); end
+      end
+
+      # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
+      # pairs that it is given
+      def self.substituted(subject, variable, value)
 
         case subject
         when ::Roupe::TypeChecker::SMT::Name
-          subject.name == variable ? value : subject
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject.name == variable ? value : subject, origins: [].freeze)
         when ::Roupe::TypeChecker::SMT::Apply
-          replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
+          origins = ::Array.new()
+          arguments = subject.arguments.map do |argument|
+            inner = substituted(argument, variable, value)
+            origins.concat(inner.origins)
+            inner.term
+          end
+          replaced = apply(subject.function, arguments)
           if subject.function == "seq.nth".freeze && replaced != subject
             origins << ([replaced.to_s.freeze, subject.to_s.freeze].freeze)
           end
-          replaced
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: replaced, origins: origins)
         when ::Roupe::TypeChecker::SMT::Quantifier
           # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          origins = ::Array.new()
           high = subject.high
           set = subject.set
-          subject.with(
-            high: high ? substitute(high, variable, value, origins) : nil,
-            set: set ? substitute(set, variable, value, origins) : nil,
-            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
-          )
+          high_term = nil
+          if high
+            inner = substituted(high, variable, value)
+            origins.concat(inner.origins)
+            high_term = inner.term
+          end
+          set_term = nil
+          if set
+            inner = substituted(set, variable, value)
+            origins.concat(inner.origins)
+            set_term = inner.term
+          end
+          body = subject.body
+          if subject.variable.name != variable
+            inner = substituted(subject.body, variable, value)
+            origins.concat(inner.origins)
+            body = inner.term
+          end
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject.with(high: high_term, set: set_term, body: body), origins: origins)
         when ::Roupe::TypeChecker::SMT::Sum
-          subject.with(
-            sequence: substitute(subject.sequence, variable, value, origins),
-            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
-          )
+          origins = ::Array.new()
+          sequence = substituted(subject.sequence, variable, value)
+          origins.concat(sequence.origins)
+          body = subject.body
+          if subject.variable.name != variable
+            inner = substituted(subject.body, variable, value)
+            origins.concat(inner.origins)
+            body = inner.term
+          end
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject.with(sequence: sequence.term, body: body), origins: origins)
         else
-          subject
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject, origins: [].freeze)
         end
       end
 

@@ -379,7 +379,7 @@ class CacheTest < Minitest::Test
     definitions = ::Roupe::TypeChecker::Definitions.build(environment, [core, source])
     counter = definitions.class_definition([:Counter])
     [
-      [definitions, [:@linkage, :@expanded, :@diagnostics, :@differences, :@difference_subtyping, :@checking_difference]],
+      [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@supertype_names, :@subtype_names, :@differences_checked]],
       [counter, []],
       [environment, [:@diagnostics, :@implementation, :@implementation_sources]]
     ].each do |subject, left|

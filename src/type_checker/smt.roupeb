@@ -73,82 +73,64 @@ module Roupe
         end
       end
 
-      # The text of the term in SMT-LIB
+      # The text of the term in SMT-LIB: the text of an application has the texts of its arguments. A quantifier and a
+      # sum are written as `to_s` shows them, which a query does not have.
       pure def self.text_of_term(subject :: term) → fresh String
-        let text = "".dup
-        write(subject, text)
-        text
-      end
-
-      # Adds the term to the text, as `to_s` writes it: the text of an application is written once, without the texts
-      # of its arguments on their own, which are in it. A quantifier and a sum are written as `to_s` shows them, which
-      # a query does not have.
-      def self.write(subject :: term, text :: String) → void
-        modifies text
         decreases subject
         case subject
         when Name
-          text << quote(subject.name)
+          quote(subject.name).dup
         when Number
           let value = subject.value
-          if value < 0
-            text << "(- "
-            text << (-value).to_s
-            text << ")"
-          else
-            text << value.to_s
-          end
+          value < 0 ? "(- #{-value})" : value.to_s
         when Characters
-          write_characters(subject.value, text)
+          characters_text(subject.value)
         when Apply
-          text << "("
-          text << quote(subject.function)
+          let text = "(#{quote(subject.function)}"
           subject.arguments.each do |argument|
             text << " "
-            write(argument, text)
+            text << text_of_term(argument)
           end
           text << ")"
+          text
         when Quantifier
-          text << "("
-          text << subject.kind.to_s
-          text << " "
-          write(subject.variable, text)
+          let text = "(#{subject.kind} #{text_of_term(subject.variable)} "
           let set = subject.set
           let low = subject.low
           let high = subject.high
           if set
-            text << " "
-            write(set, text)
+            text << text_of_term(set)
           else
-            text << " "
             if low
-              write(low, text)
+              text << text_of_term(low)
             end
             text << " "
             if high
-              write(high, text)
+              text << text_of_term(high)
             end
           end
           text << " "
-          write(subject.body, text)
+          text << text_of_term(subject.body)
           text << ")"
+          text
         when Sum
-          text << "(sum "
-          write(subject.variable, text)
-          text << " "
-          write(subject.sequence, text)
-          text << " "
-          write(subject.body, text)
-          text << ")"
+          "(sum #{text_of_term(subject.variable)} #{text_of_term(subject.sequence)} #{text_of_term(subject.body)})"
+        else
+          "".dup
         end
+      end
+
+      # Adds the term to the text, as `to_s` writes it
+      def self.write(subject :: term, text :: String) → void
+        modifies text
+        text << text_of_term(subject)
       end
 
       # The characters as a literal of SMT-LIB: `"` is written twice, and `\` and the characters that are not printable
       # ones of ASCII as `\u{…}` with their numbers, so that the literal is on one line, of ASCII, and Z3 reads no
       # escape that the text does not have
-      def self.write_characters(value :: view String, text :: String) → void
-        modifies text
-        text << "\""
+      pure def self.characters_text(value :: view String) → fresh String
+        let text = "\"".dup
         value.each_char do |character|
           let number = character.ord
           if character == "\""
@@ -162,12 +144,13 @@ module Roupe
           end
         end
         text << "\""
+        text
       end
 
       # The text of the term, where an application that is in it more than once, as the same object, is written once,
       # with a name in `let`: a query has the same terms in many places, as the arguments of a measure in its term. The
       # applications are told apart by their objects, by `object_id`.
-      pure def self.shared_text(subject :: term) → fresh String
+      def self.shared_text(subject :: term) → fresh String
         let counts = new Hash⟨Integer, Integer⟩()
         let order = new Array⟨Apply⟩()
         count_terms(subject, counts, order)
@@ -189,7 +172,7 @@ module Roupe
         end
         write_named(subject, text, names)
         text << (")" * shared.size)
-        text
+        text.dup
       end
 
       # The applications in the term, after those in their arguments, with how many times each is in it
@@ -475,6 +458,52 @@ module Roupe
         end
       end
 
+      # Whether the term has a variable of a quantifier, of a sum, or of the term of a function, whose names begin with
+      # `?`, as `Verifier` and `Recursions` name them
+      pure def self.bound?(subject :: term) → bool
+        decreases subject
+        case subject
+        when Name
+          subject.name.start_with?("?")
+        when Apply
+          subject.arguments.any? { |argument| bound?(argument) }
+        when Quantifier
+          let low = subject.low
+          let high = subject.high
+          let set = subject.set
+          (low ? bound?(low) : false) || (high ? bound?(high) : false) || (set ? bound?(set) : false) || bound?(subject.body)
+        when Sum
+          bound?(subject.sequence) || bound?(subject.body)
+        else
+          false
+        end
+      end
+
+      # The functions in the term, as `functions` finds them, once or more
+      pure def self.function_list(subject :: term) → fresh Array⟨frozen String⟩
+        decreases subject
+        let found = new Array⟨frozen String⟩()
+        case subject
+        when Apply
+          found << subject.function
+          subject.arguments.each { |argument| found.concat(function_list(argument)) }
+        when Quantifier
+          let high = subject.high
+          let set = subject.set
+          if high
+            found.concat(function_list(high))
+          end
+          if set
+            found.concat(function_list(set))
+          end
+          found.concat(function_list(subject.body))
+        when Sum
+          found.concat(function_list(subject.sequence))
+          found.concat(function_list(subject.body))
+        end
+        found
+      end
+
       # Whether the term has a quantifier
       pure def self.quantified?(subject :: term) → bool
         decreases subject
@@ -512,32 +541,72 @@ module Roupe
       # is written for.
       def self.substitute(subject :: term, variable :: view String, value :: term, origins :: Array⟨[frozen String, frozen String]⟩) → term
         modifies origins
+        let written = substituted(subject, variable, value)
+        origins.concat(written.origins)
+        written.term
+      end
+
+      # A term with a value for a variable, with the elements `(seq.nth s i)` that are written so, as pairs of the two
+      # terms in SMT-LIB: the new one and the one it is written for
+      data Substituted(term :: term, origins :: frozen Array⟨[frozen String, frozen String]⟩)
+      end
+
+      # The term with `value` for the variable, and the elements that are written so, which `substitute` adds to the
+      # pairs that it is given
+      pure def self.substituted(subject :: term, variable :: view String, value :: term) → Substituted
         decreases subject
         case subject
         when Name
-          subject.name == variable ? value : subject
+          new Substituted(term: subject.name == variable ? value : subject, origins: [])
         when Apply
-          let replaced = apply(subject.function, subject.arguments.map { |argument| substitute(argument, variable, value, origins) })
+          let origins = new Array⟨[frozen String, frozen String]⟩()
+          let arguments = subject.arguments.map do |argument|
+            let inner = substituted(argument, variable, value)
+            origins.concat(inner.origins)
+            inner.term
+          end
+          let replaced = apply(subject.function, arguments)
           if subject.function == "seq.nth" && replaced != subject
             origins << ([replaced.to_s.freeze, subject.to_s.freeze] :: [frozen String, frozen String])
           end
-          replaced
+          new Substituted(term: replaced, origins: origins)
         when Quantifier
           # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          let origins = new Array⟨[frozen String, frozen String]⟩()
           let high = subject.high
           let set = subject.set
-          subject.with(
-            high: high ? substitute(high, variable, value, origins) : nil,
-            set: set ? substitute(set, variable, value, origins) : nil,
-            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
-          )
+          var high_term = nil :: term?
+          if high
+            let inner = substituted(high, variable, value)
+            origins.concat(inner.origins)
+            high_term = inner.term
+          end
+          var set_term = nil :: term?
+          if set
+            let inner = substituted(set, variable, value)
+            origins.concat(inner.origins)
+            set_term = inner.term
+          end
+          var body = subject.body
+          if subject.variable.name != variable
+            let inner = substituted(subject.body, variable, value)
+            origins.concat(inner.origins)
+            body = inner.term
+          end
+          new Substituted(term: subject.with(high: high_term, set: set_term, body: body), origins: origins)
         when Sum
-          subject.with(
-            sequence: substitute(subject.sequence, variable, value, origins),
-            body: subject.variable.name == variable ? subject.body : substitute(subject.body, variable, value, origins)
-          )
+          let origins = new Array⟨[frozen String, frozen String]⟩()
+          let sequence = substituted(subject.sequence, variable, value)
+          origins.concat(sequence.origins)
+          var body = subject.body
+          if subject.variable.name != variable
+            let inner = substituted(subject.body, variable, value)
+            origins.concat(inner.origins)
+            body = inner.term
+          end
+          new Substituted(term: subject.with(sequence: sequence.term, body: body), origins: origins)
         else
-          subject
+          new Substituted(term: subject, origins: [])
         end
       end
 
@@ -600,7 +669,7 @@ module Roupe
             unless ask(io, "#{problem}(set-option :rlimit #{@limit})\n(check-sat)\n(set-option :rlimit 0)\n", lines)
               return stopped(io, lines.join("\n"))
             end
-            var status = status_of(lines)
+            var status = status_of(lines) :: :rejected | :sat | :unknown | :unsat
             let again = status == :unknown
             if again
               lines = new Array⟨String⟩()

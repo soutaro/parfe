@@ -128,6 +128,11 @@ module Roupe
       end
     end
 
+    # The members of the first argument of a difference without those of the second, with the message of an error, and
+    # whether the error is that the difference is a member of itself
+    data Split(type :: Types::ty, message :: frozen String | nil, cycle :: bool)
+    end
+
     # Where a type is written: the namespaces for the names, and the type parameters
     data TypeContext(scopes :: frozen Array⟨Environment::Scope⟩, variables :: frozen Array⟨Symbol⟩)
     end
@@ -153,7 +158,7 @@ module Roupe
 
     # A class, a module, a data, or an interface, collected from its declarations
     class ClassDefinition
-      let @name :: Array⟨Symbol⟩
+      let @name :: frozen Array⟨Symbol⟩
       let @kind :: :class | :data | :interface | :module
       let @type_parameters :: frozen Array⟨TypeParameter⟩
       let @superclass :: Types::ClassInstance?
@@ -170,7 +175,7 @@ module Roupe
       let @fields :: own Array⟨FieldDefinition⟩
 
       def initialize(name :: view Array⟨Symbol⟩, kind :: :class | :interface | :module) → void
-        @name = name
+        @name = name.dup
         @kind = kind
         @type_parameters = []
         @superclass = nil
@@ -277,16 +282,21 @@ module Roupe
       let @constants :: own Hash⟨Array⟨Symbol⟩, Types::ty⟩
       let @private_types :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
       var @self_givers :: Array⟨frozen Array⟨Symbol⟩⟩
-      var @expanded :: own Hash⟨Types::Alias, Types::ty⟩
+      let @alias_types :: own Hash⟨frozen Array⟨Symbol⟩, Types::ty⟩
       var @diagnostics :: own Array⟨Diagnostic⟩
-      let @differences :: own Array⟨frozen Array⟨Types::Alias | Location⟩⟩
-      var @difference_subtyping :: Subtyping?
-      var @checking_difference :: bool
+      let @differences :: own Array⟨[Types::Alias, Location]⟩
+      let @supertype_names :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      let @subtype_names :: own Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
+      var @differences_checked :: bool
+
+      # How deep the types of the aliases and the ancestors of the classes are read
+      DEPTH = 1000
 
       # `linkage` has the methods of the implementations for their declarations in the specifications
       def self.build(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, linkage = Linker::Linkage.new :: Linker::Linkage) → Definitions
         let definitions = new Definitions(environment, linkage)
         programs.each { |program| definitions.declare(program.statements, [], definitions.top_scopes) }
+        definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_models
         definitions.check_differences
@@ -308,22 +318,24 @@ module Roupe
         # The classes and the modules whose methods give `self` to another object, which is read from the bodies of the
         # methods when the declarations are all read
         @self_givers = []
-        # The types of the aliases, which are resolved once
-        @expanded = new Hash()
+        # The types of the aliases, with their type parameters, which are resolved once the names are declared
+        @alias_types = new Hash()
         @diagnostics = new Array()
         # The differences of the declarations with their locations, which are checked once the classes are known
         @differences = new Array()
-        # The ancestors of the classes that the differences read, once they are known
-        @difference_subtyping = nil
-        @checking_difference = false
+        # The names of the classes that each class is a subtype of, and that are subtypes of it, which the
+        # differences read, once the classes are known
+        @supertype_names = new Hash()
+        @subtype_names = new Hash()
+        @differences_checked = false
       end
 
-      def private_type?(name :: view Array⟨Symbol⟩) → bool
+      pure def private_type?(name :: view Array⟨Symbol⟩) → bool
         @private_types.key?(name)
       end
 
       # A private type is seen in the lexical scope of the namespace that declares it
-      def visible?(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → bool
+      pure def visible?(name :: view Array⟨Symbol⟩, scopes :: view Array⟨Environment::Scope⟩) → bool
         unless private_type?(name)
           return true
         end
@@ -334,12 +346,12 @@ module Roupe
       attr_reader :environment, :diagnostics, :self_givers
 
       # The type of the constant at the absolute path
-      def constant(path :: view Array⟨Symbol⟩) → Types::ty
+      pure def constant(path :: view Array⟨Symbol⟩) → Types::ty?
         @constants[path]
       end
 
       # The others see the classes as views
-      def class_definitions → fresh Array⟨ClassDefinition⟩
+      pure def class_definitions → fresh Array⟨ClassDefinition⟩
         @classes.values
       end
 
@@ -347,7 +359,7 @@ module Roupe
         @classes.size
       end
 
-      def class_definition(name :: view Array⟨Symbol⟩) → ClassDefinition
+      pure def class_definition(name :: view Array⟨Symbol⟩) → ClassDefinition?
         @classes[name]
       end
 
@@ -355,12 +367,12 @@ module Roupe
         @aliases[name]
       end
 
-      def measure_definitions → fresh Array⟨MeasureDefinition⟩
+      pure def measure_definitions → fresh Array⟨MeasureDefinition⟩
         @measures.values
       end
 
       # The measure of the name, which is looked up like a type alias: in each namespace and then in its imports
-      def resolve_measure(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → MeasureDefinition?
+      pure def resolve_measure(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → MeasureDefinition?
         scopes.each do |scope|
           let path = scope.namespace + [name]
           if @measures.key?(path)
@@ -374,17 +386,17 @@ module Roupe
         nil
       end
 
-      def lemma_definitions → fresh Array⟨LemmaDefinition⟩
+      pure def lemma_definitions → fresh Array⟨LemmaDefinition⟩
         @lemmas.values
       end
 
       # The lemma at the absolute path
-      def lemma_definition(name :: view Array⟨Symbol⟩) → void
+      pure def lemma_definition(name :: view Array⟨Symbol⟩) → LemmaDefinition?
         @lemmas[name]
       end
 
       # The lemma of the name, which is looked up as a measure is
-      def resolve_lemma(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → LemmaDefinition
+      pure def resolve_lemma(name :: Symbol, scopes :: view Array⟨Environment::Scope⟩) → LemmaDefinition?
         scopes.each do |scope|
           let path = scope.namespace + [name]
           if @lemmas.key?(path)
@@ -398,7 +410,7 @@ module Roupe
         nil
       end
 
-      def top_scopes → view Array⟨Environment::Scope⟩
+      pure def top_scopes → view Array⟨Environment::Scope⟩
         [new Environment::Scope(namespace: [], imports: {})].freeze
       end
 
@@ -415,14 +427,9 @@ module Roupe
         definitions
       end
 
-      # No error is reported, and no alias is read. The differences read the ancestors of the classes with these
-      # definitions, and not with those that these are a copy of.
+      # No error is reported
       def restart → void
-        @expanded = new Hash()
         @diagnostics = new Array()
-        if @difference_subtyping
-          @difference_subtyping = new Subtyping(self)
-        end
       end
 
       # The declarations are all read, and do not change any more: the definitions of `fresh` have them too, in any
@@ -436,6 +443,9 @@ module Roupe
         Ractor.make_shareable(@lemmas)
         Ractor.make_shareable(@constants)
         Ractor.make_shareable(@private_types)
+        Ractor.make_shareable(@alias_types)
+        Ractor.make_shareable(@supertype_names)
+        Ractor.make_shareable(@subtype_names)
         @self_givers = Ractor.make_shareable(new SelfGivers(self).classes)
       end
 
@@ -459,7 +469,7 @@ module Roupe
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, and the ancestors of the classes that the differences read
+      # aliases, which are of the declarations, and the ancestors of the classes that the differences read
       pure def contents → frozen Array⟨unknown⟩
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
@@ -661,18 +671,22 @@ module Roupe
       end
 
       # The type variables that a value of the type can be a value of: the type itself, and the members of a union
-      private def bound_variables(subject :: Types::ty) → fresh Array⟨Symbol⟩
+      private pure def bound_variables(subject :: Types::ty, depth = DEPTH :: Integer) → fresh Array⟨Symbol⟩
+        decreases depth
+        if depth <= 0
+          return new Array⟨Symbol⟩()
+        end
         case subject
         when Types::Variable
-          [subject.name]
+          [subject.name].dup
         when Types::Union
-          subject.types.flat_map { |member| bound_variables(member) }
+          subject.types.flat_map { |member| bound_variables(member, depth - 1) }
         when Types::Alias
-          bound_variables(expand(subject))
+          bound_variables(expand(subject), depth - 1)
         when Types::Refinement
-          bound_variables(subject.base)
+          bound_variables(subject.base, depth - 1)
         else
-          []
+          new Array⟨Symbol⟩()
         end
       end
 
@@ -810,83 +824,132 @@ module Roupe
 
       # A model is declared with its type, and is the value of an instance variable of this type
       # The differences, which read the ancestors of the classes, are checked after the definitions
+      # The differences are checked once the classes are known, with the names of the classes that each class is a
+      # subtype of
       def check_differences → void
-        @difference_subtyping = new Subtyping(self)
-        @differences.each { |difference, location| check_difference(difference, location) }
+        let names = @classes.keys
+        names.each { |name| @supertype_names[name] = collect_supertype_names(name, DEPTH).freeze }
+        let below = new Hash⟨frozen Array⟨Symbol⟩, Array⟨frozen Array⟨Symbol⟩⟩⟩()
+        names.each do |name|
+          @supertype_names.fetch(name).each do |supertype|
+            let found = below[supertype] || new Array⟨frozen Array⟨Symbol⟩⟩()
+            found << name
+            below[supertype] = found
+          end
+        end
+        below.each { |name, found| @subtype_names[name] = found.dup.freeze }
+        @differences_checked = true
+        let differences = @differences.dup.freeze
         @differences.clear
+        differences.each { |difference, location| check_difference(difference, location) }
       end
 
       private def check_difference(difference :: Types::Alias, location :: Location) → void
-        @checking_difference = true
-        let message = difference(difference, [difference]).fetch(1)
+        let message = difference(difference, [difference], DEPTH).message
         if message
           error(message, location)
         end
-      ensure
-        @checking_difference = false
+      end
+
+      # The names of the classes and the modules that a class is a subtype of, as `Subtyping#supertypes` has them: a
+      # class with a `redefine` method is not a subtype of its superclass, but it is an `Object`
+      pure def supertype_names(name :: view Array⟨Symbol⟩) → view Array⟨frozen Array⟨Symbol⟩⟩
+        @supertype_names[name] || collect_supertype_names(name, DEPTH)
+      end
+
+      # A class that inherits itself, which is an error of its declaration, has the names that are found as deep as
+      # `depth`
+      private pure def collect_supertype_names(name :: view Array⟨Symbol⟩, depth :: Integer) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+        decreases depth
+        let names = new Array⟨frozen Array⟨Symbol⟩⟩()
+        names << name.dup.freeze
+        let definition = @classes[name]
+        if definition.nil? || depth <= 0
+          return names
+        end
+        let parents = new Array⟨frozen Array⟨Symbol⟩⟩()
+        definition.mixins.each { |mixin| parents << mixin.type.name }
+        let superclass = definition.superclass
+        if superclass && !definition.redefines
+          parents << superclass.name
+        elsif (definition.kind == :class || definition.kind == :data) && name != [:BasicObject] && name != [:Object]
+          parents << [:Object]
+        elsif name == [:Object]
+          parents << [:BasicObject]
+        end
+        parents.each do |parent|
+          collect_supertype_names(parent, depth - 1).each do |found|
+            unless names.include?(found)
+              names << found
+            end
+          end
+        end
+        names
       end
 
       # The members of the first argument of a difference without those of the second, with the message of an error.
       # A member of a class is taken away with its subclasses; one whose values are only some of those of a member
       # taken away, as `Object ∖ nil` or `Symbol ∖ :a`, is an error, as a type without negation cannot write the rest.
       # `expanding` has the aliases expanded around it, of which an alias of its members would be a cycle.
-      private def difference(subject :: Types::Alias, expanding :: view Array⟨Types::Alias⟩) → view Array⟨bool | Types::ty | String | nil⟩
+      private pure def difference(subject :: Types::Alias, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → Split
+        decreases depth, 1
         let ty = subject.arguments.fetch(0)
         let removed = subject.arguments.fetch(1)
-        let members = flat_members(ty, expanding)
-        let taken = flat_members(removed, expanding)
+        let members = flat_members(ty, expanding, depth)
+        let taken = flat_members(removed, expanding, depth)
         unless members && taken
-          return [new Types::Invalid(), "`#{subject}` is a member of itself", true]
+          return new Split(type: new Types::Invalid(), message: "`#{subject}` is a member of itself", cycle: true)
         end
         if (members + taken).any? { |member| member.is_a?(Types::Invalid) }
-          return [new Types::Invalid(), nil, false]
+          return new Split(type: new Types::Invalid(), message: nil, cycle: false)
         end
         taken.each do |member|
           unless member.is_a?(Types::ClassInstance) || member.is_a?(Types::Nil) || member.is_a?(Types::Literal) || member.is_a?(Types::Bool)
-            return [new Types::Invalid(), "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", false]
+            return new Split(type: new Types::Invalid(), message: "`∖` takes away the values of classes, `nil`, `bool`, and literals, not of `#{member}`", cycle: false)
           end
         end
-        let subtyping = @difference_subtyping || new Subtyping(self)
         let kept = new Array⟨Types::ty⟩()
         members.each do |member|
-          let classes = value_classes(member, subtyping)
+          let classes = value_classes(member)
           unless classes
-            return [new Types::Invalid(), "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", false]
+            return new Split(type: new Types::Invalid(), message: "`∖` takes values away from classes, `nil`, `bool`, literals, tuples, records, and functions, not from `#{member}`", cycle: false)
           end
           var inside = false
           taken.each do |away|
-            case removal(member, classes, away, subtyping)
+            case removal(member, classes, away)
             when :all
               inside = true
             when :some
-              return [new Types::Invalid(), "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", false]
+              return new Split(type: new Types::Invalid(), message: "`∖` cannot take `#{away}` away from `#{member}`, which has other values too: write the members that are left", cycle: false)
             end
           end
           unless inside
             kept << member
           end
         end
-        [Types.union(kept), nil, false]
+        new Split(type: Types.union(kept), message: nil, cycle: false)
       end
 
-      # The members of the type, with the aliases expanded, or nil where an alias is a member of itself
-      private def flat_members(subject :: Types::ty, expanding :: view Array⟨Types::Alias⟩) → fresh Array⟨Types::ty⟩ | nil
+      # The members of the type, with the aliases expanded, or nil where an alias is a member of itself, or where the
+      # aliases are deeper than `depth`
+      private pure def flat_members(subject :: Types::ty, expanding :: view Array⟨Types::Alias⟩, depth :: Integer) → fresh Array⟨Types::ty⟩ | nil
+        decreases depth, 0
         case subject
         when Types::Alias
-          if expanding.include?(subject)
+          if expanding.include?(subject) || depth <= 0
             return nil
           end
           let inner = expanding + [subject]
           if subject.name == Types::DIFFERENCE
-            let split = difference(subject, inner)
+            let split = difference(subject, inner, depth - 1)
             # The error of a difference that is not a cycle is reported where it is written
-            return split.fetch(2) ? nil : flat_members(split.fetch(0), inner)
+            return split.cycle ? nil : flat_members(split.type, inner, depth - 1)
           end
-          flat_members(expand(subject), inner)
+          flat_members(expand_alias(subject), inner, depth - 1)
         when Types::Union
           let members = new Array⟨Types::ty⟩()
           subject.types.each do |member|
-            let found = flat_members(member, expanding)
+            let found = flat_members(member, expanding, depth)
             unless found
               return nil
             end
@@ -894,38 +957,41 @@ module Roupe
           end
           members
         when Types::Bottom
-          []
+          new Array⟨Types::ty⟩()
         else
-          [subject]
+          [subject].dup
         end
       end
 
       # The classes of the values of a member of a difference, or nil of one of any class
-      private def value_classes(member :: Types::ty, subtyping :: Subtyping) → view Array⟨Types::ClassInstance⟩ | nil
+      private pure def value_classes(member :: Types::ty) → fresh Array⟨Types::ClassInstance⟩ | nil
+        decreases member
         case member
         when Types::ClassInstance
-          [member]
+          [member].dup
         when Types::Nil
-          [new Types::ClassInstance(name: [:NilClass], arguments: [])]
+          [new Types::ClassInstance(name: [:NilClass], arguments: [])].dup
         when Types::Bool
-          [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])]
+          [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])].dup
         when Types::Literal
-          [subtyping.literal_class(member)]
+          [Types.literal_class(member)].dup
         when Types::Tuple
-          [new Types::ClassInstance(name: [:Array], arguments: [])]
+          [new Types::ClassInstance(name: [:Array], arguments: [])].dup
         when Types::Record
-          [new Types::ClassInstance(name: [:Hash], arguments: [])]
+          [new Types::ClassInstance(name: [:Hash], arguments: [])].dup
         when Types::Function
-          [new Types::ClassInstance(name: [:Proc], arguments: [])]
+          [new Types::ClassInstance(name: [:Proc], arguments: [])].dup
         when Types::ClassSingleton
-          [new Types::ClassInstance(name: [:Class], arguments: [])]
+          [new Types::ClassInstance(name: [:Class], arguments: [])].dup
         when Types::Refinement
-          value_classes(member.base, subtyping)
+          value_classes(member.base)
+        else
+          nil
         end
       end
 
       # How much of the values of a member a member of the removed type takes: `:all`, `:some`, or `:none`
-      private def removal(member :: Types::ty, classes :: view Array⟨Types::ClassInstance⟩, away :: Types::ty, subtyping :: Subtyping) → Symbol
+      private pure def removal(member :: Types::ty, classes :: view Array⟨Types::ClassInstance⟩, away :: Types::ty) → :all | :none | :some
         let base = member.is_a?(Types::Refinement) ? member.base : member
         let away_classes =
           case away
@@ -936,24 +1002,27 @@ module Roupe
             if base.is_a?(Types::Bool) && (away.value == true || away.value == false)
               return :some
             end
-            let inherits = classes.any? { |each_class| ancestor_names(subtyping.literal_class(away), subtyping).include?(each_class.name) }
+            let away_names = supertype_names(Types.literal_class(away).name)
+            let inherits = classes.any? { |each_class| away_names.include?(each_class.name) }
             return inherits ? :some : :none
           when Types::Nil
-            [new Types::ClassInstance(name: [:NilClass], arguments: [])]
+            [new Types::ClassInstance(name: [:NilClass], arguments: [])] :: frozen Array⟨Types::ClassInstance⟩
           when Types::Bool
             if base.is_a?(Types::Literal) && (base.value == true || base.value == false)
               return :all
             end
-            [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])]
+            [new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])] :: frozen Array⟨Types::ClassInstance⟩
+          when Types::ClassInstance
+            [away] :: frozen Array⟨Types::ClassInstance⟩
           else
-            [away]
+            [] :: frozen Array⟨Types::ClassInstance⟩
           end
         # A value is of one of the classes: it is taken where an ancestor of its class is taken away, and an object of a
         # class that has both as ancestors is some of the values
         if base.is_a?(Types::Literal)
-          return classes.all? { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } } ? :all : :none
+          return classes.all? { |each_class| away_classes.any? { |taken| supertype_names(each_class.name).include?(taken.name) } } ? :all : :none
         end
-        let taken_count = classes.count { |each_class| away_classes.any? { |taken| ancestor_names(each_class, subtyping).include?(taken.name) } }
+        let taken_count = classes.count { |each_class| away_classes.any? { |taken| supertype_names(each_class.name).include?(taken.name) } }
         if taken_count == classes.size
           return :all
         end
@@ -961,19 +1030,23 @@ module Roupe
           return :some
         end
         let shared = away_classes.any? do |taken|
-          classes.any? { |each_class| sharing_class?(each_class, taken, subtyping) }
+          classes.any? { |each_class| sharing_class?(each_class, taken) }
         end
         shared ? :some : :none
       end
 
-      private def ancestor_names(subject :: Types::ClassInstance, subtyping :: Subtyping) → fresh Array⟨frozen Array⟨Symbol⟩⟩
-        subtyping.supertypes(new Types::ClassInstance(name: subject.name, arguments: [])).map { |ancestor| ancestor.name }
-      end
-
       # Whether a class of the program has both as ancestors
-      private def sharing_class?(left :: Types::ClassInstance, right :: Types::ClassInstance, subtyping :: Subtyping) → bool
-        ([right] + @classes.keys.map { |name| new Types::ClassInstance(name: name, arguments: []) }).any? do |candidate|
-          let names = ancestor_names(candidate, subtyping)
+      private pure def sharing_class?(left :: Types::ClassInstance, right :: Types::ClassInstance) → bool
+        if supertype_names(right.name).include?(left.name)
+          return true
+        end
+        if @differences_checked
+          let below_left = @subtype_names[left.name]
+          let below_right = @subtype_names[right.name]
+          return below_left && below_right ? below_left.any? { |name| below_right.include?(name) } : false
+        end
+        @classes.keys.any? do |name|
+          let names = supertype_names(name)
           names.include?(left.name) && names.include?(right.name)
         end
       end
@@ -1299,14 +1372,18 @@ module Roupe
         end
       end
 
-      def nilable?(subject :: Types::ty) → bool
+      pure def nilable?(subject :: Types::ty, depth = DEPTH :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
         case subject
         when Types::Nil
           true
         when Types::Union
-          subject.types.any? { |member| nilable?(member) }
+          subject.types.any? { |member| nilable?(member, depth - 1) }
         when Types::Alias
-          nilable?(expand(subject))
+          nilable?(expand(subject), depth - 1)
         else
           false
         end
@@ -1325,19 +1402,16 @@ module Roupe
           Types.union(node.types.map { |member| resolve(member, context) })
         when AST::Types::Difference
           let difference = Types.difference(resolve(node.type, context), resolve(node.removed, context))
-          if !@difference_subtyping
-            @differences << [difference, node.location]
-          elsif !@checking_difference
-            # A difference in an alias that a check expands is checked where the alias is resolved
+          if @differences_checked
             check_difference(difference, node.location)
+          else
+            @differences << [difference, node.location]
           end
           difference
         when AST::Types::Tuple
           new Types::Tuple(types: node.types.map { |member| resolve(member, context) })
         when AST::Types::Record
-          let fields = new Hash()
-          node.fields.each { |field| fields[field.name] = resolve(field.type, context) }
-          new Types::Record(fields: fields)
+          new Types::Record(fields: node.fields.map { |field| new Types::RecordField(name: field.name, type: resolve(field.type, context)) })
         when AST::Types::Refinement
           new Types::Refinement(base: resolve(node.type, context), name: node.name, formula: node.formula, context: context)
         when AST::Types::Function
@@ -1484,20 +1558,22 @@ module Roupe
       # The type of what an instance variable of the type takes. One of `own T` takes a new object only, as a parameter
       # of `own T` does from another object: an object that is of the representation already, in another instance
       # variable or in a parameter, stays where it is, so that no two instance variables of `own` have the same object.
-      def taking(subject :: Types::ty) → Types::ty
+      pure def taking(subject :: Types::ty, depth = DEPTH :: Integer) → Types::ty
+        decreases depth
+        if depth <= 0
+          return subject
+        end
         case subject
         when Types::Alias
-          taking(expand(subject))
+          taking(expand(subject), depth - 1)
         when Types::Union
-          Types.union(subject.types.map { |member| taking(member) })
+          Types.union(subject.types.map { |member| taking(member, depth - 1) })
         when Types::Refinement
-          subject.with(base: taking(subject.base))
+          subject.with(base: taking(subject.base, depth - 1))
         when Types::Tuple
-          subject.with(types: subject.types.map { |member| taking(member) })
+          subject.with(types: subject.types.map { |member| taking(member, depth - 1) })
         when Types::Record
-          let fields = new Hash()
-          subject.fields.each { |name, field| fields[name] = taking(field) }
-          subject.with(fields: fields)
+          subject.with(fields: subject.fields.map { |field| field.with(type: taking(field.type, depth - 1)) })
         when Types::ClassInstance
           subject.ownership == :own ? subject.with(ownership: :unique) : subject
         else
@@ -1505,29 +1581,43 @@ module Roupe
         end
       end
 
+      # The types of the aliases are resolved once the names are declared: the errors of their types are reported
+      # here, whether a type reads them or not
+      def resolve_aliases → void
+        let definitions = @aliases.values.freeze
+        definitions.each do |definition|
+          let context = new TypeContext(scopes: definition.scopes, variables: definition.type_parameters)
+          @alias_types[definition.name] = resolve(definition.node.type, context)
+        end
+      end
+
       # The type of the alias, with its type arguments
-      def expand(alias_type :: Types::Alias) → Types::Refinement | Types::Union
-        let known = @expanded[alias_type]
-        if known
-          return known
-        end
+      pure def expand(alias_type :: Types::Alias) → Types::ty
         if alias_type.name == Types::DIFFERENCE
-          let expanded = difference(alias_type, [alias_type]).fetch(0)
-          # The ancestors of the classes are known after the definitions
-          if @difference_subtyping
-            @expanded.store(alias_type, expanded)
-          end
-          return expanded
+          return difference(alias_type, [alias_type], DEPTH).type
         end
-        let definition = @aliases.fetch(alias_type.name)
-        let context = new TypeContext(scopes: definition.scopes, variables: definition.type_parameters)
-        let mapping = new Hash()
-        definition.type_parameters.each_with_index do |parameter, index|
-          mapping[parameter] = alias_type.arguments[index] || new Types::Unknown()
+        expand_alias(alias_type)
+      end
+
+      # The type of an alias that is not a difference
+      private pure def expand_alias(alias_type :: Types::Alias) → Types::ty
+        let resolved = @alias_types[alias_type.name]
+        let definition = @aliases[alias_type.name]
+        unless resolved && definition
+          return new Types::Invalid()
         end
-        let expanded = Types.substitute(resolve(definition.node.type, context), mapping)
-        @expanded.store(alias_type, expanded)
-        expanded
+        let parameters = definition.type_parameters
+        if parameters.empty?
+          return resolved
+        end
+        let mapping = new Hash⟨Symbol, Types::ty⟩()
+        var index = 0
+        while index < parameters.size
+          decreases parameters.size - index
+          mapping[parameters.fetch(index)] = alias_type.arguments[index] || new Types::Unknown()
+          index += 1
+        end
+        Types.substitute(resolved, mapping)
       end
     end
   end

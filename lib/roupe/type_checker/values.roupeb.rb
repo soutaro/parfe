@@ -55,6 +55,7 @@ module Roupe
 
       # A method is checked from here: the names and the versions before are of other methods
       def enter
+
         @entered = @counter
       end
 
@@ -73,11 +74,11 @@ module Roupe
 
       # The version of the states of the frozen objects of the class, which is one, as they do not change
       def frozen_version(family)
-        version = "#{family}frozen"
+        version = "#{family}frozen".freeze
         unless @versions.key?(version)
-          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: ::Roupe::TypeChecker::Types::Unknown.new())
+          @versions[version] = ::Roupe::TypeChecker::Version.new(family: family.dup.freeze, type: ::Roupe::TypeChecker::Types::Unknown.new())
         end
-        version
+        (version).freeze
       end
 
       def frozen_version?(name)
@@ -87,9 +88,9 @@ module Roupe
       # The version of the field where a method began, as the formulas of the state where it leaves read it without
       # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
       def old_version(family, subject)
-        version = "#{family}.old"
-        @versions[version] = ::Roupe::TypeChecker::Version.new(family: family, type: subject)
-        version
+        version = "#{family}.old".freeze
+        @versions[version] = ::Roupe::TypeChecker::Version.new(family: family.dup.freeze, type: subject)
+        (version).freeze
       end
 
       def old_version?(name)
@@ -114,16 +115,18 @@ module Roupe
       # The version of the field at the entry of a method, or the only one of a field that does not change
       def base(name)
         found = @families[name]
-        found && !found.mutable ? name : "#{name}.0"
+        found && !found.mutable ? (found.name).freeze : ("#{name}.0".freeze).freeze
       end
 
       # A new version of a field
       def fresh_version(name, subject)
-        version = "#{name}.#{@counter += 1}"
-        @versions[version] = ::Roupe::TypeChecker::Version.new(family: name, type: subject)
+
+        @counter += 1
+        version = "#{name}.#{@counter}".freeze
+        @versions[version] = ::Roupe::TypeChecker::Version.new(family: name.dup.freeze, type: subject)
         @stamps[version] = @counter
-        @history[name] = (@history[name] || [].freeze) + [@counter].freeze
-        version
+        @history[name] = ((@history[name] || ([].freeze)) + [@counter].freeze).freeze
+        (version).freeze
       end
 
       # Whether the version is the one of its field just before the version or the name of the number is made: it is
@@ -136,7 +139,8 @@ module Roupe
           return false
         end
         from = made > @entered ? made : @entered
-        made < time && (@history[found.family] || [].freeze).none? { |stamp| from < stamp && stamp < time }
+        stamps = @history[found.family] || ([].freeze)
+        made < time && stamps.none? { |stamp| from < stamp && stamp < time }
       end
 
       # The version is made while a local variable has the object of its instance variable of `self`, which the
@@ -155,11 +159,13 @@ module Roupe
 
       # A new name of a value of the type
       def fresh(label, subject)
-        name = "#{label}.#{@counter += 1}"
+
+        @counter += 1
+        name = "#{label}.#{@counter}".freeze
         @types[name] = subject
-        @labels[name] = label
+        @labels[name] = label.dup.freeze
         @stamps[name] = @counter
-        name
+        (name).freeze
       end
 
       # The number of the name of a value or of a version, which is larger than the numbers of the names made before
@@ -177,11 +183,11 @@ module Roupe
 
       # The name is of the object that a variable takes from the instance variable of `unique T` of the field
       def declare_taken(name, family)
-        @taken[name] = family
+        @taken[name] = family.dup.freeze
       end
 
       def taken_from(name)
-        @taken[name]
+        (@taken[name]).freeze
       end
 
       # The name is of a new object: one that the code creates where the name is made, which is not any value that was
@@ -220,6 +226,7 @@ module Roupe
       # and an element of what a sequence was then. `making` is whether the method is `initialize`, which gives the
       # fields that do not change their values.
       def old?(term, making)
+
         case term
         when ::Roupe::TypeChecker::SMT::Name
           @stamps[term.name] == 0
@@ -260,7 +267,7 @@ module Roupe
       end
 
       def label(name)
-        @labels[name]
+        (@labels[name]).freeze
       end
     end
   end

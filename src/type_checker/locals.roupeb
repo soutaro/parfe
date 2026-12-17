@@ -40,7 +40,7 @@ module Roupe
       fresh :: frozen Array⟨frozen String⟩,
       taken = [] :: frozen Array⟨Symbol⟩,
       lent = [] :: frozen Array⟨Symbol⟩,
-      written = [] :: frozen Array⟨frozen Array⟨SMT::term | frozen String | nil⟩⟩,
+      written = [] :: frozen Array⟨[frozen String, SMT::term | nil]⟩,
       unassigned = [] :: frozen Array⟨Symbol⟩,
       began = nil :: Began?
     )
@@ -107,7 +107,7 @@ module Roupe
       end
 
       # The current version of the field
-      def version(family :: view String) → fresh String
+      def version(family :: view String) → frozen String
         heap[family] || values.base(family)
       end
 
@@ -129,13 +129,13 @@ module Roupe
       end
 
       # The family of an instance variable of `self`
-      def own_family(name :: Symbol) → fresh String
+      pure def own_family(name :: Symbol) → frozen String | nil
         let path = owner
         path ? "#{path.join("::")}#{name}" : nil
       end
 
       # The value of an instance variable of `self`
-      def field(name :: Symbol) → SMT::Apply
+      def field(name :: Symbol) → SMT::Apply?
         let family = own_family(name)
         let object = receiver
         family && object ? read(family, SMT.named(object)) : nil
@@ -143,7 +143,7 @@ module Roupe
 
       # A new version of the field, which changes only for the object when it is given, and for any object otherwise.
       # Its values are of the type, with the values of the version before it.
-      def update(family :: view String, object :: SMT::term?, subject :: Types::ty) → Locals
+      def update(family :: frozen String, object :: SMT::term?, subject :: Types::ty) → Locals
         let previous = version(family)
         let found = values.version(previous)
         let version_type = found ? Types.union([found.type, subject]) : subject
@@ -151,8 +151,8 @@ module Roupe
         if lacking?(family)
           values.declare_stale(updated)
         end
-        let change = [family, object]
-        let changed = with(heap: heap.merge({ family => updated }), written: written.include?(change) ? written : written + [change])
+        let present = written.any? { |written_family, written_object| written_family == family && written_object == object }
+        let changed = with(heap: heap.merge({ family => updated }), written: present ? written : written + [[family, object]])
         object ? changed.assume(SMT.apply("=frame", [SMT.named(updated), SMT.named(previous), object])) : changed
       end
 
@@ -202,8 +202,8 @@ module Roupe
 
       # The fields have unknown values for any object after the block of the method has run, which `written` says once
       def call_block(names :: view Array⟨frozen String⟩) → Locals
-        let marker = ["yield", nil]
-        havoc_families(names).with(written: written.include?(marker) ? written : written + [marker])
+        let present = written.any? { |written_family, written_object| written_family == "yield" && written_object.nil? }
+        havoc_families(names).with(written: present ? written : written + [["yield", nil]])
       end
 
       # The fields have unknown values for the objects that the receiver of a call can own, and keep them for the
@@ -215,7 +215,7 @@ module Roupe
           if found && found.mutable
             let previous = current.version(name)
             let forgotten = current.update(name, nil, found.type)
-            let versions = [SMT.named(forgotten.version(name)), SMT.named(previous)]
+            let versions = [SMT.named(forgotten.version(name)), SMT.named(previous)] :: frozen Array⟨SMT::term⟩
             current = forgotten.assume(SMT.apply("=kept", versions + kept))
           end
         end
@@ -226,7 +226,7 @@ module Roupe
         SMT.true?(fact) ? self : with(facts: facts + [fact])
       end
 
-      def created(object :: view String) → Locals
+      def created(object :: frozen String) → Locals
         with(fresh: self.fresh + [object])
       end
 
@@ -289,7 +289,7 @@ module Roupe
             joined[name] = local.with(current: joined_type, value: value)
           end
         end
-        let joined_heap = new Hash⟨frozen String, String⟩()
+        let joined_heap = new Hash⟨frozen String, frozen String⟩()
         (heap.keys + other.heap.keys).uniq.each do |family|
           let version = version(family)
           let other_version = other.version(family)
@@ -321,6 +321,7 @@ module Roupe
         var count = 0
         let limit = [facts.size, other.facts.size].min || 0
         while count < limit && facts.fetch(count).equal?(other.facts.fetch(count))
+          decreases limit - count
           count += 1
         end
         count

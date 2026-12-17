@@ -59,8 +59,9 @@ module Roupe
         unless assertions.any? { |assertion| ::Roupe::TypeChecker::SMT.summed?(assertion) }
           return assertions.dup
         end
-        written = assertions.map { |assertion| replace(assertion) }
-        pending = written.dup
+        # The block changes the sums, which the assertions are not
+        written = assertions.dup.freeze.map { |assertion| replace(assertion) }
+        pending = (written.dup.freeze).freeze
         round = 0
         rounds = ::Roupe::TypeChecker::Sums::ROUNDS
         while !pending.empty? && round < rounds
@@ -83,10 +84,11 @@ module Roupe
             end
           end
           written.concat(found)
-          pending = found
+          pending = found.dup.freeze
           round += 1
         end
-        written
+        # The variable is read in the loop, so it is not new there
+        written.dup
       end
 
       # The term without sums
@@ -126,7 +128,7 @@ module Roupe
         case subject
         when ::Roupe::TypeChecker::SMT::Sum
           variable = ::Roupe::TypeChecker::SMT.named("?.#{depth}")
-          body = ::Roupe::TypeChecker::SMT.substitute(normalize(subject.body, depth + 1), subject.variable.name, variable, ::Array.new())
+          body = ::Roupe::TypeChecker::SMT.substituted(normalize(subject.body, depth + 1), subject.variable.name, variable).term
           ::Roupe::TypeChecker::SMT::Sum.new(variable: variable, sequence: normalize(subject.sequence, depth), body: body)
         when ::Roupe::TypeChecker::SMT::Apply
           ::Roupe::TypeChecker::SMT.summed?(subject) ? ::Roupe::TypeChecker::SMT.apply(subject.function, subject.arguments.map { |argument| normalize(argument, depth) }) : subject
@@ -142,7 +144,9 @@ module Roupe
           return ::Roupe::TypeChecker::SMT.equality(applied, ::Roupe::TypeChecker::SMT.number(0))
         end
         if sequence.function == "seq.unit".freeze
-          return ::Roupe::TypeChecker::SMT.equality(applied, ::Roupe::TypeChecker::SMT.substitute(summand.body, ::Roupe::TypeChecker::Sums::VARIABLE, sequence.arguments.fetch(0), @origins))
+          written = ::Roupe::TypeChecker::SMT.substituted(summand.body, ::Roupe::TypeChecker::Sums::VARIABLE, sequence.arguments.fetch(0))
+          @origins.concat(written.origins)
+          return ::Roupe::TypeChecker::SMT.equality(applied, written.term)
         end
         ::Roupe::TypeChecker::SMT.equality(applied, ::Roupe::TypeChecker::SMT.apply("+".freeze, sequence.arguments.map { |part| ::Roupe::TypeChecker::SMT.apply(summand.function, [part].freeze) }))
       end

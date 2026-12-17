@@ -64,16 +64,11 @@ module Roupe
         when ::Roupe::AST::ElidedNode
           @text << "e".freeze
         when ::Roupe::AST::DefNode, ::Roupe::AST::LemmaNode
-          # The number of a declaration in its file is not read: the digest is the same wherever it is
           unless @bodies
             check_elided(value)
           end
-          fields = value.to_h.to_a.reject { |entry| entry.fetch(0) == :id }.map { |entry| entry.fetch(1) }
-          write_fields(value.class.name || "".freeze, fields)
+          write_fields(value.class.name || "".freeze, value.to_h.values)
         when ::Data
-          unless @bodies
-            check_elided(value)
-          end
           write_fields(value.class.name || "".freeze, value.to_h.values)
         when ::Roupe::TypeChecker::ClassDefinition
           write_fields("class".freeze, value.contents)
@@ -81,8 +76,10 @@ module Roupe
           write_fields("definitions".freeze, value.contents)
         when ::Roupe::Environment
           write_fields("environment".freeze, value.contents)
-        else
+        when ::Object
           raise "no digest of #{value.class}"
+        else
+          raise "no digest of the value".freeze
         end
         self
       end
@@ -104,11 +101,9 @@ module Roupe
 
       # The declarations have no body of a method and no proof of a lemma
       private def check_elided(node)
-        if node.is_a?(::Roupe::AST::DefNode) || node.is_a?(::Roupe::AST::LemmaNode)
-          body = node.body
-          if body && !body.is_a?(::Roupe::AST::ElidedNode)
-            raise "the body at #{node.location} is in the declarations"
-          end
+        body = node.body
+        if body && !body.is_a?(::Roupe::AST::ElidedNode)
+          raise "the body at #{node.location} is in the declarations"
         end
       end
     end

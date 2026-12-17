@@ -30,13 +30,21 @@ module Roupe
         definitions = @definitions.lemma_definitions
         numbers = ::Hash.new()
         (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
-        edges = definitions.map do |definition|
+        edges = ::Array.new()
+        definitions.each do |definition|
           found = ::Array.new()
           body = definition.node.body
           if body.is_a?(::Array)
             body.each { |statement| collect(statement, definition, found) }
           end
-          found.filter_map { |callee| numbers[callee.name] }.uniq.freeze
+          callees = ::Array.new()
+          found.each do |callee|
+            number = numbers[callee.name]
+            if number && !callees.include?(number)
+              callees << number
+            end
+          end
+          edges << callees.freeze
         end
         groups = ::Hash.new()
         ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
@@ -46,7 +54,8 @@ module Roupe
             ordered.each { |member| groups[member.name] = ordered }
           end
         end
-        groups
+        # The variable is read in a block, so it is not new there
+        groups.dup
       end
 
       # The lemmas that the statement calls

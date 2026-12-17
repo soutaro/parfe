@@ -84,7 +84,7 @@ module Roupe
 
       # The groups of the methods that call each other, each in the order the methods are read, in the order of their
       # first methods, and the methods that are in no group
-      pure def groups → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
+      def groups → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
         let edges = @edges.map { |callees| callees.dup.freeze }
         let grouped = new Array⟨frozen Array⟨Integer⟩⟩()
         let alone = new Array⟨Integer⟩()

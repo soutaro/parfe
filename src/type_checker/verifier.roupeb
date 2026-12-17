@@ -127,7 +127,7 @@ module Roupe
       let @gives :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
       let @ancestors :: own Hash⟨frozen Array⟨Symbol⟩, Array⟨Array⟨unknown⟩⟩⟩
       let @measure_calls :: own MeasureCalls
-      let @recursions :: Recursions
+      let @recursions :: own Recursions
       let @recursing :: own Array⟨Recursing⟩
       var @ending :: Array⟨frozen String⟩
       let @defining :: own Array⟨frozen Array⟨Symbol | Array⟨unknown⟩⟩⟩
@@ -142,7 +142,7 @@ module Roupe
       let @block_compared :: own Array⟨frozen Array⟨Types::ty⟩⟩
       let @hash_keys :: own Array⟨Types::ty⟩
       var @binding :: Integer
-      let @maps :: Maps
+      let @maps :: own Maps
       var @given :: bool
       var @changing :: bool
       var @x :: unknown
@@ -1465,7 +1465,7 @@ module Roupe
 
       # Two sequences are equal where their sizes are equal and their elements are, at every index: of the two values
       # of each pair, where they are sequences
-      private def same_sequences(equalities :: view Array⟨frozen Array⟨SMT::Apply⟩⟩) → fresh Array⟨SMT::Apply⟩
+      private def same_sequences(equalities :: view Array⟨[SMT::term, SMT::term]⟩) → fresh Array⟨SMT::term⟩
         equalities.map do |left, right|
           let first = SMT.sequence_of(left)
           let second = SMT.sequence_of(right)
@@ -3761,7 +3761,7 @@ module Roupe
         let described = @maps.describe(stated)
         described.elements.each { |element, element_type| @elements[element] = element_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
-        let unfolding = new Recursions::Unfolding(@recursions, @ending, recursion.defined, recursion.origins)
+        let unfolding = new Recursions::Unfolding(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
         let assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), unfolding))
         var shown = wanted.map { |term| sums.replace(term) }
         (recursion.origins + described.origins + quantifiers.origins + sums.origins).each do |written, original|
