@@ -857,6 +857,38 @@ class FormatterTest < Minitest::Test
   end
 
   # `diverges` is a clause of one word, which the others are aligned with
+  def test_decreases_trusted
+    assert_format(<<~ROUPE, <<~INPUT)
+      class Parser
+        def parse(n :: Integer) → Integer
+          requires  n ≥ 0
+          decreases trusted
+          var i = 0
+          while i != n
+            invariant i ≥ 0
+            decreases trusted
+            i += 1
+          end
+          parse(i)
+        end
+      end
+    ROUPE
+      class Parser
+        def parse(n :: Integer) → Integer
+          requires n ≥ 0
+            decreases    trusted
+          var i = 0
+          while i != n
+            invariant i ≥ 0
+              decreases trusted
+            i += 1
+          end
+          parse(i)
+        end
+      end
+    INPUT
+  end
+
   def test_diverges
     assert_format(<<~ROUPE, <<~INPUT)
       class Server

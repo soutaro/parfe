@@ -370,8 +370,13 @@ module Roupe
       end
     end
 
-    # `decreases n`, `decreases xs.size, i`
-    DecreasesNode = ::Data.define(:terms, :location)
+    # `decreases n`, `decreases xs.size, i`. `decreases trusted` of a method or of a loop has no terms, and is
+    # `trusted`: that the method or the loop ends is not proved, and `roupe review` lists it.
+    DecreasesNode = ::Data.define(:terms, :location, :trusted) do
+      def initialize(**fields)
+        super(trusted: false, **fields)
+      end
+    end
 
     # `diverges` of a method that may not end, which its callers say too
     DivergesNode = ::Data.define(:location)

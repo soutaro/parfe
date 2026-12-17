@@ -532,6 +532,79 @@ class CLITest < Minitest::Test
     end
   end
 
+  # A method and a loop with `decreases trusted`, whose end is not proved, of the specification and of the
+  # implementation, and of the code outside the methods
+  def test_review_of_decreases_trusted
+    ::Dir.mktmpdir do |dir|
+      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::FileUtils.mkdir_p(::File.join(dir, "src"))
+      ::File.write(::File.join(dir, "src/reader.roupe"), <<~ROUPE)
+        class Reader
+          def self.read(n :: Integer) → Integer
+            decreases trusted
+
+          def self.skip(n :: Integer) → Integer
+        end
+      ROUPE
+      ::File.write(::File.join(dir, "src/reader.roupeb"), <<~ROUPE)
+        class Reader
+          def self.read(n)
+            n > 0 ? read(n) : 0
+          end
+
+          def self.skip(n)
+            var i = 0
+            while i != n
+              decreases trusted
+              i += 1
+            end
+            i + Helper.walk(n)
+          end
+        end
+
+        class Helper
+          def self.walk(n :: Integer) → Integer
+            decreases trusted
+            var i = 0
+            while i != n
+              i += 1
+            end
+            i
+          end
+        end
+      ROUPE
+      ::File.write(::File.join(dir, "src/main.roupeb"), <<~ROUPE)
+        var i = 0
+        while i != 3
+          decreases trusted
+          i += 1
+        end
+        puts Reader.read(i) + Reader.skip(i)
+      ROUPE
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+
+      assert_equal "", stderr
+      assert_equal 0, status
+      assert_equal <<~TEXT, stdout.gsub(/^  prelude .*\n(?: {10,}.*\n)*/, "")
+        Specifications (read these):
+          src/reader.roupe
+
+        Trusted, used by the proofs:
+          src/reader.roupe     Reader.read(n)            decreases trusted, whose end is not proved
+          src/reader.roupeb    Helper.walk(n)            decreases trusted, whose end is not proved
+          src/main.roupeb:2    code outside the methods  a loop with decreases trusted, whose end is not proved
+          src/reader.roupeb:8  Reader.skip(n)            a loop with decreases trusted, whose end is not proved
+
+        Thin specifications:
+          src/reader.roupe:2  Reader.read(n)
+          src/reader.roupe:5  Reader.skip(n)
+
+        Without a specification:
+          src/main.roupeb  top-level code
+      TEXT
+    end
+  end
+
   def test_review_usage
     [["a", "b"], ["-j", "0"], ["--no-cache"], ["--no-cache", "a"]].each do |arguments|
       status, _, stderr = run_cli("review", *arguments)
