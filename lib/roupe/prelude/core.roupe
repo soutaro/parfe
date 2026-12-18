@@ -475,9 +475,15 @@ extern
     pure def find_index(&blk :: λ(T) → unknown) → Integer?
       blk keeps self
       blk takes elements
+    # The index of the first element that the block takes, of a block that does not take the elements before some
+    # index and takes those after it. Whatever the block, the element of the index is one that it takes, and the one
+    # before it, or the last one where there is no index, is one that it does not take.
     pure def bsearch_index(&blk :: λ(T) → bool) → Integer?
       blk keeps self
       blk takes elements
+      ensures result ≠ nil ⇒ 0 ≤ result < size ∧ blk(elements[result])
+      ensures result ≠ nil ∧ result > 0 ⇒ ¬blk(elements[result - 1])
+      ensures result = nil ∧ size > 0 ⇒ ¬blk(elements[size - 1])
     pure def each(&blk :: λ(T) → void) → self
       blk keeps self
       blk takes elements

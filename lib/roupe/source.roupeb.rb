@@ -1,31 +1,34 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ::Roupe::Source = ::Data.define(:name, :content, :line_starts); class ::Roupe::Source; def initialize(name:, content:, line_starts:) = super(name: name.freeze, content: content.freeze, line_starts: line_starts.freeze)
+  class Source
     def self.from_string(content, name:); content.freeze; name.freeze
       line_starts = [0].freeze.dup
       index = content.byteindex("\n".freeze)
       while index
 
+
+
+
         line_starts << index + 1
+        # The offsets before the one added still ascend, which Z3 finds at once written from the first, and slowly
+        # written as the invariant is
+
         index = content.byteindex("\n".freeze, index + 1)
       end
       ::Roupe::Source.new(name: name, content: content, line_starts: line_starts)
     end
 
-    # The 1-origin line number of the byte offset
     def line(pos)
       index = line_starts.bsearch_index { |start| start > pos }
       index || line_starts.size
     end
 
-    # The 0-origin column of the byte offset, counted in characters
     def column(pos)
       start = line_starts.fetch(line(pos) - 1)
       slice(start, pos).length
     end
 
-    # The text between two byte offsets
     def slice(start_pos, end_pos)
       text = content.byteslice(start_pos, end_pos - start_pos)
       unless text
@@ -39,8 +42,7 @@ module Roupe
     end
   end
 
-  # Byte offsets in the source
-  ::Roupe::Location = ::Data.define(:source, :start_pos, :end_pos); class ::Roupe::Location
+  class Location
     def text
       source.slice(start_pos, end_pos)
     end

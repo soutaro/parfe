@@ -1,0 +1,51 @@
+# shareable_constant_value: literal
+
+module Roupe
+  # The text of a file, with its name and the byte offsets where its lines begin: the first at 0, and each after the one
+  # before it
+  data Source(
+    name :: frozen String,
+    content :: frozen String,
+    line_starts :: frozen Array⟨Integer⟩ where line_starts.size > 0 ∧ line_starts.elements[0] = 0 ∧
+      ∀ i ∈ 1...line_starts.size. line_starts.elements[i - 1] < line_starts.elements[i]
+  )
+    private new
+
+    pure def self.from_string(content :: frozen String, name: :: frozen String) → Source
+      ensures result.name = name ∧ result.content = content
+
+    # The 1-origin number of the line of the byte offset: the line begins at the offset or before it, and the next line
+    # after it. It is 0 of a negative offset.
+    pure def line(pos :: Integer) → Integer
+      ensures 0 ≤ result ≤ line_starts.size
+      ensures result > 0 ⇒ line_starts.elements[result - 1] ≤ pos
+      ensures result < line_starts.size ⇒ pos < line_starts.elements[result]
+      ensures pos ≥ 0 ⇒ result ≥ 1
+
+    # The 0-origin column of the byte offset, counted in characters
+    pure def column(pos :: Integer) → Integer
+      ensures result ≥ 0
+
+    # The text between two byte offsets
+    pure def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
+
+    override pure def inspect → fresh String
+  end
+
+  # Byte offsets in the source
+  data Location(source :: Source, start_pos :: Integer, end_pos :: Integer)
+    pure def text → fresh String
+
+    pure def start_line → Integer
+
+    pure def start_column → Integer
+
+    pure def end_line → Integer
+
+    pure def end_column → Integer
+
+    override pure def to_s → fresh String
+
+    override pure def inspect → fresh String
+  end
+end

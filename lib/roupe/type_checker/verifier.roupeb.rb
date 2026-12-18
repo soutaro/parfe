@@ -270,13 +270,15 @@ module Roupe
         ::Roupe::TypeChecker::SMT.named(@values.fresh(label, subject))
       end
 
-      # The fact that the value has the type
-      def type_fact(value, subject)
+      # The fact that the value has the type. Without `quantified`, it leaves out the formulas of the refinements with
+      # quantifiers or sums, which are written for the query with its assertions (`quantified_refinements`), and not
+      # with the facts of the types that are found after them.
+      def type_fact(value, subject, quantified = true)
 
-        ::Roupe::TypeChecker::SMT.disjunction(members(subject).freeze.map { |member| member_fact(value, member) })
+        ::Roupe::TypeChecker::SMT.disjunction(members(subject).freeze.map { |member| member_fact(value, member, quantified) })
       end
 
-      private def member_fact(value, member)
+      private def member_fact(value, member, quantified)
 
 
         case member
@@ -301,7 +303,9 @@ module Roupe
         when ::Roupe::TypeChecker::Types::ClassInstance
           instance_of(member.name, value)
         when ::Roupe::TypeChecker::Types::Refinement
-          ::Roupe::TypeChecker::SMT.conjunction([type_fact(value, member.base), refinement_fact(member, value) || ::Roupe::TypeChecker::SMT.truth].freeze)
+          fact = refinement_fact(member, value)
+          written = fact && (quantified || !(::Roupe::TypeChecker::SMT.quantified?(fact) || ::Roupe::TypeChecker::SMT.summed?(fact))) ? fact : ::Roupe::TypeChecker::SMT.truth
+          ::Roupe::TypeChecker::SMT.conjunction([type_fact(value, member.base, quantified), written].freeze)
         when ::Roupe::TypeChecker::Types::Tuple
           instance_of([:Array].freeze, value)
         when ::Roupe::TypeChecker::Types::Record
@@ -4109,7 +4113,7 @@ module Roupe
         sums = ::Roupe::TypeChecker::Sums.new()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
-        recursion = @recursions.expand(given, @ending)
+        recursion = @recursions.expand(given + quantified_refinements(given), @ending)
         stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
@@ -4160,6 +4164,44 @@ module Roupe
         ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
       end
 
+      # The facts of the refinements with quantifiers or sums of the types of the values that the assertions name, which
+      # are written with the assertions, so that their quantifiers and sums are written for the indexes and the
+      # sequences of the query: the facts of the types of the values that the query has after them, as the fields of the
+      # objects that are expanded, leave those formulas out
+      private def quantified_refinements(assertions)
+
+        found = ::Hash.new()
+        versioned = ::Array.new()
+        assertions.dup.freeze.each do |assertion|
+          ::Roupe::TypeChecker::SMT.names(assertion, found)
+          collect_applications(assertion, versioned)
+        end
+        typed = ::Array.new()
+        found.each_key do |name|
+          declared = @values.type_of(name)
+          if declared
+            typed << [::Roupe::TypeChecker::SMT.named(name), declared].freeze
+          end
+        end
+        versioned.uniq.each do |application|
+          version = @values.version(application.function)
+          if version
+            typed << [application, version.type].freeze
+          end
+        end
+        facts = ::Array.new()
+        typed.each do |entry|
+          value, declared = entry
+          if members(declared).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Refinement) }
+            fact = type_fact(value, declared)
+            if ::Roupe::TypeChecker::SMT.quantified?(fact) || ::Roupe::TypeChecker::SMT.summed?(fact)
+              facts << fact
+            end
+          end
+        end
+        facts
+      end
+
       # The names of the values in the assertions, the applications in them, and the facts of their types
       private def query_types(expanded); expanded.freeze
 
@@ -4176,12 +4218,12 @@ module Roupe
         variables = found.keys.select { |name| !@values.type_of(name).nil? }.freeze
         type_facts = variables.filter_map do |name|
           declared = @values.type_of(name)
-          declared ? type_fact(::Roupe::TypeChecker::SMT.named(name), declared) : nil
+          declared ? type_fact(::Roupe::TypeChecker::SMT.named(name), declared, false) : nil
         end
         applications.uniq.freeze.each do |application|
           version = application.is_a?(::Roupe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
           if version
-            type_facts << type_fact(application, version.type)
+            type_facts << type_fact(application, version.type, false)
           end
         end
         # The values of the measures that call themselves are of their types
@@ -4190,14 +4232,14 @@ module Roupe
         recursive.uniq.freeze.each do |application|
           function = @recursions.function(application.function)
           if function && function.sort == "Value".freeze
-            type_facts << type_fact(application, function.type)
+            type_facts << type_fact(application, function.type, false)
             applications << application
           end
         end
         observations.uniq.freeze.each do |observation|
           observed_type = observation.is_a?(::Roupe::TypeChecker::SMT::Apply) ? @values.observer(observation.function) : nil
           if observed_type
-            type_facts << type_fact(observation, observed_type)
+            type_facts << type_fact(observation, observed_type, false)
           end
           applications << observation
         end
@@ -4210,7 +4252,7 @@ module Roupe
           index = element.arguments[1]
           if element_type && sequence && index
             within = ::Roupe::TypeChecker::SMT.conjunction([::Roupe::TypeChecker::SMT.apply("<=".freeze, [::Roupe::TypeChecker::SMT.number(0), index].freeze), ::Roupe::TypeChecker::SMT.apply("<".freeze, [index, ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)].freeze)].freeze)
-            type_facts << ::Roupe::TypeChecker::SMT.implication(within, type_fact(element, element_type))
+            type_facts << ::Roupe::TypeChecker::SMT.implication(within, type_fact(element, element_type, false))
           end
           applications << element
         end
@@ -4220,7 +4262,7 @@ module Roupe
         looked_up.uniq.freeze.each do |looked|
           value_type = @map_values[looked.to_s]
           if value_type
-            type_facts << ::Roupe::TypeChecker::SMT.implication(::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(looked, nil_value)), type_fact(looked, value_type))
+            type_facts << ::Roupe::TypeChecker::SMT.implication(::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(looked, nil_value)), type_fact(looked, value_type, false))
           end
           applications << looked
         end
@@ -4231,7 +4273,7 @@ module Roupe
           member_type = @set_members[selection.arguments.fetch(0).to_s]
           member = selection.arguments.fetch(1)
           if member_type
-            type_facts << ::Roupe::TypeChecker::SMT.implication(selection, type_fact(member, member_type))
+            type_facts << ::Roupe::TypeChecker::SMT.implication(selection, type_fact(member, member_type, false))
             applications << member
           end
         end

@@ -1,32 +1,35 @@
 # shareable_constant_value: literal
 
 module Roupe
-  data Source(name :: frozen String, content :: frozen String, line_starts :: frozen Array⟨Integer⟩)
-    pure def self.from_string(content :: frozen String, name: :: frozen String) → Source
+  class Source
+    def self.from_string(content, name:)
       let line_starts = [0].dup
       var index = content.byteindex("\n")
       while index
+        invariant line_starts.size > 0 ∧ line_starts.elements[0] = 0
+        invariant ∀ i ∈ 1...line_starts.size. line_starts.elements[i - 1] < line_starts.elements[i]
+        invariant index ≠ nil ⇒ line_starts.elements[line_starts.size - 1] ≤ index
         decreases content.bytesize - index
         line_starts << index + 1
+        # The offsets before the one added still ascend, which Z3 finds at once written from the first, and slowly
+        # written as the invariant is
+        assert ∀ i ∈ 0...line_starts.size - 2. line_starts.elements[i] < line_starts.elements[i + 1]
         index = content.byteindex("\n", index + 1)
       end
       new ::Roupe::Source(name: name, content: content, line_starts: line_starts)
     end
 
-    # The 1-origin line number of the byte offset
-    pure def line(pos :: Integer) → Integer
+    def line(pos)
       let index = line_starts.bsearch_index { |start| start > pos }
       index || line_starts.size
     end
 
-    # The 0-origin column of the byte offset, counted in characters
-    pure def column(pos :: Integer) → Integer
+    def column(pos)
       let start = line_starts.fetch(line(pos) - 1)
       slice(start, pos).length
     end
 
-    # The text between two byte offsets
-    pure def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
+    def slice(start_pos, end_pos)
       let text = content.byteslice(start_pos, end_pos - start_pos)
       unless text
         raise "#{name} has no bytes from #{start_pos} to #{end_pos}"
@@ -34,38 +37,37 @@ module Roupe
       text
     end
 
-    override pure def inspect → fresh String
+    def inspect
       "#<Roupe::Source #{name}>"
     end
   end
 
-  # Byte offsets in the source
-  data Location(source :: Source, start_pos :: Integer, end_pos :: Integer)
-    pure def text → fresh String
+  class Location
+    def text
       source.slice(start_pos, end_pos)
     end
 
-    pure def start_line → Integer
+    def start_line
       source.line(start_pos)
     end
 
-    pure def start_column → Integer
+    def start_column
       source.column(start_pos)
     end
 
-    pure def end_line → Integer
+    def end_line
       source.line(end_pos)
     end
 
-    pure def end_column → Integer
+    def end_column
       source.column(end_pos)
     end
 
-    override pure def to_s → fresh String
+    def to_s
       "#{source.name}:#{start_line}:#{start_column}"
     end
 
-    override pure def inspect → fresh String
+    def inspect
       "#<Roupe::Location #{source.name}:#{start_line}:#{start_column}-#{end_line}:#{end_column}>"
     end
   end
