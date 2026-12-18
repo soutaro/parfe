@@ -39,15 +39,25 @@ module Roupe
     end_pos :: Integer where end_pos ≥ 0
   )
     invariant start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize
+
+    # The text of the source between the offsets
     pure def text → fresh String
 
+    # The 1-origin number of the line of the start
     pure def start_line → Integer
+      ensures 1 ≤ result ≤ source.line_starts.size
 
+    # The 0-origin column of the start, counted in bytes
     pure def start_column → Integer
+      ensures result ≥ 0
 
+    # The 1-origin number of the line of the end
     pure def end_line → Integer
+      ensures 1 ≤ result ≤ source.line_starts.size
 
+    # The 0-origin column of the end, counted in bytes
     pure def end_column → Integer
+      ensures result ≥ 0
 
     override pure def to_s → fresh String
 

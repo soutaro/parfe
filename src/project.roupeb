@@ -1,34 +1,22 @@
 # shareable_constant_value: literal
 
 module Roupe
-  # The settings of a project in `roupe.yml`. The directories are absolute.
-  #
-  # ```yaml
-  # source: src       # the Roupe files
-  # output: build     # the Ruby files and `loader.rb`
-  # extern:           # the directories of the `extern` declarations
-  #   - extern
-  # ```
-  data Project(root :: String, source :: String, output :: String, extern :: frozen Array⟨String⟩)
-    class Error < ::StandardError
-    end
-
+  class Project
     # The `extern` declarations of Ruby's core, which every project reads
     CORE = ::File.expand_path("prelude/core.roupe", __dir__ || ".").freeze :: frozen String
 
-    def self.load(path :: view String) → Project
-      raises Error, SystemCallError, Psych::Exception
-      let settings = ::Roupe::Project.table(::YAML.safe_load(::File.read(path)))
+    def self.load(path)
+      let settings = ::Roupe::Project::Settings.table(::YAML.safe_load(::File.read(path)))
       unless settings
         raise new ::Roupe::Project::Error("#{path}: expected the settings")
       end
       let root = ::File.dirname(::File.expand_path(path))
-      let source = ::Roupe::Project.string(settings["source"])
-      let output = ::Roupe::Project.string(settings["output"])
+      let source = ::Roupe::Project::Settings.string(settings["source"])
+      let output = ::Roupe::Project::Settings.string(settings["output"])
       unless source && output
         raise new ::Roupe::Project::Error("#{path}: `source` and `output` are the names of directories")
       end
-      let extern_directories = ::Roupe::Project.strings(settings.key?("extern") ? settings["extern"] : ([] :: frozen Array⟨String⟩))
+      let extern_directories = ::Roupe::Project::Settings.strings(settings.key?("extern") ? settings["extern"] : ([] :: frozen Array⟨String⟩))
       unless extern_directories
         raise new ::Roupe::Project::Error("#{path}: `extern` is a list of the names of directories")
       end
@@ -40,48 +28,51 @@ module Roupe
       )
     end
 
-    # The settings, which are a hash
-    pure def self.table(value :: unknown) → view Hash⟨unknown, unknown⟩?
-      case value
-      when ::Hash
-        value
-      else
-        nil
-      end
-    end
-
-    # A value of the settings that is a string
-    pure def self.string(value :: unknown) → view String?
-      case value
-      when ::String
-        value
-      else
-        nil
-      end
-    end
-
-    # A value of the settings that is a list of strings
-    pure def self.strings(value :: unknown) → fresh Array⟨view String⟩?
-      case value
-      when ::Array
-        let found = new Array⟨view String⟩()
-        let elements = value.dup
-        elements.each do |element|
-          case element
-          when ::String
-            found << element
-          else
-            return nil
-          end
+    # The values of the settings, of the types that they are read as
+    module Settings
+      # The settings, which are a hash
+      pure def self.table(value :: unknown) → view Hash⟨unknown, unknown⟩?
+        case value
+        when ::Hash
+          value
+        else
+          nil
         end
-        found
-      else
-        nil
+      end
+
+      # A value of the settings that is a string
+      pure def self.string(value :: unknown) → view String?
+        case value
+        when ::String
+          value
+        else
+          nil
+        end
+      end
+
+      # A value of the settings that is a list of strings
+      pure def self.strings(value :: unknown) → fresh Array⟨view String⟩?
+        case value
+        when ::Array
+          let found = new Array⟨view String⟩()
+          let elements = value.dup
+          elements.each do |element|
+            case element
+            when ::String
+              found << element
+            else
+              return nil
+            end
+          end
+          found
+        else
+          nil
+        end
       end
     end
 
     # The path of a file to show, relative to the project
-    pure def relative(path :: view String) → fresh String
+    def relative(path)
       path.delete_prefix(root + "/")
     end
   end
