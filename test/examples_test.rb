@@ -176,16 +176,13 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
-  BEST = "the loop invariant `cost = rest_from(bytes.elements, i, length + 1)` does not hold at the end of the loop"
-
-  # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists, the last two of which the specification
-  # accepts
+  # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists
   LZ77_CHANGES = [
     Change.new(
       name: "same? compares the byte after the one it should",
       from: "bytes.fetch(i + k - distance)",
       to: "bytes.fetch(i + k - distance + 1)",
-      error: "the postcondition `result ⇔ repeats(bytes.elements, i, distance, length)` of `same?` does not hold"
+      error: "the postcondition `result ⇔ repeats(bytes.elements, i, distance, i + length)` of `same?` does not hold"
     ),
     Change.new(
       name: "find looks before the first byte",
@@ -194,24 +191,35 @@ class ExamplesTest < Minitest::Test
       error: "the precondition `1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` does not hold"
     ),
     Change.new(
-      name: "best takes the longest copy, whatever it costs",
-      from: "if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))",
-      to: "if choice.is_a?(Literal)",
-      error: BEST
-    ),
-    Change.new(name: "best keeps the cost of the byte where it takes a copy", from: "            cost = copy_cost\n", to: "", error: BEST),
-    Change.new(
-      name: "best leaves out the copies of 3 bytes",
-      from: "while length >= 3",
-      to: "while length >= 4",
-      error: "the postcondition `fits(bytes.elements, i, result) ∧ rest(bytes.elements, i) = rest(bytes.elements, i + result.length) + 1` " \
-        "of `best` does not hold"
+      name: "fewest_at takes the cost of the last copy, whatever it is",
+      from: "cost = copy_cost if copy_cost < cost",
+      to: "cost = copy_cost",
+      error: "the loop invariant `cost ≤ rest(bytes.elements, i + 1) + 1` does not hold at the end of the loop"
     ),
     Change.new(
       name: "fewest_rests counts a token too few",
-      from: "let cost = rests.fetch(n - i - choice.length) + 1",
-      to: "let cost = rests.fetch(n - i - choice.length)",
+      from: "let cost = fewest_at(bytes, i, rests)",
+      to: "let cost = fewest_at(bytes, i, rests) - 1",
       error: "the precondition `cost = rest(s, n - rests.size)` of `rests_snoc` does not hold"
+    ),
+    Change.new(
+      name: "pick takes the longest copy, whatever tokens follow it",
+      from: "if i + length <= n && rests.fetch(n - i - length) + 1 == fewest",
+      to: "if i + length <= n",
+      error: "the postcondition `parse(bytes.elements, i) = [result] + parse(bytes.elements, i + result.length)` of `pick` does not hold"
+    ),
+    Change.new(
+      name: "pick prefers a byte to a copy that is followed by as few tokens",
+      from: "rests.fetch(n - i - length) + 1 == fewest",
+      to: "rests.fetch(n - i - length) + 1 == fewest && fewest < rests.fetch(n - i - 1) + 1",
+      error: "the loop invariant `parse_from(bytes.elements, i, length) = parse(bytes.elements, i)` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "find skips the nearest distance",
+      from: "var distance = 1",
+      to: "var distance = 2",
+      error: "the loop invariant `copyable(bytes.elements, i, length, 1) ⇔ copyable(bytes.elements, i, length, distance)` does not hold " \
+        "before the loop"
     ),
     Change.new(
       name: "compress counts a copy as one byte",
@@ -231,18 +239,6 @@ class ExamplesTest < Minitest::Test
       from: "while left > 0",
       to: "while left > 1",
       error: "cannot prove `decoded(tokens.elements.first(i + 1)) = bytes.elements`"
-    ),
-    Change.new(
-      name: "best prefers the shorter of two copies that are followed by as few tokens",
-      from: "if copy_cost < cost ||",
-      to: "if copy_cost <= cost ||",
-      error: nil
-    ),
-    Change.new(
-      name: "best prefers a byte to a copy that is followed by as few tokens",
-      from: "if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))",
-      to: "if copy_cost < cost",
-      error: nil
     )
   ]
 
@@ -330,8 +326,8 @@ class ExamplesTest < Minitest::Test
     OUTPUT
   end
 
-  # The specification of LZ77 rejects the bodies that write other tokens or bytes, and leaves which of the fewest
-  # tokens `compress` writes to the body
+  # The specification of LZ77 rejects the bodies that write other tokens or bytes, the fewest tokens that `parse` does
+  # not write too
   def test_lz77_rejects_the_changes_of_the_bodies
     errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.roupeb", change)] }
     assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)

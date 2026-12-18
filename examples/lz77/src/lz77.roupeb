@@ -8,7 +8,7 @@ module LZ77
   # What the token at `i` of tokens that decode to `s` can be
   measure fits(s :: seq⟨Integer⟩, i :: Integer, t :: token) → bool ≜
     (t is Literal ⇒ 0 ≤ i < s.size ∧ s[i] = t.byte) ∧
-      (t is Copy ⇒ t.distance ≤ i ∧ i + t.length ≤ s.size ∧ repeats(s, i, t.distance, t.length))
+      (t is Copy ⇒ t.distance ≤ i ∧ i + t.length ≤ s.size ∧ repeats(s, i, t.distance, i + t.length))
 
   # The first `i + 1` elements of a sequence are its first `i` and the one at `i`
   lemma first_snoc(s :: seq⟨token⟩, i :: Integer)
@@ -45,7 +45,7 @@ module LZ77
 
   # A copy of the bytes of `s` that repeat writes the next bytes of `s`
   lemma copied_first(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, l :: Integer)
-    requires  1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, l)
+    requires  1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
     ensures   copied(s.first(i), d, l) = s.first(i + l)
     decreases l
     if l > 0
@@ -53,7 +53,7 @@ module LZ77
       assert s.first(i).size = i ∧ s.first(i)[i - d] = s[i - d]
       assert s.first(i + 1) = s.first(i) + [s[i]] by bytes_first_snoc(s, i)
       assert copied(s.first(i), d, l) = copied(s.first(i + 1), d, l - 1)
-      assert repeats(s, i + 1, d, l - 1)
+      assert repeats(s, i + 1, d, i + l)
       assert copied(s.first(i + 1), d, l - 1) = s.first(i + l) by copied_first(s, i + 1, d, l - 1)
     end
   end
@@ -101,7 +101,7 @@ module LZ77
           assert t.distance ≤ q.size ∧ copied(q, t.distance, t.length) = p
           assert q ⊑ s ∧
             q.size + t.length ≤ s.size ∧
-            repeats(s, q.size, t.distance, t.length) ∧
+            repeats(s, q.size, t.distance, q.size + t.length) ∧
             p.size = q.size + t.length
             by copied_prefix(q, t.distance, t.length, s)
           assert copyable(s, q.size, t.length, 1) by copyable_at(s, q.size, t.length, 1, t.distance)
@@ -120,15 +120,15 @@ module LZ77
   lemma literal_step(s :: seq⟨Integer⟩, i :: Integer)
     requires 0 ≤ i < s.size
     ensures  rest(s, i) ≤ rest(s, i + 1) + 1
-    assert rest_from(s, i, 3) ≤ rest(s, i + 1) + 1 by literal_from(s, i, 3)
+    assert rest_from(s, i, 258) ≤ rest(s, i + 1) + 1 by literal_from(s, i, 258)
   end
 
   lemma literal_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
-    requires  0 ≤ i < s.size
+    requires  0 ≤ i < s.size ∧ 2 ≤ l
     ensures   rest_from(s, i, l) ≤ rest(s, i + 1) + 1
-    decreases 259 - l
-    if l ≤ 258
-      assert rest_from(s, i, l + 1) ≤ rest(s, i + 1) + 1 by literal_from(s, i, l + 1)
+    decreases l
+    if l ≥ 3
+      assert rest_from(s, i, l - 1) ≤ rest(s, i + 1) + 1 by literal_from(s, i, l - 1)
     end
   end
 
@@ -136,21 +136,21 @@ module LZ77
   lemma copy_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
     requires copyable(s, i, l, 1)
     ensures  rest(s, i) ≤ rest(s, i + l) + 1
-    assert rest_from(s, i, 3) ≤ rest(s, i + l) + 1 by copy_from(s, i, 3, l)
+    assert rest_from(s, i, 258) ≤ rest(s, i + l) + 1 by copy_from(s, i, 258, l)
   end
 
   lemma copy_from(s :: seq⟨Integer⟩, i :: Integer, m :: Integer, l :: Integer)
-    requires  3 ≤ m ≤ l ∧ copyable(s, i, l, 1)
+    requires  l ≤ m ≤ 258 ∧ copyable(s, i, l, 1)
     ensures   rest_from(s, i, m) ≤ rest(s, i + l) + 1
-    decreases l - m
-    if m < l
-      assert rest_from(s, i, m + 1) ≤ rest(s, i + l) + 1 by copy_from(s, i, m + 1, l)
+    decreases m - l
+    if m > l
+      assert rest_from(s, i, m - 1) ≤ rest(s, i + l) + 1 by copy_from(s, i, m - 1, l)
     end
   end
 
   # The bytes that repeat at a distance can be copied at that distance, or a nearer one
   lemma copyable_at(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, from :: Integer, d :: Integer)
-    requires  1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, l)
+    requires  1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
     ensures   copyable(s, i, l, from)
     decreases d - from
     if from < d
@@ -163,7 +163,7 @@ module LZ77
     requires  1 ≤ d ≤ p.size ∧ 0 ≤ l ∧ copied(p, d, l) ⊑ s
     ensures   p ⊑ s ∧
       p.size + l ≤ s.size ∧
-      repeats(s, p.size, d, l) ∧
+      repeats(s, p.size, d, p.size + l) ∧
       copied(p, d, l).size = p.size + l
     decreases l
     if l > 0
@@ -171,7 +171,7 @@ module LZ77
       assert copied(p, d, l) = copied(p + [x], d, l - 1)
       assert p + [x] ⊑ s ∧
         p.size + l ≤ s.size ∧
-        repeats(s, p.size + 1, d, l - 1) ∧
+        repeats(s, p.size + 1, d, p.size + l) ∧
         copied(p + [x], d, l - 1).size = p.size + l
         by copied_prefix(p + [x], d, l - 1, s)
       assert p ⊑ s ∧ s[p.size] = x by prefix_of_snoc(p, x, s)
@@ -188,8 +188,9 @@ module LZ77
       invariant 0 ≤ position ≤ n
       invariant decoded(tokens.elements) = bytes.elements.first(position)
       invariant tokens.size + rest(bytes.elements, position) = rest(bytes.elements, 0)
+      invariant tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)
       decreases n - position
-      let token = best(bytes, position, rests)
+      let token = pick(bytes, position, rests)
       assert decoded(tokens.elements + [token]) = bytes.elements.first(position + token.length)
         by decoded_step(tokens.elements, bytes.elements, position, token)
       tokens << token
@@ -213,8 +214,7 @@ module LZ77
       invariant ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, n - k)
       decreases i
       i -= 1
-      let choice = best(bytes, i, rests)
-      let cost = rests.fetch(n - i - choice.length) + 1
+      let cost = fewest_at(bytes, i, rests)
       assert ∀ k ∈ 0...rests.size + 1. (rests.elements + [cost])[k] = rest(bytes.elements, n - k)
         by rests_snoc(rests.elements, bytes.elements, n, cost)
       rests << cost
@@ -222,8 +222,35 @@ module LZ77
     rests.dup
   end
 
-  # The first of the fewest tokens of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
-  private def self.best(
+  # The fewest tokens of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
+  private def self.fewest_at(
+    bytes :: frozen Array⟨Integer⟩,
+    i :: Integer,
+    rests :: view Array⟨Integer⟩
+  ) → Integer
+    requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ rests.size
+    requires ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, bytes.size - k)
+    ensures  result = rest(bytes.elements, i)
+    let n = bytes.size
+    var cost = rests.fetch(n - i - 1) + 1
+    assert rest_from(bytes.elements, i, 258) ≤ cost by literal_from(bytes.elements, i, 258)
+    var length = 258
+    while length >= 3
+      invariant 2 ≤ length ≤ 258
+      invariant cost ≤ rest(bytes.elements, i + 1) + 1
+      invariant min(cost, rest_from(bytes.elements, i, length)) = rest(bytes.elements, i)
+      decreases length
+      if i + length <= n && find(bytes, i, length)
+        let copy_cost = rests.fetch(n - i - length) + 1
+        cost = copy_cost if copy_cost < cost
+      end
+      length -= 1
+    end
+    cost
+  end
+
+  # The first token of `parse` of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
+  private def self.pick(
     bytes :: frozen Array⟨Integer⟩,
     i :: Integer,
     rests :: view Array⟨Integer⟩
@@ -231,44 +258,41 @@ module LZ77
     requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ rests.size
     requires ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, bytes.size - k)
     requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    ensures  parse(bytes.elements, i) = [result] + parse(bytes.elements, i + result.length)
     ensures  fits(bytes.elements, i, result) ∧
       rest(bytes.elements, i) = rest(bytes.elements, i + result.length) + 1
     let n = bytes.size
-    var cost = rests.fetch(n - i - 1) + 1
-    var choice = (new Literal(byte: bytes.fetch(i))) :: token
+    let fewest = rests.fetch(n - i)
     var length = 258
     while length >= 3
       invariant 2 ≤ length ≤ 258
-      invariant cost = rest_from(bytes.elements, i, length + 1)
-      invariant fits(bytes.elements, i, choice) ∧ cost = rest(bytes.elements, i + choice.length) + 1
+      invariant parse_from(bytes.elements, i, length) = parse(bytes.elements, i)
+      invariant rest_from(bytes.elements, i, length) = rest(bytes.elements, i)
       decreases length
-      if i + length <= n
+      if i + length <= n && rests.fetch(n - i - length) + 1 == fewest
         let distance = find(bytes, i, length)
-        if distance
-          let copy_cost = rests.fetch(n - i - length) + 1
-          if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))
-            cost = copy_cost
-            choice = new Copy(distance: distance, length: length)
-          end
-        end
+        return new Copy(distance: distance, length: length) if distance
       end
       length -= 1
     end
-    choice
+    new Literal(byte: bytes.fetch(i))
   end
 
   # A distance at which the `length` bytes at `i` repeat those before them, or nil where there is none
   private def self.find(bytes :: frozen Array⟨Integer⟩, i :: Integer, length :: Integer) → Integer?
     requires 0 ≤ i ∧ i + length ≤ bytes.size ∧ 3 ≤ length ≤ 258
     ensures  result ≠ nil ⇒
-      1 ≤ result ≤ 32768 ∧ result ≤ i ∧ repeats(bytes.elements, i, result, length)
+      1 ≤ result ≤ 32768 ∧ result ≤ i ∧ repeats(bytes.elements, i, result, i + length)
     ensures  result ≠ nil ⇒ copyable(bytes.elements, i, length, 1)
     ensures  result = nil ⇒ ¬copyable(bytes.elements, i, length, 1)
+    ensures  result ≠ nil ⇒ result = nearest(bytes.elements, i, length, 1)
     var distance = 1
     while distance <= 32768 && distance <= i
       invariant 1 ≤ distance
       invariant copyable(bytes.elements, i, length, 1) ⇔
         copyable(bytes.elements, i, length, distance)
+      invariant copyable(bytes.elements, i, length, distance) ⇒
+        nearest(bytes.elements, i, length, 1) = nearest(bytes.elements, i, length, distance)
       decreases 32769 - distance
       return distance if same?(bytes, i, distance, length)
       distance += 1
@@ -284,12 +308,12 @@ module LZ77
     length :: Integer
   ) → bool
     requires 1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size
-    ensures  result ⇔ repeats(bytes.elements, i, distance, length)
+    ensures  result ⇔ repeats(bytes.elements, i, distance, i + length)
     var k = 0
     while k < length
       invariant 0 ≤ k ≤ length
-      invariant repeats(bytes.elements, i, distance, length) ⇔
-        repeats(bytes.elements, i + k, distance, length - k)
+      invariant repeats(bytes.elements, i, distance, i + length) ⇔
+        repeats(bytes.elements, i + k, distance, i + length)
       decreases length - k
       return false if bytes.fetch(i + k) != bytes.fetch(i + k - distance)
       k += 1
