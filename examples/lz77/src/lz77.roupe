@@ -1,0 +1,81 @@
+# LZ77, as DEFLATE has it: bytes written as tokens, each a byte or a copy of bytes before it. `decoded` says what bytes
+# tokens are, and `compress` writes the fewest tokens that decode to its bytes.
+module LZ77
+  # A byte as it is
+  data Literal(byte :: Integer)
+    invariant 0 ≤ byte ≤ 255
+
+    # The number of bytes that it writes
+    pure def length → Integer ≜ 1
+  end
+
+  # The `length` bytes that begin `distance` bytes back, which can be bytes that it writes itself: a copy of distance 1
+  # repeats the last byte. A copy reaches 32,768 bytes back at most, and copies 3 to 258 bytes.
+  data Copy(distance :: Integer, length :: Integer)
+    invariant 1 ≤ distance ≤ 32768 ∧ 3 ≤ length ≤ 258
+  end
+
+  type token = Literal | Copy
+
+  # `s` with `l` more bytes, each the one `d` bytes before it
+  measure copied(s :: seq⟨Integer⟩, d :: Integer, l :: Integer) → seq⟨Integer⟩ ≜
+    if l ≤ 0 then s else copied(s + [s[s.size - d]], d, l - 1)
+    decreases l
+
+  # The bytes that tokens decode to, or nil where a copy reaches before the first byte
+  least function decoded(tokens :: seq⟨token⟩) → seq⟨Integer⟩?
+    | decoded([]) = []
+    | decoded(ts + [Literal(b)]) = decoded(ts) + [b]
+    | decoded(ts) = p ∧ d ≤ p.size ⟹ decoded(ts + [Copy(d, l)]) = copied(p, d, l)
+
+  # The fewest tokens that decode to `s`: `fewest` says that no tokens that decode to it are fewer, and `compress`
+  # writes as many. The rules of `rest` say how many, which a reviewer does not need to read.
+  measure shortest(s :: seq⟨Integer⟩) → Integer ≜ rest(s, 0)
+
+  lemma fewest(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩)
+    requires decoded(tokens) = s
+    ensures  tokens.size ≥ shortest(s)
+
+  # The fewest tokens that decode to the bytes
+  def self.compress(bytes :: frozen Array⟨Integer⟩) → fresh Array⟨token⟩
+    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    ensures  decoded(result.elements) = bytes.elements
+    ensures  result.size = shortest(bytes.elements)
+
+  # The bytes that the tokens decode to
+  def self.decompress(tokens :: frozen Array⟨token⟩) → fresh Array⟨Integer⟩
+    requires decoded(tokens.elements) ≠ nil
+    ensures  result.elements = decoded(tokens.elements)
+
+  # The rules of `shortest` follow, which the proofs read.
+
+  # The `l` bytes of `s` at `i` repeat those `d` bytes before them
+  measure repeats(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, l :: Integer) → bool ≜
+    l ≤ 0 ∨ s[i] = s[i - d] ∧ repeats(s, i + 1, d, l - 1)
+    decreases l
+
+  # A copy of `l` bytes can be the token at `i` of tokens that decode to `s`, at a distance of `d` or more
+  measure copyable(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, d :: Integer) → bool ≜
+    if 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ 1 ≤ d ≤ i ∧ d ≤ 32768
+      then repeats(s, i, d, l) ∨ copyable(s, i, l, d + 1)
+      else false
+    decreases i - d
+
+  measure min(a :: Integer, b :: Integer) → Integer ≜ if a ≤ b then a else b
+
+  # The fewest tokens that decode to the bytes of `s` from `i`, after the tokens of those before it
+  measure rest(s :: seq⟨Integer⟩, i :: Integer) → Integer ≜
+    if i ≥ s.size then 0 else rest_from(s, i, 3)
+    decreases s.size - i, 1, 0
+
+  # The same, of the tokens whose first is a byte or a copy of `l` bytes or more
+  measure rest_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer) → Integer ≜
+    if i ≥ s.size
+      then 0
+      else if l > 258
+        then rest(s, i + 1) + 1
+        else if copyable(s, i, l, 1)
+          then min(rest(s, i + l) + 1, rest_from(s, i, l + 1))
+          else rest_from(s, i, l + 1)
+    decreases s.size - i, 0, 259 - l
+end

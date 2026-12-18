@@ -1,0 +1,14 @@
+import LZ77::{Literal, Copy}
+
+# Compresses a text, prints its tokens, a byte as it is and a copy as `<distance,length>`, and the text that they decode
+# to
+let text = "abracadabra, abracadabra, abracadabra!"
+let tokens = LZ77.compress(text.bytes)
+let shown = tokens.map do |token|
+  case token
+  when Literal then token.byte.chr
+  when Copy then "<#{token.distance},#{token.length}>"
+  end
+end
+puts "#{text.bytesize} bytes, #{tokens.size} tokens: #{shown.join}"
+puts LZ77.decompress(tokens).pack("C*")

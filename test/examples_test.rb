@@ -176,6 +176,76 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  BEST = "the loop invariant `cost = rest_from(bytes.elements, i, length + 1)` does not hold at the end of the loop"
+
+  # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists, the last two of which the specification
+  # accepts
+  LZ77_CHANGES = [
+    Change.new(
+      name: "same? compares the byte after the one it should",
+      from: "bytes.fetch(i + k - distance)",
+      to: "bytes.fetch(i + k - distance + 1)",
+      error: "the postcondition `result ⇔ repeats(bytes.elements, i, distance, length)` of `same?` does not hold"
+    ),
+    Change.new(
+      name: "find looks before the first byte",
+      from: "while distance <= 32768 && distance <= i",
+      to: "while distance <= 32768",
+      error: "the precondition `1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` does not hold"
+    ),
+    Change.new(
+      name: "best takes the longest copy, whatever it costs",
+      from: "if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))",
+      to: "if choice.is_a?(Literal)",
+      error: BEST
+    ),
+    Change.new(name: "best keeps the cost of the byte where it takes a copy", from: "            cost = copy_cost\n", to: "", error: BEST),
+    Change.new(
+      name: "best leaves out the copies of 3 bytes",
+      from: "while length >= 3",
+      to: "while length >= 4",
+      error: "the postcondition `fits(bytes.elements, i, result) ∧ rest(bytes.elements, i) = rest(bytes.elements, i + result.length) + 1` " \
+        "of `best` does not hold"
+    ),
+    Change.new(
+      name: "fewest_rests counts a token too few",
+      from: "let cost = rests.fetch(n - i - choice.length) + 1",
+      to: "let cost = rests.fetch(n - i - choice.length)",
+      error: "the precondition `cost = rest(s, n - rests.size)` of `rests_snoc` does not hold"
+    ),
+    Change.new(
+      name: "compress counts a copy as one byte",
+      from: "position += token.length",
+      to: "position += 1",
+      error: "the loop invariant `decoded(tokens.elements) = bytes.elements.first(position)` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "decompress copies from a byte nearer",
+      from: "bytes << bytes.fetch(bytes.size - distance)",
+      to: "bytes << bytes.fetch(bytes.size - distance + 1)",
+      error: "the loop invariant `copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))` does not hold at the " \
+        "end of the loop"
+    ),
+    Change.new(
+      name: "decompress copies a byte too few",
+      from: "while left > 0",
+      to: "while left > 1",
+      error: "cannot prove `decoded(tokens.elements.first(i + 1)) = bytes.elements`"
+    ),
+    Change.new(
+      name: "best prefers the shorter of two copies that are followed by as few tokens",
+      from: "if copy_cost < cost ||",
+      to: "if copy_cost <= cost ||",
+      error: nil
+    ),
+    Change.new(
+      name: "best prefers a byte to a copy that is followed by as few tokens",
+      from: "if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))",
+      to: "if copy_cost < cost",
+      error: nil
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -251,6 +321,20 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.roupeb", change)]
     end
     assert_equal(RBS_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_lz77
+    assert_equal(<<~OUTPUT, run_example("lz77"))
+      38 bytes, 12 tokens: abracad<7,4>, <13,24>!
+      abracadabra, abracadabra, abracadabra!
+    OUTPUT
+  end
+
+  # The specification of LZ77 rejects the bodies that write other tokens or bytes, and leaves which of the fewest
+  # tokens `compress` writes to the body
+  def test_lz77_rejects_the_changes_of_the_bodies
+    errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.roupeb", change)] }
+    assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else

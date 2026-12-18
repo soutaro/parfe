@@ -1,0 +1,331 @@
+module LZ77
+  class Literal
+    def length
+      1
+    end
+  end
+
+  # What the token at `i` of tokens that decode to `s` can be
+  measure fits(s :: seq⟨Integer⟩, i :: Integer, t :: token) → bool ≜
+    (t is Literal ⇒ 0 ≤ i < s.size ∧ s[i] = t.byte) ∧
+      (t is Copy ⇒ t.distance ≤ i ∧ i + t.length ≤ s.size ∧ repeats(s, i, t.distance, t.length))
+
+  # The first `i + 1` elements of a sequence are its first `i` and the one at `i`
+  lemma first_snoc(s :: seq⟨token⟩, i :: Integer)
+    requires 0 ≤ i < s.size
+    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  end
+
+  lemma bytes_first_snoc(s :: seq⟨Integer⟩, i :: Integer)
+    requires 0 ≤ i < s.size
+    ensures  s.first(i + 1) = s.first(i) + [s[i]]
+  end
+
+  # The elements of a sequence that begins with another and one more element
+  lemma prefix_of_snoc(p :: seq⟨Integer⟩, x :: Integer, s :: seq⟨Integer⟩)
+    requires p + [x] ⊑ s
+    ensures  p ⊑ s ∧ s[p.size] = x
+  end
+
+  lemma prefix_index(p :: seq⟨Integer⟩, s :: seq⟨Integer⟩, k :: Integer)
+    requires p ⊑ s ∧ 0 ≤ k < p.size
+    ensures  s[k] = p[k]
+  end
+
+  # The tokens before the last decode to bytes where the tokens do
+  lemma decoded_first(tokens :: seq⟨token⟩, n :: Integer)
+    requires  decoded(tokens) ≠ nil ∧ 0 ≤ n ≤ tokens.size
+    ensures   decoded(tokens.first(n)) ≠ nil
+    decreases decoded(tokens)
+    if n < tokens.size
+      assert tokens = tokens.first(tokens.size - 1) + [tokens[tokens.size - 1]]
+      assert decoded(tokens.first(n)) ≠ nil by decoded_first(tokens.first(tokens.size - 1), n)
+    end
+  end
+
+  # A copy of the bytes of `s` that repeat writes the next bytes of `s`
+  lemma copied_first(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, l :: Integer)
+    requires  1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, l)
+    ensures   copied(s.first(i), d, l) = s.first(i + l)
+    decreases l
+    if l > 0
+      assert s[i] = s[i - d]
+      assert s.first(i).size = i ∧ s.first(i)[i - d] = s[i - d]
+      assert s.first(i + 1) = s.first(i) + [s[i]] by bytes_first_snoc(s, i)
+      assert copied(s.first(i), d, l) = copied(s.first(i + 1), d, l - 1)
+      assert repeats(s, i + 1, d, l - 1)
+      assert copied(s.first(i + 1), d, l - 1) = s.first(i + l) by copied_first(s, i + 1, d, l - 1)
+    end
+  end
+
+  # The fewest tokens of the last bytes, with those of one more byte after them
+  lemma rests_snoc(rests :: seq⟨Integer⟩, s :: seq⟨Integer⟩, n :: Integer, cost :: Integer)
+    requires ∀ k ∈ 0...rests.size. rests[k] = rest(s, n - k)
+    requires cost = rest(s, n - rests.size)
+    ensures  ∀ k ∈ 0...rests.size + 1. (rests + [cost])[k] = rest(s, n - k)
+  end
+
+  # A token that fits after tokens that decode to the first bytes of `s` decodes to the next bytes
+  lemma decoded_step(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer, t :: token)
+    requires 0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i) ∧ fits(s, i, t)
+    ensures  decoded(tokens + [t]) = s.first(i + t.length)
+    if t is Literal
+      assert s.first(i + 1) = s.first(i) + [t.byte] by bytes_first_snoc(s, i)
+    end
+    if t is Copy
+      assert copied(s.first(i), t.distance, t.length) = s.first(i + t.length)
+        by copied_first(s, i, t.distance, t.length)
+    end
+  end
+
+  # Tokens that decode to bytes that `s` begins with, and the fewest tokens of the rest of `s`, are as many as the
+  # fewest tokens of `s` or more
+  lemma fewest_prefix(tokens :: seq⟨token⟩, p :: seq⟨Integer⟩, s :: seq⟨Integer⟩)
+    requires  decoded(tokens) = p ∧ p ⊑ s
+    ensures   tokens.size + rest(s, p.size) ≥ rest(s, 0)
+    decreases decoded(tokens)
+    if tokens.size > 0
+      let ts = tokens.first(tokens.size - 1)
+      let t = tokens[tokens.size - 1]
+      let q = decoded(ts)
+      assert tokens = ts + [t]
+      assert q ≠ nil
+      if q ≠ nil
+        if t is Literal
+          assert q + [t.byte] = p
+          assert q ⊑ s ∧ s[q.size] = t.byte by prefix_of_snoc(q, t.byte, s)
+          assert ts.size + rest(s, q.size) ≥ rest(s, 0) by fewest_prefix(ts, q, s)
+          assert rest(s, q.size) ≤ rest(s, p.size) + 1 by literal_step(s, q.size)
+        end
+        if t is Copy
+          assert t.distance ≤ q.size ∧ copied(q, t.distance, t.length) = p
+          assert q ⊑ s ∧
+            q.size + t.length ≤ s.size ∧
+            repeats(s, q.size, t.distance, t.length) ∧
+            p.size = q.size + t.length
+            by copied_prefix(q, t.distance, t.length, s)
+          assert copyable(s, q.size, t.length, 1) by copyable_at(s, q.size, t.length, 1, t.distance)
+          assert ts.size + rest(s, q.size) ≥ rest(s, 0) by fewest_prefix(ts, q, s)
+          assert rest(s, q.size) ≤ rest(s, p.size) + 1 by copy_step(s, q.size, t.length)
+        end
+      end
+    end
+  end
+
+  lemma fewest(tokens, s)
+    assert tokens.size + rest(s, s.size) ≥ rest(s, 0) by fewest_prefix(tokens, s, s)
+  end
+
+  # A byte as it is can be the first token of the bytes from `i`
+  lemma literal_step(s :: seq⟨Integer⟩, i :: Integer)
+    requires 0 ≤ i < s.size
+    ensures  rest(s, i) ≤ rest(s, i + 1) + 1
+    assert rest_from(s, i, 3) ≤ rest(s, i + 1) + 1 by literal_from(s, i, 3)
+  end
+
+  lemma literal_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
+    requires  0 ≤ i < s.size
+    ensures   rest_from(s, i, l) ≤ rest(s, i + 1) + 1
+    decreases 259 - l
+    if l ≤ 258
+      assert rest_from(s, i, l + 1) ≤ rest(s, i + 1) + 1 by literal_from(s, i, l + 1)
+    end
+  end
+
+  # A copy of `l` bytes that can be the first token of the bytes from `i`
+  lemma copy_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
+    requires copyable(s, i, l, 1)
+    ensures  rest(s, i) ≤ rest(s, i + l) + 1
+    assert rest_from(s, i, 3) ≤ rest(s, i + l) + 1 by copy_from(s, i, 3, l)
+  end
+
+  lemma copy_from(s :: seq⟨Integer⟩, i :: Integer, m :: Integer, l :: Integer)
+    requires  3 ≤ m ≤ l ∧ copyable(s, i, l, 1)
+    ensures   rest_from(s, i, m) ≤ rest(s, i + l) + 1
+    decreases l - m
+    if m < l
+      assert rest_from(s, i, m + 1) ≤ rest(s, i + l) + 1 by copy_from(s, i, m + 1, l)
+    end
+  end
+
+  # The bytes that repeat at a distance can be copied at that distance, or a nearer one
+  lemma copyable_at(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, from :: Integer, d :: Integer)
+    requires  1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, l)
+    ensures   copyable(s, i, l, from)
+    decreases d - from
+    if from < d
+      assert copyable(s, i, l, from + 1) by copyable_at(s, i, l, from + 1, d)
+    end
+  end
+
+  # What a copy writes after bytes that `s` begins with, where `s` begins with it
+  lemma copied_prefix(p :: seq⟨Integer⟩, d :: Integer, l :: Integer, s :: seq⟨Integer⟩)
+    requires  1 ≤ d ≤ p.size ∧ 0 ≤ l ∧ copied(p, d, l) ⊑ s
+    ensures   p ⊑ s ∧
+      p.size + l ≤ s.size ∧
+      repeats(s, p.size, d, l) ∧
+      copied(p, d, l).size = p.size + l
+    decreases l
+    if l > 0
+      let x = p[p.size - d]
+      assert copied(p, d, l) = copied(p + [x], d, l - 1)
+      assert p + [x] ⊑ s ∧
+        p.size + l ≤ s.size ∧
+        repeats(s, p.size + 1, d, l - 1) ∧
+        copied(p + [x], d, l - 1).size = p.size + l
+        by copied_prefix(p + [x], d, l - 1, s)
+      assert p ⊑ s ∧ s[p.size] = x by prefix_of_snoc(p, x, s)
+      assert s[p.size - d] = x by prefix_index(p, s, p.size - d)
+    end
+  end
+
+  def self.compress(bytes)
+    let n = bytes.size
+    let rests = fewest_rests(bytes)
+    let tokens = new Array⟨token⟩
+    var position = 0
+    while position < n
+      invariant 0 ≤ position ≤ n
+      invariant decoded(tokens.elements) = bytes.elements.first(position)
+      invariant tokens.size + rest(bytes.elements, position) = rest(bytes.elements, 0)
+      decreases n - position
+      let token = best(bytes, position, rests)
+      assert decoded(tokens.elements + [token]) = bytes.elements.first(position + token.length)
+        by decoded_step(tokens.elements, bytes.elements, position, token)
+      tokens << token
+      position += token.length
+    end
+    assert bytes.elements.first(n) = bytes.elements
+    tokens
+  end
+
+  # The fewest tokens of the last `k` bytes, at `k`
+  private def self.fewest_rests(bytes :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
+    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    ensures  result.size = bytes.size + 1
+    ensures  ∀ k ∈ 0...result.size. result.elements[k] = rest(bytes.elements, bytes.size - k)
+    let n = bytes.size
+    let rests = new Array⟨Integer⟩
+    rests << 0
+    var i = n
+    while i > 0
+      invariant 0 ≤ i ≤ n ∧ rests.size = n - i + 1
+      invariant ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, n - k)
+      decreases i
+      i -= 1
+      let choice = best(bytes, i, rests)
+      let cost = rests.fetch(n - i - choice.length) + 1
+      assert ∀ k ∈ 0...rests.size + 1. (rests.elements + [cost])[k] = rest(bytes.elements, n - k)
+        by rests_snoc(rests.elements, bytes.elements, n, cost)
+      rests << cost
+    end
+    rests.dup
+  end
+
+  # The first of the fewest tokens of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
+  private def self.best(
+    bytes :: frozen Array⟨Integer⟩,
+    i :: Integer,
+    rests :: view Array⟨Integer⟩
+  ) → token
+    requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ rests.size
+    requires ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, bytes.size - k)
+    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    ensures  fits(bytes.elements, i, result) ∧
+      rest(bytes.elements, i) = rest(bytes.elements, i + result.length) + 1
+    let n = bytes.size
+    var cost = rests.fetch(n - i - 1) + 1
+    var choice = (new Literal(byte: bytes.fetch(i))) :: token
+    var length = 258
+    while length >= 3
+      invariant 2 ≤ length ≤ 258
+      invariant cost = rest_from(bytes.elements, i, length + 1)
+      invariant fits(bytes.elements, i, choice) ∧ cost = rest(bytes.elements, i + choice.length) + 1
+      decreases length
+      if i + length <= n
+        let distance = find(bytes, i, length)
+        if distance
+          let copy_cost = rests.fetch(n - i - length) + 1
+          if copy_cost < cost || (copy_cost == cost && choice.is_a?(Literal))
+            cost = copy_cost
+            choice = new Copy(distance: distance, length: length)
+          end
+        end
+      end
+      length -= 1
+    end
+    choice
+  end
+
+  # A distance at which the `length` bytes at `i` repeat those before them, or nil where there is none
+  private def self.find(bytes :: frozen Array⟨Integer⟩, i :: Integer, length :: Integer) → Integer?
+    requires 0 ≤ i ∧ i + length ≤ bytes.size ∧ 3 ≤ length ≤ 258
+    ensures  result ≠ nil ⇒
+      1 ≤ result ≤ 32768 ∧ result ≤ i ∧ repeats(bytes.elements, i, result, length)
+    ensures  result ≠ nil ⇒ copyable(bytes.elements, i, length, 1)
+    ensures  result = nil ⇒ ¬copyable(bytes.elements, i, length, 1)
+    var distance = 1
+    while distance <= 32768 && distance <= i
+      invariant 1 ≤ distance
+      invariant copyable(bytes.elements, i, length, 1) ⇔
+        copyable(bytes.elements, i, length, distance)
+      decreases 32769 - distance
+      return distance if same?(bytes, i, distance, length)
+      distance += 1
+    end
+    nil
+  end
+
+  # Whether the `length` bytes at `i` repeat those `distance` bytes before them
+  private def self.same?(
+    bytes :: frozen Array⟨Integer⟩,
+    i :: Integer,
+    distance :: Integer,
+    length :: Integer
+  ) → bool
+    requires 1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size
+    ensures  result ⇔ repeats(bytes.elements, i, distance, length)
+    var k = 0
+    while k < length
+      invariant 0 ≤ k ≤ length
+      invariant repeats(bytes.elements, i, distance, length) ⇔
+        repeats(bytes.elements, i + k, distance, length - k)
+      decreases length - k
+      return false if bytes.fetch(i + k) != bytes.fetch(i + k - distance)
+      k += 1
+    end
+    true
+  end
+
+  def self.decompress(tokens)
+    let bytes = new Array⟨Integer⟩
+    var i = 0
+    while i < tokens.size
+      invariant 0 ≤ i ≤ tokens.size
+      invariant decoded(tokens.elements.first(i)) = bytes.elements
+      decreases tokens.size - i
+      let token = tokens.fetch(i)
+      assert tokens.elements.first(i + 1) = tokens.elements.first(i) + [token]
+        by first_snoc(tokens.elements, i)
+      assert decoded(tokens.elements.first(i + 1)) ≠ nil by decoded_first(tokens.elements, i + 1)
+      case token
+      when Literal
+        bytes << token.byte
+        assert decoded(tokens.elements.first(i + 1)) = bytes.elements
+      when Copy
+        let distance = token.distance
+        var left = token.length
+        while left > 0
+          invariant distance ≤ bytes.size
+          invariant copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))
+          decreases left
+          bytes << bytes.fetch(bytes.size - distance)
+          left -= 1
+        end
+        assert decoded(tokens.elements.first(i + 1)) = bytes.elements
+      end
+      i += 1
+    end
+    bytes
+  end
+end
