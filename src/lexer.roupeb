@@ -20,12 +20,12 @@ module Roupe
     var @frames :: own Array⟨HeredocFrame | InterpolationFrame | LiteralFrame | RubyExprFrame⟩
     var @comments :: own Array⟨Location⟩
     var @last_type :: Symbol?
-    var @heredoc_line_end :: Integer?
-    var @heredoc_skip :: Integer?
+    var @heredoc_line_end :: Integer? where @heredoc_line_end = nil ∨ @heredoc_line_end ≥ 0
+    var @heredoc_skip :: Integer? where @heredoc_skip = nil ∨ @heredoc_skip ≥ 0
 
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
     data LiteralFrame(
-      start_pos :: Integer,
+      start_pos :: Integer where start_pos ≥ 0,
       opener :: frozen String,
       terminator :: frozen String,
       interpolate :: bool,
@@ -35,19 +35,19 @@ module Roupe
       content :: Regexp
     )
     end
-    data InterpolationFrame(start_pos :: Integer, depth :: Integer)
+    data InterpolationFrame(start_pos :: Integer where start_pos ≥ 0, depth :: Integer)
     end
-    data RubyExprFrame(start_pos :: Integer)
+    data RubyExprFrame(start_pos :: Integer where start_pos ≥ 0)
     end
     # The body of a heredoc, `<<~EOS`, which starts at `body_start`, in the line after the one of the heredoc or after
     # the body of the heredoc before it in that line. The lexer goes back to `resume_pos`, after `<<~EOS`, where the
     # body ends.
     data HeredocFrame(
-      start_pos :: Integer,
+      start_pos :: Integer where start_pos ≥ 0,
       identifier :: frozen String,
       interpolate :: bool,
-      body_start :: Integer,
-      resume_pos :: Integer
+      body_start :: Integer where body_start ≥ 0,
+      resume_pos :: Integer where resume_pos ≥ 0
     )
     end
 
@@ -57,8 +57,8 @@ module Roupe
       frames :: frozen Array⟨HeredocFrame | InterpolationFrame | LiteralFrame | RubyExprFrame⟩,
       last_type :: Symbol?,
       comment_count :: Integer,
-      heredoc_line_end :: Integer?,
-      heredoc_skip :: Integer?
+      heredoc_line_end :: Integer? where heredoc_line_end = nil ∨ heredoc_line_end ≥ 0,
+      heredoc_skip :: Integer? where heredoc_skip = nil ∨ heredoc_skip ≥ 0
     )
     end
 
@@ -265,7 +265,7 @@ module Roupe
       !@scanner.skip(pattern).nil?
     end
 
-    private def make_token(ty :: Symbol, start :: Integer, space :: bool) → Token
+    private def make_token(ty :: Symbol, start :: Integer where start ≥ 0, space :: bool) → Token
       modifies self
       @last_type = ty
       new ::Roupe::Token(
@@ -276,7 +276,7 @@ module Roupe
       )
     end
 
-    private def location(start_pos :: Integer, end_pos :: Integer) → Location
+    private def location(start_pos :: Integer where start_pos ≥ 0, end_pos :: Integer where end_pos ≥ 0) → Location
       new ::Roupe::Location(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
@@ -293,7 +293,7 @@ module Roupe
     end
 
     # The line of a heredoc ends with a line break of its own, after which its body starts
-    private def check_heredoc_line(start :: Integer, pos :: Integer) → void
+    private def check_heredoc_line(start :: Integer where start ≥ 0, pos :: Integer) → void
       raises SyntaxError
       let line_end = @heredoc_line_end
       if line_end && start <= line_end && line_end < pos
@@ -347,7 +347,7 @@ module Roupe
       word.match?(/\A[A-Z]/) ? :constant : :identifier
     end
 
-    private def lex_variable(start :: Integer) → Symbol?
+    private def lex_variable(start :: Integer where start ≥ 0) → Symbol?
       raises SyntaxError
       if @scanner.skip(/@[A-Za-z_][A-Za-z0-9_]*/)
         return :ivar
@@ -361,7 +361,7 @@ module Roupe
       nil
     end
 
-    private def lex_number(start :: Integer) → Symbol?
+    private def lex_number(start :: Integer where start ≥ 0) → Symbol?
       raises SyntaxError
       let ty =
         if @scanner.skip(::Roupe::Lexer::FLOAT)
@@ -381,7 +381,7 @@ module Roupe
       ty
     end
 
-    private def lex_quote(mode :: mode, start :: Integer, space :: bool) → Symbol?
+    private def lex_quote(mode :: mode, start :: Integer where start ≥ 0, space :: bool) → Symbol?
       if @scanner.skip(/"/)
         push_literal(start, "\"", true, false, false)
         return :string_begin
@@ -403,7 +403,7 @@ module Roupe
       nil
     end
 
-    private def lex_colon(mode :: mode, start :: Integer) → Symbol?
+    private def lex_colon(mode :: mode, start :: Integer where start ≥ 0) → Symbol?
       if mode == :spec && @scanner.skip(/:=/)
         return :"≜"
       end
@@ -434,7 +434,7 @@ module Roupe
       nil
     end
 
-    private def lex_operator(mode :: mode, start :: Integer) → Symbol?
+    private def lex_operator(mode :: mode, start :: Integer where start ≥ 0) → Symbol?
       raises SyntaxError
       let unicode = @scanner.scan(::Roupe::Lexer::UNICODE_SYMBOL)
       if unicode
@@ -464,7 +464,7 @@ module Roupe
     end
 
     # Keeps track of `{ }` inside string interpolation and of `⟦ ⟧`
-    private def bracket(ty :: Symbol, start :: Integer) → Symbol
+    private def bracket(ty :: Symbol, start :: Integer where start ≥ 0) → Symbol
       let frame = @frames.last
 
       case ty
@@ -491,7 +491,7 @@ module Roupe
       ty
     end
 
-    private def lex_percent_start(start :: Integer) → Symbol?
+    private def lex_percent_start(start :: Integer where start ≥ 0) → Symbol?
       raises SyntaxError
       unless @scanner.scan(::Roupe::Lexer::PERCENT_START)
         return nil
@@ -543,7 +543,7 @@ module Roupe
       nil
     end
 
-    private def push_literal(start :: Integer, opener :: frozen String, interpolate :: bool, regexp :: bool, words :: bool) → void
+    private def push_literal(start :: Integer where start ≥ 0, opener :: frozen String, interpolate :: bool, regexp :: bool, words :: bool) → void
       let terminator = ::Roupe::Lexer::PERCENT_PAIRS[opener] || opener
 
       var excluded = "\\\\" + ::Regexp.escape(terminator)
@@ -638,7 +638,7 @@ module Roupe
 
     # `<<~EOS`, `<<~'EOS'` without escapes and interpolation, or `<<~"EOS"`. The body is read first, from the line after
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
-    private def lex_heredoc_start(start :: Integer, space :: bool) → Token
+    private def lex_heredoc_start(start :: Integer where start ≥ 0, space :: bool) → Token
       raises SyntaxError
       modifies self
       if @scanner.check(/<<[~\-]?`/)
@@ -656,7 +656,7 @@ module Roupe
         raise new ::Roupe::SyntaxError("the name of a heredoc is a word, as `<<~EOS`", location(start, @scanner.pos))
       end
       let resume = @scanner.pos
-      var body_start = @heredoc_skip
+      var body_start = @heredoc_skip :: Integer?
       unless body_start
         let line_end = @source.content.byteindex("\n", resume)
         unless line_end
@@ -732,7 +732,7 @@ module Roupe
       new ::Roupe::SyntaxError(message, location(frame.start_pos, @scanner.pos))
     end
 
-    private def unexpected_character(start :: Integer) → SyntaxError
+    private def unexpected_character(start :: Integer where start ≥ 0) → SyntaxError
       let char = @scanner.check(/./m) || ""
       let confusable = ::Roupe::Lexer::CONFUSABLES[char]
       let message =

@@ -32,8 +32,12 @@ module Roupe
 
   end
 
-  # Byte offsets in the source
+  # Byte offsets in the source, which are not negative
   ::Roupe::Location = ::Data.define(:source, :start_pos, :end_pos); class ::Roupe::Location
+
+
+
+
 
 
 

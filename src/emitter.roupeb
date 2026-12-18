@@ -873,7 +873,7 @@ module Roupe
       let edits = @edits.slice!(count, @edits.size - count) || new Array⟨Edit⟩()
       let start_pos = node.location.start_pos
       let output = "".dup
-      var position = start_pos
+      var position = start_pos :: Integer
       let sorted = edits.sort_by { |edit| edit.start_pos }
       sorted.each do |edit|
         output << (@content.byteslice(position, edit.start_pos - position) || "")

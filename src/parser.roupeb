@@ -308,12 +308,12 @@ module Roupe
       token
     end
 
-    private def location(start_pos :: Integer, end_pos :: Integer) → Location
+    private def location(start_pos :: Integer where start_pos ≥ 0, end_pos :: Integer where end_pos ≥ 0) → Location
       new ::Roupe::Location(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
     # From `start_pos` to the end of the last token
-    private def location_from(start_pos :: Integer) → Location
+    private def location_from(start_pos :: Integer where start_pos ≥ 0) → Location
       let token = @previous
       location(start_pos, token ? token.location.end_pos : start_pos)
     end
@@ -460,7 +460,7 @@ module Roupe
       parse_begin_clauses(statements, start)
     end
 
-    private def parse_begin_clauses(statements :: AST::StatementsNode, start :: Integer) → AST::BeginNode
+    private def parse_begin_clauses(statements :: AST::StatementsNode, start :: Integer where start ≥ 0) → AST::BeginNode
       raises SyntaxError
       modifies self
       let rescue_clauses = new Array⟨AST::RescueNode⟩()
@@ -718,7 +718,7 @@ module Roupe
     end
 
     # `a, b = pair`, `first, *rest = list`. `lefts` are the targets already read.
-    private def parse_multi_write(lefts :: view Array⟨AST::target⟩, start :: Integer) → AST::MultiWriteNode
+    private def parse_multi_write(lefts :: view Array⟨AST::target⟩, start :: Integer where start ≥ 0) → AST::MultiWriteNode
       raises SyntaxError
       modifies self
       unless lefts.empty?
@@ -931,7 +931,7 @@ module Roupe
       new ::Roupe::AST::AnnotationNode(expression: value, type: ty, location: location_from(start))
     end
 
-    private def build_assignment(target :: AST::node, operator_token :: Token, value :: AST::node, start :: Integer) → AST::node
+    private def build_assignment(target :: AST::node, operator_token :: Token, value :: AST::node, start :: Integer where start ≥ 0) → AST::node
       raises SyntaxError
       modifies self
       let operator = ::Roupe::Parser::ASSIGNMENT_OPERATORS[operator_token.type]
@@ -1093,13 +1093,13 @@ module Roupe
         let number = advance
         if peek.type == :"**"
           # `-2 ** 2`
-          let positive = parse_number_value(number, false)
+          let positive = parse_number_value(number, nil)
           let operator = advance
           let exponent = parse_unary_minus
           let power = call_node(positive, :**, operator.location, [exponent], number.location.start_pos)
           return call_node(power, :-@, minus.location, [], start)
         end
-        return parse_postfix(parse_number_value(number, true), start)
+        return parse_postfix(parse_number_value(number, minus), start)
       end
 
       let operand = parse_unary_minus
@@ -1138,7 +1138,7 @@ module Roupe
       end
     end
 
-    private def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: frozen Array⟨AST::node⟩, start :: Integer) → AST::node
+    private def call_node(receiver :: AST::node, name :: Symbol, name_location :: Location, arguments :: frozen Array⟨AST::node⟩, start :: Integer where start ≥ 0) → AST::node
       new ::Roupe::AST::CallNode(
         receiver: receiver,
         name: name,
@@ -1153,7 +1153,7 @@ module Roupe
     end
 
     # `.foo`, `&.foo`, `::Foo`, `[i]` after an expression
-    private def parse_postfix(operand :: AST::node, start :: Integer) → AST::node
+    private def parse_postfix(operand :: AST::node, start :: Integer where start ≥ 0) → AST::node
       raises SyntaxError
       modifies self
       var node = operand
@@ -1213,7 +1213,7 @@ module Roupe
     end
 
     # The method name and the rest of a call after `.`
-    private def parse_method_call(receiver :: AST::node, safe_navigation :: bool, start :: Integer) → AST::node
+    private def parse_method_call(receiver :: AST::node, safe_navigation :: bool, start :: Integer where start ≥ 0) → AST::node
       raises SyntaxError
       modifies self
       let token = peek
@@ -1242,7 +1242,7 @@ module Roupe
     end
 
     # Type arguments, arguments, and a block after a method name
-    private def parse_call_rest(receiver :: AST::node?, name :: Symbol, name_location :: Location, safe_navigation :: bool, start :: Integer) → AST::node
+    private def parse_call_rest(receiver :: AST::node?, name :: Symbol, name_location :: Location, safe_navigation :: bool, start :: Integer where start ≥ 0) → AST::node
       raises SyntaxError
       modifies self
       var type_arguments = [] :: frozen Array⟨AST::Types::node⟩
@@ -1415,7 +1415,7 @@ module Roupe
         peek.type == :":" && !peek.space_before
     end
 
-    private def parse_string_label_assoc(string :: AST::node, start :: Integer) → AST::AssocNode
+    private def parse_string_label_assoc(string :: AST::node, start :: Integer where start ≥ 0) → AST::AssocNode
       raises SyntaxError
       modifies self
       advance
@@ -1495,7 +1495,7 @@ module Roupe
 
       case token.type
       when :integer, :float
-        parse_number_value(advance, false)
+        parse_number_value(advance, nil)
       when :string_begin
         parse_string
       when :heredoc_begin
@@ -1598,9 +1598,11 @@ module Roupe
       end
     end
 
-    private def parse_number_value(token :: Token, negative :: bool) → AST::node
+    # The number of the token, negative after `minus`
+    private def parse_number_value(token :: Token, minus :: Token?) → AST::node
       let text = token.value
-      let start = negative ? token.location.start_pos - 1 : token.location.start_pos
+      let negative = !minus.nil?
+      let start = minus ? minus.location.start_pos : token.location.start_pos
       let loc = location(start, token.location.end_pos)
       if token.type == :integer
         let value = Integer(text)
@@ -2071,7 +2073,7 @@ module Roupe
     end
 
     # After `if` or `elsif`
-    private def parse_if_rest(start :: Integer) → AST::IfNode
+    private def parse_if_rest(start :: Integer where start ≥ 0) → AST::IfNode
       decreases trusted
       raises SyntaxError
       modifies self
@@ -2414,7 +2416,7 @@ module Roupe
       end
     end
 
-    private def parse_def(start :: Integer, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_pure :: bool, marked_trusted :: bool) → AST::DefNode
+    private def parse_def(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public, modifier :: :abstract | :overridable | :override | :redefine | nil, marked_final :: bool, marked_pure :: bool, marked_trusted :: bool) → AST::DefNode
       raises SyntaxError
       modifies self
       expect(:def, :expr_end)
@@ -2565,7 +2567,7 @@ module Roupe
     end
 
     # The parameters until `closing` after the opening `(` or `|`
-    private def parse_parameters(closing :: Symbol, start :: Integer) → AST::ParametersNode
+    private def parse_parameters(closing :: Symbol, start :: Integer where start ≥ 0) → AST::ParametersNode
       raises SyntaxError
       modifies self
       let requireds = new Array⟨AST::MultiTargetNode | AST::RequiredParameterNode⟩()
@@ -2741,7 +2743,7 @@ module Roupe
       end
     end
 
-    private def parse_class(start :: Integer, visibility :: :private | :protected | :public) → AST::ClassNode
+    private def parse_class(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public) → AST::ClassNode
       raises SyntaxError
       modifies self
       expect(:class, :expr_end)
@@ -2780,7 +2782,7 @@ module Roupe
       )
     end
 
-    private def parse_module(start :: Integer, visibility :: :private | :protected | :public) → AST::ModuleNode
+    private def parse_module(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public) → AST::ModuleNode
       raises SyntaxError
       modifies self
       expect(:module, :expr_end)
@@ -2801,7 +2803,7 @@ module Roupe
       )
     end
 
-    private def parse_interface(start :: Integer, visibility :: :private | :protected | :public) → AST::InterfaceNode
+    private def parse_interface(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public) → AST::InterfaceNode
       raises SyntaxError
       modifies self
       expect(:interface, :expr_end)
@@ -2874,7 +2876,7 @@ module Roupe
     end
 
     # `data Point(x :: Integer, y :: Integer) ... end`
-    private def parse_data(start :: Integer, visibility :: :private | :protected | :public) → AST::DataNode
+    private def parse_data(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public) → AST::DataNode
       raises SyntaxError
       modifies self
       expect(:data, :expr_end)
@@ -2980,7 +2982,7 @@ module Roupe
     end
 
     # `type cents = Integer`
-    private def parse_type_alias(start :: Integer, visibility :: :private | :protected | :public) → AST::TypeAliasNode
+    private def parse_type_alias(start :: Integer where start ≥ 0, visibility :: :private | :protected | :public) → AST::TypeAliasNode
       raises SyntaxError
       modifies self
       expect(:type, :expr_end)
@@ -3455,7 +3457,7 @@ module Roupe
     end
 
     # `{ n :: Integer where n ≥ 0 }` after `{`, whose formula is about the value `n`
-    private def parse_refinement_type(start :: Integer) → AST::Types::Refinement
+    private def parse_refinement_type(start :: Integer where start ≥ 0) → AST::Types::Refinement
       raises SyntaxError
       modifies self
       let name = advance(:type)
@@ -3734,7 +3736,7 @@ module Roupe
     end
 
     # `decreases` of a method or of a loop: its terms, or `trusted`, which says that it ends without a proof
-    private def parse_decreases(start :: Integer) → AST::DecreasesNode
+    private def parse_decreases(start :: Integer where start ≥ 0) → AST::DecreasesNode
       raises SyntaxError
       modifies self
       if peek_second(:spec).type == :trusted
@@ -4649,7 +4651,7 @@ module Roupe
     end
 
     # `{a, b}` after its first element
-    private def parse_spec_set(first :: AST::Spec::node, start :: Integer) → AST::Spec::Set
+    private def parse_spec_set(first :: AST::Spec::node, start :: Integer where start ≥ 0) → AST::Spec::Set
       raises SyntaxError
       modifies self
       let elements = new Array⟨AST::Spec::node⟩()
@@ -4665,7 +4667,7 @@ module Roupe
     end
 
     # `| x ∈ s]` after the term of a comprehension, which reads `x`
-    private def parse_comprehension(body :: AST::Spec::node, start :: Integer) → AST::Spec::Comprehension
+    private def parse_comprehension(body :: AST::Spec::node, start :: Integer where start ≥ 0) → AST::Spec::Comprehension
       raises SyntaxError
       modifies self
       advance(:spec)
