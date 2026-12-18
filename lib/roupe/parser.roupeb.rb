@@ -191,7 +191,17 @@ module Roupe
 
     # --- Tokens
 
+    # How many more tokens other than the end of the source the parser can take, which each token that it takes makes
+    # smaller: the loops and the methods that call each other end, as each round and each call takes a token, or calls
+    # the methods of less precedence
+    private def remaining
+      @lexer.left
+    end
+
     private def peek
+
+
+
 
 
       token = @token
@@ -204,10 +214,17 @@ module Roupe
       token
     end
 
+    # Takes the next token, which is not the end of the source: the syntax that reads a token there is not complete
     private def advance(mode = nil)
 
 
+
+
       token = peek
+      if token.type == :eof
+        raise unexpected
+      end
+      @lexer.take(token)
       @previous = token
       @token = nil
       @command_arg = false
@@ -226,6 +243,7 @@ module Roupe
     # Reads the next token in `mode`, reading it again if it has been read in another mode
     private def switch_mode(mode)
 
+
       state = @token_state
       if @token && @token_mode != mode && state
         @lexer.restore(state)
@@ -238,6 +256,7 @@ module Roupe
     private def peek_second(mode)
 
 
+
       peek
       state = @lexer.save
       token = @lexer.next_token(mode)
@@ -247,6 +266,7 @@ module Roupe
 
     # Whether the source right after the last token matches `pattern`. The next token must not have been read.
     private def looking_at?(pattern)
+
       if @token
         raise ::ArgumentError.new("the next token has been read".freeze)
       end
@@ -256,12 +276,16 @@ module Roupe
     private def accept(ty, mode = nil)
 
 
-      if peek.type == ty
-        advance(mode)
+
+
+      unless peek.type == ty
+        return nil
       end
+      advance(mode)
     end
 
     private def expect(ty, mode = nil)
+
 
 
       unless peek.type == ty
@@ -273,7 +297,10 @@ module Roupe
     private def skip_newlines
 
 
+
+      _remaining_before_loop = remaining
       while peek.type == :newline
+
 
         advance
       end
@@ -282,14 +309,21 @@ module Roupe
     private def skip_separators
 
 
+
+      _remaining_before_loop = remaining
       while separator?(peek)
+
 
         advance
       end
     end
 
     private def separator?(token)
-      !token.nil? && (token.type == :newline || token.type == :";")
+
+      unless token
+        return false
+      end
+      token.type == :newline || token.type == :";"
     end
 
     # The last token read, which the syntax after a token reads
@@ -331,26 +365,31 @@ module Roupe
     private def expected(wanted)
 
 
+
       syntax_error("expected #{wanted}, but found #{describe(peek)}", peek)
     end
 
     private def unexpected
 
 
+
       syntax_error("unexpected #{describe(peek)}", peek)
     end
 
-    private def with_scope(isolated, &blk)
+    # Opens a scope of local variables, which `close_scope` closes. A syntax error ends the parse, so no clause closes
+    # the scopes that it leaves.
+    private def open_scope(isolated)
 
       @scopes << ::Roupe::Parser::Scope.new(isolated)
-      begin
-        yield
-      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-        @scopes.pop
-      end
+    end
+
+    private def close_scope
+
+      @scopes.pop
     end
 
     private def declare(name)
+
 
       @scopes.fetch(-1).declare(name)
     end
@@ -372,27 +411,14 @@ module Roupe
       false
     end
 
-    # Calls the block where `do` belongs to the innermost call
-    private def allowing_do_block(&blk)
+    # Says whether `do` belongs to an enclosing call without parentheses or to `while`, and not to the innermost call, and
+    # returns what it said before, which the caller says again where the syntax ends
+    private def forbid_do_block(forbidden)
+
 
       outer = @no_do_block
-      @no_do_block = false
-      begin
-        yield
-      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-        @no_do_block = outer
-      end
-    end
-
-    private def forbidding_do_block(&blk)
-
-      outer = @no_do_block
-      @no_do_block = true
-      begin
-        yield
-      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-        @no_do_block = outer
-      end
+      @no_do_block = forbidden
+      outer
     end
 
     # --- Statements
@@ -401,10 +427,14 @@ module Roupe
     private def parse_statements(terminators, declarations = false)
 
 
+
+
       skip_separators
       start = peek.location.start_pos
       body = ::Array.new()
+      _remaining_before_loop = remaining
       until terminators.include?(peek.type)
+
 
         if peek.type == :eof
           closing = terminators.last == :interpolation_end ? :"}" : terminators.last
@@ -447,6 +477,8 @@ module Roupe
     private def parse_body
 
 
+
+
       start = peek.location.start_pos
       statements = parse_statements([:rescue, :else, :ensure, :end].freeze)
       if peek.type == :end
@@ -458,8 +490,12 @@ module Roupe
     private def parse_begin_clauses(statements, start)
 
 
+
+
       rescue_clauses = ::Array.new()
+      _remaining_before_loop = remaining
       while peek.type == :rescue
+
 
         rescue_clauses << parse_rescue_clause
       end
@@ -489,6 +525,8 @@ module Roupe
     private def parse_else(terminators)
 
 
+
+
       keyword = advance
       statements = parse_statements(terminators)
       ::Roupe::AST::ElseNode.new(statements: statements, location: clause_location(keyword, statements))
@@ -502,10 +540,14 @@ module Roupe
     private def parse_rescue_clause
 
 
+
+
       start = peek.location.start_pos
       expect(:rescue)
       exceptions = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"=>" || peek.type == :then || peek.type == :newline || peek.type == :";"
+
 
         exception_start = peek.location.start_pos
         if accept(:"*")
@@ -536,6 +578,7 @@ module Roupe
     private def parse_then
 
 
+
       unless accept(:then) || peek.type == :newline || peek.type == :";"
         raise expected("`then` or a newline".freeze)
       end
@@ -543,6 +586,8 @@ module Roupe
     end
 
     private def parse_statement
+
+
 
 
       if peek.type == :invariant
@@ -591,10 +636,14 @@ module Roupe
     private def parse_statement_with_modifiers
 
 
+
+
       start = peek.location.start_pos
       node = parse_statement_body
 
+      _remaining_before_loop = remaining
       while true
+
 
         case peek.type
         when :if, :unless, :while, :until
@@ -630,6 +679,8 @@ module Roupe
     end
 
     private def parse_statement_body
+
+
 
 
       start = peek.location.start_pos
@@ -676,6 +727,8 @@ module Roupe
     private def parse_declaration
 
 
+
+
       start = peek.location.start_pos
       kind = (advance.type == :var ? :var : :let)
 
@@ -716,6 +769,8 @@ module Roupe
     private def parse_multi_write(lefts, start)
 
 
+
+
       unless lefts.empty?
         expect(:",")
       end
@@ -723,13 +778,14 @@ module Roupe
       expect(:"=")
       skip_newlines
       value = parse_multiple_values
-      ::Roupe::AST::MultiWriteNode.new(lefts: all_lefts, rest: rest, rights: rights, value: value, location: location_from(start)).tap do |node|
-        declare_targets(node)
-      end
+      node = ::Roupe::AST::MultiWriteNode.new(lefts: all_lefts, rest: rest, rights: rights, value: value, location: location_from(start))
+      declare_targets(node)
+      node
     end
 
     # The targets of a multiple assignment until `=` or `)`. With `parameters`, the targets are block parameters.
     private def parse_targets(read, parameters)
+
 
 
 
@@ -743,7 +799,10 @@ module Roupe
         end
       end
 
+      _remaining_before_loop = remaining
       while true
+
+
         if peek.type == :"*"
           if rest
             raise syntax_error("only one `*` is allowed".freeze, peek)
@@ -787,6 +846,7 @@ module Roupe
     private def target_variable(parameters)
 
 
+
       token = peek
       unless token.type == :identifier
         raise syntax_error("only local variables can be assigned in a multiple assignment".freeze, token)
@@ -805,6 +865,7 @@ module Roupe
     private def local_target(node)
 
 
+
       name = variable_name(node)
       unless name
         raise syntax_error("only local variables can be assigned in a multiple assignment".freeze, peek)
@@ -815,20 +876,51 @@ module Roupe
     private def declare_targets(node)
 
 
+      declare_all(target_names(node))
+    end
+
+    # The local variables that the targets assign
+    private def target_names(node)
+
+      names = ::Array.new()
       case node
       when ::Roupe::AST::LocalVariableTargetNode
-        declare(node.name)
-      when ::Roupe::AST::MultiTargetNode, ::Roupe::AST::MultiWriteNode
-        node.lefts.each { |target| declare_targets(target) }
-        if node.rest
-          declare_targets(node.rest)
+        names << node.name
+      when ::Roupe::AST::MultiTargetNode
+        node.lefts.each { |target| names.concat(target_names(target)) }
+        rest = node.rest
+        if rest
+          names.concat(target_names(rest))
         end
-        node.rights.each { |target| declare_targets(target) }
+        node.rights.each { |target| names.concat(target_names(target)) }
+      when ::Roupe::AST::MultiWriteNode
+        node.lefts.each { |target| names.concat(target_names(target)) }
+        rest = node.rest
+        if rest
+          names.concat(target_names(rest))
+        end
+        node.rights.each { |target| names.concat(target_names(target)) }
+      end
+      names
+    end
+
+    private def declare_all(names); names.freeze
+
+
+      index = 0
+      _remaining_before_loop = remaining
+      while index < names.size
+
+
+        declare(names.fetch(index))
+        index += 1
       end
     end
 
     # The right side of `=`, which may be a list: `a, b = 1, 2`
     private def parse_multiple_values
+
+
 
 
       start = peek.location.start_pos
@@ -837,7 +929,9 @@ module Roupe
         return value
       end
       values = [value].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",")
+
 
         skip_newlines
         values << parse_argument_value
@@ -851,9 +945,13 @@ module Roupe
     private def parse_expression
 
 
+
+
       start = peek.location.start_pos
       left = parse_not
+      _remaining_before_loop = remaining
       while peek.type == :and || peek.type == :or
+
 
         operator = advance.type
         skip_newlines
@@ -872,6 +970,7 @@ module Roupe
 
 
 
+
       unless peek.type == :not
         return parse_arg
       end
@@ -883,6 +982,7 @@ module Roupe
 
     # An expression with assignments: `x = 1`, `x += 1`, `a.b = c`
     private def parse_arg
+
 
 
 
@@ -901,6 +1001,8 @@ module Roupe
     private def parse_assignment_value
 
 
+
+
       start = peek.location.start_pos
       value = parse_argument_value
       if peek.type == :rescue
@@ -915,6 +1017,8 @@ module Roupe
     private def parse_argument_value
 
 
+
+
       start = peek.location.start_pos
       value = parse_arg
       unless peek.type == :annotation
@@ -927,6 +1031,7 @@ module Roupe
     end
 
     private def build_assignment(target, operator_token, value, start)
+
 
 
       operator = ::Roupe::Parser::ASSIGNMENT_OPERATORS[operator_token.type]
@@ -1005,6 +1110,8 @@ module Roupe
     private def parse_ternary
 
 
+
+
       start = peek.location.start_pos
       condition = parse_range
       unless peek.type == :"?"
@@ -1029,6 +1136,8 @@ module Roupe
     private def parse_range
 
 
+
+
       start = peek.location.start_pos
       left = parse_binary(1)
       unless peek.type == :".." || peek.type == :"..."
@@ -1043,9 +1152,13 @@ module Roupe
 
 
 
+
       start = peek.location.start_pos
       left = parse_unary_minus
+      _remaining_before_loop = remaining
       while true
+
+
         precedence = ::Roupe::Parser::BINARY_PRECEDENCE[peek.type]
         unless precedence && precedence >= min_precedence
           break
@@ -1078,9 +1191,19 @@ module Roupe
 
 
 
+
       unless peek.type == :"-"
         return parse_pow
       end
+      parse_negative
+    end
+
+    # `-x`, `-2`, and `-2 ** 2`, from the `-`
+    private def parse_negative
+
+
+
+
       start = peek.location.start_pos
       minus = advance
 
@@ -1104,6 +1227,8 @@ module Roupe
     private def parse_pow
 
 
+
+
       start = peek.location.start_pos
       base = parse_unary
       unless peek.type == :"**"
@@ -1119,6 +1244,7 @@ module Roupe
 
 
 
+
       start = peek.location.start_pos
       case peek.type
       when :"!", :"~", :"+"
@@ -1127,7 +1253,7 @@ module Roupe
         name = token.type == :"+" ? :+@ : token.type
         call_node(operand, name, token.location, [].freeze, start)
       when :"-"
-        parse_unary_minus
+        parse_negative
       else
         parse_postfix(parse_primary, start)
       end
@@ -1151,8 +1277,12 @@ module Roupe
     private def parse_postfix(operand, start)
 
 
+
+
       node = operand
+      _remaining_before_loop = remaining
       while true
+
 
         case peek.type
         when :".", :"&."
@@ -1173,7 +1303,9 @@ module Roupe
             break
           end
           name_location = advance.location
-          arguments, block = allowing_do_block { parse_arguments(:"]") }
+          do_forbidden = forbid_do_block(false)
+          arguments, block = parse_arguments(:"]")
+          @no_do_block = do_forbidden
           if block
             raise syntax_error("a block cannot be passed to `[]`".freeze, previous)
           end
@@ -1193,6 +1325,7 @@ module Roupe
           unless looking_at_leading_dot?
             break
           end
+          advance
           skip_newlines
         else
           break
@@ -1202,6 +1335,7 @@ module Roupe
     end
 
     private def looking_at_leading_dot?
+
       # The newline token has been read, so the lexer is right after it. The atomic group keeps a `.` in a comment
       # from matching.
       @lexer.looking_at?(/(?>(?:[ \t\r\n]+|#[^\n]*)*)&?\.(?![.\d])/)
@@ -1209,6 +1343,8 @@ module Roupe
 
     # The method name and the rest of a call after `.`
     private def parse_method_call(receiver, safe_navigation, start)
+
+
 
 
       token = peek
@@ -1230,6 +1366,7 @@ module Roupe
     # After a method name: a space and `-1` or `[1]` is an argument
     private def check_command_argument
 
+
       if looking_at?(::Roupe::Parser::COMMAND_ARGUMENT)
         switch_mode(:expr_beg)
         @command_arg = true
@@ -1238,6 +1375,8 @@ module Roupe
 
     # Type arguments, arguments, and a block after a method name
     private def parse_call_rest(receiver, name, name_location, safe_navigation, start)
+
+
 
 
       type_arguments = [].freeze
@@ -1253,7 +1392,9 @@ module Roupe
       block = nil
       if peek.type == :"(" && !peek.space_before
         advance
-        arguments, block = allowing_do_block { parse_arguments(:")") }
+        do_forbidden = forbid_do_block(false)
+        arguments, block = parse_arguments(:")")
+        @no_do_block = do_forbidden
       elsif command_argument_start?
         arguments, block = parse_command_arguments
       end
@@ -1278,6 +1419,7 @@ module Roupe
     private def command_argument_start?
 
 
+
       token = peek
       @command_arg || (token.space_before && ::Roupe::Parser::ARGUMENT_START.include?(token.type))
     end
@@ -1286,7 +1428,11 @@ module Roupe
     private def parse_command_arguments
 
 
-      arguments, block = forbidding_do_block { parse_argument_list(nil) }
+
+
+      do_forbidden = forbid_do_block(true)
+      arguments, block = parse_argument_list(nil)
+      @no_do_block = do_forbidden
       if block.nil? && peek.type == :do && !@no_do_block
         block = parse_block
       end
@@ -1295,6 +1441,8 @@ module Roupe
 
     # The arguments until `closing`, after the opening `(` or `[`
     private def parse_arguments(closing)
+
+
 
 
       skip_newlines
@@ -1308,11 +1456,15 @@ module Roupe
     private def parse_argument_list(closing)
 
 
+
+
       arguments = ::Array.new()
       keywords = ::Array.new()
       block = nil
 
+      _remaining_before_loop = remaining
       until closing && peek.type == closing
+
 
         if block
           raise syntax_error("the block argument must be the last argument".freeze, peek)
@@ -1369,6 +1521,8 @@ module Roupe
     private def parse_label_assoc(in_brackets)
 
 
+
+
       start = peek.location.start_pos
       token = advance
       name = token.value.chomp(":".freeze).to_sym
@@ -1406,11 +1560,14 @@ module Roupe
     private def string_label?(node)
 
 
+
       (node.is_a?(::Roupe::AST::StringNode) || node.is_a?(::Roupe::AST::InterpolatedStringNode)) &&
         peek.type == :":" && !peek.space_before
     end
 
     private def parse_string_label_assoc(string, start)
+
+
 
 
       advance
@@ -1431,6 +1588,8 @@ module Roupe
     private def parse_block
 
 
+
+
       if peek.type == :"{"
         parse_brace_block
       elsif peek.type == :do && !@no_do_block
@@ -1441,30 +1600,40 @@ module Roupe
     private def parse_brace_block
 
 
+
+
       start = peek.location.start_pos
       advance
-      with_scope(false) do
-        parameters = parse_block_parameters
-        body = allowing_do_block { parse_statements([:"}"].freeze) }
-        expect(:"}")
-        ::Roupe::AST::BlockNode.new(parameters: parameters, body: body, location: location_from(start))
-      end
+      open_scope(false)
+      parameters = parse_block_parameters
+      do_forbidden = forbid_do_block(false)
+      body = parse_statements([:"}"].freeze)
+      @no_do_block = do_forbidden
+      expect(:"}")
+      close_scope
+      ::Roupe::AST::BlockNode.new(parameters: parameters, body: body, location: location_from(start))
     end
 
     private def parse_do_block
 
 
+
+
       start = peek.location.start_pos
       advance
-      with_scope(false) do
-        parameters = parse_block_parameters
-        body = allowing_do_block { parse_body }
-        expect(:end)
-        ::Roupe::AST::BlockNode.new(parameters: parameters, body: body, location: location_from(start))
-      end
+      open_scope(false)
+      parameters = parse_block_parameters
+      do_forbidden = forbid_do_block(false)
+      body = parse_body
+      @no_do_block = do_forbidden
+      expect(:end)
+      close_scope
+      ::Roupe::AST::BlockNode.new(parameters: parameters, body: body, location: location_from(start))
     end
 
     private def parse_block_parameters
+
+
 
 
       skip_newlines
@@ -1483,6 +1652,8 @@ module Roupe
     # --- Primary expressions
 
     private def parse_primary
+
+
 
 
       start = peek.location.start_pos
@@ -1612,6 +1783,8 @@ module Roupe
     private def parse_identifier
 
 
+
+
       start = peek.location.start_pos
       token = advance
       name = token.value.to_sym
@@ -1629,6 +1802,8 @@ module Roupe
     private def parse_constant
 
 
+
+
       start = peek.location.start_pos
       token = advance
       if looking_at?(/\(/)
@@ -1640,9 +1815,13 @@ module Roupe
     private def parse_parentheses
 
 
+
+
       start = peek.location.start_pos
       advance
-      body = allowing_do_block { parse_statements([:")"].freeze) }
+      do_forbidden = forbid_do_block(false)
+      body = parse_statements([:")"].freeze)
+      @no_do_block = do_forbidden
       expect(:")")
       ::Roupe::AST::ParenthesesNode.new(body: body.body.empty? ? nil : body, location: location_from(start))
     end
@@ -1650,9 +1829,13 @@ module Roupe
     private def parse_array
 
 
+
+
       start = peek.location.start_pos
       advance
-      arguments, block = allowing_do_block { parse_arguments(:"]") }
+      do_forbidden = forbid_do_block(false)
+      arguments, block = parse_arguments(:"]")
+      @no_do_block = do_forbidden
       if block
         raise syntax_error("a block argument is not allowed in an array".freeze, previous)
       end
@@ -1669,37 +1852,41 @@ module Roupe
     private def parse_hash
 
 
+
+
       start = peek.location.start_pos
       advance
       elements = ::Array.new()
-      allowing_do_block do
-        skip_newlines
-        until peek.type == :"}"
+      do_forbidden = forbid_do_block(false)
+      skip_newlines
+      _remaining_before_loop = remaining
+      until peek.type == :"}"
 
-          element_start = peek.location.start_pos
-          case peek.type
-          when :"**"
-            advance
-            elements << ::Roupe::AST::AssocSplatNode.new(value: parse_arg, location: location_from(element_start))
-          when :label
-            elements << parse_label_assoc(true)
+
+        element_start = peek.location.start_pos
+        case peek.type
+        when :"**"
+          advance
+          elements << ::Roupe::AST::AssocSplatNode.new(value: parse_arg, location: location_from(element_start))
+        when :label
+          elements << parse_label_assoc(true)
+        else
+          key = parse_argument_value
+          if string_label?(key)
+            elements << parse_string_label_assoc(key, element_start)
           else
-            key = parse_argument_value
-            if string_label?(key)
-              elements << parse_string_label_assoc(key, element_start)
-            else
-              expect(:"=>")
-              skip_newlines
-              elements << ::Roupe::AST::AssocNode.new(key: key, value: parse_argument_value, location: location_from(element_start))
-            end
+            expect(:"=>")
+            skip_newlines
+            elements << ::Roupe::AST::AssocNode.new(key: key, value: parse_argument_value, location: location_from(element_start))
           end
-          skip_newlines
-          unless accept(:",")
-            break
-          end
-          skip_newlines
         end
+        skip_newlines
+        unless accept(:",")
+          break
+        end
+        skip_newlines
       end
+      @no_do_block = do_forbidden
       expect(:"}")
       ::Roupe::AST::HashNode.new(elements: elements, location: location_from(start))
     end
@@ -1708,29 +1895,35 @@ module Roupe
     private def parse_lambda
 
 
+
+
       start = peek.location.start_pos
       advance
-      with_scope(false) do
-        parameters = nil
-        if peek.type == :"("
-          parameters_start = peek.location.start_pos
-          advance
-          parameters = parse_parameters(:")", parameters_start)
-        end
-        body =
-          if accept(:"{")
-            statements = allowing_do_block { parse_statements([:"}"].freeze) }
-            expect(:"}")
-            statements
-          elsif accept(:do)
-            statements = allowing_do_block { parse_body }
-            expect(:end)
-            statements
-          else
-            raise expected("`{` or `do`".freeze)
-          end
-        ::Roupe::AST::LambdaNode.new(parameters: parameters, body: body, location: location_from(start))
+      open_scope(false)
+      parameters = nil
+      if peek.type == :"("
+        parameters_start = peek.location.start_pos
+        advance
+        parameters = parse_parameters(:")", parameters_start)
       end
+      body =
+        if accept(:"{")
+          do_forbidden = forbid_do_block(false)
+          statements = parse_statements([:"}"].freeze)
+          @no_do_block = do_forbidden
+          expect(:"}")
+          statements
+        elsif accept(:do)
+          do_forbidden = forbid_do_block(false)
+          statements = parse_body
+          @no_do_block = do_forbidden
+          expect(:end)
+          statements
+        else
+          raise expected("`{` or `do`".freeze)
+        end
+      close_scope
+      ::Roupe::AST::LambdaNode.new(parameters: parameters, body: body, location: location_from(start))
     end
 
     # --- Literals
@@ -1738,10 +1931,14 @@ module Roupe
     private def parse_string
 
 
+
+
       start = peek.location.start_pos
       node = parse_string_literal
       # `"a" "b"`
+      _remaining_before_loop = remaining
       while peek.type == :string_begin && peek.space_before
+
 
         following = parse_string_literal
         parts = string_parts(node) + string_parts(following)
@@ -1755,6 +1952,8 @@ module Roupe
     end
 
     private def parse_string_literal
+
+
 
 
       start = peek.location.start_pos
@@ -1775,6 +1974,8 @@ module Roupe
     private def parse_heredoc
 
 
+
+
       refusal = @heredoc_refusal
       if refusal
         raise syntax_error(refusal, peek)
@@ -1782,7 +1983,9 @@ module Roupe
       opening = advance
       interpolating = !opening.value.include?("'".freeze)
       items = ::Array.new()
+      _remaining_before_loop = remaining
       while peek.type != :string_end
+
 
         token = peek
         case token.type
@@ -1871,6 +2074,8 @@ module Roupe
     private def parse_symbol_literal
 
 
+
+
       start = peek.location.start_pos
       opening = advance
       parts = parse_literal_parts(opening)
@@ -1886,10 +2091,14 @@ module Roupe
     private def parse_regexp
 
 
+
+
       start = peek.location.start_pos
       opening = advance
       read = ::Array.new()
+      _remaining_before_loop = remaining
       while peek.type != :regexp_end
+
 
         read << parse_literal_part(opening, false)
       end
@@ -1909,12 +2118,16 @@ module Roupe
     private def parse_words
 
 
+
+
       start = peek.location.start_pos
       opening = advance
       symbols = opening.type == :symbols_begin
       elements = ::Array.new()
       word = ::Array.new()
+      _remaining_before_loop = remaining
       while true
+
 
         if peek.type == :words_separator || peek.type == :string_end
           unless word.empty?
@@ -1950,8 +2163,12 @@ module Roupe
     private def parse_literal_parts(opening)
 
 
+
+
       parts = ::Array.new()
+      _remaining_before_loop = remaining
       while peek.type != :string_end
+
 
         parts << parse_literal_part(opening, true)
       end
@@ -1961,6 +2178,8 @@ module Roupe
 
     # A `:string_content` or an interpolation
     private def parse_literal_part(opening, unescaped)
+
+
 
 
       token = peek
@@ -1978,7 +2197,9 @@ module Roupe
       when :interpolation_begin
         start = token.location.start_pos
         advance
-        statements = allowing_do_block { parse_statements([:interpolation_end].freeze) }
+        do_forbidden = forbid_do_block(false)
+        statements = parse_statements([:interpolation_end].freeze)
+        @no_do_block = do_forbidden
         expect(:interpolation_end)
         ::Roupe::AST::EmbeddedStatementsNode.new(statements: statements.body.empty? ? nil : statements, location: location_from(start))
       else
@@ -2018,6 +2239,7 @@ module Roupe
 
       scanner = ::StringScanner.new(text)
       unescaped = ::String.new(encoding: ::Encoding::BINARY)
+      pos = 0
       until scanner.eos?
 
         plain = scanner.scan(/[^\\]+/)
@@ -2050,6 +2272,10 @@ module Roupe
           char = escaped[1] || "".freeze
           unescaped << (::Roupe::Parser::ESCAPES[char] || char).b
         end
+        # Each case reads a character at least, as the text does not end where the round begins
+        now = scanner.pos
+        raise "check! failed: pos < now ∧ now ≤ text.bytesize" unless ((pos < now) && (now <= text.bytesize))
+        pos = now
       end
       unescaped.force_encoding(::Encoding::UTF_8)
       unescaped
@@ -2058,6 +2284,8 @@ module Roupe
     # --- Control flow
 
     private def parse_if
+
+
 
 
       start = peek.location.start_pos
@@ -2069,6 +2297,7 @@ module Roupe
 
     # After `if` or `elsif`
     private def parse_if_rest(start)
+
 
 
 
@@ -2090,6 +2319,8 @@ module Roupe
     private def parse_unless
 
 
+
+
       start = peek.location.start_pos
       advance
       condition = parse_expression
@@ -2106,9 +2337,13 @@ module Roupe
     private def parse_while
 
 
+
+
       start = peek.location.start_pos
       keyword = advance
-      condition = forbidding_do_block { parse_expression }
+      do_forbidden = forbid_do_block(true)
+      condition = parse_expression
+      @no_do_block = do_forbidden
       unless accept(:do)
         unless peek.type == :newline || peek.type == :";"
           raise expected("`do` or a newline".freeze)
@@ -2118,7 +2353,9 @@ module Roupe
       contract = ::Array.new()
       contract_location = nil
       contract_start = peek.location.start_pos
+      _remaining_before_loop = remaining
       while peek.type == :invariant || peek.type == :decreases
+
 
         contract << parse_loop_clause
         contract_location = location_from(contract_start)
@@ -2140,17 +2377,23 @@ module Roupe
     private def parse_case
 
 
+
+
       start = peek.location.start_pos
       advance
       condition = (peek.type == :newline || peek.type == :";") ? nil : parse_expression
       skip_separators
       conditions = ::Array.new()
+      _remaining_before_loop = remaining
       while peek.type == :when
+
 
         when_start = peek.location.start_pos
         advance
         values = ::Array.new()
+        _remaining_before_loop_2 = remaining
         while true
+
 
           value_start = peek.location.start_pos
           if accept(:"*")
@@ -2184,6 +2427,8 @@ module Roupe
     private def parse_begin
 
 
+
+
       start = peek.location.start_pos
       advance
       statements = parse_statements([:rescue, :else, :ensure, :end].freeze)
@@ -2194,6 +2439,8 @@ module Roupe
 
     # `return`, `break`, `next`
     private def parse_jump
+
+
 
 
       start = peek.location.start_pos
@@ -2215,6 +2462,8 @@ module Roupe
     private def parse_yield
 
 
+
+
       start = peek.location.start_pos
       advance(:expr_end)
       check_command_argument
@@ -2222,9 +2471,13 @@ module Roupe
       block = nil
       if peek.type == :"(" && !peek.space_before
         advance
-        arguments, block = allowing_do_block { parse_arguments(:")") }
+        do_forbidden = forbid_do_block(false)
+        arguments, block = parse_arguments(:")")
+        @no_do_block = do_forbidden
       elsif command_argument_start?
-        arguments, block = forbidding_do_block { parse_argument_list(nil) }
+        do_forbidden = forbid_do_block(true)
+        arguments, block = parse_argument_list(nil)
+        @no_do_block = do_forbidden
       end
       if block
         raise syntax_error("a block argument cannot be passed to `yield`".freeze, previous)
@@ -2235,13 +2488,18 @@ module Roupe
     private def parse_super
 
 
+
+
       start = peek.location.start_pos
       keyword = advance(:expr_end)
       check_command_argument
       arguments, given =
         if peek.type == :"(" && !peek.space_before
           advance
-          allowing_do_block { parse_arguments(:")") }
+          do_forbidden = forbid_do_block(false)
+          enclosed = parse_arguments(:")")
+          @no_do_block = do_forbidden
+          enclosed
         elsif command_argument_start?
           parse_command_arguments
         else
@@ -2253,6 +2511,8 @@ module Roupe
 
     # `new Point(x: 1)`, `new Hash⟨String, Integer⟩`, `new self(...)`
     private def parse_new
+
+
 
 
       start = peek.location.start_pos
@@ -2269,7 +2529,9 @@ module Roupe
       block = nil
       if peek.type == :"(" && !peek.space_before
         advance
-        arguments, block = allowing_do_block { parse_arguments(:")") }
+        do_forbidden = forbid_do_block(false)
+        arguments, block = parse_arguments(:")")
+        @no_do_block = do_forbidden
       end
       if block.nil?
         block = parse_block
@@ -2279,6 +2541,8 @@ module Roupe
 
     # `dynamic { ... }`
     private def parse_dynamic
+
+
 
 
       start = peek.location.start_pos
@@ -2291,7 +2555,9 @@ module Roupe
         else raise expected("`{`".freeze)
         end
       advance
-      statements = allowing_do_block { parse_statements([closing_type].freeze) }
+      do_forbidden = forbid_do_block(false)
+      statements = parse_statements([closing_type].freeze)
+      @no_do_block = do_forbidden
       closing = expect(closing_type)
       ::Roupe::AST::DynamicNode.new(
         statements: statements, opening_location: opening.location, closing_location: closing.location, location: location_from(start)
@@ -2302,12 +2568,16 @@ module Roupe
     private def parse_ractor
 
 
+
+
       start = peek.location.start_pos
       advance
       variables = ::Array.new()
       list_start = expect(:"[").location.start_pos
       skip_newlines
+      _remaining_before_loop = remaining
       until peek.type == :"]"
+
 
         token = expect(:identifier, :expr_end)
         variables << ::Roupe::AST::LocalVariableReadNode.new(name: token.value.to_sym, location: token.location)
@@ -2330,21 +2600,25 @@ module Roupe
         end
       advance
       listed = variables.freeze
-      with_scope(false) do
-        listed.each { |variable| declare(variable.name) }
-        body = allowing_do_block { closing_type == :end ? parse_body : parse_statements([:"}"].freeze) }
-        closing = expect(closing_type)
-        ::Roupe::AST::RactorNode.new(
-          variables: listed, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
-          location: location_from(start)
-        )
-      end
+      open_scope(false)
+      declare_all(listed.map { |variable| variable.name })
+      do_forbidden = forbid_do_block(false)
+      body = closing_type == :end ? parse_body : parse_statements([:"}"].freeze)
+      @no_do_block = do_forbidden
+      closing = expect(closing_type)
+      close_scope
+      ::Roupe::AST::RactorNode.new(
+        variables: listed, list_location: list_location, body: body, opening_location: opening.location, closing_location: closing.location,
+        location: location_from(start)
+      )
     end
 
     # --- Declarations
 
     # `def`, and the declarations after `private` and the method modifiers
     private def parse_modified_declaration
+
+
 
 
       start = peek.location.start_pos
@@ -2354,7 +2628,9 @@ module Roupe
       marked_pure = false
       marked_trusted = false
 
+      _remaining_before_loop = remaining
       while true
+
 
         token = peek
         case token.type
@@ -2414,6 +2690,8 @@ module Roupe
     private def parse_def(start, visibility, modifier, marked_final, marked_pure, marked_trusted)
 
 
+
+
       expect(:def, :expr_end)
 
       singleton = false
@@ -2429,101 +2707,104 @@ module Roupe
       name = parse_def_name
       name_location = location(name_token.location.start_pos, previous.location.end_pos)
 
-      with_scope(true) do
-        switch_mode(:type)
-        type_parameters = [].freeze
-        type_parameters_location = nil
-        if peek.type == :"⟨"
-          type_parameters_start = peek.location.start_pos
-          type_parameters = parse_type_parameters.freeze
-          type_parameters_location = location_from(type_parameters_start)
-        end
-
-        parameters = nil
-        if peek.type == :"("
-          parameters_start = peek.location.start_pos
-          advance
-          parameters = parse_parameters(:")", parameters_start)
-          switch_mode(:type)
-        end
-
-        return_type = nil
-        if accept(:"→", :type)
-          return_type = parse_type
-        end
-
-        # `pure def balance → Integer ≜ signed_sum(entries)`
-        formula = nil
-        if peek.type == :"≜"
-          if @in_extern
-            raise syntax_error("a method of `extern` has no body, and a method with a formula has one, which returns it".freeze, peek)
-          end
-          advance(:spec)
-          skip_spec_newlines
-          formula = parse_formula
-        end
-
-        contract = ::Array.new()
-        contract_location = nil
-        body = nil
-        # A method without body ends at its signature or its last clause, before the newlines after them
-        signature_end = previous.location.end_pos
-        if peek.type == :"="
-          # `def foo = expr`
-          if @specification && !@in_extern
-            raise syntax_error("a method of a specification has no body: write it in the implementation, the `.roupeb` file".freeze, peek)
-          end
-          advance(:expr_beg)
-          skip_newlines
-          value = parse_assignment_value
-          body = ::Roupe::AST::StatementsNode.new(body: [value].freeze, location: value.location)
-        else
-          switch_mode(:expr_beg)
-          unless peek.type == :newline || peek.type == :";"
-            if parameters.nil? && (peek.type == :identifier || peek.type == :label || peek.type == :"*" || peek.type == :"&")
-              raise syntax_error("write the parameters in parentheses".freeze, peek)
-            end
-            raise expected("a newline after the method signature".freeze)
-          end
-          skip_separators
-          contract_start = peek.location.start_pos
-          while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
-
-            contract << parse_method_clause
-            contract_location = location_from(contract_start)
-            signature_end = contract_location.end_pos
-            end_clause
-          end
-          unless modifier == :abstract || @in_extern || @specification
-            body = parse_body
-            expect(:end)
-          end
-        end
-
-        ::Roupe::AST::DefNode.new(
-          name: name,
-          name_location: name_location,
-          singleton: singleton,
-          visibility: visibility,
-          modifier: modifier,
-          final: marked_final,
-          pure: marked_pure,
-          trusted: marked_trusted,
-          type_parameters: type_parameters,
-          type_parameters_location: type_parameters_location,
-          parameters: parameters,
-          return_type: return_type,
-          formula: formula,
-          contract: contract,
-          contract_location: contract_location,
-          body: body,
-          location: body ? location_from(start) : location(start, signature_end)
-        )
+      open_scope(true)
+      switch_mode(:type)
+      type_parameters = [].freeze
+      type_parameters_location = nil
+      if peek.type == :"⟨"
+        type_parameters_start = peek.location.start_pos
+        type_parameters = parse_type_parameters.freeze
+        type_parameters_location = location_from(type_parameters_start)
       end
+
+      parameters = nil
+      if peek.type == :"("
+        parameters_start = peek.location.start_pos
+        advance
+        parameters = parse_parameters(:")", parameters_start)
+        switch_mode(:type)
+      end
+
+      return_type = nil
+      if accept(:"→", :type)
+        return_type = parse_type
+      end
+
+      # `pure def balance → Integer ≜ signed_sum(entries)`
+      formula = nil
+      if peek.type == :"≜"
+        if @in_extern
+          raise syntax_error("a method of `extern` has no body, and a method with a formula has one, which returns it".freeze, peek)
+        end
+        advance(:spec)
+        skip_spec_newlines
+        formula = parse_formula
+      end
+
+      contract = ::Array.new()
+      contract_location = nil
+      body = nil
+      # A method without body ends at its signature or its last clause, before the newlines after them
+      signature_end = previous.location.end_pos
+      if peek.type == :"="
+        # `def foo = expr`
+        if @specification && !@in_extern
+          raise syntax_error("a method of a specification has no body: write it in the implementation, the `.roupeb` file".freeze, peek)
+        end
+        advance(:expr_beg)
+        skip_newlines
+        value = parse_assignment_value
+        body = ::Roupe::AST::StatementsNode.new(body: [value].freeze, location: value.location)
+      else
+        switch_mode(:expr_beg)
+        unless peek.type == :newline || peek.type == :";"
+          if parameters.nil? && (peek.type == :identifier || peek.type == :label || peek.type == :"*" || peek.type == :"&")
+            raise syntax_error("write the parameters in parentheses".freeze, peek)
+          end
+          raise expected("a newline after the method signature".freeze)
+        end
+        skip_separators
+        contract_start = peek.location.start_pos
+        _remaining_before_loop = remaining
+        while ::Roupe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
+
+
+          contract << parse_method_clause
+          contract_location = location_from(contract_start)
+          signature_end = contract_location.end_pos
+          end_clause
+        end
+        unless modifier == :abstract || @in_extern || @specification
+          body = parse_body
+          expect(:end)
+        end
+      end
+
+      close_scope
+      ::Roupe::AST::DefNode.new(
+        name: name,
+        name_location: name_location,
+        singleton: singleton,
+        visibility: visibility,
+        modifier: modifier,
+        final: marked_final,
+        pure: marked_pure,
+        trusted: marked_trusted,
+        type_parameters: type_parameters,
+        type_parameters_location: type_parameters_location,
+        parameters: parameters,
+        return_type: return_type,
+        formula: formula,
+        contract: contract,
+        contract_location: contract_location,
+        body: body,
+        location: body ? location_from(start) : location(start, signature_end)
+      )
     end
 
     # `foo`, `foo?`, `foo=`, `class`, `==`, `[]`, `[]=`
     private def parse_def_name
+
 
 
       token = peek
@@ -2565,6 +2846,8 @@ module Roupe
     private def parse_parameters(closing, start)
 
 
+
+
       requireds = ::Array.new()
       optionals = ::Array.new()
       rest = nil
@@ -2573,7 +2856,9 @@ module Roupe
       block = nil
 
       skip_newlines
+      _remaining_before_loop = remaining
       until peek.type == closing
+
 
         if block
           raise syntax_error("the block parameter must be the last parameter".freeze, peek)
@@ -2679,6 +2964,7 @@ module Roupe
     private def parameter_name
 
 
+
       token = peek
       unless token.type == :identifier
         if token.type == :"," || token.type == :")" || token.type == :"|"
@@ -2696,6 +2982,8 @@ module Roupe
     private def parse_parameter_type(closing)
 
 
+
+
       unless peek.type == :annotation
         return nil
       end
@@ -2710,6 +2998,8 @@ module Roupe
     private def parse_refined_parameter_type(name, closing)
 
 
+
+
       ty = parse_parameter_type(closing)
       if ty && closing != :"|" && peek.type == :where
         return parse_where(name, ty)
@@ -2720,25 +3010,28 @@ module Roupe
     private def parse_default_value(closing)
 
 
+
+
       skip_newlines
-      refusing_heredocs("a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant".freeze) do
-        closing == :"|" ? parse_binary(::Roupe::Parser::BITAND_PRECEDENCE) : parse_arg
-      end
+      refusal = refuse_heredocs("a heredoc is not a default value, which the specification writes as the implementation does: name it with a constant".freeze)
+      value = closing == :"|" ? parse_binary(::Roupe::Parser::BITAND_PRECEDENCE) : parse_arg
+      @heredoc_refusal = (refusal).freeze
+      value
     end
 
-    # Where the code is erased, which would leave the body of a heredoc
-    private def refusing_heredocs(message, &blk); message.freeze
+    # Says why a heredoc is not where the parser is, as where the code is erased, which would leave the body of a
+    # heredoc, and returns what it said before, which the caller says again where the syntax ends
+    private def refuse_heredocs(message); message.freeze
+
 
       outer = @heredoc_refusal
       @heredoc_refusal = (message).freeze
-      begin
-        yield
-      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-        @heredoc_refusal = (outer).freeze
-      end
+      (outer).freeze
     end
 
     private def parse_class(start, visibility)
+
+
 
 
       expect(:class, :expr_end)
@@ -2780,6 +3073,8 @@ module Roupe
     private def parse_module(start, visibility)
 
 
+
+
       expect(:module, :expr_end)
       name_token = expect(:constant)
       if looking_at?(/::/)
@@ -2801,6 +3096,8 @@ module Roupe
     private def parse_interface(start, visibility)
 
 
+
+
       expect(:interface, :expr_end)
       name_token = expect(:constant)
       type_parameters, type_parameters_location = parse_declaration_type_parameters
@@ -2820,12 +3117,16 @@ module Roupe
     private def parse_extension
 
 
+
+
       start = peek.location.start_pos
       advance(:type)
       ty = parse_type_name
       constraints = ::Array.new()
       if accept(:where, :type)
+        _remaining_before_loop = remaining
         while true
+
 
           constraint_start = peek.location.start_pos
           name = expect(:constant, :type)
@@ -2874,6 +3175,8 @@ module Roupe
     private def parse_data(start, visibility)
 
 
+
+
       expect(:data, :expr_end)
       name_token = expect(:constant)
       type_parameters, type_parameters_location = parse_declaration_type_parameters
@@ -2886,7 +3189,9 @@ module Roupe
       fields_start = peek.location.start_pos
       advance
       skip_newlines
+      _remaining_before_loop = remaining
       until peek.type == :")"
+
 
         field_start = peek.location.start_pos
         field_visibility = :public
@@ -2902,7 +3207,9 @@ module Roupe
         value = nil
         if accept(:"=")
           skip_newlines
-          value = refusing_heredocs(::Roupe::Parser::FIELD_DEFAULT) { parse_arg }
+          refusal = refuse_heredocs(::Roupe::Parser::FIELD_DEFAULT)
+          value = parse_arg
+          @heredoc_refusal = (refusal).freeze
           check_field_default(value)
         end
         unless peek.type == :annotation
@@ -2928,37 +3235,39 @@ module Roupe
 
       new_visibility = :public
       new_visibility_location = nil
-      body = with_scope(true) do
-        skip_separators
-        body_start = peek.location.start_pos
-        statements = ::Array.new()
-        outer = @declaration_body
-        @declaration_body = true
-        until peek.type == :end
+      open_scope(true)
+      skip_separators
+      body_start = peek.location.start_pos
+      statements = ::Array.new()
+      outer = @declaration_body
+      @declaration_body = true
+      _remaining_before_loop_2 = remaining
+      until peek.type == :end
 
-          if peek.type == :private && peek_second(:expr_beg).type == :new
-            private_start = peek.location.start_pos
-            advance
-            advance
-            new_visibility = :private
-            new_visibility_location = location_from(private_start)
-          else
-            statement = parse_statement
-            if @specification && !@in_extern
-              check_specification_statement(statement)
-            end
-            statements << statement
+
+        if peek.type == :private && peek_second(:expr_beg).type == :new
+          private_start = peek.location.start_pos
+          advance
+          advance
+          new_visibility = :private
+          new_visibility_location = location_from(private_start)
+        else
+          statement = parse_statement
+          if @specification && !@in_extern
+            check_specification_statement(statement)
           end
-          # A method without body has read the newlines after it
-          unless peek.type == :end || separator?(peek) || separator?(@previous)
-            raise unexpected
-          end
-          skip_separators
+          statements << statement
         end
-        @declaration_body = outer
-        end_pos = statements.empty? ? body_start : statements.fetch(-1).location.end_pos
-        ::Roupe::AST::StatementsNode.new(body: statements, location: location(body_start, end_pos))
+        # A method without body has read the newlines after it
+        unless peek.type == :end || separator?(peek) || separator?(@previous)
+          raise unexpected
+        end
+        skip_separators
       end
+      @declaration_body = outer
+      end_pos = statements.empty? ? body_start : statements.fetch(-1).location.end_pos
+      body = ::Roupe::AST::StatementsNode.new(body: statements, location: location(body_start, end_pos))
+      close_scope
       expect(:end)
 
       ::Roupe::AST::DataNode.new(
@@ -2978,6 +3287,8 @@ module Roupe
 
     # `type cents = Integer`
     private def parse_type_alias(start, visibility)
+
+
 
 
       expect(:type, :expr_end)
@@ -3011,10 +3322,14 @@ module Roupe
     private def parse_alias_type
 
 
+
+
       skip_type_newlines
       start = peek.location.start_pos
       types = [parse_optional_type(true)].freeze.dup
+      _remaining_before_loop = remaining
       while true
+
 
         if peek.type == :newline && bar_after_newlines?
           skip_type_newlines
@@ -3026,7 +3341,9 @@ module Roupe
         types << parse_optional_type(true)
       end
       ty = types.size == 1 ? types[0] : ::Roupe::AST::Types::Union.new(types: types, location: location_from(start))
+      _remaining_before_loop_2 = remaining
       while accept(:"∖", :type)
+
 
         removed = parse_union_type(true)
         ty = ::Roupe::AST::Types::Difference.new(type: ty, removed: removed, location: location_from(start))
@@ -3037,7 +3354,10 @@ module Roupe
     private def skip_type_newlines
 
 
+
+      _remaining_before_loop = remaining
       while peek.type == :newline
+
 
         advance(:type)
       end
@@ -3047,11 +3367,16 @@ module Roupe
     private def bar_after_newlines?
 
 
+
       peek
       state = @lexer.save
       token = @lexer.next_token(:type)
+      newlines = 0
       while token.type == :newline
 
+        # A newline reads a byte, so there are no more of them than bytes
+        raise "check! failed: newlines < @source.content.bytesize" unless (newlines < @source.content.bytesize)
+        newlines += 1
         token = @lexer.next_token(:type)
       end
       @lexer.restore(state)
@@ -3060,6 +3385,8 @@ module Roupe
 
     # `⟨T⟩` or `<T>` right after the name of a declaration, and the location of the brackets
     private def parse_declaration_type_parameters
+
+
 
 
       if looking_at?(/[<⟨]/)
@@ -3078,21 +3405,23 @@ module Roupe
 
 
 
-      with_scope(true) do
-        outer = @declaration_body
-        @declaration_body = true
-        begin
-          body = parse_statements([:end].freeze, true)
-        ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
-          @declaration_body = outer
-        end
-        expect(:end)
-        body
+
+      open_scope(true)
+      outer = @declaration_body
+      @declaration_body = true
+      begin
+        body = parse_statements([:end].freeze, true)
+      ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
+        @declaration_body = outer
       end
+      expect(:end)
+      close_scope
+      body
     end
 
     # `import A::B`, `import A::{B, C}`, `import A::B as X`
     private def parse_import
+
 
 
       start = peek.location.start_pos
@@ -3100,7 +3429,9 @@ module Roupe
       namespace = nil
       names = ::Array.new()
       path_start = peek.location.start_pos
+      _remaining_before_loop = remaining
       while true
+
 
         if namespace && peek.type == :identifier
           # A type alias or a measure
@@ -3118,7 +3449,9 @@ module Roupe
             end
           advance
           if accept(:"{")
+            _remaining_before_loop_2 = remaining
             while true
+
 
               names << parse_imported_name
               unless accept(:",")
@@ -3143,10 +3476,12 @@ module Roupe
     private def parse_imported_name
 
 
+
       parse_imported_name_rest(peek.type == :identifier ? advance : expect(:constant))
     end
 
     private def parse_imported_name_rest(token)
+
 
 
       alias_name = nil
@@ -3160,6 +3495,8 @@ module Roupe
     private def parse_implements
 
 
+
+
       start = peek.location.start_pos
       advance(:type)
       ty = parse_type_name
@@ -3169,6 +3506,8 @@ module Roupe
 
     # `mix M`, `mix append: M`, `mix prepend: M`
     private def parse_mix
+
+
 
 
       start = peek.location.start_pos
@@ -3192,6 +3531,8 @@ module Roupe
 
     # `extern "json" ... end`, `extern ... end`, `extern class Array⟨T⟩ ... end`
     private def parse_extern
+
+
 
 
       start = peek.location.start_pos
@@ -3228,9 +3569,13 @@ module Roupe
 
 
 
+
       start = peek.location.start_pos
       ty = parse_union_type(union)
+      _remaining_before_loop = remaining
       while accept(:"∖", :type)
+
+
         removed = parse_union_type(union)
         ty = ::Roupe::AST::Types::Difference.new(type: ty, removed: removed, location: location_from(start))
       end
@@ -3240,13 +3585,17 @@ module Roupe
     private def parse_union_type(union)
 
 
+
+
       start = peek.location.start_pos
       ty = parse_optional_type(union)
       unless union && peek.type == :"|"
         return ty
       end
       types = [ty].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:"|", :type)
+
 
         types << parse_optional_type(union)
       end
@@ -3256,16 +3605,23 @@ module Roupe
     private def parse_optional_type(union)
 
 
+
+
       start = peek.location.start_pos
       ty = parse_primary_type(union)
-      while accept(:"?", :type)
+      _remaining_before_loop = remaining
+      while peek.type == :"?"
 
+
+        advance(:type)
         ty = ::Roupe::AST::Types::Optional.new(type: ty, location: location_from(start))
       end
       ty
     end
 
     private def parse_primary_type(union)
+
+
 
 
       start = peek.location.start_pos
@@ -3335,7 +3691,9 @@ module Roupe
       when :"["
         advance(:type)
         types = ::Array.new()
+        _remaining_before_loop = remaining
         until peek.type == :"]"
+
 
           types << parse_type
           unless accept(:",", :type)
@@ -3357,10 +3715,14 @@ module Roupe
     private def parse_type_name
 
 
+
+
       start = peek.location.start_pos
       absolute = !accept(:"::", :type).nil?
       path = ::Array.new()
+      _remaining_before_loop = remaining
       while true
+
 
         token = peek
         unless token.type == :constant || token.type == :identifier
@@ -3381,9 +3743,13 @@ module Roupe
     private def parse_type_arguments
 
 
+
+
       advance(:type)
       arguments = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"⟩"
+
 
         arguments << parse_type
         unless accept(:",", :type)
@@ -3398,9 +3764,13 @@ module Roupe
     private def parse_type_parameters
 
 
+
+
       advance(:type)
       parameters = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"⟩"
+
 
         start = peek.location.start_pos
         variance = nil
@@ -3431,13 +3801,17 @@ module Roupe
     private def parse_record_type
 
 
+
+
       start = peek.location.start_pos
       advance(:type)
       if peek.type == :identifier
         return parse_refinement_type(start)
       end
       fields = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"}"
+
 
         field_start = peek.location.start_pos
         label = expect(:label, :type)
@@ -3453,6 +3827,8 @@ module Roupe
 
     # `{ n :: Integer where n ≥ 0 }` after `{`, whose formula is about the value `n`
     private def parse_refinement_type(start)
+
+
 
 
       name = advance(:type)
@@ -3474,6 +3850,8 @@ module Roupe
     private def parse_where(name, ty)
 
 
+
+
       advance(:spec)
       formula = parse_formula
       switch_mode(:expr_end)
@@ -3484,11 +3862,15 @@ module Roupe
     private def parse_function_type(union)
 
 
+
+
       start = peek.location.start_pos
       advance(:type)
       expect(:"(", :type)
       parameters = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :")"
+
 
         parameters << parse_type
         unless accept(:",", :type)
@@ -3513,7 +3895,9 @@ module Roupe
       if accept(:raises, :type)
         # `raises E | F`, where `|` followed by something other than a name continues the enclosing union
         raised << parse_type_name
+        _remaining_before_loop_2 = remaining
         while union && peek.type == :"|" && [:constant, :"::"].freeze.include?(peek_second(:type).type)
+
 
           advance(:type)
           raised << parse_type_name
@@ -3528,8 +3912,12 @@ module Roupe
     private def parse_type_list
 
 
+
+
       types = [parse_raised_type].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",", :type)
+
 
         types << parse_raised_type
       end
@@ -3538,6 +3926,8 @@ module Roupe
 
     # A class of exceptions after `raises`
     private def parse_raised_type
+
+
 
 
       ty = parse_type
@@ -3553,6 +3943,8 @@ module Roupe
     private def parse_method_clause
 
 
+
+
       start = peek.location.start_pos
       case peek.type
       when :requires
@@ -3564,7 +3956,9 @@ module Roupe
       when :modifies
         advance(:spec)
         targets = [parse_modifies_target].freeze.dup
+        _remaining_before_loop = remaining
         while accept(:",", :spec)
+
 
           skip_spec_newlines
           targets << parse_modifies_target
@@ -3607,6 +4001,7 @@ module Roupe
     private def keeps_clause?
 
 
+
       if peek.type != :identifier
         return false
       end
@@ -3619,6 +4014,7 @@ module Roupe
     private def takes_clause?
 
 
+
       if peek.type != :identifier
         return false
       end
@@ -3627,6 +4023,7 @@ module Roupe
 
     # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
     private def calls_clause?
+
 
 
       if peek.type != :identifier || peek.value != "calls".freeze
@@ -3639,10 +4036,14 @@ module Roupe
     private def parse_calls_clause
 
 
+
+
       start = peek.location.start_pos
       advance(:expr_end)
       names = [parse_def_name].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",", :expr_end)
+
 
         names << parse_def_name
       end
@@ -3673,11 +4074,14 @@ module Roupe
     private def parse_keeps_clause
 
 
+
       start = peek.location.start_pos
       block = advance(:spec)
       advance(:spec)
       targets = [parse_keeps_target].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",", :spec)
+
 
         skip_spec_newlines
         targets << parse_keeps_target
@@ -3689,11 +4093,15 @@ module Roupe
     private def parse_takes_clause
 
 
+
+
       start = peek.location.start_pos
       block = advance(:spec)
       advance(:spec)
       targets = [parse_term].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",", :spec)
+
 
         skip_spec_newlines
         targets << parse_term
@@ -3702,6 +4110,7 @@ module Roupe
     end
 
     private def parse_keeps_target
+
 
 
       token = peek
@@ -3721,6 +4130,8 @@ module Roupe
     private def parse_loop_clause
 
 
+
+
       start = peek.location.start_pos
       if peek.type == :invariant
         advance(:spec)
@@ -3732,6 +4143,8 @@ module Roupe
 
     # `decreases` of a method or of a loop: its terms, or `trusted`, which says that it ends without a proof
     private def parse_decreases(start)
+
+
 
 
       if peek_second(:spec).type == :trusted
@@ -3746,9 +4159,13 @@ module Roupe
     private def parse_decreases_terms
 
 
+
+
       advance(:spec)
       terms = [parse_term].freeze.dup
+      _remaining_before_loop = remaining
       while accept(:",", :spec)
+
 
         skip_spec_newlines
         terms << parse_term
@@ -3760,6 +4177,7 @@ module Roupe
     private def end_clause
 
 
+
       switch_mode(:expr_beg)
       unless separator?(peek) || peek.type == :eof
         raise expected("a newline after the clause".freeze)
@@ -3769,6 +4187,7 @@ module Roupe
 
     # `@balance`, `from.@balance`, `xs`, `state` and `cart.state` of a model, or `self`
     private def parse_modifies_target
+
 
 
       start = peek.location.start_pos
@@ -3817,6 +4236,8 @@ module Roupe
     private def parse_model
 
 
+
+
       start = peek.location.start_pos
       advance(:expr_end)
       name = expect(:identifier, :expr_end)
@@ -3842,6 +4263,8 @@ module Roupe
 
     # `measure signed(entry :: Entry) → Integer ≜ if entry.kind = :deposit then entry.amount else -entry.amount`
     private def parse_measure
+
+
 
 
       start = peek.location.start_pos
@@ -3879,13 +4302,17 @@ module Roupe
     private def parse_measure_parameters(mode)
 
 
+
+
       parameters = ::Array.new()
       unless peek.type == :"("
         switch_mode(mode)
         return parameters
       end
       advance(:expr_end)
+      _remaining_before_loop = remaining
       until peek.type == :")"
+
 
         parameter_start = peek.location.start_pos
         parameter = expect(:identifier, :expr_end)
@@ -3914,6 +4341,7 @@ module Roupe
     private def unchecked_class?
 
 
+
       token = peek
       unless token.type == :identifier && token.value == "unchecked".freeze
         return false
@@ -3925,6 +4353,7 @@ module Roupe
     # `"predicate"` of a statement of `least predicate`, `"function"` of `least function`, or nil: `least` is a name
     # elsewhere
     private def least_definition
+
 
 
       token = peek
@@ -3940,6 +4369,8 @@ module Roupe
     # `| n ∈ declared ⟹ means(n, n)`, or `least function means(n :: Symbol) → Symbol?` with rules that give its value,
     # as `| n ∈ declared ⟹ means(n) = n`
     private def parse_least(kind)
+
+
 
 
       start = peek.location.start_pos
@@ -3961,7 +4392,9 @@ module Roupe
         return_type = ::Roupe::AST::Types::Bool.new(location: keyword.location)
       end
       rules = ::Array.new()
+      _remaining_before_loop = remaining
       while least_rule?
+
 
         rules << parse_rule(name.value.to_sym, function)
       end
@@ -3978,6 +4411,8 @@ module Roupe
 
     # A rule of a least predicate, `| premises ⟹ means(n, t)`, or of a least function, `| premises ⟹ means(n) = t`
     private def parse_rule(name, function)
+
+
 
 
       skip_newlines
@@ -4019,6 +4454,7 @@ module Roupe
     private def least_rule?
 
 
+
       switch_mode(:expr_beg)
       peek
       state = @token_state
@@ -4031,6 +4467,7 @@ module Roupe
 
     # Whether the line after the term of a measure is `decreases`
     private def measure_decreases?
+
 
 
       switch_mode(:expr_beg)
@@ -4048,13 +4485,17 @@ module Roupe
     private def parse_lemma
 
 
+
+
       start = peek.location.start_pos
       advance(:expr_end)
       name = expect(:identifier, :expr_end)
       parameters = ::Array.new()
       if peek.type == :"("
         advance(:expr_end)
+        _remaining_before_loop = remaining
         until peek.type == :")"
+
 
           parameter_start = peek.location.start_pos
           parameter = expect(:identifier, :expr_end)
@@ -4080,7 +4521,9 @@ module Roupe
       end_pos = previous.location.end_pos
       skip_separators
       contract = ::Array.new()
+      _remaining_before_loop_2 = remaining
       while ::Roupe::Parser::LEMMA_CLAUSES.include?(peek.type)
+
 
         if peek.type == :decreases && peek_second(:spec).type == :trusted
           raise syntax_error("a lemma that calls itself is proved to end, as one that does not could prove what is false: `decreases trusted` is of methods and loops".freeze, peek)
@@ -4108,9 +4551,13 @@ module Roupe
     private def parse_proof_statements(terminators)
 
 
+
+
       skip_separators
       body = ::Array.new()
+      _remaining_before_loop = remaining
       until terminators.include?(peek.type)
+
 
         if peek.type == :eof
           raise expected("`end`".freeze)
@@ -4125,6 +4572,8 @@ module Roupe
     end
 
     private def parse_proof_statement
+
+
 
 
       if peek.type == :assert
@@ -4149,6 +4598,8 @@ module Roupe
     private def parse_proof_let
 
 
+
+
       start = peek.location.start_pos
       advance(:expr_end)
       name = expect(:identifier, :spec)
@@ -4161,6 +4612,7 @@ module Roupe
 
     # `if φ`, or `elsif φ`, and the statements of each case, before the `end`
     private def parse_proof_branches
+
 
 
 
@@ -4183,6 +4635,7 @@ module Roupe
     private def by_statement?
 
 
+
       token = peek
       unless token.type == :identifier && token.value == "by".freeze
         return false
@@ -4196,6 +4649,7 @@ module Roupe
     private def by_after_newlines?
 
 
+
       after = (@source.content.byteslice(peek.location.end_pos, 256) || "".freeze).scrub("".freeze)
       after.match?(/\A\s*by[ \t]+[a-z_][A-Za-z0-9_]*[?!]?\(/)
     end
@@ -4204,11 +4658,14 @@ module Roupe
     private def bare_by
 
 
+
       syntax_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`".freeze, peek)
     end
 
     # The call of `by total_append(s, t)` after the formula of `assert`
     private def parse_lemma_use
+
+
 
 
       advance(:spec)
@@ -4222,6 +4679,8 @@ module Roupe
     private def parse_invariant
 
 
+
+
       start = peek.location.start_pos
       advance(:spec)
       formula = parse_formula
@@ -4233,6 +4692,8 @@ module Roupe
     private def parse_constraint
 
 
+
+
       start = peek.location.start_pos
       advance(:spec)
       formula = parse_formula
@@ -4242,6 +4703,8 @@ module Roupe
 
     # `assert φ`, and `assert φ by total_append(s, t)`
     private def parse_assert
+
+
 
 
       start = peek.location.start_pos
@@ -4263,6 +4726,8 @@ module Roupe
     private def parse_check
 
 
+
+
       start = peek.location.start_pos
       advance(:spec)
       formula = parse_formula
@@ -4281,7 +4746,10 @@ module Roupe
     private def skip_spec_newlines
 
 
+
+      _remaining_before_loop = remaining
       while peek.type == :newline
+
 
         advance(:spec)
       end
@@ -4291,6 +4759,7 @@ module Roupe
     private def advance_operator
 
 
+
       token = advance(:spec)
       skip_spec_newlines
       token
@@ -4298,6 +4767,8 @@ module Roupe
 
     # `φ ⇔ ψ`, which does not chain
     private def parse_formula
+
+
 
 
       start = peek.location.start_pos
@@ -4318,6 +4789,7 @@ module Roupe
 
 
 
+
       start = peek.location.start_pos
       left = parse_disjunction
       unless peek.type == :"⇒"
@@ -4331,9 +4803,13 @@ module Roupe
     private def parse_disjunction
 
 
+
+
       start = peek.location.start_pos
       left = parse_conjunction
+      _remaining_before_loop = remaining
       while peek.type == :"∨"
+
 
         advance_operator
         right = parse_conjunction
@@ -4345,9 +4821,13 @@ module Roupe
     private def parse_conjunction
 
 
+
+
       start = peek.location.start_pos
       left = parse_negation
+      _remaining_before_loop = remaining
       while peek.type == :"∧"
+
 
         advance_operator
         right = parse_negation
@@ -4357,6 +4837,7 @@ module Roupe
     end
 
     private def parse_negation
+
 
 
 
@@ -4373,13 +4854,17 @@ module Roupe
     private def parse_atom
 
 
+
+
       start = peek.location.start_pos
       left = parse_term
       case peek.type
       when :"=", :"≠", :<, :"≤", :>, :"≥"
         operands = [left].freeze.dup
         operators = ::Array.new()
+        _remaining_before_loop = remaining
         while [:"=", :"≠", :<, :"≤", :>, :"≥"].freeze.include?(peek.type)
+
 
           operators << advance_operator.type
           operands << parse_term
@@ -4403,9 +4888,13 @@ module Roupe
     private def parse_term
 
 
+
+
       start = peek.location.start_pos
       left = parse_product
+      _remaining_before_loop = remaining
       while peek.type == :+ || peek.type == :- || peek.type == :"∪"
+
 
         operator = advance_operator.type
         right = parse_product
@@ -4418,9 +4907,13 @@ module Roupe
     private def parse_product
 
 
+
+
       start = peek.location.start_pos
       left = parse_spec_unary
+      _remaining_before_loop = remaining
       while [:*, :/, :%, :"∩"].freeze.include?(peek.type)
+
 
         operator = advance_operator.type
         right = parse_spec_unary
@@ -4430,6 +4923,7 @@ module Roupe
     end
 
     private def parse_spec_unary
+
 
 
 
@@ -4446,9 +4940,13 @@ module Roupe
     private def parse_spec_postfix
 
 
+
+
       start = peek.location.start_pos
       node = parse_spec_primary
+      _remaining_before_loop = remaining
       while true
+
 
         if peek.type == :"." && !binder_end?
           advance(:spec)
@@ -4484,6 +4982,7 @@ module Roupe
     private def binder_end?
 
 
+
       following = peek_second(:spec)
       following.space_before || following.type == :newline || following.type == :eof
     end
@@ -4492,9 +4991,13 @@ module Roupe
     private def parse_spec_arguments
 
 
+
+
       advance_operator
       arguments = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :")"
+
 
         arguments << parse_formula
         skip_spec_newlines
@@ -4508,6 +5011,8 @@ module Roupe
     end
 
     private def parse_spec_primary
+
+
 
 
       start = peek.location.start_pos
@@ -4594,10 +5099,14 @@ module Roupe
     private def parse_spec_sequence
 
 
+
+
       start = peek.location.start_pos
       advance_operator
       elements = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"]"
+
 
         element = parse_term
         skip_spec_newlines
@@ -4618,10 +5127,14 @@ module Roupe
     private def parse_spec_map
 
 
+
+
       start = peek.location.start_pos
       advance_operator
       entries = ::Array.new()
+      _remaining_before_loop = remaining
       until peek.type == :"}"
+
 
         entry_start = peek.location.start_pos
         key = parse_term
@@ -4649,9 +5162,13 @@ module Roupe
     private def parse_spec_set(first, start)
 
 
+
+
       elements = ::Array.new()
       elements << first
+      _remaining_before_loop = remaining
       while accept(:",", :spec)
+
 
         skip_spec_newlines
         elements << parse_term
@@ -4663,6 +5180,8 @@ module Roupe
 
     # `| x ∈ s]` after the term of a comprehension, which reads `x`
     private def parse_comprehension(body, start)
+
+
 
 
       advance(:spec)
@@ -4686,34 +5205,42 @@ module Roupe
     private def parse_quantifier
 
 
+
+
       start = peek.location.start_pos
       kind = (advance(:spec).type == :"∀" ? :forall : :exists)
-      with_scope(false) do
-        binders = parse_binders
-        body = parse_formula
-        ::Roupe::AST::Spec::Quantifier.new(kind: kind, binders: binders, body: body, location: location_from(start))
-      end
+      open_scope(false)
+      binders = parse_binders
+      body = parse_formula
+      close_scope
+      ::Roupe::AST::Spec::Quantifier.new(kind: kind, binders: binders, body: body, location: location_from(start))
     end
 
     # `Σ x ∈ s. t` and `Σ x ∈ s, y ∈ t. u`. The term after `.` extends as far as it can.
     private def parse_sum
 
 
+
+
       start = peek.location.start_pos
       advance(:spec)
-      with_scope(false) do
-        binders = parse_binders
-        body = parse_formula
-        ::Roupe::AST::Spec::Sum.new(binders: binders, body: body, location: location_from(start))
-      end
+      open_scope(false)
+      binders = parse_binders
+      body = parse_formula
+      close_scope
+      ::Roupe::AST::Spec::Sum.new(binders: binders, body: body, location: location_from(start))
     end
 
     # `i ∈ 0...n, x ∈ s. `, whose names are declared in the scope
     private def parse_binders
 
 
+
+
       binders = ::Array.new()
+      _remaining_before_loop = remaining
       while true
+
 
         start = peek.location.start_pos
         name = expect(:identifier, :spec)
@@ -4745,6 +5272,8 @@ module Roupe
     private def parse_spec_if
 
 
+
+
       start = peek.location.start_pos
       advance_operator
       condition = parse_formula
@@ -4763,6 +5292,8 @@ module Roupe
     private def parse_spec_let
 
 
+
+
       start = peek.location.start_pos
       advance(:spec)
       name = expect(:identifier, :spec)
@@ -4772,15 +5303,17 @@ module Roupe
       skip_spec_newlines
       expect(:in, :spec)
       skip_spec_newlines
-      with_scope(false) do
-        declare(name.value.to_sym)
-        body = parse_formula
-        ::Roupe::AST::Spec::Let.new(name: name.value.to_sym, name_location: name.location, value: value, body: body, location: location_from(start))
-      end
+      open_scope(false)
+      declare(name.value.to_sym)
+      body = parse_formula
+      close_scope
+      ::Roupe::AST::Spec::Let.new(name: name.value.to_sym, name_location: name.location, value: value, body: body, location: location_from(start))
     end
 
     # `⟦price <= limit⟧`, whose content is a Ruby expression. `result` in it is the value of the method.
     private def parse_ruby_expression
+
+
 
 
       start = peek.location.start_pos
@@ -4788,7 +5321,9 @@ module Roupe
       outer = @in_ruby_expression
       @in_ruby_expression = true
       begin
-        expression = refusing_heredocs("a heredoc is not in a specification".freeze) { parse_expression }
+        refusal = refuse_heredocs("a heredoc is not in a specification".freeze)
+        expression = parse_expression
+        @heredoc_refusal = (refusal).freeze
       ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
         @in_ruby_expression = outer
       end
