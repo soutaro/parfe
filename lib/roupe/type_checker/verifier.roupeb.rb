@@ -155,6 +155,7 @@ module Roupe
 
 
 
+
       # The most texts of a query that are compared, each with each
       COMPARED_TEXTS = 20
 
@@ -224,6 +225,19 @@ module Roupe
         @given = false
         # Whether the fields that change are all declared
         @changing = false
+        # The names of the values of `data` whose invariants are being proved, which their facts do not say
+        @proving = ::Hash.new()
+      end
+
+      # The invariants of the `data` of the value of the name are proved, and its facts do not say them until `proved`
+      def proving(name); name.freeze
+
+        @proving[name] = true
+      end
+
+      def proved(name); name.freeze
+
+        @proving.delete(name)
       end
 
       # The error of the first proof that Z3 did not run for, or nil: when it did not run, the proofs were not checked,
@@ -301,7 +315,7 @@ module Roupe
             instance_of(@subtyping.literal_class(member).name, value)
           end
         when ::Roupe::TypeChecker::Types::ClassInstance
-          instance_of(member.name, value)
+          ::Roupe::TypeChecker::SMT.conjunction([instance_of(member.name, value), data_invariants_fact(member, value, quantified)].freeze)
         when ::Roupe::TypeChecker::Types::Refinement
           fact = refinement_fact(member, value)
           written = fact && (quantified || !(::Roupe::TypeChecker::SMT.quantified?(fact) || ::Roupe::TypeChecker::SMT.summed?(fact))) ? fact : ::Roupe::TypeChecker::SMT.truth
@@ -317,6 +331,34 @@ module Roupe
         else
           ::Roupe::TypeChecker::SMT.truth
         end
+      end
+
+      # The invariants of a `data` of the value, which hold of each of its values, as `new` and `with` prove them. Without
+      # `quantified`, it leaves out those with quantifiers or sums, which are written for the query with its assertions.
+      private def data_invariants_fact(member, value, quantified)
+
+        definition = @definitions.class_definition(member.name)
+        if definition.nil? || definition.kind != :data || definition.invariants.empty?
+          return ::Roupe::TypeChecker::SMT.truth
+        end
+        if value.is_a?(::Roupe::TypeChecker::SMT::Name) && @proving.key?(value.name)
+          return ::Roupe::TypeChecker::SMT.truth
+        end
+        facts = ::Array.new()
+        definition.invariants.each do |invariant_definition|
+          count = @diagnostics.size
+          scope = ::Roupe::TypeChecker::SpecScope.new(
+            variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: value, type: member), state: ::Roupe::TypeChecker::Locals.empty(@values), post: nil, result: nil,
+            type_context: invariant_definition.type_context, narrowed: {}.freeze
+          )
+          term = formula(invariant_definition.node.formula, scope, ::Roupe::Shared::Table.new())
+          if @diagnostics.size > count
+            @diagnostics.truncate(count)
+          elsif term && (quantified || !(::Roupe::TypeChecker::SMT.quantified?(term) || ::Roupe::TypeChecker::SMT.summed?(term)))
+            facts << term
+          end
+        end
+        ::Roupe::TypeChecker::SMT.conjunction(facts)
       end
 
       # The formula of the refinement about the value, or nil when it cannot be translated, as the errors of the formula
@@ -391,7 +433,7 @@ module Roupe
       private def given?(bound, expected)
 
         if @subtyping.subtype?(bound.type, expected)
-          return true
+          return !written_data?(bound.term, expected) || proved_type?(bound.term, expected)
         end
         names = ::Hash.new()
         ::Roupe::TypeChecker::SMT.names(bound.term, names)
@@ -399,11 +441,34 @@ module Roupe
         unless literal && @subtyping.subtype?(bound.type, ::Roupe::TypeChecker::Types.union(plain_members(expected)))
           return false
         end
-        key = "#{bound.term} :: #{expected}"
+        proved_type?(bound.term, expected)
+      end
+
+      # What the error of a value that is not given says after the types, where the type of the value is the one that
+      # it is given as, and the invariants of a `data` are not proved of it
+      private def unproved_note(bound, expected)
+        @subtyping.subtype?(bound.type, expected) ? ", whose invariants are not proved of the fields written".freeze : "".freeze
+      end
+
+      # Whether Z3 proves the facts of the type of the value, with no other facts
+      private def proved_type?(term, expected)
+
+        key = "#{term} :: #{expected}"
         unless @written.key?(key)
-          @written[key] = prove([].freeze, type_fact(bound.term, expected)).status == :unsat
+          @written[key] = prove([].freeze, type_fact(term, expected)).status == :unsat
         end
         @written.fetch(key)
+      end
+
+      # Whether the value has a value of a `data` with invariants that a formula writes with its fields, as
+      # `Span(1, 0)`, which the invariants are not known of: a lemma that takes it, whose proof reads them, is used
+      # where they are proved of the fields, as of literals
+      private def written_data?(term, expected)
+        functions = ::Hash.new()
+        ::Roupe::TypeChecker::SMT.functions(term, functions)
+        members(expected).any? do |member|
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && invariant_data?(member) && functions.key?("data.#{member.name.join("::".freeze)}")
+        end
       end
 
       # --- Fields
@@ -2192,7 +2257,7 @@ module Roupe
           end
           declared = @definitions.resolve(parameter.type, context)
           unless given?(bound, declared)
-            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
+            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
             return nil
           end
           variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: declared)
@@ -3579,7 +3644,7 @@ module Roupe
           declared = @definitions.resolve(ty, context)
           unless given?(bound, declared)
             unless @subtyping.subtype?(bound.type, ::Roupe::TypeChecker::Types.union(plain_members(declared)))
-              error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`", argument.location)
+              error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
               return nil
             end
             refined << [argument, declared, type_fact(bound.term, declared)].freeze
@@ -3755,7 +3820,7 @@ module Roupe
           end
           expected = ::Roupe::TypeChecker::Types.substitute(declared.parameters.requireds.fetch(index), mapping)
           unless given?(bound, expected)
-            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`", argument.location)
+            error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
           variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: expected)
@@ -3871,7 +3936,7 @@ module Roupe
           end
           expected = ::Roupe::TypeChecker::Types.substitute(field.type, mapping)
           unless given?(bound, expected)
-            error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`", argument.location)
+            error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
           terms << bound.term
@@ -4192,7 +4257,7 @@ module Roupe
         facts = ::Array.new()
         typed.each do |entry|
           value, declared = entry
-          if members(declared).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Refinement) }
+          if members(declared).any? { |member| member.is_a?(::Roupe::TypeChecker::Types::Refinement) || invariant_data?(member) }
             fact = type_fact(value, declared)
             if ::Roupe::TypeChecker::SMT.quantified?(fact) || ::Roupe::TypeChecker::SMT.summed?(fact)
               facts << fact
@@ -4200,6 +4265,14 @@ module Roupe
           end
         end
         facts
+      end
+
+      private def invariant_data?(member)
+        unless member.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return false
+        end
+        definition = @definitions.class_definition(member.name)
+        definition ? definition.kind == :data && !definition.invariants.empty? : false
       end
 
       # The names of the values in the assertions, the applications in them, and the facts of their types

@@ -16058,6 +16058,96 @@ class TypeCheckerTest < Minitest::Test
     ROUPE
   end
 
+  # The invariants of a `data` hold of each of its values, which do not change: `new` and `with` prove them of the
+  # fields of the value that they make, and the facts of a value of the `data` say them
+  def test_invariants_of_data
+    errors = check(<<~ROUPE)
+      data Src(content :: frozen String)
+      end
+
+      data Loc(source :: Src, start_pos :: Integer, end_pos :: Integer)
+        invariant 0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize
+
+        pure def size → Integer
+          ensures result ≥ 0
+          end_pos - start_pos
+        end
+      end
+
+      data Ascending(items :: frozen Array⟨Integer⟩)
+        invariant ∀ i ∈ 1...items.size. items.elements[i - 1] < items.elements[i]
+      end
+
+      data Other(start_pos :: Integer, end_pos :: Integer)
+      end
+
+      module Helper
+        invariant true
+      end
+
+      class User
+        pure def make(source :: Src, a :: Integer, b :: Integer) → Loc
+          requires 0 ≤ a ∧ a ≤ b ∧ b ≤ source.content.bytesize
+          new Loc(source: source, start_pos: a, end_pos: b)
+        end
+
+        pure def empty(source :: Src, a :: Integer) → Loc
+          new Loc(source: source, start_pos: a, end_pos: a)
+        end
+
+        pure def shrink(loc :: Loc) → Loc
+          loc.with(end_pos: loc.start_pos)
+        end
+
+        pure def grow(loc :: Loc) → Loc
+          loc.with(end_pos: loc.end_pos + 1)
+        end
+
+        pure def same(loc :: Loc) → Loc
+          loc.with
+        end
+
+        pure def either(x :: Loc | Other) → Loc | Other
+          x.with(end_pos: 0)
+        end
+
+        pure def first_two(a :: Ascending) → bool
+          requires a.items.size > 1
+          ensures result
+          a.items.fetch(0) < a.items.fetch(1)
+        end
+
+        pure def made → Ascending
+          new Ascending(items: [1, 2, 3])
+        end
+
+        pure def descending → Ascending
+          new Ascending(items: [2, 1])
+        end
+      end
+
+      lemma size_nonnegative(loc :: Loc)
+        ensures loc.end_pos - loc.start_pos ≥ 0
+      end
+
+      lemma used(source :: Src)
+        assert Loc(source, 0, 0).end_pos ≥ 0 by size_nonnegative(Loc(source, 0, 0))
+        assert Loc(source, 1, 0).end_pos - Loc(source, 1, 0).start_pos ≥ 0 by size_nonnegative(Loc(source, 1, 0))
+      end
+    ROUPE
+    assert_equal(
+      [
+        "21:2: an invariant is in the body of a class or a `data`",
+        "31:8: the invariant `0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize` of `Loc` does not hold of the value that `new` makes",
+        "39:4: the invariant `0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize` of `Loc` does not hold of the value that `with` makes",
+        "47:6: `with` of a `data` with invariants is called on a receiver of the `data` only, and not of `Loc | Other`",
+        "61:8: the invariant `∀ i ∈ 1...items.size. items.elements[i - 1] < items.elements[i]` of `Ascending` does not hold of the value that `new` makes",
+        "71:91: `Loc(source, 1, 0)` may not be `Loc`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_refinements_of_parameters
     errors = check(<<~ROUPE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n
