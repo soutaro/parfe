@@ -3501,11 +3501,12 @@ module Roupe
           member = group.find { |candidate| ::Roupe::TypeChecker::Recursions.placeholder(candidate.name) == subject.function }
           member ? ::Roupe::TypeChecker::SMT.apply(::Roupe::TypeChecker::Recursions.placeholder(prefix_name(member.name)), [height].freeze + arguments) : ::Roupe::TypeChecker::SMT.apply(subject.function, arguments)
         when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
           high = subject.high
           set = subject.set
           subject.with(
-            high: high ? prefix_calls(high, group, height) : nil, set: set ? prefix_calls(set, group, height) : nil,
-            body: prefix_calls(subject.body, group, height)
+            low: low ? prefix_calls(low, group, height) : nil, high: high ? prefix_calls(high, group, height) : nil,
+            set: set ? prefix_calls(set, group, height) : nil, body: prefix_calls(subject.body, group, height)
           )
         when ::Roupe::TypeChecker::SMT::Sum
           subject.with(sequence: prefix_calls(subject.sequence, group, height), body: prefix_calls(subject.body, group, height))

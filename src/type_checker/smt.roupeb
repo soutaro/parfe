@@ -456,8 +456,12 @@ module Roupe
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         when Quantifier
+          let low = subject.low
           let high = subject.high
           let set = subject.set
+          if low
+            functions(low, found)
+          end
           if high
             functions(high, found)
           end
@@ -501,8 +505,12 @@ module Roupe
           found << subject.function
           subject.arguments.each { |argument| found.concat(function_list(argument)) }
         when Quantifier
+          let low = subject.low
           let high = subject.high
           let set = subject.set
+          if low
+            found.concat(function_list(low))
+          end
           if high
             found.concat(function_list(high))
           end
@@ -541,9 +549,10 @@ module Roupe
         when Apply
           subject.arguments.any? { |argument| summed?(argument) }
         when Quantifier
+          let low = subject.low
           let high = subject.high
           let set = subject.set
-          (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
+          (low ? summed?(low) : false) || (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
         else
           false
         end
@@ -584,10 +593,17 @@ module Roupe
           end
           new Substituted(term: replaced, origins: origins)
         when Quantifier
-          # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          # The variable of a quantifier is its own in its body, and not in its ends
           let origins = new Array⟨[frozen String, frozen String]⟩()
+          let low = subject.low
           let high = subject.high
           let set = subject.set
+          var low_term = nil :: term?
+          if low
+            let inner = substituted(low, variable, value)
+            origins.concat(inner.origins)
+            low_term = inner.term
+          end
           var high_term = nil :: term?
           if high
             let inner = substituted(high, variable, value)
@@ -606,7 +622,7 @@ module Roupe
             origins.concat(inner.origins)
             body = inner.term
           end
-          new Substituted(term: subject.with(high: high_term, set: set_term, body: body), origins: origins)
+          new Substituted(term: subject.with(low: low_term, high: high_term, set: set_term, body: body), origins: origins)
         when Sum
           let origins = new Array⟨[frozen String, frozen String]⟩()
           let sequence = substituted(subject.sequence, variable, value)

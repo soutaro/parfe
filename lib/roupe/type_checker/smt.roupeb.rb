@@ -456,8 +456,12 @@ module Roupe
           found[subject.function] = true
           subject.arguments.each { |argument| functions(argument, found) }
         when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
           high = subject.high
           set = subject.set
+          if low
+            functions(low, found)
+          end
           if high
             functions(high, found)
           end
@@ -501,8 +505,12 @@ module Roupe
           found << subject.function
           subject.arguments.each { |argument| found.concat(function_list(argument)) }
         when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
           high = subject.high
           set = subject.set
+          if low
+            found.concat(function_list(low))
+          end
           if high
             found.concat(function_list(high))
           end
@@ -541,9 +549,10 @@ module Roupe
         when ::Roupe::TypeChecker::SMT::Apply
           subject.arguments.any? { |argument| summed?(argument) }
         when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
           high = subject.high
           set = subject.set
-          (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
+          (low ? summed?(low) : false) || (high ? summed?(high) : false) || (set ? summed?(set) : false) || summed?(subject.body)
         else
           false
         end
@@ -584,10 +593,17 @@ module Roupe
           end
           ::Roupe::TypeChecker::SMT::Substituted.new(term: replaced, origins: origins)
         when ::Roupe::TypeChecker::SMT::Quantifier
-          # The variable of a quantifier is its own in its body. Its low end is a number, which has no variable.
+          # The variable of a quantifier is its own in its body, and not in its ends
           origins = ::Array.new()
+          low = subject.low
           high = subject.high
           set = subject.set
+          low_term = nil
+          if low
+            inner = substituted(low, variable, value)
+            origins.concat(inner.origins)
+            low_term = inner.term
+          end
           high_term = nil
           if high
             inner = substituted(high, variable, value)
@@ -606,7 +622,7 @@ module Roupe
             origins.concat(inner.origins)
             body = inner.term
           end
-          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject.with(high: high_term, set: set_term, body: body), origins: origins)
+          ::Roupe::TypeChecker::SMT::Substituted.new(term: subject.with(low: low_term, high: high_term, set: set_term, body: body), origins: origins)
         when ::Roupe::TypeChecker::SMT::Sum
           origins = ::Array.new()
           sequence = substituted(subject.sequence, variable, value)

@@ -10616,6 +10616,35 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The ends of the range of a quantifier in the term of a measure that calls itself are written with the arguments of
+  # each call, as the rest of the term is
+  def test_recursive_measures_with_quantifiers_of_ranges
+    assert_errors(
+      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 44364, s[1] = 44363"],
+      <<~ROUPE
+        # The elements of `s` from `i` are each at most those after it
+        measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
+          i ≥ s.size ∨ ((∀ k ∈ i...s.size. s[i] ≤ s[k]) ∧ sorted_from(s, i + 1))
+          decreases s.size - i
+
+        lemma first_two(s :: seq⟨Integer⟩)
+          requires s.size > 1 ∧ sorted_from(s, 0)
+          ensures  s[0] ≤ s[1]
+        end
+
+        lemma second_two(s :: seq⟨Integer⟩)
+          requires s.size > 2 ∧ sorted_from(s, 0)
+          ensures  s[1] ≤ s[2]
+        end
+
+        lemma unsorted(s :: seq⟨Integer⟩)
+          requires s.size > 1 ∧ sorted_from(s, 1)
+          ensures  s[0] ≤ s[1]
+        end
+      ROUPE
+    )
+  end
+
   # A measure that reads the state is a function of each state, and a call whose `decreases` is a number is unfolded
   # to its end, whatever its other arguments
   def test_recursive_measures_of_states
