@@ -40,12 +40,22 @@ module Roupe
 
 
 
+    # The text of the source between the offsets
+
+
+    # The 1-origin number of the line of the start
 
 
 
+    # The 0-origin column of the start, counted in bytes
 
 
 
+    # The 1-origin number of the line of the end
+
+
+
+    # The 0-origin column of the end, counted in bytes
 
 
 
