@@ -351,6 +351,76 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A method with a formula and without parameters is read of a value of a union as a field is, where each other class
+  # has a field, a reader, or such a method of its name: in the code, in the blocks that a formula says, and in the
+  # contracts and the invariants, its value is that of the class of the object
+  def test_formulas_common_to_a_union
+    assert_errors(
+      [
+        "26:8: the invariant `hard ⇔ ∃ part ∈ parts.elements. part.hard` of `Concat` does not hold of the value that `new` makes, when hard = false",
+        "36:4: the postcondition `result ⇔ ¬d.hard` of `negated` does not hold, when result = true, d.hard = true",
+        "51:25: `wide` of `doc` is not a reader, a field of `data`, or a method with a formula",
+        "52:6: `wide` is not a method of `Text`"
+      ],
+      <<~ROUPE
+        data Text(text :: frozen String, hard :: bool)
+        end
+
+        data Line(kind :: :hard | :soft)
+          pure def hard → bool ≜ kind = :hard
+            kind == :hard
+          end
+
+          pure def wide(n :: Integer) → bool ≜ n > 1
+            n > 1
+          end
+        end
+
+        type doc = Line | Text
+
+        data Concat(parts :: frozen Array⟨doc⟩, hard :: bool)
+          invariant hard ⇔ ∃ part ∈ parts.elements. part.hard
+        end
+
+        class Reader
+          pure def concat(parts :: frozen Array⟨doc⟩) → Concat
+            new Concat(parts: parts, hard: parts.any? { |part| part.hard })
+          end
+
+          pure def wrong(parts :: frozen Array⟨doc⟩) → Concat
+            new Concat(parts: parts, hard: parts.any? { |part| !part.hard })
+          end
+
+          pure def read(d :: doc) → bool
+            ensures result ⇔ d.hard
+            d.hard
+          end
+
+          pure def negated(d :: doc) → bool
+            ensures result ⇔ ¬d.hard
+            d.hard
+          end
+
+          pure def known → bool
+            ensures result
+            read(new Line(kind: :hard))
+          end
+
+          pure def soft → bool
+            ensures ¬result
+            let d = new Line(kind: :soft) :: doc
+            d.hard
+          end
+
+          pure def wide(d :: doc) → bool
+            ensures result ⇔ d.wide
+            d.wide
+          end
+        end
+      ROUPE
+    )
+  end
+
   # Two aliases that name themselves in their type arguments are compared as far as they are read: where the subtyping
   # of the same two types is met again, it holds
   def test_subtyping_of_recursive_aliases

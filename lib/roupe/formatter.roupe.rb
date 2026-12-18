@@ -29,7 +29,7 @@ module Roupe
       end
 
       # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      ::Roupe::Formatter::Doc::Line = ::Data.define(:kind, :hard); class ::Roupe::Formatter::Doc::Line
+      ::Roupe::Formatter::Doc::Line = ::Data.define(:kind); class ::Roupe::Formatter::Doc::Line
 
       end
 
@@ -54,8 +54,7 @@ module Roupe
       end
 
       # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines, :hard); class ::Roupe::Formatter::Doc::Heredoc; def initialize(opening:, identifier:, lines:, hard:) = super(opening: opening.freeze, identifier: identifier.freeze, lines: lines.freeze, hard: hard)
-
+      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines); class ::Roupe::Formatter::Doc::Heredoc; def initialize(opening:, identifier:, lines:) = super(opening: opening.freeze, identifier: identifier.freeze, lines: lines.freeze)
 
 
 

@@ -4249,7 +4249,7 @@ module Roupe
           )
         end
         # A reader that each class has, as a field of `data`, gives the value of the class of the object
-        common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value) : nil
+        common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location) : nil
         typed.with(locals: changed.locals, value: common ? common.term : nil)
       end
 
