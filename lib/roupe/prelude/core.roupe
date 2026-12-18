@@ -264,7 +264,10 @@ extern
       ensures result = size
     pure def bytesize → Integer
       ensures result ≥ size
+    # The bytes from `start`, of an offset from the end where it is negative, at most `length` of them, or nil where
+    # `start` is not within the string or `length` is negative
     pure def byteslice(start :: Integer, length :: Integer) → fresh String?
+      ensures 0 ≤ start ∧ start ≤ bytesize ∧ length ≥ 0 ⇒ result ≠ nil
     # The byte offset where the substring is first at `offset` or after it, of an `offset` from the end where it is
     # negative. An `offset` that is not where a character begins raises `IndexError`.
     pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?

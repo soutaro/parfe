@@ -1115,7 +1115,7 @@ module Roupe
           entry: locals,
           footprint: declared_modifies(node, definition, locals),
           initializer: node.name == :initialize,
-          invariants: node.singleton ? [].freeze : definition.invariants,
+          invariants: node.singleton || definition.kind == :data ? [].freeze : definition.invariants,
           subclass_invariants: node.singleton ? ([].freeze) : subclass_invariants(definition),
           constraints: constrained?(found) ? class_constraints(definition.self_type) : [].freeze,
           type_context: found.type_context || ::Roupe::TypeChecker::TypeContext.new(scopes: context.scopes, variables: variables),
@@ -4223,7 +4223,15 @@ module Roupe
             chosen, receiver, receiver_type, receiver_value, arguments, values, narrowed, called.entry, name_location, locals, context, true, called.block,
             unknown_return?(called, chosen), call: location, inferred: called.type_arguments, argument_types: called.argument_types
           )
-          return fresh_result(contracted, chosen.overloads.fetch(0).return_type)
+          returned = fresh_result(contracted, chosen.overloads.fetch(0).return_type)
+          if name == :with && owner && owner.kind == :data && receiver_value
+            return copied_data(owner, receiver_value, arguments, values, returned, location)
+          end
+          return returned
+        end
+        # The value that `with` makes is proved of the invariants of its `data`, of one `data` at a time
+        if name == :with && found.any? { |_, member_found| data_with_invariants?(member_found.method.owner) }
+          error("`with` of a `data` with invariants is called on a receiver of the `data` only, and not of `#{receiver_type}`", name_location)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
         # of them changes is not known after it, as their postconditions are not
@@ -5645,6 +5653,7 @@ module Roupe
             end
           end
         end
+        check_data_invariants(definition, bound, current, "new".freeze, location)
         current = initialized(method, bound, parameters, pre, current, location, context)
         # An exception leaves `initialize` without its postconditions
         current = call_exits(method, bound, parameters, pre, current, location, context, true)
@@ -6094,7 +6103,7 @@ module Roupe
       private def check_contract(definition, method, other, prefix, location, types)
         # A method of the class is called on the class, which has no invariants and no constraints
         self_type = method.singleton ? ::Roupe::TypeChecker::Types::ClassSingleton.new(name: definition.name) : definition.self_type
-        invariants = method.singleton ? ([].freeze) : definition.invariants
+        invariants = method.singleton || definition.kind == :data ? ([].freeze) : definition.invariants
         if pure_call?(other, self_type) && !pure_call?(method, self_type)
           error("#{prefix}: it is not `pure`, which the parent is", location)
           return
@@ -6811,19 +6820,74 @@ module Roupe
         current
       end
 
-      # An invariant in a class body is read once, which reports its errors
+      # An invariant in a class body or in a `data` is read once, which reports its errors. That of a `data` holds of
+      # every value of the `data`, as the values do not change: `new` and `with` prove it of the values that they make.
       private def check_invariant_formula(node, context)
         class_name = context.class_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
-        unless definition && definition.kind == :class
-          error("an invariant is in the body of a class".freeze, node.location)
+        unless definition && (definition.kind == :class || definition.kind == :data)
+          error("an invariant is in the body of a class or a `data`".freeze, node.location)
           return
         end
         state = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: @values.fresh("self".freeze, definition.self_type), owner: definition.name)
         types = type_context(context)
-        if translate(node.formula, state_scope(state, types), ::Roupe::Shared::Table.new(), true)
+        if translate(node.formula, state_scope(state, types), ::Roupe::Shared::Table.new(), true) && definition.kind == :class
           check_inherited_invariant(node, definition, types)
         end
+      end
+
+      # The invariants of a `data` hold of the value that `new` or `with` makes, with the values of its fields where
+      # it is made. The facts of the value do not say them until they are proved.
+      private def check_data_invariants(definition, bound, locals, maker, location)
+        if definition.kind != :data || definition.invariants.empty?
+          return
+        end
+        object = bound.term
+        name = object.is_a?(::Roupe::TypeChecker::SMT::Name) ? object.name : nil
+        if name
+          @verifier.proving(name)
+        end
+        definition.invariants.each do |invariant_definition|
+          formula = invariant_definition.node.formula
+          scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: bound, state: locals, post: nil, result: nil, type_context: invariant_definition.type_context, narrowed: {}.freeze)
+          message = "the invariant `#{text_of(formula)}` of `#{definition.name.join("::".freeze)}` does not hold of the value that `#{maker}` makes"
+          prove_formula(locals, formula, scope, message, location)
+        end
+        if name
+          @verifier.proved(name)
+        end
+      end
+
+      private def data_with_invariants?(name); name.freeze
+        definition = @definitions.class_definition(name)
+        definition ? definition.kind == :data && !definition.invariants.empty? : false
+      end
+
+      # The value that `with` of a `data` makes has the fields that the call gives and those of the receiver for the
+      # others, of which the invariants of the `data` are proved
+      private def copied_data(definition, receiver, arguments, values, copy, location)
+        copy_type = copy.type
+        unless copy_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return copy
+        end
+        object = copy.value || ::Roupe::TypeChecker::SMT.named(@values.fresh("with".freeze, copy_type))
+        last = arguments[-1]
+        elements = last.is_a?(::Roupe::AST::KeywordHashNode) ? last.elements : ([].freeze)
+        # The fields that `**options` gives are not known
+        named = elements.all? { |element| element.is_a?(::Roupe::AST::AssocNode) && element.key.is_a?(::Roupe::AST::SymbolNode) }
+        current = copy.locals
+        definition.fields.each do |data_field|
+          field = @verifier.accessor(copy_type, data_field.name)
+          if field && named
+            given = elements.any? { |element| element.is_a?(::Roupe::AST::AssocNode) && element.key.is_a?(::Roupe::AST::SymbolNode) && element.key.value == data_field.name }
+            value = given ? values[data_field.name] : current.read(field.family, receiver)
+            if value
+              current = current.assume(::Roupe::TypeChecker::SMT.equality(current.read(field.family, object), value))
+            end
+          end
+        end
+        check_data_invariants(definition, ::Roupe::TypeChecker::Bound.new(term: object, type: copy_type), current, "with".freeze, location)
+        copy.with(locals: current, value: object)
       end
 
       # The methods that the class inherits keep the invariant by their contracts, as they keep a constraint: their bodies

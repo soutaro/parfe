@@ -300,7 +300,7 @@ class LexerTest < Minitest::Test
     integer = tokens[3]
     assert_equal :constant, integer.type
     assert_equal [10, 17], [integer.location.start_pos, integer.location.end_pos]
-    assert_equal [1, 8], [integer.location.start_line, integer.location.start_column]
+    assert_equal [1, 10], [integer.location.start_line, integer.location.start_column]
 
     ivar = tokens[5]
     assert_equal :ivar, ivar.type

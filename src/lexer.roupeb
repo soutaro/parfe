@@ -268,15 +268,13 @@ module Roupe
     private def make_token(ty :: Symbol, start :: Integer where start ≥ 0, space :: bool) → Token
       modifies self
       @last_type = ty
-      new ::Roupe::Token(
-        type: ty,
-        value: @source.slice(start, @scanner.pos),
-        location: location(start, @scanner.pos),
-        space_before: space
-      )
+      let token_location = location(start, @scanner.pos)
+      new ::Roupe::Token(type: ty, value: token_location.text, location: token_location, space_before: space)
     end
 
     private def location(start_pos :: Integer where start_pos ≥ 0, end_pos :: Integer where end_pos ≥ 0) → Location
+      # The offsets come from the tokens in their order, which the proofs do not follow
+      check! start_pos ≤ end_pos ∧ end_pos ≤ @source.content.bytesize
       new ::Roupe::Location(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
@@ -693,12 +691,8 @@ module Roupe
           @frames.pop
           @scanner.pos = frame.resume_pos
           @last_type = :string_end
-          return new ::Roupe::Token(
-            type: :string_end,
-            value: @source.slice(frame.body_start, name_end),
-            location: location(frame.body_start, name_end),
-            space_before: false
-          )
+          let name_location = location(frame.body_start, name_end)
+          return new ::Roupe::Token(type: :string_end, value: name_location.text, location: name_location, space_before: false)
         end
       end
       if @scanner.eos?

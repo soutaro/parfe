@@ -25,8 +25,7 @@ module Roupe
     end
 
     def column(pos)
-      start = line_starts.fetch(line(pos) - 1)
-      slice(start, pos).length
+      pos - line_starts.fetch(line(pos) - 1)
     end
 
     def slice(start_pos, end_pos)

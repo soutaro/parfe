@@ -15,25 +15,26 @@ module Roupe
 
 
     # The 1-origin number of the line of the byte offset: the line begins at the offset or before it, and the next line
-    # after it. It is 0 of a negative offset.
+    # after it
 
 
 
 
 
-
-    # The 0-origin column of the byte offset, counted in characters
-
+    # The 0-origin column of the byte offset, counted in bytes
 
 
-    # The text between two byte offsets
+
+    # The text between two byte offsets of the source
+
 
 
 
   end
 
-  # Byte offsets in the source, which are not negative
+  # Byte offsets in the source, from the start to the end, which is not after the end of the source
   ::Roupe::Location = ::Data.define(:source, :start_pos, :end_pos); class ::Roupe::Location
+
 
 
 

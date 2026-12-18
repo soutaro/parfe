@@ -268,15 +268,13 @@ module Roupe
     private def make_token(ty, start, space)
 
       @last_type = ty
-      ::Roupe::Token.new(
-        type: ty,
-        value: @source.slice(start, @scanner.pos),
-        location: location(start, @scanner.pos),
-        space_before: space
-      )
+      token_location = location(start, @scanner.pos)
+      ::Roupe::Token.new(type: ty, value: token_location.text, location: token_location, space_before: space)
     end
 
     private def location(start_pos, end_pos)
+      # The offsets come from the tokens in their order, which the proofs do not follow
+      raise "check! failed: start_pos ≤ end_pos ∧ end_pos ≤ @source.content.bytesize" unless ((start_pos <= end_pos) && (end_pos <= @source.content.bytesize))
       ::Roupe::Location.new(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 
@@ -693,12 +691,8 @@ module Roupe
           @frames.pop
           @scanner.pos = frame.resume_pos
           @last_type = :string_end
-          return ::Roupe::Token.new(
-            type: :string_end,
-            value: @source.slice(frame.body_start, name_end),
-            location: location(frame.body_start, name_end),
-            space_before: false
-          )
+          name_location = location(frame.body_start, name_end)
+          return ::Roupe::Token.new(type: :string_end, value: name_location.text, location: name_location, space_before: false)
         end
       end
       if @scanner.eos?
