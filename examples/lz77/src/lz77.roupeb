@@ -58,11 +58,11 @@ module LZ77
     end
   end
 
-  # The fewest tokens of the last bytes, with those of one more byte after them
-  lemma rests_snoc(rests :: seq⟨Integer⟩, s :: seq⟨Integer⟩, n :: Integer, cost :: Integer)
-    requires ∀ k ∈ 0...rests.size. rests[k] = rest(s, n - k)
-    requires cost = rest(s, n - rests.size)
-    ensures  ∀ k ∈ 0...rests.size + 1. (rests + [cost])[k] = rest(s, n - k)
+  # The numbers of the tokens of `parse` of the last bytes, with that of one more byte after them
+  lemma sizes_snoc(sizes :: seq⟨Integer⟩, s :: seq⟨Integer⟩, n :: Integer, size :: Integer)
+    requires ∀ k ∈ 0...sizes.size. sizes[k] = parse(s, n - k).size
+    requires size = parse(s, n - sizes.size).size
+    ensures  ∀ k ∈ 0...sizes.size + 1. (sizes + [size])[k] = parse(s, n - k).size
   end
 
   # A token that fits after tokens that decode to the first bytes of `s` decodes to the next bytes
@@ -78,11 +78,11 @@ module LZ77
     end
   end
 
-  # Tokens that decode to bytes that `s` begins with, and the fewest tokens of the rest of `s`, are as many as the
-  # fewest tokens of `s` or more
+  # Tokens that decode to bytes that `s` begins with, and the tokens of `parse` of the rest of `s`, are as many as the
+  # tokens of `parse` of `s` or more
   lemma fewest_prefix(tokens :: seq⟨token⟩, p :: seq⟨Integer⟩, s :: seq⟨Integer⟩)
     requires  decoded(tokens) = p ∧ p ⊑ s
-    ensures   tokens.size + rest(s, p.size) ≥ rest(s, 0)
+    ensures   tokens.size + parse(s, p.size).size ≥ parse(s, 0).size
     decreases decoded(tokens)
     if tokens.size > 0
       let ts = tokens.first(tokens.size - 1)
@@ -94,8 +94,8 @@ module LZ77
         if t is Literal
           assert q + [t.byte] = p
           assert q ⊑ s ∧ s[q.size] = t.byte by prefix_of_snoc(q, t.byte, s)
-          assert ts.size + rest(s, q.size) ≥ rest(s, 0) by fewest_prefix(ts, q, s)
-          assert rest(s, q.size) ≤ rest(s, p.size) + 1 by literal_step(s, q.size)
+          assert ts.size + parse(s, q.size).size ≥ parse(s, 0).size by fewest_prefix(ts, q, s)
+          assert parse(s, q.size).size ≤ parse(s, p.size).size + 1 by literal_step(s, q.size)
         end
         if t is Copy
           assert t.distance ≤ q.size ∧ copied(q, t.distance, t.length) = p
@@ -105,47 +105,104 @@ module LZ77
             p.size = q.size + t.length
             by copied_prefix(q, t.distance, t.length, s)
           assert copyable(s, q.size, t.length, 1) by copyable_at(s, q.size, t.length, 1, t.distance)
-          assert ts.size + rest(s, q.size) ≥ rest(s, 0) by fewest_prefix(ts, q, s)
-          assert rest(s, q.size) ≤ rest(s, p.size) + 1 by copy_step(s, q.size, t.length)
+          assert ts.size + parse(s, q.size).size ≥ parse(s, 0).size by fewest_prefix(ts, q, s)
+          assert parse(s, q.size).size ≤ parse(s, p.size).size + 1 by copy_step(s, q.size, t.length)
         end
       end
     end
   end
 
   lemma fewest(tokens, s)
-    assert tokens.size + rest(s, s.size) ≥ rest(s, 0) by fewest_prefix(tokens, s, s)
+    assert tokens.size + parse(s, s.size).size ≥ parse(s, 0).size by fewest_prefix(tokens, s, s)
   end
 
   # A byte as it is can be the first token of the bytes from `i`
   lemma literal_step(s :: seq⟨Integer⟩, i :: Integer)
     requires 0 ≤ i < s.size
-    ensures  rest(s, i) ≤ rest(s, i + 1) + 1
-    assert rest_from(s, i, 258) ≤ rest(s, i + 1) + 1 by literal_from(s, i, 258)
+    ensures  parse(s, i).size ≤ parse(s, i + 1).size + 1
+    assert parse_from(s, i, 258).size ≤ parse(s, i + 1).size + 1 by literal_from(s, i, 258)
   end
 
   lemma literal_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
     requires  0 ≤ i < s.size ∧ 2 ≤ l
-    ensures   rest_from(s, i, l) ≤ rest(s, i + 1) + 1
+    ensures   parse_from(s, i, l).size ≤ parse(s, i + 1).size + 1
     decreases l
     if l ≥ 3
-      assert rest_from(s, i, l - 1) ≤ rest(s, i + 1) + 1 by literal_from(s, i, l - 1)
+      assert parse_from(s, i, l - 1).size ≤ parse(s, i + 1).size + 1 by literal_from(s, i, l - 1)
     end
   end
 
   # A copy of `l` bytes that can be the first token of the bytes from `i`
   lemma copy_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
     requires copyable(s, i, l, 1)
-    ensures  rest(s, i) ≤ rest(s, i + l) + 1
-    assert rest_from(s, i, 258) ≤ rest(s, i + l) + 1 by copy_from(s, i, 258, l)
+    ensures  parse(s, i).size ≤ parse(s, i + l).size + 1
+    assert parse_from(s, i, 258).size ≤ parse(s, i + l).size + 1 by copy_from(s, i, 258, l)
   end
 
   lemma copy_from(s :: seq⟨Integer⟩, i :: Integer, m :: Integer, l :: Integer)
     requires  l ≤ m ≤ 258 ∧ copyable(s, i, l, 1)
-    ensures   rest_from(s, i, m) ≤ rest(s, i + l) + 1
+    ensures   parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
     decreases m - l
     if m > l
-      assert rest_from(s, i, m - 1) ≤ rest(s, i + l) + 1 by copy_from(s, i, m - 1, l)
+      assert parse_from(s, i, m - 1).size ≤ parse(s, i + l).size + 1 by copy_from(s, i, m - 1, l)
     end
+  end
+
+  # The nearest distance of a copy repeats the bytes
+  lemma nearest_repeats(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, d :: Integer)
+    requires  copyable(s, i, l, d)
+    ensures   d ≤ nearest(s, i, l, d) ≤ i ∧
+      nearest(s, i, l, d) ≤ 32768 ∧
+      repeats(s, i, nearest(s, i, l, d), i + l)
+    decreases i - d
+    if ¬repeats(s, i, d, i + l)
+      assert d + 1 ≤ nearest(s, i, l, d + 1) ≤ i ∧
+        nearest(s, i, l, d + 1) ≤ 32768 ∧
+        repeats(s, i, nearest(s, i, l, d + 1), i + l)
+        by nearest_repeats(s, i, l, d + 1)
+    end
+  end
+
+  # `parse_from(s, i, l)` is `t` and the tokens of `parse` of the bytes after it
+  measure leads(s :: seq⟨Integer⟩, i :: Integer, t :: token, l :: Integer) → bool ≜
+    [t] + parse(s, i + t.length) = parse_from(s, i, l)
+
+  # The first token of `parse_from` fits, and the tokens of `parse` of the bytes after it follow
+  lemma parse_from_step(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
+    requires  0 ≤ i < s.size ∧ 2 ≤ l ≤ 258
+    ensures   leads(s, i, parse_from(s, i, l)[0], l)
+    ensures   fits(s, i, parse_from(s, i, l)[0]) ∧ parse_from(s, i, l)[0].length ≥ 1
+    decreases l
+    if l ≥ 3
+      if copyable(s, i, l, 1) ∧ parse(s, i + l).size + 1 ≤ parse_from(s, i, l - 1).size
+        assert 1 ≤ nearest(s, i, l, 1) ≤ i ∧ repeats(s, i, nearest(s, i, l, 1), i + l)
+          by nearest_repeats(s, i, l, 1)
+      else
+        assert leads(s, i, parse_from(s, i, l - 1)[0], l - 1) ∧
+          fits(s, i, parse_from(s, i, l - 1)[0]) ∧
+          parse_from(s, i, l - 1)[0].length ≥ 1
+          by parse_from_step(s, i, l - 1)
+      end
+    end
+  end
+
+  # Tokens that decode to the first bytes of `s`, and the tokens of `parse` of the rest, decode to `s`
+  lemma decoded_parse(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer)
+    requires  0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i)
+    ensures   decoded(tokens + parse(s, i)) = s
+    decreases s.size - i
+    if i < s.size
+      let t = parse_from(s, i, 258)[0]
+      assert leads(s, i, t, 258) ∧ fits(s, i, t) ∧ t.length ≥ 1 by parse_from_step(s, i, 258)
+      assert decoded(tokens + [t]) = s.first(i + t.length) by decoded_step(tokens, s, i, t)
+      assert decoded(tokens + [t] + parse(s, i + t.length)) = s
+        by decoded_parse(tokens + [t], s, i + t.length)
+      assert tokens + parse(s, i) = tokens + [t] + parse(s, i + t.length)
+    end
+  end
+
+  lemma parsed(s)
+    assert decoded([] + parse(s, 0)) = s by decoded_parse([], s, 0)
   end
 
   # The bytes that repeat at a distance can be copied at that distance, or a nearer one
@@ -181,101 +238,78 @@ module LZ77
 
   def self.compress(bytes)
     let n = bytes.size
-    let rests = fewest_rests(bytes)
+    let sizes = parse_sizes(bytes)
     let tokens = new Array⟨token⟩
     var position = 0
     while position < n
-      invariant 0 ≤ position ≤ n
-      invariant decoded(tokens.elements) = bytes.elements.first(position)
-      invariant tokens.size + rest(bytes.elements, position) = rest(bytes.elements, 0)
+      invariant 0 ≤ position
       invariant tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)
       decreases n - position
-      let token = pick(bytes, position, rests)
-      assert decoded(tokens.elements + [token]) = bytes.elements.first(position + token.length)
-        by decoded_step(tokens.elements, bytes.elements, position, token)
+      let token = pick(bytes, position, sizes)
       tokens << token
       position += token.length
     end
-    assert bytes.elements.first(n) = bytes.elements
     tokens
   end
 
-  # The fewest tokens of the last `k` bytes, at `k`
-  private def self.fewest_rests(bytes :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
+  # The numbers of the tokens of `parse` of the last `k` bytes, at `k`
+  private def self.parse_sizes(bytes :: frozen Array⟨Integer⟩) → frozen Array⟨Integer⟩
     requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
     ensures  result.size = bytes.size + 1
-    ensures  ∀ k ∈ 0...result.size. result.elements[k] = rest(bytes.elements, bytes.size - k)
+    ensures  ∀ k ∈ 0...result.size. result.elements[k] = parse(bytes.elements, bytes.size - k).size
     let n = bytes.size
-    let rests = new Array⟨Integer⟩
-    rests << 0
+    let sizes = new Array⟨Integer⟩
+    sizes << 0
     var i = n
     while i > 0
-      invariant 0 ≤ i ≤ n ∧ rests.size = n - i + 1
-      invariant ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, n - k)
+      invariant 0 ≤ i ≤ n ∧ sizes.size = n - i + 1
+      invariant ∀ k ∈ 0...sizes.size. sizes.elements[k] = parse(bytes.elements, n - k).size
       decreases i
       i -= 1
-      let cost = fewest_at(bytes, i, rests)
-      assert ∀ k ∈ 0...rests.size + 1. (rests.elements + [cost])[k] = rest(bytes.elements, n - k)
-        by rests_snoc(rests.elements, bytes.elements, n, cost)
-      rests << cost
+      let token = pick(bytes, i, sizes)
+      let size = sizes.fetch(n - i - token.length) + 1
+      assert ∀ k ∈ 0...sizes.size + 1.
+        (sizes.elements + [size])[k] = parse(bytes.elements, n - k).size
+        by sizes_snoc(sizes.elements, bytes.elements, n, size)
+      sizes << size
     end
-    rests.dup
+    sizes.dup
   end
 
-  # The fewest tokens of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
-  private def self.fewest_at(
-    bytes :: frozen Array⟨Integer⟩,
-    i :: Integer,
-    rests :: view Array⟨Integer⟩
-  ) → Integer
-    requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ rests.size
-    requires ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, bytes.size - k)
-    ensures  result = rest(bytes.elements, i)
-    let n = bytes.size
-    var cost = rests.fetch(n - i - 1) + 1
-    assert rest_from(bytes.elements, i, 258) ≤ cost by literal_from(bytes.elements, i, 258)
-    var length = 258
-    while length >= 3
-      invariant 2 ≤ length ≤ 258
-      invariant cost ≤ rest(bytes.elements, i + 1) + 1
-      invariant min(cost, rest_from(bytes.elements, i, length)) = rest(bytes.elements, i)
-      decreases length
-      if i + length <= n && find(bytes, i, length)
-        let copy_cost = rests.fetch(n - i - length) + 1
-        cost = copy_cost if copy_cost < cost
-      end
-      length -= 1
-    end
-    cost
-  end
-
-  # The first token of `parse` of the bytes from `i`, of the fewest tokens of the last `k` bytes at `k` of `rests`
+  # The first token of `parse` of the bytes from `i`, of the numbers of the tokens of `parse` of the last `k` bytes at `k`
+  # of `sizes`
   private def self.pick(
     bytes :: frozen Array⟨Integer⟩,
     i :: Integer,
-    rests :: view Array⟨Integer⟩
+    sizes :: view Array⟨Integer⟩
   ) → token
-    requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ rests.size
-    requires ∀ k ∈ 0...rests.size. rests.elements[k] = rest(bytes.elements, bytes.size - k)
+    requires 0 ≤ i < bytes.size ∧ bytes.size - i ≤ sizes.size
+    requires ∀ k ∈ 0...sizes.size. sizes.elements[k] = parse(bytes.elements, bytes.size - k).size
     requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
     ensures  parse(bytes.elements, i) = [result] + parse(bytes.elements, i + result.length)
-    ensures  fits(bytes.elements, i, result) ∧
-      rest(bytes.elements, i) = rest(bytes.elements, i + result.length) + 1
+    ensures  i + result.length ≤ bytes.size
     let n = bytes.size
-    let fewest = rests.fetch(n - i)
-    var length = 258
-    while length >= 3
-      invariant 2 ≤ length ≤ 258
-      invariant parse_from(bytes.elements, i, length) = parse(bytes.elements, i)
-      invariant rest_from(bytes.elements, i, length) = rest(bytes.elements, i)
-      decreases length
-      if i + length <= n && rests.fetch(n - i - length) + 1 == fewest
-        let distance = find(bytes, i, length)
-        return new Copy(distance: distance, length: length) if distance
+    var choice = (new Literal(byte: bytes.fetch(i))) :: token
+    var size = sizes.fetch(n - i - 1) + 1
+    var length = 3
+    while length <= 258
+      invariant 3 ≤ length ≤ 259 ∧ i + choice.length ≤ n
+      invariant leads(bytes.elements, i, choice, length - 1)
+      invariant size = parse_from(bytes.elements, i, length - 1).size
+      decreases 259 - length
+      if i + length <= n
+        let copy_size = sizes.fetch(n - i - length) + 1
+        if copy_size <= size
+          let distance = find(bytes, i, length)
+          if distance
+            choice = new Copy(distance: distance, length: length)
+            size = copy_size
+          end
+        end
       end
-      length -= 1
+      length += 1
     end
-    new Literal(byte: bytes.fetch(i))
+    choice
   end
 
   # A distance at which the `length` bytes at `i` repeat those before them, or nil where there is none

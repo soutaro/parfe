@@ -176,6 +176,8 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  LEADS = "the loop invariant `leads(bytes.elements, i, choice, length - 1)` does not hold at the end of the loop"
+
   # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists
   LZ77_CHANGES = [
     Change.new(
@@ -191,28 +193,22 @@ class ExamplesTest < Minitest::Test
       error: "the precondition `1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` does not hold"
     ),
     Change.new(
-      name: "fewest_at takes the cost of the last copy, whatever it is",
-      from: "cost = copy_cost if copy_cost < cost",
-      to: "cost = copy_cost",
-      error: "the loop invariant `cost ≤ rest(bytes.elements, i + 1) + 1` does not hold at the end of the loop"
+      name: "parse_sizes counts a token too few",
+      from: "let size = sizes.fetch(n - i - token.length) + 1",
+      to: "let size = sizes.fetch(n - i - token.length)",
+      error: "the precondition `size = parse(s, n - sizes.size).size` of `sizes_snoc` does not hold"
     ),
     Change.new(
-      name: "fewest_rests counts a token too few",
-      from: "let cost = fewest_at(bytes, i, rests)",
-      to: "let cost = fewest_at(bytes, i, rests) - 1",
-      error: "the precondition `cost = rest(s, n - rests.size)` of `rests_snoc` does not hold"
+      name: "pick takes a copy that one more token follows",
+      from: "if copy_size <= size",
+      to: "if copy_size <= size + 1",
+      error: LEADS
     ),
     Change.new(
-      name: "pick takes the longest copy, whatever tokens follow it",
-      from: "if i + length <= n && rests.fetch(n - i - length) + 1 == fewest",
-      to: "if i + length <= n",
-      error: "the postcondition `parse(bytes.elements, i) = [result] + parse(bytes.elements, i + result.length)` of `pick` does not hold"
-    ),
-    Change.new(
-      name: "pick prefers a byte to a copy that is followed by as few tokens",
-      from: "rests.fetch(n - i - length) + 1 == fewest",
-      to: "rests.fetch(n - i - length) + 1 == fewest && fewest < rests.fetch(n - i - 1) + 1",
-      error: "the loop invariant `parse_from(bytes.elements, i, length) = parse(bytes.elements, i)` does not hold at the end of the loop"
+      name: "pick keeps the shorter of two first tokens that as few tokens follow",
+      from: "if copy_size <= size",
+      to: "if copy_size < size",
+      error: LEADS
     ),
     Change.new(
       name: "find skips the nearest distance",
@@ -225,7 +221,8 @@ class ExamplesTest < Minitest::Test
       name: "compress counts a copy as one byte",
       from: "position += token.length",
       to: "position += 1",
-      error: "the loop invariant `decoded(tokens.elements) = bytes.elements.first(position)` does not hold at the end of the loop"
+      error: "the loop invariant `tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)` does not hold at the " \
+        "end of the loop"
     ),
     Change.new(
       name: "decompress copies from a byte nearer",
