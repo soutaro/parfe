@@ -1,2 +1,4 @@
 # The Ruby that `bundle exec rake compile` writes from src/
 /lib/roupe/**/*.rb linguist-generated=true
+# The implementations, which agents write and the proofs check: a reviewer reads the specifications (.roupe)
+*.roupeb linguist-generated=true
