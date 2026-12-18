@@ -1,15 +1,6 @@
 # shareable_constant_value: literal
 
 module Roupe
-  # Links the methods of the specifications, the `.roupe` files, to their bodies in the implementations, the `.roupeb`
-  # files.
-  #
-  # A class of a specification and its implementation are the declarations of the same constant. The implementation
-  # of a method writes the names of its parameters and its body, and the types and the contract are of the
-  # specification, so a method of the implementation here is the two together: the declaration of the specification
-  # with the names, the clauses that the implementation adds for the proof, and the body.
-  #
-  # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
     let @specified :: own Hash⟨frozen Array⟨Symbol⟩, own Specified⟩
     let @lemmas :: own Hash⟨frozen Array⟨Symbol⟩, AST::LemmaNode⟩
@@ -17,47 +8,32 @@ module Roupe
     var @linkage :: unique Linkage
     let @diagnostics :: own Array⟨Diagnostic⟩
 
-    # The implementations with their methods linked, and what the type checker reads of the links: the method of an
-    # implementation for its declaration in a specification
-    data Result(
-      implementations :: frozen Array⟨AST::ProgramNode⟩,
-      linkage :: Linkage,
-      diagnostics :: frozen Array⟨Diagnostic⟩
-    )
-    end
-
-    # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
-    # found by their keys (`AST.key`), and not by their fields, which a hash would read whole.
     class Linkage
       let @implementations :: own Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
       let @linked :: own Hash⟨[frozen String, Integer], bool⟩
       let @declarations :: own Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
 
-      def initialize → void
+      def initialize
         @implementations = new Hash()
         @linked = new Hash()
         @declarations = new Hash()
       end
 
-      # `written` is the method as the implementation writes it, without the types
-      def link(declaration :: AST::DefNode | AST::LemmaNode, implementation :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode) → void
+      def link(declaration, implementation, written)
         @implementations[AST.key(declaration)] = implementation
         @linked[AST.key(implementation)] = true
         @declarations[AST.key(written)] = declaration
       end
 
-      # The declarations of the methods by the keys of the methods that implement them, which the emitter reads
-      pure def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
+      def declarations
         @declarations.dup
       end
 
-      # The method that implements the declaration of a specification, or nil
-      pure def implementation(declaration :: AST::DefNode | AST::LemmaNode) → AST::DefNode | AST::LemmaNode | nil
+      def implementation(declaration)
         @implementations[AST.key(declaration)]
       end
 
-      # Whether the method is of an implementation, with its declaration in a specification
-      pure def linked?(node :: AST::DefNode | AST::LemmaNode) → bool
+      def linked?(node)
         @linked.key?(AST.key(node))
       end
     end
@@ -133,11 +109,11 @@ module Roupe
 
     ATTRIBUTES = [:attr_reader, :attr_writer, :attr_accessor] :: frozen Array⟨Symbol⟩
 
-    def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
+    def self.link(specifications, implementations)
       new Linker().link(specifications, implementations)
     end
 
-    def initialize → void
+    def initialize
       @specified = new Hash()
       # The lemmas of the specifications by their paths, and whether each has a body in an implementation
       @lemmas = new Hash()
@@ -146,14 +122,22 @@ module Roupe
       @diagnostics = new Array()
     end
 
-    def link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
-      modifies @linkage
+    def link(specifications, implementations)
       let read = specifications.dup
+      # Frozen, so that what is known of it holds across the calls that collect the specifications
+      let implemented = implementations.dup.freeze
       read.each { |program| collect(program.statements, [] :: frozen Array⟨Symbol⟩) }
-      let implemented = implementations.dup
-      let linked = implemented.map do |program|
-        program.with(statements: implement(program.statements, [] :: frozen Array⟨Symbol⟩))
+      let linked = new Array⟨AST::ProgramNode⟩()
+      var index = 0
+      while index < implemented.size
+        invariant 0 ≤ index ≤ implemented.size ∧ linked.size = index
+        invariant ∀ i ∈ 0...index. linked.elements[i].location = implemented.elements[i].location
+        decreases implemented.size - index
+        let program = implemented.fetch(index)
+        linked << program.with(statements: implement(program.statements, [] :: frozen Array⟨Symbol⟩))
+        index += 1
       end
+      let programs = linked :: frozen Array⟨AST::ProgramNode⟩
       let missing = new Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩()
       let unmodeled = new Array⟨[frozen Array⟨Symbol⟩, AST::ModelNode]⟩()
       @specified.each_value do |specified|
@@ -171,7 +155,7 @@ module Roupe
       end
       let linkage = @linkage
       @linkage = new Linkage()
-      new Result(implementations: linked, linkage: linkage, diagnostics: @diagnostics.dup)
+      new Result(implementations: programs, linkage: linkage, diagnostics: @diagnostics.dup)
     end
 
     private def error(message :: frozen String, location :: Location) → void

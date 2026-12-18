@@ -1,15 +1,6 @@
 # shareable_constant_value: literal
 
 module Roupe
-  # Links the methods of the specifications, the `.roupe` files, to their bodies in the implementations, the `.roupeb`
-  # files.
-  #
-  # A class of a specification and its implementation are the declarations of the same constant. The implementation
-  # of a method writes the names of its parameters and its body, and the types and the contract are of the
-  # specification, so a method of the implementation here is the two together: the declaration of the specification
-  # with the names, the clauses that the implementation adds for the proof, and the body.
-  #
-  # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
 
 
@@ -17,17 +8,6 @@ module Roupe
 
 
 
-    # The implementations with their methods linked, and what the type checker reads of the links: the method of an
-    # implementation for its declaration in a specification
-    ::Roupe::Linker::Result = ::Data.define(:implementations, :linkage, :diagnostics); class ::Roupe::Linker::Result; def initialize(implementations:, linkage:, diagnostics:) = super(implementations: implementations.freeze, linkage: linkage, diagnostics: diagnostics.freeze)
-
-
-
-
-    end
-
-    # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
-    # found by their keys (`AST.key`), and not by their fields, which a hash would read whole.
     class Linkage
 
 
@@ -39,24 +19,20 @@ module Roupe
         @declarations = ::Hash.new()
       end
 
-      # `written` is the method as the implementation writes it, without the types
       def link(declaration, implementation, written)
         @implementations[::Roupe::AST.key(declaration)] = implementation
         @linked[::Roupe::AST.key(implementation)] = true
         @declarations[::Roupe::AST.key(written)] = declaration
       end
 
-      # The declarations of the methods by the keys of the methods that implement them, which the emitter reads
       def declarations
         @declarations.dup
       end
 
-      # The method that implements the declaration of a specification, or nil
       def implementation(declaration)
         @implementations[::Roupe::AST.key(declaration)]
       end
 
-      # Whether the method is of an implementation, with its declaration in a specification
       def linked?(node)
         @linked.key?(::Roupe::AST.key(node))
       end
@@ -147,13 +123,21 @@ module Roupe
     end
 
     def link(specifications, implementations)
-
       read = specifications.dup
+      # Frozen, so that what is known of it holds across the calls that collect the specifications
+      implemented = implementations.dup.freeze
       read.each { |program| collect(program.statements, [].freeze) }
-      implemented = implementations.dup
-      linked = implemented.map do |program|
-        program.with(statements: implement(program.statements, [].freeze))
+      linked = ::Array.new()
+      index = 0
+      while index < implemented.size
+
+
+
+        program = implemented.fetch(index)
+        linked << program.with(statements: implement(program.statements, [].freeze))
+        index += 1
       end
+      programs = (linked).freeze
       missing = ::Array.new()
       unmodeled = ::Array.new()
       @specified.each_value do |specified|
@@ -171,7 +155,7 @@ module Roupe
       end
       linkage = @linkage
       @linkage = ::Roupe::Linker::Linkage.new()
-      ::Roupe::Linker::Result.new(implementations: linked, linkage: linkage, diagnostics: @diagnostics.dup)
+      ::Roupe::Linker::Result.new(implementations: programs, linkage: linkage, diagnostics: @diagnostics.dup)
     end
 
     private def error(message, location); message.freeze
