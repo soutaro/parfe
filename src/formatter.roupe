@@ -29,8 +29,8 @@ module Roupe
       end
 
       # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      data Line(kind :: :hard | :soft | :space, hard :: bool)
-        invariant hard ⇔ kind = :hard
+      data Line(kind :: :hard | :soft | :space)
+        pure def hard → bool ≜ kind = :hard
       end
 
       # The parts, one after another
@@ -57,10 +57,9 @@ module Roupe
       data Heredoc(
         opening :: frozen String,
         identifier :: frozen String,
-        lines :: frozen Array⟨frozen String⟩,
-        hard :: bool
+        lines :: frozen Array⟨frozen String⟩
       )
-        invariant ¬hard
+        pure def hard → bool ≜ false
       end
 
       pure def self.text(text :: view String) → Text

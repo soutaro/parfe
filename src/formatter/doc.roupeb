@@ -3,6 +3,18 @@
 module Roupe
   class Formatter
     module Doc
+      class Line
+        def hard
+          kind == :hard
+        end
+      end
+
+      class Heredoc
+        def hard
+          false
+        end
+      end
+
       # A document to print, with its indentation and whether its groups break, `:break` or `:flat`
       type item = [Integer, Symbol, doc]
 
@@ -11,15 +23,15 @@ module Roupe
       end
 
       def self.line
-        new ::Roupe::Formatter::Doc::Line(kind: :space, hard: false)
+        new ::Roupe::Formatter::Doc::Line(kind: :space)
       end
 
       def self.softline
-        new ::Roupe::Formatter::Doc::Line(kind: :soft, hard: false)
+        new ::Roupe::Formatter::Doc::Line(kind: :soft)
       end
 
       def self.hardline
-        new ::Roupe::Formatter::Doc::Line(kind: :hard, hard: true)
+        new ::Roupe::Formatter::Doc::Line(kind: :hard)
       end
 
       def self.concat(parts)
@@ -40,7 +52,7 @@ module Roupe
       end
 
       def self.heredoc(opening, identifier, lines)
-        new ::Roupe::Formatter::Doc::Heredoc(opening: -opening, identifier: -identifier, lines: lines.map { |line| -line }, hard: false)
+        new ::Roupe::Formatter::Doc::Heredoc(opening: -opening, identifier: -identifier, lines: lines.map { |line| -line })
       end
 
       def self.join(docs, separator)
