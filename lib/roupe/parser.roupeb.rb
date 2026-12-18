@@ -309,6 +309,8 @@ module Roupe
     end
 
     private def location(start_pos, end_pos)
+      # The offsets come from the tokens in their order, which the proofs do not follow
+      raise "check! failed: start_pos ≤ end_pos ∧ end_pos ≤ @source.content.bytesize" unless ((start_pos <= end_pos) && (end_pos <= @source.content.bytesize))
       ::Roupe::Location.new(source: @source, start_pos: start_pos, end_pos: end_pos)
     end
 

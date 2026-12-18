@@ -25,14 +25,16 @@ module Roupe
 
 
 
-    # The text between two byte offsets
+    # The text between two byte offsets of the source
+
 
 
 
   end
 
-  # Byte offsets in the source, which are not negative
+  # Byte offsets in the source, from the start to the end, which is not after the end of the source
   ::Roupe::Location = ::Data.define(:source, :start_pos, :end_pos); class ::Roupe::Location
+
 
 
 

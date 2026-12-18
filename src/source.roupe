@@ -25,18 +25,20 @@ module Roupe
     pure def column(pos :: Integer where pos ≥ 0) → Integer
       ensures result ≥ 0
 
-    # The text between two byte offsets
+    # The text between two byte offsets of the source
     pure def slice(start_pos :: Integer, end_pos :: Integer) → fresh String
+      requires 0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ content.bytesize
 
     override pure def inspect → fresh String
   end
 
-  # Byte offsets in the source, which are not negative
+  # Byte offsets in the source, from the start to the end, which is not after the end of the source
   data Location(
     source :: Source,
     start_pos :: Integer where start_pos ≥ 0,
     end_pos :: Integer where end_pos ≥ 0
   )
+    invariant start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize
     pure def text → fresh String
 
     pure def start_line → Integer
