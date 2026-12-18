@@ -424,7 +424,9 @@ extern
       ensures size = 0 ⇒ result = nil
     pure def last(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.last(count)
+    # It raises `IndexError`, which stops the program, of an index out of the array
     pure def fetch(index :: Integer) → T
+      ensures -size ≤ index < size
       ensures 0 ≤ index < size ⇒ result = elements[index]
     pure def size → Integer
       ensures result ≥ 0
