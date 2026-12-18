@@ -2,83 +2,48 @@
 
 module Roupe
   class Formatter
-    # The documents of the pretty printer, after Wadler's "A prettier printer".
-    #
-    # `hard` tells whether the document has a hard line break, which breaks every group around it.
     module Doc
-      type doc = Choice | Concat | Group | Heredoc | Line | Nest | Text
-
       # A document to print, with its indentation and whether its groups break, `:break` or `:flat`
       type item = [Integer, Symbol, doc]
 
-      data Text(text :: frozen String, hard :: bool)
-      end
-
-      # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      data Line(kind :: :hard | :soft | :space, hard :: bool)
-      end
-
-      data Concat(parts :: frozen Array⟨doc⟩, hard :: bool)
-      end
-
-      data Nest(indent :: Integer, doc :: Concat, hard :: bool)
-      end
-
-      # Its lines break together, if the document does not fit in the rest of the line
-      data Group(doc :: Concat, hard :: bool)
-      end
-
-      # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
-      data Choice(flat :: doc, broken :: doc, hard :: bool)
-      end
-
-      # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      data Heredoc(
-        opening :: frozen String,
-        identifier :: frozen String,
-        lines :: frozen Array⟨frozen String⟩,
-        hard :: bool
-      )
-      end
-
-      pure def self.text(text :: view String) → Text
+      def self.text(text)
         new ::Roupe::Formatter::Doc::Text(text: -text, hard: false)
       end
 
-      pure def self.line → Line
+      def self.line
         new ::Roupe::Formatter::Doc::Line(kind: :space, hard: false)
       end
 
-      pure def self.softline → Line
+      def self.softline
         new ::Roupe::Formatter::Doc::Line(kind: :soft, hard: false)
       end
 
-      pure def self.hardline → Line
+      def self.hardline
         new ::Roupe::Formatter::Doc::Line(kind: :hard, hard: true)
       end
 
-      pure def self.concat(parts :: frozen Array⟨doc⟩) → Concat
+      def self.concat(parts)
         new ::Roupe::Formatter::Doc::Concat(parts: parts, hard: parts.any? { |part| part.hard })
       end
 
-      pure def self.nest(doc :: Concat) → Nest
+      def self.nest(doc)
         new ::Roupe::Formatter::Doc::Nest(indent: 2, doc: doc, hard: doc.hard)
       end
 
-      pure def self.group(doc :: Concat) → Group
+      def self.group(doc)
         new ::Roupe::Formatter::Doc::Group(doc: doc, hard: doc.hard)
       end
 
-      pure def self.choice(flat :: doc, broken :: doc) → Choice
+      def self.choice(flat, broken)
         # When `flat` has a hard line break, `broken` is always taken
         new ::Roupe::Formatter::Doc::Choice(flat: flat, broken: broken, hard: flat.hard && broken.hard)
       end
 
-      pure def self.heredoc(opening :: view String, identifier :: view String, lines :: view Array⟨view String⟩) → Heredoc
+      def self.heredoc(opening, identifier, lines)
         new ::Roupe::Formatter::Doc::Heredoc(opening: -opening, identifier: -identifier, lines: lines.map { |line| -line }, hard: false)
       end
 
-      pure def self.join(docs :: view Array⟨doc⟩, separator :: doc) → Concat
+      def self.join(docs, separator)
         let parts = new Array⟨doc⟩()
         docs.each_with_index do |doc, index|
           if index > 0

@@ -69,8 +69,7 @@ module Roupe
       :attr_accessor, :extend, :private_constant
     ] :: frozen Array⟨Symbol⟩
 
-    # Statements that can be the body of a modifier: `x if c`
-    pure def self.modifier_body?(node :: AST::node) → bool
+    def self.modifier_body?(node)
       case node
       when ::Roupe::AST::CallNode, ::Roupe::AST::YieldNode, ::Roupe::AST::SuperNode, ::Roupe::AST::ReturnNode,
         ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode, ::Roupe::AST::LocalVariableWriteNode,
@@ -80,8 +79,7 @@ module Roupe
       end
     end
 
-    # Expressions that cannot be the first argument of a call without parentheses
-    pure def self.command_unsafe?(node :: AST::node) → bool
+    def self.command_unsafe?(node)
       case node
       when ::Roupe::AST::HashNode, ::Roupe::AST::IfNode, ::Roupe::AST::UnlessNode, ::Roupe::AST::WhileNode,
         ::Roupe::AST::UntilNode, ::Roupe::AST::CaseNode, ::Roupe::AST::BeginNode, ::Roupe::AST::SuperNode,
@@ -91,19 +89,18 @@ module Roupe
       end
     end
 
-    def self.format(parsed :: ParseResult) → view String
+    def self.format(parsed)
       new ::Roupe::Formatter(parsed.comments).layout(parsed.program)
     end
 
-    def initialize(comments :: view Array⟨Location⟩) → void
+    def initialize(comments)
       @comments = comments.sort_by { |comment| comment.start_pos }
       @next_comment = 0
       # While positive, blocks are printed with `{ }`, because `do` would belong to an enclosing call or `while`
       @brace_only = 0
     end
 
-    def layout(program :: AST::ProgramNode) → view String
-      modifies self
+    def layout(program)
       let doc = statements_doc(program.statements, program.location.end_pos)
       let output = new ::Roupe::Formatter::Doc::Renderer(::Roupe::Formatter::WIDTH).render(doc)
       output.empty? ? "" : output + "\n"

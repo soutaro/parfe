@@ -1,9 +1,6 @@
 # shareable_constant_value: literal
 
 module Roupe
-  data ParseResult(program :: AST::ProgramNode, comments :: frozen Array⟨Location⟩)
-  end
-
   # A recursive descent parser.
   #
   # The parser decides the mode of each token from where it is, and passes it to the lexer. When it has already read
@@ -30,6 +27,8 @@ module Roupe
     var @in_ruby_expression :: bool
     var @heredoc_refusal :: frozen String?
     let @scopes :: own Array⟨own Scope⟩
+
+    model input = @source
 
     # The arguments of a call, and its block argument or block
     type call_arguments = [frozen Array⟨AST::node⟩, AST::BlockArgumentNode | AST::BlockNode | nil]
@@ -144,8 +143,7 @@ module Roupe
       "f" => "\f", "v" => "\v"
     } :: frozen Hash⟨frozen String, frozen String⟩
 
-    # The statements of a specification, which is a `.roupe` file: the declarations, with the methods without bodies
-    pure def self.specification_statement?(node :: AST::node) → bool
+    def self.specification_statement?(node)
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
         ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::DefNode,
@@ -156,15 +154,11 @@ module Roupe
       end
     end
 
-    # A `specification` is a `.roupe` file, which has the declarations and no code: its methods have no bodies, which
-    # are in the `.roupeb` files
-    pure def self.parse(source :: Source, specification: false :: bool) → ParseResult
-      raises SyntaxError
+    def self.parse(source, specification: false)
       new ::Roupe::Parser(source, specification: specification).parse
     end
 
-    def initialize(source :: Source, specification: false :: bool) → void
-      raises SyntaxError
+    def initialize(source, specification: false)
       @source = source
       @specification = specification
       @lexer = new ::Roupe::Lexer(source)
@@ -188,11 +182,10 @@ module Roupe
       @scopes << new ::Roupe::Parser::Scope(true)
     end
 
-    def parse → ParseResult
-      raises SyntaxError
-      modifies self
+    def parse
       let statements = parse_statements([:eof], true)
-      let program = new ::Roupe::AST::ProgramNode(statements: statements, location: location(0, @source.content.bytesize))
+      let whole = new ::Roupe::Location(source: @source, start_pos: 0, end_pos: @source.content.bytesize)
+      let program = new ::Roupe::AST::ProgramNode(statements: statements, location: whole)
       new ::Roupe::ParseResult(program: program, comments: @lexer.comments.dup)
     end
 

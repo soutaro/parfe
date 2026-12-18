@@ -1,9 +1,6 @@
 # shareable_constant_value: literal
 
 module Roupe
-  ::Roupe::ParseResult = ::Data.define(:program, :comments); class ::Roupe::ParseResult; def initialize(program:, comments:) = super(program: program, comments: comments.freeze)
-  end
-
   # A recursive descent parser.
   #
   # The parser decides the mode of each token from where it is, and passes it to the lexer. When it has already read
@@ -15,6 +12,8 @@ module Roupe
   # Keywords are reserved, except as method names (after `.` and `def`) and as the names of keyword arguments,
   # keyword parameters, hash keys, record fields, and `data` fields.
   class Parser
+
+
 
 
 
@@ -144,7 +143,6 @@ module Roupe
       "f".freeze => "\f".freeze, "v".freeze => "\v".freeze
     }.freeze
 
-    # The statements of a specification, which is a `.roupe` file: the declarations, with the methods without bodies
     def self.specification_statement?(node)
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
@@ -156,15 +154,11 @@ module Roupe
       end
     end
 
-    # A `specification` is a `.roupe` file, which has the declarations and no code: its methods have no bodies, which
-    # are in the `.roupeb` files
     def self.parse(source, specification: false)
-
       ::Roupe::Parser.new(source, specification: specification).parse
     end
 
     def initialize(source, specification: false)
-
       @source = source
       @specification = specification
       @lexer = ::Roupe::Lexer.new(source)
@@ -189,10 +183,9 @@ module Roupe
     end
 
     def parse
-
-
       statements = parse_statements([:eof].freeze, true)
-      program = ::Roupe::AST::ProgramNode.new(statements: statements, location: location(0, @source.content.bytesize))
+      whole = ::Roupe::Location.new(source: @source, start_pos: 0, end_pos: @source.content.bytesize)
+      program = ::Roupe::AST::ProgramNode.new(statements: statements, location: whole)
       ::Roupe::ParseResult.new(program: program, comments: @lexer.comments.dup)
     end
 

@@ -69,7 +69,6 @@ module Roupe
       :attr_accessor, :extend, :private_constant
     ].freeze
 
-    # Statements that can be the body of a modifier: `x if c`
     def self.modifier_body?(node)
       case node
       when ::Roupe::AST::CallNode, ::Roupe::AST::YieldNode, ::Roupe::AST::SuperNode, ::Roupe::AST::ReturnNode,
@@ -80,7 +79,6 @@ module Roupe
       end
     end
 
-    # Expressions that cannot be the first argument of a call without parentheses
     def self.command_unsafe?(node)
       case node
       when ::Roupe::AST::HashNode, ::Roupe::AST::IfNode, ::Roupe::AST::UnlessNode, ::Roupe::AST::WhileNode,
@@ -103,7 +101,6 @@ module Roupe
     end
 
     def layout(program)
-
       doc = statements_doc(program.statements, program.location.end_pos)
       output = ::Roupe::Formatter::Doc::Renderer.new(::Roupe::Formatter::WIDTH).render(doc)
       output.empty? ? "".freeze : output + "\n".freeze

@@ -2,44 +2,9 @@
 
 module Roupe
   class Formatter
-    # The documents of the pretty printer, after Wadler's "A prettier printer".
-    #
-    # `hard` tells whether the document has a hard line break, which breaks every group around it.
     module Doc
-
-
       # A document to print, with its indentation and whether its groups break, `:break` or `:flat`
 
-
-      ::Roupe::Formatter::Doc::Text = ::Data.define(:text, :hard); class ::Roupe::Formatter::Doc::Text; def initialize(text:, hard:) = super(text: text.freeze, hard: hard)
-      end
-
-      # `kind` is `:space` (a space or a line break), `:soft` (nothing or a line break), or `:hard` (a line break)
-      ::Roupe::Formatter::Doc::Line = ::Data.define(:kind, :hard); class ::Roupe::Formatter::Doc::Line
-      end
-
-      ::Roupe::Formatter::Doc::Concat = ::Data.define(:parts, :hard); class ::Roupe::Formatter::Doc::Concat; def initialize(parts:, hard:) = super(parts: parts.freeze, hard: hard)
-      end
-
-      ::Roupe::Formatter::Doc::Nest = ::Data.define(:indent, :doc, :hard); class ::Roupe::Formatter::Doc::Nest
-      end
-
-      # Its lines break together, if the document does not fit in the rest of the line
-      ::Roupe::Formatter::Doc::Group = ::Data.define(:doc, :hard); class ::Roupe::Formatter::Doc::Group
-      end
-
-      # `flat` without line breaks if it fits in the rest of the line, and `broken` otherwise
-      ::Roupe::Formatter::Doc::Choice = ::Data.define(:flat, :broken, :hard); class ::Roupe::Formatter::Doc::Choice
-      end
-
-      # `<<~EOS`, whose `lines` and `EOS` are printed after the line where it is, indented from the line
-      ::Roupe::Formatter::Doc::Heredoc = ::Data.define(:opening, :identifier, :lines, :hard); class ::Roupe::Formatter::Doc::Heredoc; def initialize(opening:, identifier:, lines:, hard:) = super(opening: opening.freeze, identifier: identifier.freeze, lines: lines.freeze, hard: hard)
-
-
-
-
-
-      end
 
       def self.text(text)
         ::Roupe::Formatter::Doc::Text.new(text: -text, hard: false)
