@@ -1248,7 +1248,7 @@ module Roupe
         end
         let found = accessor(object.type, node.name)
         unless found
-          let common = common_read(object.type, node.name, scope.state, object.term)
+          let common = common_read(object.type, node.name, scope.state, object.term, node.name_location)
           unless common
             error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
             return nil
@@ -1268,20 +1268,48 @@ module Roupe
         new Bound(term: found.read(scope.state, object.term), type: found.type)
       end
 
-      # A reader or a field of `data` that each class of a union has, as `size` of `Small | Large`, of the object in the
-      # state: its value is that of the class of the object. It is nil where a member is not a class that has it.
-      def common_read(subject :: Types::ty, name :: Symbol, locals :: Locals, object :: SMT::term) → Bound?
+      # A reader, a field of `data`, or a method with a formula without parameters that each class of a union has, as
+      # `size` of `Small | Large`, of the object in the state: its value is that of the class of the object, as `hard`
+      # of a `data` that has it as a field and of one that says it with a formula. It is nil where a member is not a
+      # class that has it, and where one of the methods is private, or is internal to the implementation and is read at
+      # `location` in a specification.
+      def common_read(subject :: Types::ty, name :: Symbol, locals :: Locals, object :: SMT::term, location :: Location) → Bound?
         modifies self
         let all = plain_members(subject)
         let classes = all.filter_map { |member| member.is_a?(Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
         end
-        let found = classes.filter_map { |member| accessor(member, name) }
-        unless found.size == classes.size
-          return nil
+        let environment = @definitions.environment
+        let found = new Array⟨Bound⟩()
+        classes.each do |member|
+          let member_accessor = accessor(member, name)
+          if member_accessor
+            found << new Bound(term: member_accessor.read(locals, object), type: member_accessor.type)
+          else
+            let defined = defined_method(member, name)
+            let declaration = defined ? defined.method.node : nil
+            let term = declaration ? declaration.formula : nil
+            let written = declaration ? declaration.parameters : nil
+            let declared = defined ? defined.method.overloads.fetch(0) : nil
+            unless defined && term && declared && defined.method.visibility == :public && declared.type_parameters.empty?
+              return nil
+            end
+            if written && !(written.requireds.empty? && written.optionals.empty? && written.rest.nil? && written.keywords.empty? && written.keyword_rest.nil? && written.block.nil?)
+              return nil
+            end
+            if environment.implementation_source?(term.location.source) && !environment.implementation_source?(location.source)
+              error("`#{name}` of `#{member}` is internal to the implementation, and a specification cannot name it", location)
+              return nil
+            end
+            let value = formula_value(defined, new Bound(term: object, type: member), {}, locals, location)
+            unless value
+              return nil
+            end
+            found << value
+          end
         end
-        let reads = found.map { |each| each.read(locals, object) }
+        let reads = found.map { |each| each.term }
         var term = reads.fetch(-1)
         var index = classes.size - 2
         while index >= 0
@@ -3825,13 +3853,29 @@ module Roupe
           end
           variables[parameter] = new Bound(term: bound.term, type: expected)
         end
-        let key = [method.owner, name] :: [frozen Array⟨Symbol⟩, Symbol]
-        if @defining.include?(key)
-          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", node.location)
+        formula_value(defined, object, variables, scope.state, node.location)
+      end
+
+      # The formula of the method, with the object for `self` and the values of the parameters, in the state
+      private def formula_value(defined :: Defined, object :: Bound, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals, location :: Location) → Bound?
+        modifies self
+        let method = defined.method
+        let declaration = method.node
+        let term = declaration ? declaration.formula : nil
+        let type_context = method.type_context
+        unless declaration && term && type_context
           return nil
         end
+        let name = method.name
+        let declared = method.overloads.fetch(0)
+        let key = [method.owner, name] :: [frozen Array⟨Symbol⟩, Symbol]
+        if @defining.include?(key)
+          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
+          return nil
+        end
+        let mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
         let return_type = Types.substitute(declared.return_type, mapping)
-        let inner = new SpecScope(variables: variables.dup, receiver: object, state: scope.state, post: nil, result: nil, type_context: type_context, narrowed: {})
+        let inner = new SpecScope(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {})
         # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
         let ghost_reads = @ghost_reads
         @defining << key

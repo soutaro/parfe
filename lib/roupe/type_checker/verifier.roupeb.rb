@@ -1248,7 +1248,7 @@ module Roupe
         end
         found = accessor(object.type, node.name)
         unless found
-          common = common_read(object.type, node.name, scope.state, object.term)
+          common = common_read(object.type, node.name, scope.state, object.term, node.name_location)
           unless common
             error("`#{node.name}` of `#{object.type}` is not a reader, a field of `data`, or a method with a formula", node.name_location)
             return nil
@@ -1268,20 +1268,48 @@ module Roupe
         ::Roupe::TypeChecker::Bound.new(term: found.read(scope.state, object.term), type: found.type)
       end
 
-      # A reader or a field of `data` that each class of a union has, as `size` of `Small | Large`, of the object in the
-      # state: its value is that of the class of the object. It is nil where a member is not a class that has it.
-      def common_read(subject, name, locals, object)
+      # A reader, a field of `data`, or a method with a formula without parameters that each class of a union has, as
+      # `size` of `Small | Large`, of the object in the state: its value is that of the class of the object, as `hard`
+      # of a `data` that has it as a field and of one that says it with a formula. It is nil where a member is not a
+      # class that has it, and where one of the methods is private, or is internal to the implementation and is read at
+      # `location` in a specification.
+      def common_read(subject, name, locals, object, location)
 
         all = plain_members(subject)
         classes = all.filter_map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
         end
-        found = classes.filter_map { |member| accessor(member, name) }
-        unless found.size == classes.size
-          return nil
+        environment = @definitions.environment
+        found = ::Array.new()
+        classes.each do |member|
+          member_accessor = accessor(member, name)
+          if member_accessor
+            found << ::Roupe::TypeChecker::Bound.new(term: member_accessor.read(locals, object), type: member_accessor.type)
+          else
+            defined = defined_method(member, name)
+            declaration = defined ? defined.method.node : nil
+            term = declaration ? declaration.formula : nil
+            written = declaration ? declaration.parameters : nil
+            declared = defined ? defined.method.overloads.fetch(0) : nil
+            unless defined && term && declared && defined.method.visibility == :public && declared.type_parameters.empty?
+              return nil
+            end
+            if written && !(written.requireds.empty? && written.optionals.empty? && written.rest.nil? && written.keywords.empty? && written.keyword_rest.nil? && written.block.nil?)
+              return nil
+            end
+            if environment.implementation_source?(term.location.source) && !environment.implementation_source?(location.source)
+              error("`#{name}` of `#{member}` is internal to the implementation, and a specification cannot name it", location)
+              return nil
+            end
+            value = formula_value(defined, ::Roupe::TypeChecker::Bound.new(term: object, type: member), {}.freeze, locals, location)
+            unless value
+              return nil
+            end
+            found << value
+          end
         end
-        reads = found.map { |each| each.read(locals, object) }
+        reads = found.map { |each| each.term }
         term = reads.fetch(-1)
         index = classes.size - 2
         while index >= 0
@@ -3825,13 +3853,29 @@ module Roupe
           end
           variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: expected)
         end
-        key = [method.owner, name].freeze
-        if @defining.include?(key)
-          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", node.location)
+        formula_value(defined, object, variables, scope.state, node.location)
+      end
+
+      # The formula of the method, with the object for `self` and the values of the parameters, in the state
+      private def formula_value(defined, object, variables, state, location)
+
+        method = defined.method
+        declaration = method.node
+        term = declaration ? declaration.formula : nil
+        type_context = method.type_context
+        unless declaration && term && type_context
           return nil
         end
+        name = method.name
+        declared = method.overloads.fetch(0)
+        key = [method.owner, name].freeze
+        if @defining.include?(key)
+          error("the formula of `#{name}` calls `#{name}`, which is not supported yet", location)
+          return nil
+        end
+        mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
         return_type = ::Roupe::TypeChecker::Types.substitute(declared.return_type, mapping)
-        inner = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: scope.state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
+        inner = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
         # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
         ghost_reads = @ghost_reads
         @defining << key
