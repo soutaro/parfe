@@ -239,6 +239,63 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  # The changes of `src/topological_sort.roupeb` that the README of `examples/topological_sort` lists: those whose error is
+  # nil sort in another order, which the specification allows too
+  TOPOLOGICAL_SORT_CHANGES = [
+    Change.new(
+      name: "member takes the last member",
+      from: "members.fetch(0)",
+      to: "members.fetch(members.size - 1)",
+      error: nil
+    ),
+    Change.new(
+      name: "member gives nil of a set of one member",
+      from: "return nil if members.empty?",
+      to: "return nil if members.size < 2",
+      error: "the postcondition `result = nil ⇒ (∀ v ∈ set.elements. false)` of `member` does not hold"
+    ),
+    Change.new(
+      name: "incoming takes an edge from a node that is sorted",
+      from: "return edge if edge.to == node && remaining.include?(edge.from)",
+      to: "return edge if edge.to == node",
+      error: "the postcondition `result ≠ nil ⇒ result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements` of " \
+        "`incoming` does not hold"
+    ),
+    Change.new(
+      name: "incoming does not look at the last edge",
+      from: "while i < list.size\n",
+      to: "while i < list.size - 1\n",
+      error: "the postcondition `result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)` of `incoming` " \
+        "does not hold"
+    ),
+    Change.new(
+      name: "next_node takes a node that an edge goes to",
+      from: "return last if edge.nil?",
+      to: "return last",
+      error: "the postcondition `result is Symbol ⇒ result ∈ remaining.elements′ ∧ (∀ e ∈ edges.elements. e.to = result ⇒ e.from ∉ " \
+        "remaining.elements′)` of `next_node` does not hold"
+    ),
+    Change.new(
+      name: "next_node goes along the edge",
+      from: "let before = edge.from",
+      to: "let before = edge.to",
+      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ edges.elements` of " \
+        "`closed` does not hold"
+    ),
+    Change.new(
+      name: "closed begins at the last node",
+      from: "let path = [walk.fetch(seen)].dup",
+      to: "let path = [walk.fetch(walk.size - 1)].dup",
+      error: "the precondition `chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges` of `chain_next` does not hold"
+    ),
+    Change.new(
+      name: "closed stops a node early",
+      from: "while i >= seen",
+      to: "while i > seen",
+      error: "the postcondition `cycle(edges.elements, result.nodes.elements)` of `closed` does not hold"
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -328,6 +385,22 @@ class ExamplesTest < Minitest::Test
   def test_lz77_rejects_the_changes_of_the_bodies
     errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.roupeb", change)] }
     assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_topological_sort
+    assert_equal(<<~OUTPUT, run_example("topological_sort"))
+      order: socks, trousers, shoes, shirt, belt, tie, jacket
+      cycle: belt, jacket, shirt, belt
+    OUTPUT
+  end
+
+  # The specification of the sort rejects the bodies that sort the nodes in an order where an edge goes back, or find a
+  # cycle that is not one, and accepts those that take another node first
+  def test_topological_sort_rejects_the_changes_of_the_bodies
+    errors = TOPOLOGICAL_SORT_CHANGES.to_h do |change|
+      [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.roupeb", change)]
+    end
+    assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else
