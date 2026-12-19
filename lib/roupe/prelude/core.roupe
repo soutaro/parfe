@@ -789,6 +789,7 @@ extern
     pure def each(&blk :: λ(T) → void) → self
     pure def to_a → fresh Array⟨T⟩
       ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ elements. x ∈ result.elements
   end
   class Regexp
     MULTILINE :: Integer
