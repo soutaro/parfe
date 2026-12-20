@@ -1,0 +1,84 @@
+# LZ77, as DEFLATE has it: bytes written as tokens, each a byte or a copy of bytes before it. `decoded` says what bytes
+# tokens are, and `parse` the tokens that `compress` writes, which the lemmas `parsed` and `fewest` say decode to its
+# bytes and are the fewest that do.
+module LZ77
+  # A byte as it is
+  data Literal(byte :: Integer)
+    invariant 0 ≤ byte ≤ 255
+
+    # The number of bytes that it writes
+    pure def length → Integer ≜ 1
+  end
+
+  # The `length` bytes that begin `distance` bytes back, which can be bytes that it writes itself: a copy of distance 1
+  # repeats the last byte. A copy reaches 32,768 bytes back at most, and copies 3 to 258 bytes.
+  data Copy(distance :: Integer, length :: Integer)
+    invariant 1 ≤ distance ≤ 32768 ∧ 3 ≤ length ≤ 258
+  end
+
+  type token = Literal | Copy
+
+  # `s` with `l` more bytes, each the one `d` bytes before it
+  measure copied(s :: seq⟨Integer⟩, d :: Integer, l :: Integer) → seq⟨Integer⟩ ≜
+    if l ≤ 0 then s else copied(s + [s[s.size - d]], d, l - 1)
+    decreases l
+
+  # The bytes that tokens decode to, or nil where a copy reaches before the first byte
+  least function decoded(tokens :: seq⟨token⟩) → seq⟨Integer⟩?
+    | decoded([]) = []
+    | decoded(ts + [Literal(b)]) = decoded(ts) + [b]
+    | decoded(ts) = p ∧ d ≤ p.size ⟹ decoded(ts + [Copy(d, l)]) = copied(p, d, l)
+
+  # The tokens that `compress` writes for the bytes of `s` from `i`: of the first tokens that the fewest tokens follow,
+  # the longest copy, of the nearest bytes, or else the byte
+  measure parse(s :: seq⟨Integer⟩, i :: Integer) → seq⟨token⟩ ≜
+    if i ≥ s.size then [] else parse_from(s, i, 258)
+    decreases s.size - i, 1, 0
+
+  # The same, where the first token is a copy of `l` bytes or fewer, or a byte
+  measure parse_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer) → seq⟨token⟩ ≜
+    if i ≥ s.size
+      then []
+      else if l < 3
+        then [Literal(s[i])] + parse(s, i + 1)
+        else if copyable(s, i, l, 1) ∧ parse(s, i + l).size + 1 ≤ parse_from(s, i, l - 1).size
+          then [Copy(nearest(s, i, l, 1), l)] + parse(s, i + l)
+          else parse_from(s, i, l - 1)
+    decreases s.size - i, 0, l
+
+  # The tokens of `parse` decode to the bytes
+  lemma parsed(s :: seq⟨Integer⟩)
+    ensures decoded(parse(s, 0)) = s
+
+  # No tokens that decode to the bytes are fewer than those of `parse`
+  lemma fewest(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩)
+    requires decoded(tokens) = s
+    ensures  tokens.size ≥ parse(s, 0).size
+
+  # The tokens of `parse` of the bytes
+  def self.compress(bytes :: frozen Array⟨Integer⟩) → fresh Array⟨token⟩
+    requires ∀ b ∈ bytes.elements. 0 ≤ b ≤ 255
+    ensures  result.elements = parse(bytes.elements, 0)
+
+  # The bytes that the tokens decode to
+  def self.decompress(tokens :: frozen Array⟨token⟩) → fresh Array⟨Integer⟩
+    requires decoded(tokens.elements) ≠ nil
+    ensures  result.elements = decoded(tokens.elements)
+
+  # The bytes of `s` from `i` and before `e` repeat those `d` bytes before them
+  measure repeats(s :: seq⟨Integer⟩, i :: Integer, d :: Integer, e :: Integer) → bool ≜
+    i ≥ e ∨ s[i] = s[i - d] ∧ repeats(s, i + 1, d, e)
+    decreases e - i
+
+  # A copy of `l` bytes can be the token at `i` of tokens that decode to `s`, at a distance of `d` or more
+  measure copyable(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, d :: Integer) → bool ≜
+    if 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ 1 ≤ d ≤ i ∧ d ≤ 32768
+      then repeats(s, i, d, i + l) ∨ copyable(s, i, l, d + 1)
+      else false
+    decreases i - d
+
+  # The nearest distance, of `d` or more, at which the `l` bytes at `i` repeat those before them
+  measure nearest(s :: seq⟨Integer⟩, i :: Integer, l :: Integer, d :: Integer) → Integer ≜
+    if repeats(s, i, d, i + l) ∨ d ≥ i ∨ d ≥ 32768 then d else nearest(s, i, l, d + 1)
+    decreases i - d
+end

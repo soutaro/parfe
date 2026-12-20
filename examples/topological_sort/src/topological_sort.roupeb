@@ -1,0 +1,258 @@
+module TopologicalSort
+  # Kahn's algorithm: takes a node of `remaining` that no edge from a node of `remaining` goes to, puts it after `order`
+  # with its place in `rank`, and takes it out of `remaining`, until `remaining` is empty, or every node of it has an
+  # edge from another, where `next_node` finds a cycle.
+  def self.sort(nodes, edges)
+    let order = new Array⟨Symbol⟩
+    let rank = new Hash⟨Symbol, Integer⟩
+    let remaining = nodes.dup
+    while true
+      invariant kahn(
+        nodes.elements,
+        edges.elements,
+        order.elements,
+        rank.entries,
+        remaining.elements
+      )
+      decreases remaining.elements
+      let found = next_node(edges, remaining)
+      break if found.nil?
+      return found if found.is_a?(Cycle)
+      assert remaining.elements - {found} ⊆ remaining.elements ∧
+        remaining.elements - {found} ≠ remaining.elements
+        by smaller(remaining.elements, found)
+      assert kahn(
+        nodes.elements,
+        edges.elements,
+        order.elements + [found],
+        rank.entries + {found => order.size},
+        remaining.elements - {found}
+      )
+        by kahn_next(
+          nodes.elements,
+          edges.elements,
+          order.elements,
+          rank.entries,
+          remaining.elements,
+          found
+        )
+      rank[found] = order.size
+      order << found
+      remaining.delete(found)
+    end
+    assert permutation(nodes.elements, order.elements) ∧ forward(edges.elements, order.elements)
+      by kahn_done(nodes.elements, edges.elements, order.elements, rank.entries, remaining.elements)
+    order_of(nodes, edges, order)
+  end
+
+  # What the loop of `sort` keeps: `rank` has the place of each node of `order`, which is of the nodes, and not of
+  # `remaining`; a node is in `order` or in `remaining`; and an edge to a node of `order` goes from one before it, which
+  # is not of `remaining`
+  measure kahn(nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩, rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩) → bool ≜
+    (∀ i ∈ 0...order.size. order[i] ∈ nodes ∧ order[i] ∈ rank ∧ rank[order[i]] = i) ∧
+      (∀ w ∈ rank. 0 ≤ rank[w] < order.size ∧ order[rank[w]] = w ∧ w ∉ remaining) ∧
+      (∀ w ∈ remaining. w ∈ nodes) ∧
+      (∀ v ∈ nodes. v ∈ rank ∨ v ∈ remaining) ∧
+      (∀ e ∈ edges. e.to ∈ rank ⇒ e.from ∉ remaining ∧ (e.from ∈ rank ⇒ rank[e.from] < rank[e.to]))
+
+  # A round of the loop of `sort` keeps `kahn`
+  lemma kahn_next(nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩, rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩, x :: Symbol)
+    requires kahn(nodes, edges, order, rank, remaining) ∧
+      x ∈ remaining ∧
+      (∀ e ∈ edges. e.to = x ⇒ e.from ∉ remaining)
+    ensures  kahn(nodes, edges, order + [x], rank + {x => order.size}, remaining - {x})
+    assert (order + [x]).size = order.size + 1 ∧
+      (order + [x])[order.size] = x ∧
+      (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
+      by snoc_at(order, x)
+  end
+
+  # Where `remaining` is empty, `order` is the nodes in an order where every edge goes forward
+  lemma kahn_done(nodes :: set⟨Symbol⟩, edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩, rank :: map⟨Symbol, Integer⟩, remaining :: set⟨Symbol⟩)
+    requires kahn(nodes, edges, order, rank, remaining) ∧ (∀ v ∈ remaining. false)
+    ensures  permutation(nodes, order) ∧ forward(edges, order)
+  end
+
+  lemma snoc_at(s :: seq⟨Symbol⟩, x :: Symbol)
+    ensures (s + [x]).size = s.size + 1 ∧
+      (s + [x])[s.size] = x ∧
+      (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
+  end
+
+  lemma smaller(s :: set⟨Symbol⟩, x :: Symbol)
+    requires x ∈ s
+    ensures  s - {x} ⊆ s ∧ s - {x} ≠ s
+  end
+
+  # The nodes of `order` as an `Order`
+  private def self.order_of(
+    nodes :: frozen Set⟨Symbol⟩,
+    edges :: frozen Set⟨Edge⟩,
+    order :: view Array⟨Symbol⟩
+  ) → Order
+    requires permutation(nodes.elements, order.elements) ∧ forward(edges.elements, order.elements)
+    ensures  permutation(nodes.elements, result.nodes.elements) ∧
+      forward(edges.elements, result.nodes.elements)
+    let sorted = new Order(nodes: order.dup)
+    assert permutation(nodes.elements, sorted.nodes.elements)
+      by same_permutation(nodes.elements, order.elements, sorted.nodes.elements)
+    assert forward(edges.elements, sorted.nodes.elements)
+      by same_forward(edges.elements, order.elements, sorted.nodes.elements)
+    sorted
+  end
+
+  lemma same_permutation(nodes :: set⟨Symbol⟩, a :: seq⟨Symbol⟩, b :: seq⟨Symbol⟩)
+    requires a = b ∧ permutation(nodes, a)
+    ensures  permutation(nodes, b)
+  end
+
+  lemma same_forward(edges :: set⟨Edge⟩, a :: seq⟨Symbol⟩, b :: seq⟨Symbol⟩)
+    requires a = b ∧ forward(edges, a)
+    ensures  forward(edges, b)
+  end
+
+  # A node of `remaining` that no edge from a node of `remaining` goes to, a cycle of nodes of `remaining`, or nil where
+  # `remaining` is empty. It goes back along the edges from a node of `remaining`, from the node that an edge goes to
+  # to the node that it goes from, until it reaches a node that no edge from `remaining` goes to, or one that it has
+  # passed, which closes a cycle. The postconditions read `remaining` where it returns, as the loop does not know that
+  # it does not change `remaining`, a set, where it calls `<<` of an array, which a set has too.
+  private def self.next_node(
+    edges :: frozen Set⟨Edge⟩,
+    remaining :: view Set⟨Symbol⟩
+  ) → Symbol | Cycle | nil
+    ensures result is Symbol ⇒
+      result ∈ remaining.elements′ ∧
+        (∀ e ∈ edges.elements. e.to = result ⇒ e.from ∉ remaining.elements′)
+    ensures result is Cycle ⇒ cycle(edges.elements, result.nodes.elements)
+    ensures result = nil ⇒ (∀ v ∈ remaining.elements′. false)
+    let start = member(remaining)
+    return nil if start.nil?
+    let walk = [start].dup
+    let at = new Hash⟨Symbol, Integer⟩
+    at[start] = 0
+    while true
+      invariant walked(edges.elements, remaining.elements, walk.elements, at.entries)
+      decreases remaining.elements - at.entries.keys
+      let last = walk.fetch(walk.size - 1)
+      let edge = incoming(edges, remaining, last)
+      return last if edge.nil?
+      let before = edge.from
+      let seen = at[before]
+      return closed(edges, walk.dup, seen) unless seen.nil?
+      assert remaining.elements - (at.entries + {before => walk.size}).keys ⊆ remaining.elements - at.entries.keys ∧
+        remaining.elements - (at.entries + {before => walk.size}).keys ≠ remaining.elements - at.entries.keys
+        by unseen_smaller(remaining.elements, at.entries, before, walk.size)
+      assert walked(
+        edges.elements,
+        remaining.elements,
+        walk.elements + [before],
+        at.entries + {before => walk.size}
+      )
+        by walk_next(edges.elements, remaining.elements, walk.elements, at.entries, before)
+      at[before] = walk.size
+      walk << before
+    end
+  end
+
+  # What the loop of `next_node` keeps: the last node of `walk` is of `remaining`, `at` has where each node that it has
+  # is in `walk`, and an edge goes from each node of `walk` to the one before it
+  measure walked(edges :: set⟨Edge⟩, remaining :: set⟨Symbol⟩, walk :: seq⟨Symbol⟩, at :: map⟨Symbol, Integer⟩) → bool ≜
+    walk.size ≥ 1 ∧
+      walk[walk.size - 1] ∈ remaining ∧
+      (∀ w ∈ at. 0 ≤ at[w] < walk.size ∧ walk[at[w]] = w) ∧
+      (∀ i ∈ 0...walk.size - 1. Edge(walk[i + 1], walk[i]) ∈ edges)
+
+  # A round of the loop of `next_node` keeps `walked`
+  lemma walk_next(edges :: set⟨Edge⟩, remaining :: set⟨Symbol⟩, walk :: seq⟨Symbol⟩, at :: map⟨Symbol, Integer⟩, x :: Symbol)
+    requires walked(edges, remaining, walk, at) ∧
+      Edge(x, walk[walk.size - 1]) ∈ edges ∧
+      x ∈ remaining ∧
+      x ∉ at
+    ensures  walked(edges, remaining, walk + [x], at + {x => walk.size})
+    assert (walk + [x]).size = walk.size + 1 ∧
+      (walk + [x])[walk.size] = x ∧
+      (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
+      by snoc_at(walk, x)
+  end
+
+  lemma unseen_smaller(s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, x :: Symbol, n :: Integer)
+    requires x ∈ s ∧ x ∉ m
+    ensures  s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
+  end
+
+  # A member of the set, or nil where it has none
+  private def self.member(set :: view Set⟨Symbol⟩) → Symbol?
+    ensures result ≠ nil ⇒ result ∈ set.elements
+    ensures result = nil ⇒ (∀ v ∈ set.elements. false)
+    let members = set.to_a
+    return nil if members.empty?
+    members.fetch(0)
+  end
+
+  # An edge from a node of `remaining` to `node`, or nil where there is none
+  private def self.incoming(
+    edges :: view Set⟨Edge⟩,
+    remaining :: view Set⟨Symbol⟩,
+    node :: Symbol
+  ) → Edge?
+    ensures result ≠ nil ⇒
+      result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements
+    ensures result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)
+    let list = edges.to_a
+    var i = 0
+    while i < list.size
+      invariant 0 ≤ i ≤ list.size
+      invariant ∀ j ∈ 0...i. list.elements[j].to = node ⇒ list.elements[j].from ∉ remaining.elements
+      decreases list.size - i
+      let edge = list.fetch(i)
+      return edge if edge.to == node && remaining.include?(edge.from)
+      i += 1
+    end
+    nil
+  end
+
+  # The cycle that an edge from `walk[seen]` to the last node of `walk` closes: from `walk[seen]` to the last node, and
+  # back along `walk` to `walk[seen]`
+  private def self.closed(
+    edges :: frozen Set⟨Edge⟩,
+    walk :: frozen Array⟨Symbol⟩,
+    seen :: Integer
+  ) → Cycle
+    requires 0 ≤ seen < walk.size ∧
+      Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ edges.elements
+    requires ∀ i ∈ 0...walk.size - 1. Edge(walk.elements[i + 1], walk.elements[i]) ∈ edges.elements
+    ensures  cycle(edges.elements, result.nodes.elements)
+    let path = [walk.fetch(seen)].dup
+    assert chain(edges.elements, path.elements + [walk.elements[walk.size - 1]])
+      by chain_next(edges.elements, path.elements, walk.elements[walk.size - 1])
+    path << walk.fetch(walk.size - 1)
+    var i = walk.size - 2
+    while i >= seen
+      invariant seen - 1 ≤ i < walk.size - 1 ∧
+        path.size ≥ 2 ∧
+        path.elements[0] = walk.elements[seen]
+      invariant path.elements[path.size - 1] = walk.elements[i + 1] ∧
+        chain(edges.elements, path.elements)
+      decreases i - seen + 1
+      let node = walk.fetch(i)
+      assert chain(edges.elements, path.elements + [node])
+        by chain_next(edges.elements, path.elements, node)
+      path << node
+      i -= 1
+    end
+    new Cycle(nodes: path)
+  end
+
+  # An edge goes from each node of `path` to the next
+  measure chain(edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩) → bool ≜
+    ∀ j ∈ 0...path.size - 1. Edge(path[j], path[j + 1]) ∈ edges
+
+  lemma chain_next(edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩, x :: Symbol)
+    requires chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges
+    ensures  chain(edges, path + [x])
+    assert (path + [x]).size = path.size + 1 ∧
+      (path + [x])[path.size] = x ∧
+      (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])
+      by snoc_at(path, x)
+  end
+end

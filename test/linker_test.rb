@@ -122,8 +122,18 @@ class LinkerTest < Minitest::Test
     )
     implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model balance = @balance\n")
     assert_equal(
-      ["src/account.roupeb:5:8: `balance` is a method of `Account`, and a model has another name"],
+      [
+        "src/account.roupeb:5:18: `@balance` is the model `funds`, and is not another model",
+        "src/account.roupeb:5:8: `balance` is a method of `Account`, and a model has another name"
+      ],
       check(files(implementation: implementation))
+    )
+    # `deposit` says `modifies funds`, and a model of `@balance` too would change with it
+    specification = SPECIFICATION.sub("  model funds :: Integer\n", "  model funds :: Integer\n  model saved :: Integer\n")
+    implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model saved = @balance\n")
+    assert_equal(
+      ["src/account.roupeb:5:16: `@balance` is the model `funds`, and is not another model"],
+      check(files(specification: specification, implementation: implementation))
     )
   end
 
@@ -155,6 +165,29 @@ class LinkerTest < Minitest::Test
     )
     implementation = measure + IMPLEMENTATION.sub("    add(amount)\n", "    add(amount)\n    assert @balance = after(0, @balance)\n")
     assert_equal [], check(files(implementation: implementation))
+  end
+
+  # The specification says what a method changes. The implementation adds `modifies` of the `var` instance variables
+  # that no model is, which no contract reads, and of what the specification names, and of nothing else, which the
+  # callers would read and the reader of the specification would not.
+  def test_modifies_of_an_implementation
+    counted = IMPLEMENTATION
+      .sub("  let @memos :: own Array⟨frozen String⟩\n", "  let @memos :: own Array⟨frozen String⟩\n  var @deposits :: Integer\n")
+      .sub("    @balance = 0\n", "    @balance = 0\n    @deposits = 0\n")
+      .sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies @deposits, @balance, funds\n    @deposits += 1\n")
+    assert_equal [], check(files(implementation: counted))
+    implementation = IMPLEMENTATION.sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies self, memo\n")
+    assert_equal(
+      [
+        "src/account.roupeb:15:13: `modifies self` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+        "src/account.roupeb:15:19: `modifies memo` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is"
+      ],
+      check(files(implementation: implementation))
+    )
+    # A method that the specification trusts, which `roupe review` lists, says what its body assigns
+    specification = SPECIFICATION.sub("  pure def balance → Integer\n", "  trusted pure def balance → Integer\n")
+    implementation = IMPLEMENTATION.sub("  def balance\n", "  def balance\n    modifies @balance\n")
+    assert_equal [], check(files(specification: specification, implementation: implementation))
   end
 
   # A model of a sequence is the elements of an `Array` of the implementation, which the specification does not show
@@ -667,6 +700,43 @@ class LinkerTest < Minitest::Test
     assert_equal(
       ["src/account.roupe:7:33: `Doubler` is internal to the implementation, and a specification cannot name it"],
       check(files(specification: specification).merge("doubler.roupeb" => helper))
+    )
+  end
+
+  # A type alias of an implementation is internal: one that it declares in a class takes the place of one of the top
+  # level for the code of the class, and not for the specification, which would mean another type
+  def test_type_aliases
+    specification = <<~ROUPE
+      type small = { n :: Integer where n ≤ 10 }
+
+      class Box
+        def get → small
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Box
+        type large = { n :: Integer where n ≤ 100 }
+
+        def get
+          half(10)
+        end
+
+        private def half(n :: large) → large
+          requires n ≥ 0
+          ensures result ≤ n
+          n / 2
+        end
+      end
+    ROUPE
+    assert_equal [], check({ "box.roupe" => specification, "box.roupeb" => implementation })
+    shadowing = implementation.sub("  type large = { n :: Integer where n ≤ 100 }\n", "  type small = Integer\n  type large = Integer\n")
+    assert_equal(
+      ["src/box.roupe:4:14: `Box::small` is internal to the implementation, and a specification cannot name it"],
+      check({ "box.roupe" => specification, "box.roupeb" => shadowing })
+    )
+    assert_equal(
+      ["src/box.roupeb:1:0: `small` is already declared"],
+      check({ "box.roupe" => specification, "box.roupeb" => "type small = Integer\n\n" + implementation })
     )
   end
 

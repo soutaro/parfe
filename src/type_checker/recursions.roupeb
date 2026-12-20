@@ -613,9 +613,13 @@ module Roupe
         when SMT::Apply
           SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
         when SMT::Quantifier
+          let low = subject.low
           let high = subject.high
           let set = subject.set
-          subject.with(high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil, body: rename(subject.body, names))
+          subject.with(
+            low: low ? rename(low, names) : nil, high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil,
+            body: rename(subject.body, names)
+          )
         when SMT::Sum
           subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
         else

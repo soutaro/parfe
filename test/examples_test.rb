@@ -176,6 +176,126 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  LEADS = "the loop invariant `leads(bytes.elements, i, choice, length - 1)` does not hold at the end of the loop"
+
+  # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists
+  LZ77_CHANGES = [
+    Change.new(
+      name: "same? compares the byte after the one it should",
+      from: "bytes.fetch(i + k - distance)",
+      to: "bytes.fetch(i + k - distance + 1)",
+      error: "the postcondition `result ⇔ repeats(bytes.elements, i, distance, i + length)` of `same?` does not hold"
+    ),
+    Change.new(
+      name: "find looks before the first byte",
+      from: "while distance <= 32768 && distance <= i",
+      to: "while distance <= 32768",
+      error: "the precondition `1 ≤ distance ≤ i ∧ 0 ≤ length ∧ i + length ≤ bytes.size` of `same?` does not hold"
+    ),
+    Change.new(
+      name: "parse_sizes counts a token too few",
+      from: "let size = sizes.fetch(n - i - token.length) + 1",
+      to: "let size = sizes.fetch(n - i - token.length)",
+      error: "the precondition `size = parse(s, n - sizes.size).size` of `sizes_snoc` does not hold"
+    ),
+    Change.new(
+      name: "pick takes a copy that one more token follows",
+      from: "if copy_size <= size",
+      to: "if copy_size <= size + 1",
+      error: LEADS
+    ),
+    Change.new(
+      name: "pick keeps the shorter of two first tokens that as few tokens follow",
+      from: "if copy_size <= size",
+      to: "if copy_size < size",
+      error: LEADS
+    ),
+    Change.new(
+      name: "find skips the nearest distance",
+      from: "var distance = 1",
+      to: "var distance = 2",
+      error: "the loop invariant `copyable(bytes.elements, i, length, 1) ⇔ copyable(bytes.elements, i, length, distance)` does not hold " \
+        "before the loop"
+    ),
+    Change.new(
+      name: "compress counts a copy as one byte",
+      from: "position += token.length",
+      to: "position += 1",
+      error: "the loop invariant `tokens.elements + parse(bytes.elements, position) = parse(bytes.elements, 0)` does not hold at the " \
+        "end of the loop"
+    ),
+    Change.new(
+      name: "decompress copies from a byte nearer",
+      from: "bytes << bytes.fetch(bytes.size - distance)",
+      to: "bytes << bytes.fetch(bytes.size - distance + 1)",
+      error: "the loop invariant `copied(bytes.elements, distance, left) = decoded(tokens.elements.first(i + 1))` does not hold at the " \
+        "end of the loop"
+    ),
+    Change.new(
+      name: "decompress copies a byte too few",
+      from: "while left > 0",
+      to: "while left > 1",
+      error: "cannot prove `decoded(tokens.elements.first(i + 1)) = bytes.elements`"
+    )
+  ]
+
+  # The changes of `src/topological_sort.roupeb` that the README of `examples/topological_sort` lists: those whose error is
+  # nil sort in another order, which the specification allows too
+  TOPOLOGICAL_SORT_CHANGES = [
+    Change.new(
+      name: "member takes the last member",
+      from: "members.fetch(0)",
+      to: "members.fetch(members.size - 1)",
+      error: nil
+    ),
+    Change.new(
+      name: "member gives nil of a set of one member",
+      from: "return nil if members.empty?",
+      to: "return nil if members.size < 2",
+      error: "the postcondition `result = nil ⇒ (∀ v ∈ set.elements. false)` of `member` does not hold"
+    ),
+    Change.new(
+      name: "incoming takes an edge from a node that is sorted",
+      from: "return edge if edge.to == node && remaining.include?(edge.from)",
+      to: "return edge if edge.to == node",
+      error: "the postcondition `result ≠ nil ⇒ result ∈ edges.elements ∧ result.to = node ∧ result.from ∈ remaining.elements` of " \
+        "`incoming` does not hold"
+    ),
+    Change.new(
+      name: "incoming does not look at the last edge",
+      from: "while i < list.size\n",
+      to: "while i < list.size - 1\n",
+      error: "the postcondition `result = nil ⇒ (∀ e ∈ edges.elements. e.to = node ⇒ e.from ∉ remaining.elements)` of `incoming` " \
+        "does not hold"
+    ),
+    Change.new(
+      name: "next_node takes a node that an edge goes to",
+      from: "return last if edge.nil?",
+      to: "return last",
+      error: "the postcondition `result is Symbol ⇒ result ∈ remaining.elements′ ∧ (∀ e ∈ edges.elements. e.to = result ⇒ e.from ∉ " \
+        "remaining.elements′)` of `next_node` does not hold"
+    ),
+    Change.new(
+      name: "next_node goes along the edge",
+      from: "let before = edge.from",
+      to: "let before = edge.to",
+      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ edges.elements` of " \
+        "`closed` does not hold"
+    ),
+    Change.new(
+      name: "closed begins at the last node",
+      from: "let path = [walk.fetch(seen)].dup",
+      to: "let path = [walk.fetch(walk.size - 1)].dup",
+      error: "the precondition `chain(edges, path) ∧ path.size ≥ 1 ∧ Edge(path[path.size - 1], x) ∈ edges` of `chain_next` does not hold"
+    ),
+    Change.new(
+      name: "closed stops a node early",
+      from: "while i >= seen",
+      to: "while i > seen",
+      error: "the postcondition `cycle(edges.elements, result.nodes.elements)` of `closed` does not hold"
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -251,6 +371,36 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.roupeb", change)]
     end
     assert_equal(RBS_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_lz77
+    assert_equal(<<~OUTPUT, run_example("lz77"))
+      38 bytes, 12 tokens: abracad<7,4>, <13,24>!
+      abracadabra, abracadabra, abracadabra!
+    OUTPUT
+  end
+
+  # The specification of LZ77 rejects the bodies that write other tokens or bytes, the fewest tokens that `parse` does
+  # not write too
+  def test_lz77_rejects_the_changes_of_the_bodies
+    errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.roupeb", change)] }
+    assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_topological_sort
+    assert_equal(<<~OUTPUT, run_example("topological_sort"))
+      order: socks, trousers, shoes, shirt, belt, tie, jacket
+      cycle: belt, jacket, shirt, belt
+    OUTPUT
+  end
+
+  # The specification of the sort rejects the bodies that sort the nodes in an order where an edge goes back, or find a
+  # cycle that is not one, and accepts those that take another node first
+  def test_topological_sort_rejects_the_changes_of_the_bodies
+    errors = TOPOLOGICAL_SORT_CHANGES.to_h do |change|
+      [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.roupeb", change)]
+    end
+    assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else

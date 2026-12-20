@@ -580,6 +580,7 @@ module Roupe
           when ::Roupe::AST::InstanceVariableDeclarationNode
             check_refinements(statement.type, current_context, [].freeze, true, true, statement.kind == :var)
             check_inherited_variable(statement, current_context)
+            check_nil_refinement(statement, current_context)
           when ::Roupe::AST::TypeAliasNode
             # The definitions read the type of an alias where it is used
             check_refinements(statement.type, current_context, statement.type_parameters.map { |parameter| parameter.name }, false, true)
@@ -2647,7 +2648,7 @@ module Roupe
       # instance variable that is not assigned, and `:super`, the call that assigns those of the superclasses
       private def unassigned_at_entry(definition)
         names = definition.instance_variables.values.filter_map { |variable| valued?(variable) ? variable.name : nil }
-        inherited_values?(definition) ? names + [:super].freeze : names
+        inherited_values?(definition) || inherited_invariants?(definition) ? names + [:super].freeze : names
       end
 
       # Whether the instance variable needs a value from `initialize`: its type does not take nil
@@ -2674,6 +2675,52 @@ module Roupe
           superclass = parent.superclass
         end
         false
+      end
+
+      # Whether a superclass has invariants that the `initialize` of a superclass gives the object, where it is of the
+      # program: the methods of the superclasses begin with them, and the code of the class does not assign their
+      # instance variables. Where the `initialize` of the superclass is of `extern`, which assigns no instance variable of
+      # the program, the invariants hold of the object with nil in all of them, which is proved where they are written.
+      private def inherited_invariants?(definition)
+        superclass = definition.superclass
+        parent = superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? @definitions.class_definition(superclass.name) : nil
+        unless superclass.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && parent && program_initialize?(parent)
+          return false
+        end
+        @subtyping.ancestors(superclass).any? do |ancestor|
+          found = @definitions.class_definition(ancestor.name)
+          found ? found.kind == :class && !found.invariants.empty? : false
+        end
+      end
+
+      # Whether `new` of the class runs an `initialize` of the program, its own or that of a superclass
+      private def program_initialize?(definition)
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          found = @definitions.class_definition(ancestor.name)
+          initializer = found ? found.methods[:initialize] : nil
+          if initializer
+            return !extern_method?(initializer)
+          end
+        end
+        false
+      end
+
+      # An instance variable whose type takes nil is nil until it is assigned, as Ruby gives it, and the code reads it
+      # with its refinements from where the object is made: they hold of nil
+      private def check_nil_refinement(node, context)
+        class_name = context.class_name
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        variable = definition ? definition.instance_variables[node.name] : nil
+        if variable.nil? || valued?(variable)
+          return
+        end
+        found = refinements(variable.type)
+        if found.empty?
+          return
+        end
+        found.each { |refinement| @verifier.check_refinement(refinement) }
+        goal = @verifier.type_fact(@verifier.nil_value, variable.type)
+        @verifier.report(@verifier.prove([].freeze, goal), "`#{node.name}` is nil until it is assigned, and nil may not be `#{variable.type}`", node.location)
       end
 
       # What `initialize` has not done yet: `assigns `@a`, `@b` and calls `super``
@@ -6833,7 +6880,35 @@ module Roupe
         types = type_context(context)
         if translate(node.formula, state_scope(state, types), ::Roupe::Shared::Table.new(), true) && definition.kind == :class
           check_inherited_invariant(node, definition, types)
+          check_created_invariant(node, definition, types)
         end
+      end
+
+      # An object of a class without an `initialize` of the program, which `new` makes with the `initialize` of
+      # `extern`, of `BasicObject` or of a class of the core as `StandardError`, has nil in all its instance variables,
+      # and the methods of the class begin with the invariant: it holds there. An object of a class that inherits the
+      # class has nil in those of the class too, as its code does not assign them.
+      private def check_created_invariant(node, definition, types)
+        if program_initialize?(definition)
+          return
+        end
+        receiver = @values.fresh("self".freeze, definition.self_type)
+        object = ::Roupe::TypeChecker::SMT.named(receiver)
+        state = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: receiver, owner: definition.name)
+        @subtyping.ancestors(definition.self_type).each do |ancestor|
+          found = @definitions.class_definition(ancestor.name)
+          if found
+            found.instance_variables.each_key do |name|
+              family = @verifier.instance_family(definition.name, name)
+              if family
+                state = state.assume(::Roupe::TypeChecker::SMT.equality(state.read(family, object), @verifier.nil_value))
+              end
+            end
+          end
+        end
+        formula = node.formula
+        place = "the invariant `#{text_of(formula)}` does not hold of the object that `new` makes, as no `initialize` of `#{definition.name.join("::".freeze)}` or of a superclass assigns its instance variables"
+        prove_formula(state, formula, state_scope(state, types), place, node.location)
       end
 
       # The invariants of a `data` hold of the value that `new` or `with` makes, with the values of its fields where

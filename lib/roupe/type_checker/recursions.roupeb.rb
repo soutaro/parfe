@@ -613,9 +613,13 @@ module Roupe
         when ::Roupe::TypeChecker::SMT::Apply
           ::Roupe::TypeChecker::SMT.apply(names[subject.function] || subject.function, subject.arguments.map { |argument| rename(argument, names) })
         when ::Roupe::TypeChecker::SMT::Quantifier
+          low = subject.low
           high = subject.high
           set = subject.set
-          subject.with(high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil, body: rename(subject.body, names))
+          subject.with(
+            low: low ? rename(low, names) : nil, high: high ? rename(high, names) : nil, set: set ? rename(set, names) : nil,
+            body: rename(subject.body, names)
+          )
         when ::Roupe::TypeChecker::SMT::Sum
           subject.with(sequence: rename(subject.sequence, names), body: rename(subject.body, names))
         else

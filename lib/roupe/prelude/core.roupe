@@ -273,7 +273,10 @@ extern
     pure def byteindex(substring :: view String, offset = 0 :: Integer) → Integer?
       ensures result ≠ nil ⇒ 0 ≤ result ∧ offset ≤ result ≤ bytesize
     pure def getbyte(index :: Integer) → Integer?
+      ensures result ≠ nil ⇒ 0 ≤ result ≤ 255
     pure def bytes → fresh Array⟨Integer⟩
+      ensures result.size = bytesize
+      ensures ∀ b ∈ result.elements. 0 ≤ b ≤ 255
     # Adds the bytes of the strings, and an integer as one byte, without converting them to the encoding of the string
     def append_as_bytes(*objects :: Array⟨view String | Integer⟩) → self
     pure def ord → Integer
@@ -786,6 +789,7 @@ extern
     pure def each(&blk :: λ(T) → void) → self
     pure def to_a → fresh Array⟨T⟩
       ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ elements. x ∈ result.elements
   end
   class Regexp
     MULTILINE :: Integer

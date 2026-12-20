@@ -1,0 +1,36 @@
+module TopologicalSort
+  # An edge of a graph, from one node to another
+  data Edge(from :: Symbol, to :: Symbol)
+  end
+
+  # The nodes of a graph, in an order where each edge goes to a node after the one that it goes from
+  data Order(nodes :: frozen Array⟨Symbol⟩)
+  end
+
+  # Nodes of a graph, where an edge goes from each to the next, and the last is the first
+  data Cycle(nodes :: frozen Array⟨Symbol⟩)
+  end
+
+  # `order` has each node once, and nothing else
+  measure permutation(nodes :: set⟨Symbol⟩, order :: seq⟨Symbol⟩) → bool ≜
+    (∀ v ∈ nodes. v ∈ order) ∧
+      (∀ i ∈ 0...order.size. order[i] ∈ nodes ∧ (∀ j ∈ 0...i. order[j] ≠ order[i]))
+
+  # No edge goes from a node of `order` to itself or to one before it
+  measure forward(edges :: set⟨Edge⟩, order :: seq⟨Symbol⟩) → bool ≜
+    ∀ i ∈ 0...order.size. ∀ j ∈ 0..i. Edge(order[i], order[j]) ∉ edges
+
+  # An edge goes from each node of `path` to the next, and `path` ends where it begins
+  measure cycle(edges :: set⟨Edge⟩, path :: seq⟨Symbol⟩) → bool ≜
+    path.size ≥ 2 ∧
+      path[0] = path[path.size - 1] ∧
+      (∀ i ∈ 0...path.size - 1. Edge(path[i], path[i + 1]) ∈ edges)
+
+  # The nodes in an order where every edge goes forward, or a cycle of the edges, which no such order has
+  def self.sort(nodes :: frozen Set⟨Symbol⟩, edges :: frozen Set⟨Edge⟩) → Order | Cycle
+    requires ∀ e ∈ edges.elements. e.from ∈ nodes.elements ∧ e.to ∈ nodes.elements
+    ensures  result is Order ⇒
+      permutation(nodes.elements, result.nodes.elements) ∧
+        forward(edges.elements, result.nodes.elements)
+    ensures  result is Cycle ⇒ cycle(edges.elements, result.nodes.elements)
+end

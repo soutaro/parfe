@@ -5542,6 +5542,7 @@ class TypeCheckerTest < Minitest::Test
   def test_model_declarations
     assert_errors(
       [
+        "6:15: `@count` is the model `count`, and is not another model",
         "9:8: the model `count` is already declared",
         "2:8: the model `state` has no instance variable: `model state = @state`",
         "4:8: the model `count` is `Integer`, and `@count` is `frozen String`",
@@ -10611,6 +10612,35 @@ class TypeCheckerTest < Minitest::Test
             assert positive(s) ∧ s.size > 0 ⇒ s[0] > 0
             assert total(entries + [entry]) = total(entries)
           end
+        end
+      ROUPE
+    )
+  end
+
+  # The ends of the range of a quantifier in the term of a measure that calls itself are written with the arguments of
+  # each call, as the rest of the term is
+  def test_recursive_measures_with_quantifiers_of_ranges
+    assert_errors(
+      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 44364, s[1] = 44363"],
+      <<~ROUPE
+        # The elements of `s` from `i` are each at most those after it
+        measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
+          i ≥ s.size ∨ ((∀ k ∈ i...s.size. s[i] ≤ s[k]) ∧ sorted_from(s, i + 1))
+          decreases s.size - i
+
+        lemma first_two(s :: seq⟨Integer⟩)
+          requires s.size > 1 ∧ sorted_from(s, 0)
+          ensures  s[0] ≤ s[1]
+        end
+
+        lemma second_two(s :: seq⟨Integer⟩)
+          requires s.size > 2 ∧ sorted_from(s, 0)
+          ensures  s[1] ≤ s[2]
+        end
+
+        lemma unsorted(s :: seq⟨Integer⟩)
+          requires s.size > 1 ∧ sorted_from(s, 1)
+          ensures  s[0] ≤ s[1]
         end
       ROUPE
     )
@@ -15719,6 +15749,103 @@ class TypeCheckerTest < Minitest::Test
         "78:2: the invariant `level ≥ 1` does not hold after `reset`, which `High` inherits from `Gauge`",
         "78:2: the invariant `level ≥ 1` does not hold after `level=`, which `High` inherits from `Gauge`",
         "138:2: the invariant `floor ≥ 0` does not hold after `initialize`, which `Positive` inherits from `Roll`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # The object that `new` makes has the invariants of its classes. Where no `initialize` of the program makes it, its
+  # instance variables are nil, which the invariants hold of; an `initialize` calls `super` where a superclass has
+  # invariants, which its `initialize` gives the object; and the refinement of an instance variable that takes nil
+  # holds of nil, which it is until it is assigned.
+  def test_invariants_of_new_objects
+    errors = check(<<~'ROUPE')
+      # The methods begin with `@x ≠ nil`, which `new` does not give
+      class Empty
+        var @x :: Integer?
+        invariant @x ≠ nil
+
+        def get → Integer
+          ensures result = 7
+          let x = @x
+          x.nil? ? 0 : 7
+        end
+      end
+
+      class Optional
+        var @x :: Integer?
+        invariant @x = nil ∨ @x > 0
+      end
+
+      # `new` of an exception runs the `initialize` of `extern`
+      class Failed < StandardError
+        var @code :: Integer?
+        invariant @code ≠ nil
+      end
+
+      # The objects of the classes that inherit it have nil in `@y`
+      class Shape
+        var @y :: Integer?
+        invariant @y ≠ nil
+
+        abstract def name → Integer
+      end
+
+      class Square < Shape
+        def initialize → void
+        end
+
+        override def name → Integer
+          1
+        end
+      end
+
+      class Base
+        var @z :: Integer?
+        invariant @z ≠ nil
+
+        def initialize → void
+          @z = 1
+        end
+      end
+
+      class Skipping < Base
+        def initialize → void
+        end
+      end
+
+      class Calling < Base
+        def initialize → void
+          super()
+        end
+      end
+
+      class Plain
+        var @w :: Integer?
+
+        def initialize → void
+          @w = 1
+        end
+      end
+
+      # `Plain` has no invariant
+      class Free < Plain
+        def initialize → void
+        end
+      end
+
+      class Refined
+        var @limit :: Integer? where @limit = nil ∨ @limit > 0
+        var @count :: Integer? where @count ≠ nil
+      end
+    ROUPE
+    assert_equal(
+      [
+        "4:2: the invariant `@x ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Empty` or of a superclass assigns its instance variables",
+        "21:2: the invariant `@code ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Failed` or of a superclass assigns its instance variables",
+        "27:2: the invariant `@y ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Shape` or of a superclass assigns its instance variables",
+        "51:6: `initialize` returns before it calls `super`",
+        "77:2: `@count` is nil until it is assigned, and nil may not be `{ @count :: Integer | nil where @count ≠ nil }`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )

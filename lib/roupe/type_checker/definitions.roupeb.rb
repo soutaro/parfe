@@ -489,6 +489,10 @@ module Roupe
             if ::Roupe::Parser::SPEC_TYPES.include?(statement.name.to_s)
               error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
             end
+            if @aliases.key?(name) || @measures.key?(name) || @lemmas.key?(name)
+              error("`#{name.join("::".freeze)}` is already declared", statement.location)
+              next
+            end
             if statement.visibility != :public
               @private_types[name] = true
             end
@@ -806,6 +810,12 @@ module Roupe
           when ::Roupe::AST::ModelValueNode
             definition = @classes.fetch(name)
             existing = definition.models[statement.name]
+            # The specification says what each model changes: two models of one instance variable would change together,
+            # where a method says `modifies` of one
+            other = definition.models.values.find { |known| known.name != statement.name && known.variable == statement.variable }
+            if other
+              error("`#{statement.variable}` is the model `#{other.name}`, and is not another model", statement.variable_location)
+            end
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else
@@ -1541,6 +1551,11 @@ module Roupe
             return ::Roupe::TypeChecker::Types::Invalid.new()
           end
           check_visible(name, node.location, context.scopes)
+          alias_definition = @aliases[name]
+          if alias_definition && @environment.implementation_source?(alias_definition.node.location.source) &&
+              !@environment.implementation_source?(node.location.source)
+            error("`#{name.join("::".freeze)}` is internal to the implementation, and a specification cannot name it", node.location)
+          end
           return ::Roupe::TypeChecker::Types::Alias.new(name: name, arguments: arguments)
         end
         name = @environment.resolve(path, node.absolute, context.scopes)
