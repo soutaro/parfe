@@ -22,6 +22,10 @@ module Roupe
 
 
 
+    # How many more tokens other than the end of the source the parser can take, which `take` counts. Such a token reads
+    # one byte at least, and the lexer reads a byte once, as it goes back only to read a token again in another mode, and
+    # jumps over the body of a heredoc where the line of the heredoc ends, so there are no more of them than bytes.
+
 
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
     ::Roupe::Lexer::LiteralFrame = ::Data.define(:start_pos, :opener, :terminator, :interpolate, :regexp, :words, :depth, :content); class ::Roupe::Lexer::LiteralFrame; def initialize(start_pos:, opener:, terminator:, interpolate:, regexp:, words:, depth:, content:) = super(start_pos: start_pos, opener: opener.freeze, terminator: terminator.freeze, interpolate: interpolate, regexp: regexp, words: words, depth: depth, content: content)
@@ -167,7 +171,7 @@ module Roupe
     # In specifications, `'` right after one of these is the post-state `′`, not the start of a string
     PRIME_TARGETS = [:identifier, :ivar, :")", :"]", :"⟧"].freeze
 
-    attr_reader :source, :comments
+    attr_reader :source, :comments, :left
 
     def initialize(source)
 
@@ -179,6 +183,7 @@ module Roupe
       # The line break of the line with heredocs whose bodies have been read, and where the source goes on after them
       @heredoc_line_end = nil
       @heredoc_skip = nil
+      @left = source.content.bytesize
 
       unless source.content.encoding == ::Encoding::UTF_8 && source.content.valid_encoding?
         raise ::Roupe::SyntaxError.new("source is not valid UTF-8".freeze, location(0, 0))
@@ -265,6 +270,17 @@ module Roupe
       !@scanner.skip(pattern).nil?
     end
 
+    # The parser takes the token that it has read, which is not read again: only the end of the source is read again
+    def take(token)
+
+
+
+      unless token.type == :eof
+        raise "check! failed: @left > 0" unless (@left > 0)
+        @left -= 1
+      end
+    end
+
     private def make_token(ty, start, space)
 
       @last_type = ty
@@ -282,8 +298,13 @@ module Roupe
 
       skipped = false
       start = @scanner.pos
+      pos = start
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
 
+        # A space, a line that goes on in the next, and a comment are not empty, and the scanner stays in the source
+        now = @scanner.pos
+        raise "check! failed: pos < now ∧ now ≤ @source.content.bytesize" unless ((pos < now) && (now <= @source.content.bytesize))
+        pos = now
         skipped = true
       end
       check_heredoc_line(start, @scanner.pos)

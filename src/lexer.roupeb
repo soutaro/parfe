@@ -22,6 +22,10 @@ module Roupe
     var @last_type :: Symbol?
     var @heredoc_line_end :: Integer? where @heredoc_line_end = nil ∨ @heredoc_line_end ≥ 0
     var @heredoc_skip :: Integer? where @heredoc_skip = nil ∨ @heredoc_skip ≥ 0
+    # How many more tokens other than the end of the source the parser can take, which `take` counts. Such a token reads
+    # one byte at least, and the lexer reads a byte once, as it goes back only to read a token again in another mode, and
+    # jumps over the body of a heredoc where the line of the heredoc ends, so there are no more of them than bytes.
+    var @left :: Integer where @left ≥ 0
 
     # A string, symbol, regexp, or percent literal. `content` matches a run of its characters.
     data LiteralFrame(
@@ -167,7 +171,7 @@ module Roupe
     # In specifications, `'` right after one of these is the post-state `′`, not the start of a string
     PRIME_TARGETS = [:identifier, :ivar, :")", :"]", :"⟧"] :: frozen Array⟨Symbol⟩
 
-    attr_reader :source, :comments
+    attr_reader :source, :comments, :left
 
     def initialize(source :: Source) → void
       raises SyntaxError
@@ -179,6 +183,7 @@ module Roupe
       # The line break of the line with heredocs whose bodies have been read, and where the source goes on after them
       @heredoc_line_end = nil
       @heredoc_skip = nil
+      @left = source.content.bytesize
 
       unless source.content.encoding == ::Encoding::UTF_8 && source.content.valid_encoding?
         raise new ::Roupe::SyntaxError("source is not valid UTF-8", location(0, 0))
@@ -187,7 +192,7 @@ module Roupe
 
     def next_token(mode :: mode) → Token
       raises SyntaxError
-      modifies self
+      modifies @last_type, @heredoc_line_end, @heredoc_skip
       unless ::Roupe::Lexer::MODES.include?(mode)
         raise new ::ArgumentError("unknown mode: #{mode.inspect}")
       end
@@ -244,7 +249,7 @@ module Roupe
     end
 
     def restore(state :: State) → void
-      modifies self
+      modifies @frames, @last_type, @heredoc_line_end, @heredoc_skip, @comments
       @scanner.pos = state.pos
       @frames = state.frames.dup
       @last_type = state.last_type
@@ -265,8 +270,19 @@ module Roupe
       !@scanner.skip(pattern).nil?
     end
 
+    # The parser takes the token that it has read, which is not read again: only the end of the source is read again
+    def take(token :: Token) → void
+      modifies @left
+      ensures token.type ≠ :eof ⇒ left′ < left
+      ensures left′ ≤ left
+      unless token.type == :eof
+        check! @left > 0
+        @left -= 1
+      end
+    end
+
     private def make_token(ty :: Symbol, start :: Integer where start ≥ 0, space :: bool) → Token
-      modifies self
+      modifies @last_type
       @last_type = ty
       let token_location = location(start, @scanner.pos)
       new ::Roupe::Token(type: ty, value: token_location.text, location: token_location, space_before: space)
@@ -282,8 +298,13 @@ module Roupe
       raises SyntaxError
       var skipped = false
       let start = @scanner.pos
+      var pos = start
       while @scanner.skip(/(?:[ \t\r\f\v]|\\\r?\n)+/) || skip_comment
-        decreases trusted
+        decreases @source.content.bytesize - pos
+        # A space, a line that goes on in the next, and a comment are not empty, and the scanner stays in the source
+        let now = @scanner.pos
+        check! pos < now ∧ now ≤ @source.content.bytesize
+        pos = now
         skipped = true
       end
       check_heredoc_line(start, @scanner.pos)
@@ -571,7 +592,7 @@ module Roupe
     end
 
     private def next_literal_part(frame :: LiteralFrame) → Token
-      modifies self
+      modifies @last_type
       raises SyntaxError
       let start = @scanner.pos
       let ty = lex_literal_part(frame)
@@ -638,7 +659,7 @@ module Roupe
     # this one, and then the rest of this line. A heredoc is only `<<~`, whose body is indented with the code.
     private def lex_heredoc_start(start :: Integer where start ≥ 0, space :: bool) → Token
       raises SyntaxError
-      modifies self
+      modifies @last_type, @heredoc_line_end
       if @scanner.check(/<<[~\-]?`/)
         raise new ::Roupe::SyntaxError("command literals are not supported", location(start, start + 3))
       end
@@ -677,7 +698,7 @@ module Roupe
     # of the name, which ends the body: its token has the location of the body and of the name
     private def next_heredoc_part(frame :: HeredocFrame) → Token
       raises SyntaxError
-      modifies self
+      modifies @last_type, @heredoc_skip
       let start = @scanner.pos
       let content = @source.content
       let line_start = start == frame.body_start || content.getbyte(start - 1) == 10
