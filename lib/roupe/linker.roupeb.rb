@@ -361,7 +361,7 @@ module Roupe
       body = statements.body.filter_map do |statement|
         case statement
         when ::Roupe::AST::DefNode
-          method(statement, path, specified)
+          method(statement, path, specified, statements)
         when ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode
           if specified
             error("`#{statement.location.text}` is written in the specification of `#{path.join("::".freeze)}`", statement.location)
@@ -426,7 +426,7 @@ module Roupe
     end
 
     # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
-    private def method(node, path, specified)
+    private def method(node, path, specified, members)
       if node.trusted
         error("`trusted` is written in a specification, a `.roupe` file".freeze, node.name_location)
       end
@@ -482,6 +482,10 @@ module Roupe
           error("`calls` is written of the methods of `extern`, whose bodies are not read".freeze, clause.location)
         when ::Roupe::AST::TakesNode
           error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
+        when ::Roupe::AST::ModifiesNode
+          unless declaration.trusted
+            check_modifies(clause, declaration, members, name)
+          end
         end
       end
       parameters = parameters(node, declaration, name)
@@ -503,6 +507,56 @@ module Roupe
       )
       @linkage.link(declaration, linked, node)
       linked
+    end
+
+    # The specification says what a method changes, and the implementation adds `modifies` only of what it does not
+    # show: the `var` instance variables that no model is, which no contract reads, and what the `modifies` of the
+    # specification has, as the instance variable of a model that it names, or any of `self` where it says `self`
+    private def check_modifies(clause, declaration, members, name)
+      specified = ::Array.new()
+      declaration.contract.each do |declared|
+        if declared.is_a?(::Roupe::AST::ModifiesNode)
+          specified.concat(declared.targets)
+        end
+      end
+      whole = specified.any? { |target| target.is_a?(::Roupe::AST::Spec::Self) }
+      named = specified.filter_map { |target| target.is_a?(::Roupe::AST::Spec::Variable) ? target.name : nil }
+      models = ::Hash.new()
+      hidden = ::Array.new()
+      members.body.each do |statement|
+        if statement.is_a?(::Roupe::AST::ModelValueNode)
+          models[statement.variable] = statement.name
+        end
+      end
+      members.body.each do |statement|
+        if statement.is_a?(::Roupe::AST::InstanceVariableDeclarationNode) && statement.kind == :var && !models.key?(statement.name)
+          hidden << statement.name
+        end
+      end
+      clause.targets.each do |target|
+        covered =
+          case target
+          when ::Roupe::AST::Spec::InstanceVariable
+            if target.receiver
+              false
+            else
+              model_name = models[target.name]
+              hidden.include?(target.name) || whole || (model_name ? named.include?(model_name) : false)
+            end
+          when ::Roupe::AST::Spec::Variable
+            named.include?(target.name) || (whole && models.values.include?(target.name))
+          when ::Roupe::AST::Spec::Self
+            whole
+          else
+            false
+          end
+        unless covered
+          error(
+            "`modifies #{target.location.text}` of `#{name}` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+            target.location
+          )
+        end
+      end
     end
 
     # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only

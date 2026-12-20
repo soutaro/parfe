@@ -167,6 +167,29 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation))
   end
 
+  # The specification says what a method changes. The implementation adds `modifies` of the `var` instance variables
+  # that no model is, which no contract reads, and of what the specification names, and of nothing else, which the
+  # callers would read and the reader of the specification would not.
+  def test_modifies_of_an_implementation
+    counted = IMPLEMENTATION
+      .sub("  let @memos :: own Array⟨frozen String⟩\n", "  let @memos :: own Array⟨frozen String⟩\n  var @deposits :: Integer\n")
+      .sub("    @balance = 0\n", "    @balance = 0\n    @deposits = 0\n")
+      .sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies @deposits, @balance, funds\n    @deposits += 1\n")
+    assert_equal [], check(files(implementation: counted))
+    implementation = IMPLEMENTATION.sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies self, memo\n")
+    assert_equal(
+      [
+        "src/account.roupeb:15:13: `modifies self` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+        "src/account.roupeb:15:19: `modifies memo` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is"
+      ],
+      check(files(implementation: implementation))
+    )
+    # A method that the specification trusts, which `roupe review` lists, says what its body assigns
+    specification = SPECIFICATION.sub("  pure def balance → Integer\n", "  trusted pure def balance → Integer\n")
+    implementation = IMPLEMENTATION.sub("  def balance\n", "  def balance\n    modifies @balance\n")
+    assert_equal [], check(files(specification: specification, implementation: implementation))
+  end
+
   # A model of a sequence is the elements of an `Array` of the implementation, which the specification does not show
   def test_sequence_model
     specification = <<~ROUPE
