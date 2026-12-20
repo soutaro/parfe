@@ -15753,6 +15753,103 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The object that `new` makes has the invariants of its classes. Where no `initialize` of the program makes it, its
+  # instance variables are nil, which the invariants hold of; an `initialize` calls `super` where a superclass has
+  # invariants, which its `initialize` gives the object; and the refinement of an instance variable that takes nil
+  # holds of nil, which it is until it is assigned.
+  def test_invariants_of_new_objects
+    errors = check(<<~'ROUPE')
+      # The methods begin with `@x ≠ nil`, which `new` does not give
+      class Empty
+        var @x :: Integer?
+        invariant @x ≠ nil
+
+        def get → Integer
+          ensures result = 7
+          let x = @x
+          x.nil? ? 0 : 7
+        end
+      end
+
+      class Optional
+        var @x :: Integer?
+        invariant @x = nil ∨ @x > 0
+      end
+
+      # `new` of an exception runs the `initialize` of `extern`
+      class Failed < StandardError
+        var @code :: Integer?
+        invariant @code ≠ nil
+      end
+
+      # The objects of the classes that inherit it have nil in `@y`
+      class Shape
+        var @y :: Integer?
+        invariant @y ≠ nil
+
+        abstract def name → Integer
+      end
+
+      class Square < Shape
+        def initialize → void
+        end
+
+        override def name → Integer
+          1
+        end
+      end
+
+      class Base
+        var @z :: Integer?
+        invariant @z ≠ nil
+
+        def initialize → void
+          @z = 1
+        end
+      end
+
+      class Skipping < Base
+        def initialize → void
+        end
+      end
+
+      class Calling < Base
+        def initialize → void
+          super()
+        end
+      end
+
+      class Plain
+        var @w :: Integer?
+
+        def initialize → void
+          @w = 1
+        end
+      end
+
+      # `Plain` has no invariant
+      class Free < Plain
+        def initialize → void
+        end
+      end
+
+      class Refined
+        var @limit :: Integer? where @limit = nil ∨ @limit > 0
+        var @count :: Integer? where @count ≠ nil
+      end
+    ROUPE
+    assert_equal(
+      [
+        "4:2: the invariant `@x ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Empty` or of a superclass assigns its instance variables",
+        "21:2: the invariant `@code ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Failed` or of a superclass assigns its instance variables",
+        "27:2: the invariant `@y ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Shape` or of a superclass assigns its instance variables",
+        "51:6: `initialize` returns before it calls `super`",
+        "77:2: `@count` is nil until it is assigned, and nil may not be `{ @count :: Integer | nil where @count ≠ nil }`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   # The invariants of the classes that inherit a class hold where its methods call what can run their methods
   # and they begin with: a call that is not `pure`, a `pure def` of the program, the block, and `new`
   def test_invariants_of_the_classes_that_inherit
