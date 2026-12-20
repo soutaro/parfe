@@ -361,7 +361,7 @@ module Roupe
       let body = statements.body.filter_map do |statement|
         case statement
         when AST::DefNode
-          method(statement, path, specified)
+          method(statement, path, specified, statements)
         when AST::MixNode, AST::ImplementsNode
           if specified
             error("`#{statement.location.text}` is written in the specification of `#{path.join("::")}`", statement.location)
@@ -426,7 +426,7 @@ module Roupe
     end
 
     # A method of an implementation: the one of the specification with its body, or one that the class keeps to itself
-    private def method(node :: AST::DefNode, path :: view Array⟨Symbol⟩, specified :: bool) → AST::DefNode?
+    private def method(node :: AST::DefNode, path :: view Array⟨Symbol⟩, specified :: bool, members :: AST::StatementsNode) → AST::DefNode?
       if node.trusted
         error("`trusted` is written in a specification, a `.roupe` file", node.name_location)
       end
@@ -482,6 +482,10 @@ module Roupe
           error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
         when AST::TakesNode
           error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
+        when AST::ModifiesNode
+          unless declaration.trusted
+            check_modifies(clause, declaration, members, name)
+          end
         end
       end
       let parameters = parameters(node, declaration, name)
@@ -503,6 +507,56 @@ module Roupe
       )
       @linkage.link(declaration, linked, node)
       linked
+    end
+
+    # The specification says what a method changes, and the implementation adds `modifies` only of what it does not
+    # show: the `var` instance variables that no model is, which no contract reads, and what the `modifies` of the
+    # specification has, as the instance variable of a model that it names, or any of `self` where it says `self`
+    private def check_modifies(clause :: AST::ModifiesNode, declaration :: AST::DefNode, members :: AST::StatementsNode, name :: view String) → void
+      let specified = new Array⟨AST::Spec::node⟩()
+      declaration.contract.each do |declared|
+        if declared.is_a?(AST::ModifiesNode)
+          specified.concat(declared.targets)
+        end
+      end
+      let whole = specified.any? { |target| target.is_a?(AST::Spec::Self) }
+      let named = specified.filter_map { |target| target.is_a?(AST::Spec::Variable) ? target.name : nil }
+      let models = new Hash⟨Symbol, Symbol⟩()
+      let hidden = new Array⟨Symbol⟩()
+      members.body.each do |statement|
+        if statement.is_a?(AST::ModelValueNode)
+          models[statement.variable] = statement.name
+        end
+      end
+      members.body.each do |statement|
+        if statement.is_a?(AST::InstanceVariableDeclarationNode) && statement.kind == :var && !models.key?(statement.name)
+          hidden << statement.name
+        end
+      end
+      clause.targets.each do |target|
+        let covered =
+          case target
+          when AST::Spec::InstanceVariable
+            if target.receiver
+              false
+            else
+              let model_name = models[target.name]
+              hidden.include?(target.name) || whole || (model_name ? named.include?(model_name) : false)
+            end
+          when AST::Spec::Variable
+            named.include?(target.name) || (whole && models.values.include?(target.name))
+          when AST::Spec::Self
+            whole
+          else
+            false
+          end
+        unless covered
+          error(
+            "`modifies #{target.location.text}` of `#{name}` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
+            target.location
+          )
+        end
+      end
     end
 
     # The proof of a lemma of a specification, with the types of its parameters and its clauses, or a lemma that only
