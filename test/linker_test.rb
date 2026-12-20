@@ -122,8 +122,18 @@ class LinkerTest < Minitest::Test
     )
     implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model balance = @balance\n")
     assert_equal(
-      ["src/account.roupeb:5:8: `balance` is a method of `Account`, and a model has another name"],
+      [
+        "src/account.roupeb:5:18: `@balance` is the model `funds`, and is not another model",
+        "src/account.roupeb:5:8: `balance` is a method of `Account`, and a model has another name"
+      ],
       check(files(implementation: implementation))
+    )
+    # `deposit` says `modifies funds`, and a model of `@balance` too would change with it
+    specification = SPECIFICATION.sub("  model funds :: Integer\n", "  model funds :: Integer\n  model saved :: Integer\n")
+    implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model saved = @balance\n")
+    assert_equal(
+      ["src/account.roupeb:5:16: `@balance` is the model `funds`, and is not another model"],
+      check(files(specification: specification, implementation: implementation))
     )
   end
 

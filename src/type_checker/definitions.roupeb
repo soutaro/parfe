@@ -810,6 +810,12 @@ module Roupe
           when AST::ModelValueNode
             let definition = @classes.fetch(name)
             let existing = definition.models[statement.name]
+            # The specification says what each model changes: two models of one instance variable would change together,
+            # where a method says `modifies` of one
+            let other = definition.models.values.find { |known| known.name != statement.name && known.variable == statement.variable }
+            if other
+              error("`#{statement.variable}` is the model `#{other.name}`, and is not another model", statement.variable_location)
+            end
             if existing && existing.variable
               error("the model `#{statement.name}` already has its instance variable", statement.name_location)
             else

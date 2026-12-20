@@ -5542,6 +5542,7 @@ class TypeCheckerTest < Minitest::Test
   def test_model_declarations
     assert_errors(
       [
+        "6:15: `@count` is the model `count`, and is not another model",
         "9:8: the model `count` is already declared",
         "2:8: the model `state` has no instance variable: `model state = @state`",
         "4:8: the model `count` is `Integer`, and `@count` is `frozen String`",
