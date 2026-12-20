@@ -713,6 +713,38 @@ module Roupe
         [bound.type, bound.term, nil].freeze
       end
 
+      # That `given` is what the block of a method of the program is given, as its `blk takes` says, of the term of the
+      # state of the scope, where the method begins: an element of a sequence, a member of a set, or the value of
+      # another term, or nil after reporting an error. A value of a map is not supported.
+      def given_goal(node, scope, given)
+
+        bound = value(node, scope, ::Roupe::Shared::Table.new())
+        unless bound
+          return nil
+        end
+        if element_type(bound.type)
+          elements = ::Roupe::TypeChecker::SMT.sequence_of(bound.term)
+          variable = ::Roupe::TypeChecker::SMT.named("?#{@binding}")
+          return ::Roupe::TypeChecker::SMT::Quantifier.new(
+            kind: :exists, variable: variable, low: ::Roupe::TypeChecker::SMT.number(0), high: ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [elements].freeze),
+            body: ::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [elements, variable].freeze), given)
+          )
+        end
+        if set_members(bound.type)
+          found = members_of(bound, node)
+          unless found
+            return nil
+          end
+          array, _member_type = found
+          return ::Roupe::TypeChecker::SMT.apply("select".freeze, [array, given].freeze)
+        end
+        if map_types(bound.type)
+          error("`#{node.location.text}` is a map, whose values the block of a method of the program is not given", node.location)
+          return nil
+        end
+        ::Roupe::TypeChecker::SMT.equality(bound.term, given)
+      end
+
       # The term of a formula that is a fact, as a postcondition of a method after a call of it. Where `x = blk(y)` is
       # of a block that gives a new string each time, the term says what is known of `x`, which is less: that it is a
       # string with the text that the block writes. So the term is not for a proof of the formula.
@@ -2568,10 +2600,11 @@ module Roupe
       #
       # A term of `decreases` of a method is an integer, which is smaller where it is smaller and is not negative where
       # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
-      # value of a `data`, which is smaller where it is the value of a field of it, as a value of a `data` is made after
-      # the values of its fields. Z3 reads the order of the values of `data` as `rank.of`, an integer of the values,
-      # which a query says is smaller of the value of a field of a `data`, of the type of a `data`, than of the value
-      # that has it.
+      # value of a `data` or a frozen array of them, which is smaller where it is the value of a field of it, or an
+      # element of a frozen array, as a value of a `data` is made after the values of its fields, and an array is
+      # frozen after its elements are made. Z3 reads the order of these values as `rank.of`, an integer of the values,
+      # which a query says is smaller of the value of a field of a `data`, of the type of a `data` or of a frozen array
+      # of them, than of the value that has it, and of an element of a frozen array than of the array.
 
       # A term of `decreases` of the `kind`, `:integer`, `:set`, or `:data`, with its term: the number of an integer,
       # and the members of a set
@@ -2593,10 +2626,10 @@ module Roupe
             ::Roupe::TypeChecker::Verifier::Ordered.new(kind: :integer, term: ::Roupe::TypeChecker::SMT.number_of(bound.term))
           elsif set
             ::Roupe::TypeChecker::Verifier::Ordered.new(kind: :set, term: ::Roupe::TypeChecker::SMT.set_of(bound.term))
-          elsif data_values?(bound.type)
+          elsif ranked_values?(bound.type)
             ::Roupe::TypeChecker::Verifier::Ordered.new(kind: :data, term: bound.term)
           else
-            error("`decreases` of #{kind} takes integers, sets, and values of `data`, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            error("`decreases` of #{kind} takes integers, sets, values of `data`, and frozen arrays of them, and `#{term.location.text}` is `#{bound.type}`", term.location)
             return nil
           end
         end
@@ -2638,12 +2671,16 @@ module Roupe
       end
 
       # What the query says of `rank.of`, where it reads it: that it is smaller of the value of each field of a `data`
-      # that it reads, of the type of a `data` or nil, than of the value of the `data` that has it, and of each element
-      # that it reads of a field that is a frozen array of such values. Of nil, it is the smallest, and of a value of a
-      # `data`, larger than of those of its fields and of the elements of its arrays.
+      # that it reads, whose values are values of `data`, frozen arrays of them, or nil, than of the value of the
+      # `data` that has it, and of each element that it reads of a frozen array of such values than of the array, and
+      # than of the value of the `data` whose field the array is. Of nil, it is the smallest, of a frozen array, larger
+      # than of its elements, and of a value of a `data`, larger than of those of its fields and of the elements of
+      # its arrays.
       #
       # A frozen array of a field is frozen where the value of the `data` is made, which it was before, and it does
-      # not change: it does not have the value, which a field of `Array⟨T⟩` could be given after.
+      # not change: it does not have the value, which a field of `Array⟨T⟩` could be given after. A frozen array has
+      # the elements that it had where it was frozen, which were made before, and its elements are values of `data`,
+      # which are not arrays: it does not have itself.
       private def rank_facts(given)
 
         assertions = given.dup.freeze
@@ -2655,7 +2692,7 @@ module Roupe
         applications = ::Array.new()
         assertions.each { |assertion| collect_applications(assertion, applications) }
         facts = applications.uniq.filter_map do |application|
-          owner = data_field(application, false)
+          owner = data_field(application)
           if owner
             object = application.arguments.fetch(0)
             ::Roupe::TypeChecker::SMT.implication(instance_of(owner, object), ::Roupe::TypeChecker::SMT.apply("<".freeze, [::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [application].freeze), ::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
@@ -2666,33 +2703,54 @@ module Roupe
         elements.uniq.freeze.each do |element|
           sequence = element.arguments[0]
           index = element.arguments[1]
-          application = sequence ? frozen_elements(sequence) : nil
-          owner = application ? data_field(application, true) : nil
-          unless application && owner && sequence && index
+          array = sequence ? frozen_elements(sequence) : nil
+          unless array && sequence && index
+            next
+          end
+          within = [::Roupe::TypeChecker::SMT.apply("<=".freeze, [::Roupe::TypeChecker::SMT.number(0), index].freeze), ::Roupe::TypeChecker::SMT.apply("<".freeze, [index, ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)].freeze)].freeze
+          if ranked_array?(array)
+            facts << ::Roupe::TypeChecker::SMT.implication(::Roupe::TypeChecker::SMT.conjunction(within), ::Roupe::TypeChecker::SMT.apply("<".freeze, [::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [array].freeze)].freeze))
+          end
+          application = array.is_a?(::Roupe::TypeChecker::SMT::Apply) && array.arguments.size == 1 ? array : nil
+          owner = application ? data_field(application) : nil
+          unless application && owner
             next
           end
           object = application.arguments.fetch(0)
-          within = [instance_of(owner, object), ::Roupe::TypeChecker::SMT.apply("<=".freeze, [::Roupe::TypeChecker::SMT.number(0), index].freeze), ::Roupe::TypeChecker::SMT.apply("<".freeze, [index, ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [sequence].freeze)].freeze)].freeze
-          facts << ::Roupe::TypeChecker::SMT.implication(::Roupe::TypeChecker::SMT.conjunction(within), ::Roupe::TypeChecker::SMT.apply("<".freeze, [::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
+          facts << ::Roupe::TypeChecker::SMT.implication(::Roupe::TypeChecker::SMT.conjunction([instance_of(owner, object)].freeze + within), ::Roupe::TypeChecker::SMT.apply("<".freeze, [::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Roupe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
         end
         facts.dup
       end
 
+      # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
+      # field
+      private def ranked_array?(value)
+        subject =
+          case value
+          when ::Roupe::TypeChecker::SMT::Name
+            @values.type_of(value.name)
+          when ::Roupe::TypeChecker::SMT::Apply
+            family = @values.family(value.function)
+            version = @values.version(value.function)
+            family ? family.type : (version ? version.type : nil)
+          end
+        subject ? ranked_values?(subject) : false
+      end
+
       # The path of the `data` whose field the application reads, where the field does not change and its values are
-      # values of `data` or nil, or, with `array`, frozen arrays of them, or nil
-      private def data_field(application, array)
+      # values of `data`, frozen arrays of them, or nil, or nil
+      private def data_field(application)
         family = @values.family(application.function)
         path, _, _field = application.function.rpartition(".".freeze)
         owner = path.split("::".freeze).map { |part| part.to_sym }
         unless family && !family.mutable && !path.empty? && data_path?(owner)
           return nil
         end
-        values = array ? frozen_arrays(family.type) : data_values?(family.type)
-        values ? owner : nil
+        ranked_values?(family.type) ? owner : nil
       end
 
-      # The field that the elements of a sequence are of, where they are those of a frozen `Array` in it,
-      # `(seq.of (|Array#elements| (|Array#frozen| (Node.children t))))`, or nil
+      # The array that the elements of a sequence are of, where they are those of a frozen `Array` in it, as the field
+      # `(Node.children t)` of `(seq.of (|Array#elements| (|Array#frozen| (Node.children t))))`, or nil
       private def frozen_elements(sequence)
         unless sequence.is_a?(::Roupe::TypeChecker::SMT::Apply) && sequence.function == "seq.of".freeze
           return nil
@@ -2705,15 +2763,15 @@ module Roupe
         unless state.is_a?(::Roupe::TypeChecker::SMT::Apply) && @values.frozen_version?(state.function)
           return nil
         end
-        field = state.arguments.fetch(0)
-        field.is_a?(::Roupe::TypeChecker::SMT::Apply) && field.arguments.size == 1 ? field : nil
+        state.arguments.fetch(0)
       end
 
-      # Whether the values of the type are frozen arrays of values of `data` or nil, or nil
-      private def frozen_arrays(subject)
+      # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
+      private def ranked_values?(subject)
         found = members(subject).reject { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) }
         !found.empty? && found.all? do |member|
-          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Array].freeze && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))
+          member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) &&
+            (data_path?(member.name) || (member.name == [:Array].freeze && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))))
         end
       end
 

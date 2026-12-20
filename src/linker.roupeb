@@ -481,7 +481,7 @@ module Roupe
         when AST::CallsNode
           error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
         when AST::TakesNode
-          error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
+          error("`#{clause.block} takes` of `#{name}` is written in the specification, which its callers read", clause.location)
         when AST::ModifiesNode
           unless declaration.trusted
             check_modifies(clause, declaration, members, name)
