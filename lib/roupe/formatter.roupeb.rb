@@ -164,6 +164,7 @@ module Roupe
     # `(a, b)` of the nodes, which breaks into one element per line, with the comments between them
     private def node_list(opening, nodes, closing, limit, &blk); nodes.freeze
 
+
       if nodes.empty?
         return text(opening + closing)
       end
@@ -174,35 +175,57 @@ module Roupe
     # other comments before `limit` are on their own lines.
     private def elements_doc(nodes, limit, &blk); nodes.freeze
 
+
       parts = ::Array.new()
-      leading = comments_before(nodes.fetch(0).location.start_pos)
-      nodes.each_with_index do |node, index|
-        leading.each do |comment|
-          parts << comment_doc(comment)
-          parts << hardline
-        end
+      previous = nil
+      nodes.each do |node|
+        element_before(parts, previous, node)
         parts << yield(node)
-        following = nodes[index + 1]
-        comments = comments_before(following ? following.location.start_pos : limit)
-        if following
-          parts << text(",".freeze)
-        end
-        first_comment = comments.first
-        if first_comment && first_comment.start_line == node.location.end_line
-          parts << text(" ".freeze)
-          parts << comment_doc(first_comment)
-          comments = comments.drop(1).freeze
-        end
-        if following
-          parts << line
-        end
-        leading = comments
+        previous = node
       end
-      leading.each do |comment|
+      elements_end(parts, previous, limit)
+    end
+
+    # Appends to `parts` what comes before an element of a list after `previous`: `,` after `previous`, with the
+    # comment at the end of its line, a line, and the other comments before the element on their own lines
+    private def element_before(parts, previous, node)
+
+      comments = comments_before(node.location.start_pos)
+      if previous
+        parts << text(",".freeze)
+        comments = trailing_comment(parts, previous, comments)
+        parts << line
+      end
+      comments.each do |comment|
+        parts << comment_doc(comment)
+        parts << hardline
+      end
+    end
+
+    # The elements of a list in `parts`, with the comments after the last one, `previous`, before `limit`
+    private def elements_end(parts, previous, limit)
+
+      comments = comments_before(limit)
+      if previous
+        comments = trailing_comment(parts, previous, comments)
+      end
+      comments.each do |comment|
         parts << hardline
         parts << comment_doc(comment)
       end
       concat(*parts)
+    end
+
+    # Appends the first of the comments where it is on the line where the node ends, and returns the others
+    private def trailing_comment(parts, node, comments); comments.freeze
+
+      first_comment = comments.first
+      unless first_comment && first_comment.start_line == node.location.end_line
+        return (comments).freeze
+      end
+      parts << text(" ".freeze)
+      parts << comment_doc(first_comment)
+      (comments.drop(1)).freeze
     end
 
     private def parenthesize(doc, precedence, min)
@@ -282,32 +305,47 @@ module Roupe
     # The statements one per line, with the comments before `limit`
     private def statements_doc(statements, limit)
 
+
       lines_doc(statements.body, limit) { |statement| statement_doc(statement) }
     end
 
-    # The clauses of a contract and the statements after them
-    private def contract_and_statements_doc(contract, statements, limit)
+    # The clauses of a contract and the statements, one per line in `items` after `last_line`, with the keywords of
+    # the clauses padded to `width`, and with the comments before `limit`
+    private def contract_lines(items, nodes, width, last_line, limit); nodes.freeze
 
-      width = clause_width(contract)
-      lines_doc(contract + statements.body, limit) do |node|
-        clause?(node) ? clause_doc(node, width) : statement_doc(node)
-      end
+
+      lines_into(items, nodes, last_line, limit) { |node| clause?(node) ? clause_doc(node, width) : statement_doc(node) }
     end
 
     # The nodes one per line, with the comments before `limit`
     private def lines_doc(nodes, limit, &blk); nodes.freeze
 
+
       items = ::Array.new()
-      last_line = nil
+      last_line = lines_into(items, nodes, nil, limit) { |node| yield(node) }
+      lines_end(items, limit, last_line)
+    end
+
+    # Adds the nodes to `items`, one per line after `last_line`, with the comments before them and in them, and the
+    # ones after them on their last lines before `limit`, and returns the last line of what has been added
+    private def lines_into(items, nodes, last_line, limit, &blk); nodes.freeze
+
+
+      line = last_line
       nodes.each do |node|
-        last_line = take_comments_before(items, node.location.start_pos, last_line)
-        blank = !last_line.nil? && node.location.start_line > last_line + 1
+        line = take_comments_before(items, node.location.start_pos, line)
+        blank = !line.nil? && node.location.start_line > line + 1
         doc, trailing_line = with_trailing_comments(yield(node), node.location, limit)
-        last_line = [trailing_line, heredoc_end_line(node)].freeze.compact.max
+        line = [trailing_line, heredoc_end_line(node)].freeze.compact.max
         items << [doc, blank].freeze
       end
-      take_comments_before(items, limit, last_line)
+      line
+    end
 
+    # The lines of `items`, with the comments before `limit`, and a blank line where one is between them
+    private def lines_end(items, limit, last_line)
+
+      take_comments_before(items, limit, last_line)
       parts = ::Array.new()
       items.each_with_index do |(doc, blank), index|
         if index > 0
@@ -356,6 +394,7 @@ module Roupe
     # A declaration with its body and `end`
     private def declaration_body(header, statements, node)
 
+
       comment = header_comment(node.location.start_line, first_position(statements, node.location.end_pos))
       body_with_end(concat(header, comment), statements_doc(statements, node.location.end_pos))
     end
@@ -382,23 +421,36 @@ module Roupe
           expression(node, ::Roupe::Formatter::STATEMENT)
         end
       when ::Roupe::AST::IfNode
-        if node.subsequent.nil?
-          modifier_doc("if".freeze, node.predicate, node.statements, node.location) { if_doc(node) }
+        first = node.statements.body[0]
+        if node.subsequent.nil? && first && modifier_statement?(node.statements, node.location)
+          flat = concat(statement_doc(first), " if ".freeze, condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { if_doc(node) }
         else
           if_doc(node)
         end
       when ::Roupe::AST::UnlessNode
-        if node.else_clause.nil?
-          modifier_doc("unless".freeze, node.predicate, node.statements, node.location) { unless_doc(node) }
+        first = node.statements.body[0]
+        if node.else_clause.nil? && first && modifier_statement?(node.statements, node.location)
+          flat = concat(statement_doc(first), " unless ".freeze, condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { unless_doc(node) }
         else
           unless_doc(node)
         end
-      when ::Roupe::AST::WhileNode, ::Roupe::AST::UntilNode
-        keyword = node.is_a?(::Roupe::AST::WhileNode) ? "while".freeze : "until".freeze
-        if node.contract.empty?
-          modifier_doc(keyword, node.predicate, node.statements, node.location) { loop_doc(keyword, node) }
+      when ::Roupe::AST::WhileNode
+        first = node.statements.body[0]
+        if node.contract.empty? && first && modifier_statement?(node.statements, node.location)
+          flat = concat(statement_doc(first), " while ".freeze, condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { loop_doc("while".freeze, node) }
         else
-          loop_doc(keyword, node)
+          loop_doc("while".freeze, node)
+        end
+      when ::Roupe::AST::UntilNode
+        first = node.statements.body[0]
+        if node.contract.empty? && first && modifier_statement?(node.statements, node.location)
+          flat = concat(statement_doc(first), " until ".freeze, condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { loop_doc("until".freeze, node) }
+        else
+          loop_doc("until".freeze, node)
         end
       when ::Roupe::AST::RescueModifierNode
         concat(statement_doc(node.expression), " rescue ".freeze, condition(node.rescue_expression))
@@ -407,18 +459,20 @@ module Roupe
       end
     end
 
-    # `x if c` when it fits, and the block otherwise.
+    # Whether the statements can be the body of a modifier, `x if c`: one statement, with no comment before the end of
+    # the node
+    private def modifier_statement?(statements, location)
+      body = statements.body
+      first = body[0]
+      body.size == 1 && !first.nil? && ::Roupe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
+    end
+
+    # `x if c`, `flat`, when it fits, and the block otherwise.
     #
     # When the condition assigns a local variable, the form stays as written: the body of a modifier comes before the
     # condition in the source, so moving it changes whether a name in the body is the variable or a method call.
-    private def modifier_doc(keyword, condition_node, statements, location, &blk)
+    private def modifier_doc(flat, condition_node, statements, &blk)
 
-      body = statements.body
-      first = body.first
-      unless body.size == 1 && first && ::Roupe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
-        return yield
-      end
-      flat = concat(statement_doc(first), " #{keyword} ", condition(condition_node))
       if assigns_local?(condition_node)
         return statements.location.start_pos < condition_node.location.start_pos ? flat : yield
       end
@@ -455,9 +509,12 @@ module Roupe
         !contains_block?(node.arguments)
     end
 
-    private def command_doc(name, arguments, limit)
+    private def command_doc(name, arguments, limit); arguments.freeze
 
-      group(name, " ".freeze, nest(elements_doc(argument_nodes(arguments), limit) { |node| element_doc(node) }))
+
+      parts = ::Array.new()
+      last = argument_parts(parts, arguments, nil)
+      group(name, " ".freeze, nest(elements_end(parts, last, limit)))
     end
 
     # Whether the expression can start an argument after a space
@@ -504,10 +561,12 @@ module Roupe
     # The condition of `if`, `while`, and modifiers
     private def condition(node)
 
+
       expression(node, ::Roupe::Formatter::ASSIGNMENT)
     end
 
     private def argument_doc(node)
+
 
       case node
       when ::Roupe::AST::KeywordHashNode
@@ -522,17 +581,62 @@ module Roupe
     end
 
     # The arguments in `( )`, with the comments before `limit`
-    private def arguments_doc(arguments, limit)
+    private def arguments_doc(arguments, limit); arguments.freeze
 
-      node_list("(".freeze, argument_nodes(arguments), ")".freeze, limit) { |node| element_doc(node) }
+
+      parts = ::Array.new()
+      arguments_list(parts, argument_parts(parts, arguments, nil), limit)
     end
 
-    # The arguments, with the elements of a keyword hash as arguments, so that each of them can have its own line
-    private def argument_nodes(arguments)
-      arguments.flat_map { |argument| argument.is_a?(::Roupe::AST::KeywordHashNode) ? argument.elements : [argument].freeze }
+    # The arguments of the call in `( )`, with the block argument, and with the comments before `limit`
+    private def call_arguments_doc(node, limit)
+
+
+      parts = ::Array.new()
+      last = argument_parts(parts, node.arguments, nil)
+      block = node.block
+      if block.is_a?(::Roupe::AST::BlockArgumentNode)
+        last = argument_part(parts, last, block)
+      end
+      arguments_list(parts, last, limit)
+    end
+
+    # `( )` of the arguments in `parts`, the last of which is `last`, with the comments before `limit`
+    private def arguments_list(parts, last, limit)
+
+      unless last
+        return text("()".freeze)
+      end
+      group("(".freeze, nest(softline, elements_end(parts, last, limit)), softline, ")".freeze)
+    end
+
+    # Appends the arguments to `parts` after `previous`, with the elements of a keyword hash as arguments, so that
+    # each of them can have its own line, and returns the last one
+    private def argument_parts(parts, arguments, previous); arguments.freeze
+
+
+      last = previous
+      arguments.each do |argument|
+        if argument.is_a?(::Roupe::AST::KeywordHashNode)
+          argument.elements.each { |element| last = argument_part(parts, last, element) }
+        else
+          last = argument_part(parts, last, argument)
+        end
+      end
+      last
+    end
+
+    # Appends the argument to `parts` after `previous`, and returns it
+    private def argument_part(parts, previous, node)
+
+
+      element_before(parts, previous, node)
+      parts << element_doc(node)
+      node
     end
 
     private def element_doc(node)
+
 
       case node
       when ::Roupe::AST::AssocNode, ::Roupe::AST::AssocSplatNode
@@ -555,7 +659,12 @@ module Roupe
       when ::Roupe::AST::IntegerNode, ::Roupe::AST::FloatNode
         text(node.location.text)
       when ::Roupe::AST::StringNode
-        node.heredoc_location ? heredoc_doc(node.location.text, [node].freeze) : text(node.value.inspect)
+        if node.heredoc_location
+          opening = node.location.text
+          heredoc_body_doc(opening, heredoc_text(node, opening.include?("'".freeze)))
+        else
+          text(node.value.inspect)
+        end
       when ::Roupe::AST::InterpolatedStringNode
         if node.heredoc_location
           heredoc_doc(node.location.text, node.parts)
@@ -563,12 +672,11 @@ module Roupe
           concat("\"".freeze, *node.parts.map { |part| interpolated_part(part) }, "\"".freeze)
         end
       when ::Roupe::AST::SymbolNode
-        plain = node.value.inspect
-        plain.match?(::Roupe::Formatter::PLAIN_SYMBOL) ? text(plain) : text(":#{node.value.to_s.inspect}")
+        symbol_doc(node.value)
       when ::Roupe::AST::InterpolatedSymbolNode
         concat(":\"".freeze, *node.parts.map { |part| interpolated_part(part) }, "\"".freeze)
       when ::Roupe::AST::RegularExpressionNode
-        regexp_doc([::Roupe::AST::StringNode.new(value: node.source, location: node.location)].freeze, node.options)
+        plain_regexp_doc(node.source, node.options)
       when ::Roupe::AST::InterpolatedRegularExpressionNode
         regexp_doc(node.parts, node.options)
       when ::Roupe::AST::ArrayNode
@@ -601,13 +709,16 @@ module Roupe
       when ::Roupe::AST::OperatorWriteNode
         assignment(target_doc(node.target), "#{node.operator}=", node.value, min)
       when ::Roupe::AST::MultiWriteNode
-        doc = concat(targets_doc(node.lefts, node.rest, node.rights), " = ".freeze, expression(node.value, ::Roupe::Formatter::RESCUE))
+        rest = node.rest
+        targets = targets_doc(target_docs(node.lefts), rest ? target_doc(rest) : nil, target_docs(node.rights))
+        doc = concat(targets, " = ".freeze, expression(node.value, ::Roupe::Formatter::RESCUE))
         parenthesize(doc, ::Roupe::Formatter::STATEMENT, min)
       when ::Roupe::AST::LocalVariableDeclarationNode
         target_node = node.target
         target =
           if target_node.is_a?(::Roupe::AST::MultiTargetNode)
-            targets_doc(target_node.lefts, target_node.rest, target_node.rights)
+            rest = target_node.rest
+            targets_doc(target_docs(target_node.lefts), rest ? target_doc(rest) : nil, target_docs(target_node.rights))
           else
             target_doc(target_node)
           end
@@ -667,9 +778,11 @@ module Roupe
         doc = concat(expression(node.expression, ::Roupe::Formatter::TERNARY), " :: ".freeze, type_doc(node.type, false))
         parenthesize(doc, ::Roupe::Formatter::ANNOTATION, min)
       when ::Roupe::AST::AndNode
-        binary(node.left, "&&".freeze, node.right, ::Roupe::Formatter::AND, min)
+        left = expression(node.left, ::Roupe::Formatter::AND)
+        binary_doc(left, "&&".freeze, expression(node.right, ::Roupe::Formatter::AND + 1), ::Roupe::Formatter::AND, min)
       when ::Roupe::AST::OrNode
-        binary(node.left, "||".freeze, node.right, ::Roupe::Formatter::OR, min)
+        left = expression(node.left, ::Roupe::Formatter::OR)
+        binary_doc(left, "||".freeze, expression(node.right, ::Roupe::Formatter::OR + 1), ::Roupe::Formatter::OR, min)
       when ::Roupe::AST::ParenthesesNode
         body = node.body
         if body.nil?
@@ -688,7 +801,7 @@ module Roupe
       when ::Roupe::AST::CaseNode
         case_doc(node)
       when ::Roupe::AST::BeginNode
-        body_with_clauses(text("begin".freeze), [].freeze, node, node.location.end_pos, node.location.start_line)
+        begin_doc(text("begin".freeze), node, node.location.end_pos, node.location.start_line)
       when ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode, ::Roupe::AST::NextNode
         keyword =
           case node
@@ -726,6 +839,7 @@ module Roupe
 
     private def interpolated_part(part)
 
+
       case part
       when ::Roupe::AST::StringNode
         text(part.value.inspect[1..-2] || "".freeze)
@@ -738,24 +852,36 @@ module Roupe
       end
     end
 
-    # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the lines of the body. A line that would be read
-    # as indentation or as the end of the body starts with an escape.
-    private def heredoc_doc(opening, parts)
+    # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the parts of the body
+    private def heredoc_doc(opening, parts); parts.freeze
 
-      found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
-      identifier = (found && found[0]) || "".freeze
+
       raw = opening.include?("'".freeze)
       body = "".freeze.dup
       parts.each do |part|
         case part
         when ::Roupe::AST::StringNode
-          body << (raw ? part.value : heredoc_escape(part.value))
+          body << heredoc_text(part, raw)
         when ::Roupe::AST::EmbeddedStatementsNode
           body << ::Roupe::Formatter::Doc::Renderer.new(::Float::INFINITY).render(interpolated_part(part))
         else
           raise ::ArgumentError.new("unexpected part: #{part.class}")
         end
       end
+      heredoc_body_doc(opening, body)
+    end
+
+    # The characters of a string of a heredoc, with the escapes of a string where it is not `raw`
+    private def heredoc_text(part, raw)
+      raw ? part.value.dup : heredoc_escape(part.value)
+    end
+
+    # The heredoc of `opening` with the lines of the body. A line that would be read as indentation or as the end of
+    # the body starts with an escape.
+    private def heredoc_body_doc(opening, body)
+      found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
+      identifier = (found && found[0]) || "".freeze
+      raw = opening.include?("'".freeze)
       lines = body.split("\n".freeze, -1)
       if lines.last == "".freeze
         lines.pop
@@ -779,7 +905,8 @@ module Roupe
     end
 
     # `/source/options`, or `%r{source}options` when the source has `/`
-    private def regexp_doc(parts, options)
+    private def regexp_doc(parts, options); parts.freeze
+
 
       slash = parts.any? { |part| part.is_a?(::Roupe::AST::StringNode) && part.value.match?(%r{(?<!\\)/}) }
       opening, closing = slash ? ["%r{".freeze, "}".freeze].freeze : ["/".freeze, "/".freeze].freeze
@@ -793,8 +920,21 @@ module Roupe
       concat(opening, *body, closing, options)
     end
 
+    # `/source/options` of a regular expression without interpolation, or `%r{source}options` when the source has `/`
+    private def plain_regexp_doc(source, options)
+      opening, closing = source.match?(%r{(?<!\\)/}) ? ["%r{".freeze, "}".freeze].freeze : ["/".freeze, "/".freeze].freeze
+      concat(opening, text(source), closing, options)
+    end
+
+    # `:name`, or `:"a b"` of a symbol that is not a name
+    private def symbol_doc(value)
+      plain = value.inspect
+      plain.match?(::Roupe::Formatter::PLAIN_SYMBOL) ? text(plain) : text(":#{value.to_s.inspect}")
+    end
+
     # `a: 1`, `"a b": 1`, `"a" => 1`, `**h`
     private def assoc_doc(node)
+
 
       case node
       when ::Roupe::AST::AssocSplatNode
@@ -822,17 +962,18 @@ module Roupe
 
     private def assignment(target, operator, value, min)
 
+
       doc = concat(target, " #{operator} ", expression(value, ::Roupe::Formatter::RESCUE))
       parenthesize(doc, ::Roupe::Formatter::ASSIGNMENT, min)
     end
 
-    private def binary(left, operator, right, precedence, min)
-
-      doc = concat(expression(left, precedence), " #{operator} ", expression(right, precedence + 1))
-      parenthesize(doc, precedence, min)
+    # `left op right` of the documents of the operands
+    private def binary_doc(left, operator, right, precedence, min)
+      parenthesize(concat(left, " #{operator} ", right), precedence, min)
     end
 
     private def target_doc(node)
+
 
       case node
       when ::Roupe::AST::LocalVariableTargetNode, ::Roupe::AST::InstanceVariableTargetNode, ::Roupe::AST::RequiredParameterNode
@@ -842,24 +983,26 @@ module Roupe
       when ::Roupe::AST::IndexTargetNode
         concat(expression(node.receiver, ::Roupe::Formatter::PRIMARY), "[".freeze, join(node.arguments.map { |argument| argument_doc(argument) }, ", ".freeze), "]".freeze)
       when ::Roupe::AST::MultiTargetNode
-        concat("(".freeze, targets_doc(node.lefts, node.rest, node.rights), ")".freeze)
+        rest = node.rest
+        concat("(".freeze, targets_doc(target_docs(node.lefts), rest ? target_doc(rest) : nil, target_docs(node.rights)), ")".freeze)
       else
         raise ::ArgumentError.new("unexpected target: #{node.class}")
       end
     end
 
+    private def target_docs(targets); targets.freeze
+
+
+      targets.map { |target| target_doc(target) }
+    end
+
+    # `a, *b, c` of the targets before the rest, the rest, and the targets after it
     private def targets_doc(lefts, rest, rights)
-
-
-      docs = lefts.map { |target| target_doc(target) }
-      if rest
-        docs << concat("*".freeze, target_doc(rest))
-      end
-      docs.concat(rights.map { |target| target_doc(target) })
-      join(docs, ", ".freeze)
+      join(lefts + ((rest ? [concat("*".freeze, rest)].freeze : [].freeze).freeze) + rights, ", ".freeze)
     end
 
     private def call_doc(node, min)
+
 
       receiver = node.receiver
       name = node.name
@@ -873,7 +1016,8 @@ module Roupe
           doc = concat(expression(receiver, precedence + 1), " ** ".freeze, expression(arguments[0], ::Roupe::Formatter::UNARY_MINUS))
           return parenthesize(doc, precedence, min)
         end
-        return binary(receiver, name.to_s, arguments[0], precedence, min)
+        left = expression(receiver, precedence)
+        return binary_doc(left, name.to_s, expression(arguments.fetch(0), precedence + 1), precedence, min)
       end
 
       operator = ::Roupe::Formatter::UNARY_OPERATORS[name]
@@ -892,9 +1036,14 @@ module Roupe
       end
 
       if receiver && plain && name == :[]= && arguments.size >= 2
-        index = arguments.first(arguments.size - 1)
-        target = concat(expression(receiver, ::Roupe::Formatter::PRIMARY), "[".freeze, join(index.map { |argument| argument_doc(argument) }, ", ".freeze), "]".freeze)
-        return assignment(target, "=".freeze, arguments[-1], min)
+        receiver_doc = expression(receiver, ::Roupe::Formatter::PRIMARY)
+        index = ::Array.new()
+        arguments.each_with_index do |argument, position|
+          if position < arguments.size - 1
+            index << argument_doc(argument)
+          end
+        end
+        return assignment(concat(receiver_doc, "[".freeze, join(index, ", ".freeze), "]".freeze), "=".freeze, arguments.fetch(arguments.size - 1), min)
       end
 
       if receiver && plain && arguments.size == 1 && name.match?(/\A[A-Za-z_][A-Za-z0-9_]*=\z/)
@@ -913,9 +1062,8 @@ module Roupe
       end
 
       block = node.block
-      all_arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? arguments + [block].freeze : arguments
-      if !all_arguments.empty?
-        parts << arguments_doc(all_arguments, arguments_limit(node))
+      if !arguments.empty? || block.is_a?(::Roupe::AST::BlockArgumentNode)
+        parts << call_arguments_doc(node, arguments_limit(node))
       elsif receiver.nil? && (name.match?(/\A[A-Z]/) || node.location.end_pos > node.name_location.end_pos)
         # `foo()` is not the variable `foo`, and `Integer()` is not the constant
         parts << text("()".freeze)
@@ -928,18 +1076,17 @@ module Roupe
 
     private def super_arguments_doc(node)
 
-      block = node.block
-      arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [block].freeze : node.arguments
-      arguments.empty? ? text("()".freeze) : arguments_doc(arguments, arguments_limit(node))
+
+      node.arguments.empty? && !node.block.is_a?(::Roupe::AST::BlockArgumentNode) ? text("()".freeze) : call_arguments_doc(node, arguments_limit(node))
     end
 
     private def new_doc(node)
 
+
       parts = [text("new ".freeze), type_doc(node.type, false)].freeze.dup
       block = node.block
-      arguments = block.is_a?(::Roupe::AST::BlockArgumentNode) ? node.arguments + [block].freeze : node.arguments
-      unless arguments.empty?
-        parts << arguments_doc(arguments, arguments_limit(node))
+      if !node.arguments.empty? || block.is_a?(::Roupe::AST::BlockArgumentNode)
+        parts << call_arguments_doc(node, arguments_limit(node))
       end
       if block.is_a?(::Roupe::AST::BlockNode)
         parts << block_doc(block)
@@ -949,6 +1096,7 @@ module Roupe
 
     private def block_doc(block)
 
+
       parameters = block.parameters ? concat(" |".freeze, parameters_doc(block.parameters, :block), "|".freeze) : concat
       block_body_doc(block.body, block.location, true, parameters)
     end
@@ -956,9 +1104,10 @@ module Roupe
     # ` { body }` when it fits, and ` do ... end` otherwise. Without `do_allowed`, the body is always in `{ }`.
     private def block_body_doc(body, location, do_allowed, parameters)
 
+
       limit = location.end_pos
       if body.is_a?(::Roupe::AST::BeginNode)
-        return body_with_clauses(concat(" do".freeze, parameters), [].freeze, body, limit, location.start_line)
+        return begin_doc(concat(" do".freeze, parameters), body, limit, location.start_line)
       end
       comment = header_comment(location.start_line, first_position(body, limit))
       statements = statements_doc(body, limit)
@@ -980,6 +1129,7 @@ module Roupe
 
     private def if_expression(node, min)
 
+
       subsequent = node.subsequent
       if min <= ::Roupe::Formatter::TERNARY && subsequent.is_a?(::Roupe::AST::ElseNode) &&
           node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
@@ -997,35 +1147,36 @@ module Roupe
 
     private def if_doc(node)
 
+
       first_subsequent = node.subsequent
       first_limit = first_subsequent ? first_subsequent.location.start_pos : node.location.end_pos
       parts = [concat("if ".freeze, condition(node.predicate), header_comment(node.location.start_line, first_position(node.statements, first_limit)))].freeze.dup
-      current = node
-      while true
-
-        subsequent = current.subsequent
-        limit = subsequent ? subsequent.location.start_pos : node.location.end_pos
-        append_body(parts, current.statements, limit)
-        case subsequent
-        when ::Roupe::AST::IfNode
-          parts << hardline
-          following = subsequent.subsequent
-          elsif_limit = following ? following.location.start_pos : node.location.end_pos
-          parts << concat("elsif ".freeze, condition(subsequent.predicate), header_comment(subsequent.location.start_line, first_position(subsequent.statements, elsif_limit)))
-          current = subsequent
-        when ::Roupe::AST::ElseNode
-          append_clause(parts, "else".freeze, subsequent, node.location.end_pos)
-          break
-        else
-          break
-        end
-      end
+      if_branches(parts, node, node.location.end_pos)
       parts << hardline
       parts << text("end".freeze)
       concat(*parts)
     end
 
+    # The body of `if` or `elsif`, and the branches after it, `elsif` and `else`, before `end` at `end_pos`
+    private def if_branches(parts, node, end_pos)
+
+
+      subsequent = node.subsequent
+      append_body(parts, node.statements, subsequent ? subsequent.location.start_pos : end_pos)
+      case subsequent
+      when ::Roupe::AST::IfNode
+        parts << hardline
+        following = subsequent.subsequent
+        elsif_limit = following ? following.location.start_pos : end_pos
+        parts << concat("elsif ".freeze, condition(subsequent.predicate), header_comment(subsequent.location.start_line, first_position(subsequent.statements, elsif_limit)))
+        if_branches(parts, subsequent, end_pos)
+      when ::Roupe::AST::ElseNode
+        append_clause(parts, "else".freeze, subsequent, end_pos)
+      end
+    end
+
     private def append_body(parts, statements, limit)
+
 
       body = statements_doc(statements, limit)
       unless empty?(body)
@@ -1036,12 +1187,14 @@ module Roupe
     # `else` or `ensure` on a new line, with the comment after it and the body
     private def append_clause(parts, keyword, clause, limit)
 
+
       parts << hardline
       parts << concat(keyword, header_comment(clause.location.start_line, first_position(clause.statements, limit)))
       append_body(parts, clause.statements, limit)
     end
 
     private def unless_doc(node)
+
 
       else_clause = node.else_clause
       first_limit = else_clause ? else_clause.location.start_pos : node.location.end_pos
@@ -1057,16 +1210,23 @@ module Roupe
 
     private def loop_doc(keyword, node)
 
+
       @brace_only += 1
       condition_doc = condition(node.predicate)
       @brace_only -= 1
       first = node.contract[0]
       first_pos = first ? first.location.start_pos : first_position(node.statements, node.location.end_pos)
       comment = header_comment(node.location.start_line, first_pos)
-      body_with_end(concat(keyword, " ".freeze, condition_doc, comment), contract_and_statements_doc(node.contract, node.statements, node.location.end_pos))
+      limit = node.location.end_pos
+      width = clause_width(node.contract)
+      items = ::Array.new()
+      contract_end = contract_lines(items, node.contract, width, nil, limit)
+      body_end = contract_lines(items, node.statements.body, width, contract_end, limit)
+      body_with_end(concat(keyword, " ".freeze, condition_doc, comment), lines_end(items, limit, body_end))
     end
 
     private def case_doc(node)
+
 
       first = node.conditions[0]
       comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
@@ -1095,24 +1255,38 @@ module Roupe
       concat(*parts)
     end
 
-    # `header`, the body with `rescue`, `else`, and `ensure`, and `end`. The clauses of `contract` come before the
-    # statements.
-    private def body_with_clauses(header, contract, node, limit, start_line)
+    # `header` and the body of `begin`, with `rescue`, `else`, and `ensure`, and `end`
+    private def begin_doc(header, node, limit, start_line)
 
+
+      statements_limit = begin_statements_limit(node, limit)
+      comment = header_comment(start_line, first_position(node.statements, statements_limit))
+      items = ::Array.new()
+      last_line = contract_lines(items, node.statements.body, 0, nil, statements_limit)
+      body_with_clauses(concat(header, comment), lines_end(items, statements_limit, last_line), node, limit)
+    end
+
+    # Where the statements of `begin` end: before its first clause, or at `limit`
+    private def begin_statements_limit(node, limit)
       first_clause = node.rescue_clauses[0]
-      statements_limit =
-        if first_clause
-          first_clause.location.start_pos
-        elsif node.else_clause
-          node.else_clause.location.start_pos
-        elsif node.ensure_clause
-          node.ensure_clause.location.start_pos
-        else
-          limit
-        end
-      first = contract[0]
-      parts = [concat(header, header_comment(start_line, first ? first.location.start_pos : first_position(node.statements, statements_limit)))].freeze.dup
-      body = contract_and_statements_doc(contract, node.statements, statements_limit)
+      else_clause = node.else_clause
+      ensure_clause = node.ensure_clause
+      if first_clause
+        first_clause.location.start_pos
+      elsif else_clause
+        else_clause.location.start_pos
+      elsif ensure_clause
+        ensure_clause.location.start_pos
+      else
+        limit
+      end
+    end
+
+    # `header`, the lines of the body of `begin`, its clauses `rescue`, `else`, and `ensure`, and `end`
+    private def body_with_clauses(header, body, node, limit)
+
+
+      parts = [header].freeze.dup
       unless empty?(body)
         parts << nest(hardline, body)
       end
@@ -1147,6 +1321,7 @@ module Roupe
     # --- Declarations
 
     private def declaration_doc(node)
+
 
       case node
       when ::Roupe::AST::DefNode
@@ -1237,7 +1412,7 @@ module Roupe
     # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
     # `blk keeps self` and `blk takes elements` begin with the name of the block, and `calls to_s of elements` with a
     # name, and they are not padded.
-    private def clause_width(contract)
+    private def clause_width(contract); contract.freeze
       padded = contract.reject do |clause|
         clause.is_a?(::Roupe::AST::KeepsNode) || clause.is_a?(::Roupe::AST::TakesNode) || clause.is_a?(::Roupe::AST::CallsNode)
       end
@@ -1245,6 +1420,7 @@ module Roupe
     end
 
     private def clause_doc(node, width)
+
 
       # `diverges` is a clause of one word
       if node.is_a?(::Roupe::AST::DivergesNode)
@@ -1304,17 +1480,13 @@ module Roupe
 
 
       case node
-      when ::Roupe::AST::Spec::Quantifier, ::Roupe::AST::Spec::Sum
-        binders = node.binders.map do |binder|
-          concat(binder.name.to_s, " ∈ ".freeze, spec_domain_doc(binder.domain))
-        end
-        symbol =
-          if node.is_a?(::Roupe::AST::Spec::Sum)
-            "Σ ".freeze
-          else
-            node.kind == :forall ? "∀ ".freeze : "∃ ".freeze
-          end
-        doc = group(symbol, join(binders, ", ".freeze), ".".freeze, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+      when ::Roupe::AST::Spec::Quantifier
+        binders = binders_doc(node.binders)
+        doc = group(node.kind == :forall ? "∀ ".freeze : "∃ ".freeze, binders, ".".freeze, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
+        parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Roupe::AST::Spec::Sum
+        binders = binders_doc(node.binders)
+        doc = group("Σ ".freeze, binders, ".".freeze, nest(line, spec_doc(node.body, ::Roupe::Formatter::SPEC_QUANTIFIER)))
         parenthesize(doc, ::Roupe::Formatter::SPEC_QUANTIFIER, min)
       when ::Roupe::AST::Spec::If
         doc = group(
@@ -1341,10 +1513,12 @@ module Roupe
           parenthesize(concat("¬".freeze, spec_doc(operand, operand_min)), ::Roupe::Formatter::SPEC_NOT, min)
         end
       when ::Roupe::AST::Spec::Comparison
-        parts = [spec_doc(node.operands.fetch(0), ::Roupe::Formatter::SPEC_SUM)].freeze.dup
-        node.operators.each_with_index do |operator, index|
-          parts << text(" #{operator} ")
-          parts << spec_doc(node.operands.fetch(index + 1), ::Roupe::Formatter::SPEC_SUM)
+        parts = ::Array.new()
+        node.operands.each_with_index do |operand, index|
+          if index > 0
+            parts << text(" #{node.operators.fetch(index - 1)} ")
+          end
+          parts << spec_doc(operand, ::Roupe::Formatter::SPEC_SUM)
         end
         parenthesize(concat(*parts), ::Roupe::Formatter::SPEC_COMPARISON, min)
       when ::Roupe::AST::Spec::Is
@@ -1385,7 +1559,7 @@ module Roupe
         value = node.value
         case value
         when ::Symbol
-          expression(::Roupe::AST::SymbolNode.new(value: value, location: node.location), ::Roupe::Formatter::PRIMARY)
+          symbol_doc(value)
         when ::String
           text(value.inspect)
         else
@@ -1400,8 +1574,16 @@ module Roupe
       end
     end
 
+    # `x ∈ s, i ∈ 0...xs.size` of `∀`, `∃`, and `Σ`
+    private def binders_doc(binders); binders.freeze
+
+
+      join(binders.map { |binder| concat(binder.name.to_s, " ∈ ".freeze, spec_domain_doc(binder.domain)) }, ", ".freeze)
+    end
+
     # `0...xs.size` or a set
     private def spec_domain_doc(domain)
+
 
       if domain.is_a?(::Roupe::AST::Spec::Range)
         operator = domain.exclude_end ? "...".freeze : "..".freeze
@@ -1413,6 +1595,7 @@ module Roupe
 
     # The logical operators break the line after them, and the operands of `∧` and `∨` are in one list
     private def spec_binary_doc(node, min)
+
 
       operator = node.operator
       arithmetic = ::Roupe::Formatter::SPEC_ARITHMETIC[operator]
@@ -1430,26 +1613,39 @@ module Roupe
         parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IFF, min)
       when :"⇒"
         # `a ⇒ b ⇒ c` is `a ⇒ (b ⇒ c)`
-        operands = ::Array.new()
-        current = node
-        while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == :"⇒"
-
-          operands << spec_doc(current.left, ::Roupe::Formatter::SPEC_OR)
-          current = current.right
-        end
-        operands << spec_doc(current, ::Roupe::Formatter::SPEC_IMPLIES)
+        operands = [spec_doc(node.left, ::Roupe::Formatter::SPEC_OR)].freeze.dup
+        implication_operands(operands, node.right)
         parenthesize(logical_doc(operands, operator), ::Roupe::Formatter::SPEC_IMPLIES, min)
       else
         precedence = operator == :"∧" ? ::Roupe::Formatter::SPEC_AND : ::Roupe::Formatter::SPEC_OR
-        operands = ::Array.new()
-        current = node
-        while current.is_a?(::Roupe::AST::Spec::Binary) && current.operator == operator
-
-          operands.unshift(spec_doc(current.right, precedence + 1))
-          current = current.left
-        end
-        operands.unshift(spec_doc(current, precedence))
+        operands = [spec_doc(node.right, precedence + 1)].freeze.dup
+        logical_operands(operands, node.left, operator, precedence)
         parenthesize(logical_doc(operands, operator), precedence, min)
+      end
+    end
+
+    # Appends the operands of `a ⇒ b ⇒ c`, which is `a ⇒ (b ⇒ c)`, from `node` on
+    private def implication_operands(operands, node)
+
+
+      if node.is_a?(::Roupe::AST::Spec::Binary) && node.operator == :"⇒"
+        operands << spec_doc(node.left, ::Roupe::Formatter::SPEC_OR)
+        implication_operands(operands, node.right)
+      else
+        operands << spec_doc(node, ::Roupe::Formatter::SPEC_IMPLIES)
+      end
+    end
+
+    # Puts the operands of `a ∧ b ∧ c`, which is `(a ∧ b) ∧ c`, of `operator` before `operands`, from `node` on, from
+    # the last one
+    private def logical_operands(operands, node, operator, precedence)
+
+
+      if node.is_a?(::Roupe::AST::Spec::Binary) && node.operator == operator
+        operands.unshift(spec_doc(node.right, precedence + 1))
+        logical_operands(operands, node.left, operator, precedence)
+      else
+        operands.unshift(spec_doc(node, precedence))
       end
     end
 
@@ -1459,6 +1655,7 @@ module Roupe
     end
 
     private def spec_call_doc(node)
+
 
       arguments = node.arguments.map { |argument| spec_doc(argument, ::Roupe::Formatter::SPEC_QUANTIFIER) }
       receiver = node.receiver
@@ -1477,6 +1674,7 @@ module Roupe
     end
 
     private def def_doc(node)
+
 
       header = [visibility_doc(node.visibility)].freeze.dup
       if node.modifier
@@ -1525,11 +1723,23 @@ module Roupe
         width = clause_width(contract)
         concat(header_doc, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
       when ::Roupe::AST::BeginNode
-        body_with_clauses(header_doc, contract, body, node.location.end_pos, header_line)
+        limit = node.location.end_pos
+        statements_limit = begin_statements_limit(body, limit)
+        header_doc = concat(header_doc, header_comment(header_line, first ? first.location.start_pos : first_position(body.statements, statements_limit)))
+        width = clause_width(contract)
+        items = ::Array.new()
+        contract_end = contract_lines(items, contract, width, nil, statements_limit)
+        body_end = contract_lines(items, body.statements.body, width, contract_end, statements_limit)
+        body_with_clauses(header_doc, lines_end(items, statements_limit, body_end), body, limit)
       when ::Roupe::AST::StatementsNode
-        first_pos = first ? first.location.start_pos : first_position(body, node.location.end_pos)
+        limit = node.location.end_pos
+        first_pos = first ? first.location.start_pos : first_position(body, limit)
         header_doc = concat(header_doc, header_comment(header_line, first_pos))
-        body_with_end(header_doc, contract_and_statements_doc(contract, body, node.location.end_pos))
+        width = clause_width(contract)
+        items = ::Array.new()
+        contract_end = contract_lines(items, contract, width, nil, limit)
+        body_end = contract_lines(items, body.body, width, contract_end, limit)
+        body_with_end(header_doc, lines_end(items, limit, body_end))
       else
         raise "the body of a method that is not read is not printed".freeze
       end
@@ -1537,6 +1747,7 @@ module Roupe
 
     # A lemma with its clauses, and with its proof and `end` in an implementation
     private def lemma_doc(node)
+
 
       parameters = node.parameters.map do |parameter|
         ty = parameter.type
@@ -1555,16 +1766,17 @@ module Roupe
       unless body.is_a?(::Array)
         raise "the proof of a lemma that is not read is not printed".freeze
       end
-      members = (([].freeze) + contract + body).freeze
-      inner = lines_doc(members, node.location.end_pos) do |member|
-        clause?(member) ? clause_doc(member, width) : proof_doc(member)
-      end
-      body_with_end(header, inner)
+      limit = node.location.end_pos
+      items = ::Array.new()
+      contract_end = lines_into(items, contract, nil, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
+      body_end = lines_into(items, body, contract_end, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
+      body_with_end(header, lines_end(items, limit, body_end))
     end
 
     # `| premises ⟹ means(n, t)` of a least predicate, and `| premises ⟹ means(n) = t` of a least function, which
     # breaks its lines after the operators of the premises
     private def rule_doc(node)
+
 
       conclusion = spec_doc(node.conclusion, ::Roupe::Formatter::SPEC_QUANTIFIER)
       value = node.value
@@ -1580,6 +1792,7 @@ module Roupe
 
     # A statement of the proof of a lemma
     private def proof_doc(node)
+
 
       if node.is_a?(::Roupe::AST::ProofIfNode)
         return concat(proof_branches_doc(node, "if".freeze), hardline, "end".freeze)
@@ -1620,34 +1833,53 @@ module Roupe
         node.keyword_rest.nil? && node.block.nil?
     end
 
-    # The parameters of `kind` (`:def`, `:lambda`, or `:block`)
+    # The parameters of `kind` (`:def`, `:lambda`, or `:block`). Those of a method and of a lambda are in `( )`, which
+    # breaks into one parameter per line, with the comments between them.
     private def parameters_doc(node, kind)
 
-      parameters = ::Array.new()
-      parameters.concat(node.requireds)
-      parameters.concat(node.optionals)
+
+      block = kind == :block
+      parts = ::Array.new()
+      last = nil
+      node.requireds.each { |parameter| last = parameter_part(parts, last, parameter, block) }
+      node.optionals.each { |parameter| last = parameter_part(parts, last, parameter, block) }
       rest = node.rest
       if rest
-        parameters << rest
+        last = parameter_part(parts, last, rest, block)
       end
-      parameters.concat(node.keywords)
+      node.keywords.each { |parameter| last = parameter_part(parts, last, parameter, block) }
       keyword_rest = node.keyword_rest
       if keyword_rest
-        parameters << keyword_rest
+        last = parameter_part(parts, last, keyword_rest, block)
       end
-      block = node.block
-      if block
-        parameters << block
+      block_parameter = node.block
+      if block_parameter
+        last = parameter_part(parts, last, block_parameter, block)
       end
 
-      if kind == :block
-        join(parameters.map { |parameter| parameter_doc(parameter, true) }, ", ".freeze)
+      if block
+        join(parts, ", ".freeze)
+      elsif last
+        group("(".freeze, nest(softline, elements_end(parts, last, node.location.end_pos)), softline, ")".freeze)
       else
-        node_list("(".freeze, parameters, ")".freeze, node.location.end_pos) { |parameter| parameter_doc(parameter, false) }
+        text("()".freeze)
       end
     end
 
+    # Appends the parameter to `parts` after `previous`, and returns it. The parameters of a block are written without
+    # the comments between them.
+    private def parameter_part(parts, previous, parameter, block)
+
+
+      unless block
+        element_before(parts, previous, parameter)
+      end
+      parts << parameter_doc(parameter, block)
+      parameter
+    end
+
     private def parameter_doc(parameter, block)
+
 
       case parameter
       when ::Roupe::AST::MultiTargetNode
@@ -1674,11 +1906,13 @@ module Roupe
 
     private def parameter_type_doc(ty, block)
 
+
       ty ? concat(" :: ".freeze, type_doc(ty, block)) : text("".freeze)
     end
 
     # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
     private def refined_parameter_type_doc(name, ty, block)
+
 
       ty && !block ? concat(" :: ".freeze, declared_type_doc(name, ty)) : parameter_type_doc(ty, block)
     end
@@ -1686,10 +1920,12 @@ module Roupe
     # A default value of a block parameter must not have `|`
     private def default_value_doc(value, block)
 
+
       expression(value, block ? ::Roupe::Formatter::BITAND : ::Roupe::Formatter::ASSIGNMENT)
     end
 
     private def data_doc(node)
+
 
       fields = node_list("(".freeze, node.fields, ")".freeze, node.fields_location.end_pos) do |field|
         unless field.is_a?(::Roupe::AST::DataFieldNode)
@@ -1707,7 +1943,8 @@ module Roupe
       body_with_end(header, inner.empty? ? concat : join(inner, hardline))
     end
 
-    private def type_parameters_doc(parameters)
+    private def type_parameters_doc(parameters); parameters.freeze
+
 
       if parameters.empty?
         return text("".freeze)
@@ -1723,9 +1960,10 @@ module Roupe
     # --- Types
 
     # A function, a union, or a difference in a union needs parentheses
-    private def union_member_docs(union)
+    private def union_member_docs(ty)
 
-      union.types.map do |member|
+
+      ty.types.map do |member|
         doc = type_doc(member, false)
         member.is_a?(::Roupe::AST::Types::Function) || member.is_a?(::Roupe::AST::Types::Union) || member.is_a?(::Roupe::AST::Types::Difference) ? concat("(".freeze, doc, ")".freeze) : doc
       end
@@ -1733,6 +1971,7 @@ module Roupe
 
     # A union and a function in a difference are in parentheses, and so is a difference that is taken away
     private def difference_operand_doc(ty, removed)
+
 
       doc = type_doc(ty, false)
       grouped = ty.is_a?(::Roupe::AST::Types::Union) || ty.is_a?(::Roupe::AST::Types::Function) ||
@@ -1742,6 +1981,7 @@ module Roupe
 
     # The type of an instance variable or a field `name`, whose refinement is `T where φ`
     private def declared_type_doc(name, ty)
+
 
       if ty.is_a?(::Roupe::AST::Types::Refinement) && ty.name == name
         return concat(type_doc(ty.type, false), " where ".freeze, spec_doc(ty.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
