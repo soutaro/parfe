@@ -489,6 +489,10 @@ module Roupe
             if ::Roupe::Parser::SPEC_TYPES.include?(statement.name.to_s)
               error("`#{statement.name}` is a type of the specifications, and a type alias has another name", statement.location)
             end
+            if @aliases.key?(name) || @measures.key?(name) || @lemmas.key?(name)
+              error("`#{name.join("::".freeze)}` is already declared", statement.location)
+              next
+            end
             if statement.visibility != :public
               @private_types[name] = true
             end
@@ -1541,6 +1545,11 @@ module Roupe
             return ::Roupe::TypeChecker::Types::Invalid.new()
           end
           check_visible(name, node.location, context.scopes)
+          alias_definition = @aliases[name]
+          if alias_definition && @environment.implementation_source?(alias_definition.node.location.source) &&
+              !@environment.implementation_source?(node.location.source)
+            error("`#{name.join("::".freeze)}` is internal to the implementation, and a specification cannot name it", node.location)
+          end
           return ::Roupe::TypeChecker::Types::Alias.new(name: name, arguments: arguments)
         end
         name = @environment.resolve(path, node.absolute, context.scopes)
