@@ -670,6 +670,43 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # A type alias of an implementation is internal: one that it declares in a class takes the place of one of the top
+  # level for the code of the class, and not for the specification, which would mean another type
+  def test_type_aliases
+    specification = <<~ROUPE
+      type small = { n :: Integer where n ≤ 10 }
+
+      class Box
+        def get → small
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Box
+        type large = { n :: Integer where n ≤ 100 }
+
+        def get
+          half(10)
+        end
+
+        private def half(n :: large) → large
+          requires n ≥ 0
+          ensures result ≤ n
+          n / 2
+        end
+      end
+    ROUPE
+    assert_equal [], check({ "box.roupe" => specification, "box.roupeb" => implementation })
+    shadowing = implementation.sub("  type large = { n :: Integer where n ≤ 100 }\n", "  type small = Integer\n  type large = Integer\n")
+    assert_equal(
+      ["src/box.roupe:4:14: `Box::small` is internal to the implementation, and a specification cannot name it"],
+      check({ "box.roupe" => specification, "box.roupeb" => shadowing })
+    )
+    assert_equal(
+      ["src/box.roupeb:1:0: `small` is already declared"],
+      check({ "box.roupe" => specification, "box.roupeb" => "type small = Integer\n\n" + implementation })
+    )
+  end
+
   # The methods of a `data` are implemented in a class of its name
   def test_data
     specification = "data Money(cents :: Integer)\n  pure def double → Money\nend\n"
