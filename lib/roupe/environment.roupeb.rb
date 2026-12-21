@@ -12,6 +12,10 @@ module Roupe
 
 
 
+
+
+
+
     def self.nested?(node)
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
@@ -60,7 +64,7 @@ module Roupe
     end
 
     def internal?(path)
-      @internal.key?(path)
+      !@internal[path].nil?
     end
 
     def implementation_source?(source)
@@ -73,11 +77,11 @@ module Roupe
 
     def core?(path)
       declaration = @declarations[path]
-      !declaration.nil? && declaration.extern && declaration.feature.nil?
+      declaration ? declaration.extern && declaration.feature.nil? : false
     end
 
     def unchecked?(path)
-      @unchecked.key?(path)
+      !@unchecked[path].nil?
     end
 
     def exception_boundaries
@@ -107,7 +111,7 @@ module Roupe
     end
 
     def erased?(path)
-      @erased.key?(path)
+      !@erased[path].nil?
     end
 
     def contents
@@ -116,24 +120,58 @@ module Roupe
 
     def resolve(names, absolute, scopes)
       first = names.fetch(0)
-      base = absolute ? [first].freeze : resolve_name(first, scopes)
-      if base.nil? || !@declarations[base]
+      if absolute
+        return walk([first].freeze, names)
+      end
+      search(names, scopes, 0)
+    end
+
+    # The path of the constant that `names` names in the scopes from `index` on: a name is looked up in each namespace
+    # and then in its imports, and the inheritance is not looked at
+    private def search(names, scopes, index)
+
+
+
+
+      if index >= scopes.size
         return nil
       end
-      path = base
+      scope = scopes.fetch(index)
+      first = names.fetch(0)
+      path = scope.namespace + [first].freeze
+      if @declarations[path]
+        return walk(path, names)
+      end
+      imported = scope.imports[first]
+      if imported
+        return walk(imported, names)
+      end
+      search(names, scopes, index + 1)
+    end
+
+    # The path from `start` with the names of `names` after the first, where each path is declared, or nil
+    private def walk(start, names)
+
+
+
+
+      path = start.dup.freeze
       index = 1
-      while index < names.size
+      while true
 
 
 
-        # A new path each round, which keeps what the proofs know of `names`
-        path = path + [names.fetch(index)].freeze
+
         unless @declarations[path]
           return nil
         end
+        if index >= names.size
+          return path.dup
+        end
+        # A new path each round, which keeps what the proofs know of `names`
+        path = path + [names.fetch(index)].freeze
         index += 1
       end
-      path.dup
     end
 
     def inherits?(path, ancestor)
@@ -159,25 +197,6 @@ module Roupe
       name, namespace = written
       scopes = (0..namespace.size).map { |size| ::Roupe::Environment::Scope.new(namespace: namespace.first(size), imports: {}.freeze) }
       resolve(name.path, name.absolute, scopes.reverse)
-    end
-
-    # A name is looked up in each namespace and then in its imports, and the inheritance is not looked at
-    private def resolve_name(name, scopes)
-      index = 0
-      while index < scopes.size
-
-        scope = scopes.fetch(index)
-        path = scope.namespace + [name].freeze
-        if @declarations[path]
-          return path
-        end
-        imported = scope.imports[name]
-        if imported
-          return imported.dup
-        end
-        index += 1
-      end
-      nil
     end
 
     private def collect(statements, namespace, external, feature); namespace.freeze; feature.freeze

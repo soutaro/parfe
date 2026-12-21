@@ -11,6 +11,10 @@ module Roupe
     let @implementation_sources :: own Hash⟨frozen String, bool⟩
     let @superclasses :: own Hash⟨frozen Array⟨Symbol⟩, [AST::Types::Name, frozen Array⟨Symbol⟩]⟩
     let @unchecked :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
+    model declared = @declarations
+    model internals = @internal
+    model erasures = @erased
+    model marked = @unchecked
 
     def self.nested?(node)
       case node
@@ -60,7 +64,7 @@ module Roupe
     end
 
     def internal?(path)
-      @internal.key?(path)
+      !@internal[path].nil?
     end
 
     def implementation_source?(source)
@@ -73,11 +77,11 @@ module Roupe
 
     def core?(path)
       let declaration = @declarations[path]
-      !declaration.nil? && declaration.extern && declaration.feature.nil?
+      declaration ? declaration.extern && declaration.feature.nil? : false
     end
 
     def unchecked?(path)
-      @unchecked.key?(path)
+      !@unchecked[path].nil?
     end
 
     def exception_boundaries
@@ -107,7 +111,7 @@ module Roupe
     end
 
     def erased?(path)
-      @erased.key?(path)
+      !@erased[path].nil?
     end
 
     def contents
@@ -116,24 +120,58 @@ module Roupe
 
     def resolve(names, absolute, scopes)
       let first = names.fetch(0)
-      let base = absolute ? [first] : resolve_name(first, scopes)
-      if base.nil? || !@declarations[base]
+      if absolute
+        return walk([first], names)
+      end
+      search(names, scopes, 0)
+    end
+
+    # The path of the constant that `names` names in the scopes from `index` on: a name is looked up in each namespace
+    # and then in its imports, and the inheritance is not looked at
+    private pure def search(names :: view Array⟨Symbol⟩, scopes :: view Array⟨Scope⟩, index :: Integer) → fresh Array⟨Symbol⟩?
+      requires names.size ≥ 1 ∧ index ≥ 0
+      ensures  result = nil ⇒ scoped(declared, scopes.elements, names.elements, index) = nil
+      ensures  result ≠ nil ⇒ result.elements = scoped(declared, scopes.elements, names.elements, index)
+      decreases scopes.size - index
+      if index >= scopes.size
         return nil
       end
-      var path = base :: view Array⟨Symbol⟩
+      let scope = scopes.fetch(index)
+      let first = names.fetch(0)
+      let path = scope.namespace + [first]
+      if @declarations[path]
+        return walk(path, names)
+      end
+      let imported = scope.imports[first]
+      if imported
+        return walk(imported, names)
+      end
+      search(names, scopes, index + 1)
+    end
+
+    # The path from `start` with the names of `names` after the first, where each path is declared, or nil
+    private pure def walk(start :: view Array⟨Symbol⟩, names :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩?
+      requires names.size ≥ 1
+      ensures  start.elements = [names.elements[0]] ∧ result ≠ nil ⇒ result.elements = names.elements
+      ensures  result = nil ⇒ walked(declared, start.elements, names.elements, 1) = nil
+      ensures  result ≠ nil ⇒ result.elements = walked(declared, start.elements, names.elements, 1)
+      var path = start.dup.freeze :: view Array⟨Symbol⟩
       var index = 1
-      while index < names.size
+      while true
         invariant 1 ≤ index ≤ names.size
-        invariant absolute ⇒ path.elements = names.elements.first(index)
+        invariant walked(declared, start.elements, names.elements, 1) = walked(declared, path.elements, names.elements, index)
+        invariant start.elements = [names.elements[0]] ⇒ path.elements = names.elements.first(index)
         decreases names.size - index
-        # A new path each round, which keeps what the proofs know of `names`
-        path = path + [names.fetch(index)]
         unless @declarations[path]
           return nil
         end
+        if index >= names.size
+          return path.dup
+        end
+        # A new path each round, which keeps what the proofs know of `names`
+        path = path + [names.fetch(index)]
         index += 1
       end
-      path.dup
     end
 
     def inherits?(path, ancestor)
@@ -159,25 +197,6 @@ module Roupe
       let name, namespace = written
       let scopes = (0..namespace.size).map { |size| new ::Roupe::Environment::Scope(namespace: namespace.first(size), imports: {}) }
       resolve(name.path, name.absolute, scopes.reverse)
-    end
-
-    # A name is looked up in each namespace and then in its imports, and the inheritance is not looked at
-    private pure def resolve_name(name :: Symbol, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩?
-      var index = 0
-      while index < scopes.size
-        decreases scopes.size - index
-        let scope = scopes.fetch(index)
-        let path = scope.namespace + [name]
-        if @declarations[path]
-          return path
-        end
-        let imported = scope.imports[name]
-        if imported
-          return imported.dup
-        end
-        index += 1
-      end
-      nil
     end
 
     private def collect(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, external :: bool, feature :: frozen String?) → void

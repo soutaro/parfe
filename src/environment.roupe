@@ -33,6 +33,34 @@ module Roupe
     data Scope(namespace :: frozen Array⟨Symbol⟩, imports :: frozen Hash⟨Symbol, frozen Array⟨Symbol⟩⟩)
     end
 
+    # The declarations, by their absolute paths
+    model declared :: map⟨seq⟨Symbol⟩, Declaration⟩
+
+    # The paths of the classes and the constants that only the implementations declare
+    model internals :: map⟨seq⟨Symbol⟩, bool⟩
+
+    # The paths of the type aliases, the measures, and the lemmas
+    model erasures :: map⟨seq⟨Symbol⟩, bool⟩
+
+    # The paths of the classes marked `unchecked`
+    model marked :: map⟨seq⟨Symbol⟩, bool⟩
+
+    # The path of the constant that `names` names from `path`, with the names from `index` on: the path, where it
+    # and each path with the names after it are declared, or nil
+    measure walked(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, path :: seq⟨Symbol⟩, names :: seq⟨Symbol⟩, index :: Integer) → seq⟨Symbol⟩ | nil ≜
+      if path ∉ declared then nil else if index ≥ names.size then path else walked(declared, path + [names[index]], names, index + 1)
+      decreases names.size - index
+
+    # The path of the constant that `names` names in the scopes from `index` on, where the first name is looked up,
+    # innermost first: in the namespace of a scope, where it is declared there, and then in the `import`s of the
+    # scope; or nil, where no scope has it
+    measure scoped(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, scopes :: seq⟨Scope⟩, names :: seq⟨Symbol⟩, index :: Integer) → seq⟨Symbol⟩ | nil ≜
+      if index < 0 ∨ index ≥ scopes.size then nil
+      else if scopes[index].namespace.elements + [names[0]] ∈ declared then walked(declared, scopes[index].namespace.elements + [names[0]], names, 1)
+      else if names[0] ∈ scopes[index].imports.entries then walked(declared, scopes[index].imports.entries[names[0]].elements, names, 1)
+      else scoped(declared, scopes, names, index + 1)
+      decreases scopes.size - index
+
     # The statements in a body that nest declarations, and are not members
     measure nesting(node :: AST::node) → bool ≜
       node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode ∨
@@ -60,20 +88,24 @@ module Roupe
 
     # Whether only the implementations declare the constant at the absolute path
     pure def internal?(path :: view Array⟨Symbol⟩) → bool
+      ensures result ⇔ path.elements ∈ internals
 
     # Whether the source is of an implementation, which can name what is internal
     pure def implementation_source?(source :: Source) → bool
 
     # The declaration at the absolute path, or nil
     pure def declaration(path :: view Array⟨Symbol⟩) → Declaration?
+      ensures result = declared[path.elements]
 
     # Whether the constant at the absolute path is of the core: declared in `extern` without a feature, as the classes
     # of Ruby that every program has
     pure def core?(path :: view Array⟨Symbol⟩) → bool
+      ensures result ⇔ path.elements ∈ declared ∧ declared[path.elements].extern ∧ declared[path.elements].feature = nil
 
     # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
     # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
     pure def unchecked?(path :: view Array⟨Symbol⟩) → bool
+      ensures result ⇔ path.elements ∈ marked
 
     # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose
     # superclasses are not, and those that are not whose superclasses are, as `Psych::Exception` of `RuntimeError`. An
@@ -89,6 +121,7 @@ module Roupe
 
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
     pure def erased?(path :: view Array⟨Symbol⟩) → bool
+      ensures result ⇔ path.elements ∈ erasures
 
     # All that the environment has of the declarations, for a digest of them: not their errors, and not the names of
     # the files of the implementations, as the digest of a location is whether it is of one of them
@@ -98,6 +131,10 @@ module Roupe
     # name is looked up in `scopes`, innermost first, unless the path is `absolute`.
     pure def resolve(names :: view Array⟨Symbol⟩, absolute :: bool, scopes :: view Array⟨Scope⟩) → fresh Array⟨Symbol⟩?
       ensures absolute ∧ result ≠ nil ⇒ result.elements = names.elements
+      ensures absolute ∧ result = nil ⇒ walked(declared, [names.elements[0]], names.elements, 1) = nil
+      ensures absolute ∧ result ≠ nil ⇒ result.elements = walked(declared, [names.elements[0]], names.elements, 1)
+      ensures ¬absolute ∧ result = nil ⇒ scoped(declared, scopes.elements, names.elements, 0) = nil
+      ensures ¬absolute ∧ result ≠ nil ⇒ result.elements = scoped(declared, scopes.elements, names.elements, 0)
 
     # Whether `ancestor` is the class at the path or one of its superclasses
     pure def inherits?(path :: view Array⟨Symbol⟩, ancestor :: view Array⟨Symbol⟩) → bool
