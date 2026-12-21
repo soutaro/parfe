@@ -25164,4 +25164,81 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  # A frozen array that is given to a `view` of a method with a formula is read as it is where the block reads it
+  def test_formulas_of_views_in_blocks
+    assert_errors(
+      [
+        "23:4: the postcondition `∀ path ∈ paths.elements. path ∈ result.elements` of `all` does not hold"
+      ],
+      <<~ROUPE
+        class Table
+          let @marks :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
+          model marked :: map⟨seq⟨Symbol⟩, bool⟩
+          model marked = @marks
+
+          def initialize → void
+            @marks = new Hash()
+          end
+
+          pure def marked?(path :: view Array⟨Symbol⟩) → bool ≜ path.elements ∈ marked
+            !@marks[path].nil?
+          end
+
+          pure def select(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+            ensures ∀ path ∈ result.elements. path ∈ paths.elements ∧ path.elements ∈ marked
+            ensures ∀ path ∈ paths.elements. path.elements ∈ marked ⇒ path ∈ result.elements
+            paths.select { |path| marked?(path) }
+          end
+
+          pure def all(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+            ensures ∀ path ∈ result.elements. path ∈ paths.elements
+            ensures ∀ path ∈ paths.elements. path ∈ result.elements
+            paths.select { |path| marked?(path) }
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A least function that does not call itself is a function of the queries, so a call of a call does not write its
+  # rules in each place of the argument
+  def test_calls_of_least_functions_that_do_not_call_themselves
+    assert_errors(
+      [
+        "25:8: the proof of `total` does not show `step(m, n) ≠ nil`, when step(m, n) = nil"
+      ],
+      <<~ROUPE
+        module Steps
+          least function step(m :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+            | n ∈ m ∧ m[n] ≠ :stop ⟹ step(m, n) = m[n]
+            | n ∈ m ∧ m[n] = :stop ⟹ step(m, n) = n
+
+          least predicate reaches(m :: map⟨Symbol, Symbol⟩, n :: Symbol, last :: Symbol)
+            | reaches(m, last, last)
+            | step(m, n) = next_one ∧ next_one ≠ nil ∧ reaches(m, next_one, last) ⟹ reaches(m, n, last)
+
+          # Nothing outside a set that `step` does not leave is reached from it
+          lemma inside(m :: map⟨Symbol, Symbol⟩, seen :: set⟨Symbol⟩, n :: Symbol, last :: Symbol)
+            requires reaches(m, n, last)
+            requires n ∈ seen
+            requires ∀ k ∈ seen. k ≠ last ∧ step(m, k) ≠ nil ∧ step(m, k) ∈ seen
+            ensures false
+            decreases reaches(m, n, last)
+            let after = step(m, n)
+            if after ≠ nil
+              show false by inside(m, seen, after, last)
+            else
+              show false
+            end
+          end
+
+          lemma total(m :: map⟨Symbol, Symbol⟩, n :: Symbol)
+            requires n ≠ :stop
+            ensures step(m, n) ≠ nil
+          end
+        end
+      ROUPE
+    )
+  end
 end
