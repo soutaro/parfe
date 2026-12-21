@@ -2,7 +2,9 @@ module TopologicalSort
   # Kahn's algorithm: takes a node of `remaining` that no edge from a node of `remaining` goes to, puts it after `order`
   # with its place in `rank`, and takes it out of `remaining`, until `remaining` is empty, or every node of it has an
   # edge from another, where `next_node` finds a cycle.
-  def self.sort(nodes, edges)
+  def self.sort(graph)
+    let nodes = graph.nodes
+    let edges = graph.edges
     let order = new Array⟨Symbol⟩
     let rank = new Hash⟨Symbol, Integer⟩
     let remaining = nodes.dup
@@ -15,7 +17,7 @@ module TopologicalSort
         remaining.elements
       )
       decreases remaining.elements
-      let found = next_node(edges, remaining)
+      let found = next_node(graph, remaining)
       break if found.nil?
       return found if found.is_a?(Cycle)
       assert remaining.elements - {found} ⊆ remaining.elements ∧
@@ -42,7 +44,7 @@ module TopologicalSort
     end
     assert permutation(nodes.elements, order.elements) ∧ forward(edges.elements, order.elements)
       by kahn_done(nodes.elements, edges.elements, order.elements, rank.entries, remaining.elements)
-    order_of(nodes, edges, order)
+    order_of(graph, order)
   end
 
   # What the loop of `sort` keeps: `rank` has the place of each node of `order`, which is of the nodes, and not of
@@ -85,20 +87,16 @@ module TopologicalSort
   end
 
   # The nodes of `order` as an `Order`
-  private def self.order_of(
-    nodes :: frozen Set⟨Symbol⟩,
-    edges :: frozen Set⟨Edge⟩,
-    order :: view Array⟨Symbol⟩
-  ) → Order
-    requires permutation(nodes.elements, order.elements) ∧ forward(edges.elements, order.elements)
-    ensures  permutation(nodes.elements, result.nodes.elements) ∧
-      forward(edges.elements, result.nodes.elements)
-    let sorted = new Order(nodes: order.dup)
-    assert permutation(nodes.elements, sorted.nodes.elements)
-      by same_permutation(nodes.elements, order.elements, sorted.nodes.elements)
-    assert forward(edges.elements, sorted.nodes.elements)
-      by same_forward(edges.elements, order.elements, sorted.nodes.elements)
-    sorted
+  private def self.order_of(graph :: Graph, order :: view Array⟨Symbol⟩) → Order
+    requires permutation(graph.nodes.elements, order.elements) ∧
+      forward(graph.edges.elements, order.elements)
+    ensures  result.graph = graph
+    let copy = order.dup
+    assert permutation(graph.nodes.elements, copy.elements)
+      by same_permutation(graph.nodes.elements, order.elements, copy.elements)
+    assert forward(graph.edges.elements, copy.elements)
+      by same_forward(graph.edges.elements, order.elements, copy.elements)
+    new Order(graph: graph, nodes: copy)
   end
 
   lemma same_permutation(nodes :: set⟨Symbol⟩, a :: seq⟨Symbol⟩, b :: seq⟨Symbol⟩)
@@ -116,15 +114,13 @@ module TopologicalSort
   # to the node that it goes from, until it reaches a node that no edge from `remaining` goes to, or one that it has
   # passed, which closes a cycle. The postconditions read `remaining` where it returns, as the loop does not know that
   # it does not change `remaining`, a set, where it calls `<<` of an array, which a set has too.
-  private def self.next_node(
-    edges :: frozen Set⟨Edge⟩,
-    remaining :: view Set⟨Symbol⟩
-  ) → Symbol | Cycle | nil
+  private def self.next_node(graph :: Graph, remaining :: view Set⟨Symbol⟩) → Symbol | Cycle | nil
     ensures result is Symbol ⇒
       result ∈ remaining.elements′ ∧
-        (∀ e ∈ edges.elements. e.to = result ⇒ e.from ∉ remaining.elements′)
-    ensures result is Cycle ⇒ cycle(edges.elements, result.nodes.elements)
+        (∀ e ∈ graph.edges.elements. e.to = result ⇒ e.from ∉ remaining.elements′)
+    ensures result is Cycle ⇒ result.graph = graph
     ensures result = nil ⇒ (∀ v ∈ remaining.elements′. false)
+    let edges = graph.edges
     let start = member(remaining)
     return nil if start.nil?
     let walk = [start].dup
@@ -138,7 +134,7 @@ module TopologicalSort
       return last if edge.nil?
       let before = edge.from
       let seen = at[before]
-      return closed(edges, walk.dup, seen) unless seen.nil?
+      return closed(graph, walk.dup, seen) unless seen.nil?
       assert remaining.elements - (at.entries + {before => walk.size}).keys ⊆ remaining.elements - at.entries.keys ∧
         remaining.elements - (at.entries + {before => walk.size}).keys ≠ remaining.elements - at.entries.keys
         by unseen_smaller(remaining.elements, at.entries, before, walk.size)
@@ -213,15 +209,13 @@ module TopologicalSort
 
   # The cycle that an edge from `walk[seen]` to the last node of `walk` closes: from `walk[seen]` to the last node, and
   # back along `walk` to `walk[seen]`
-  private def self.closed(
-    edges :: frozen Set⟨Edge⟩,
-    walk :: frozen Array⟨Symbol⟩,
-    seen :: Integer
-  ) → Cycle
+  private def self.closed(graph :: Graph, walk :: frozen Array⟨Symbol⟩, seen :: Integer) → Cycle
     requires 0 ≤ seen < walk.size ∧
-      Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ edges.elements
-    requires ∀ i ∈ 0...walk.size - 1. Edge(walk.elements[i + 1], walk.elements[i]) ∈ edges.elements
-    ensures  cycle(edges.elements, result.nodes.elements)
+      Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ graph.edges.elements
+    requires ∀ i ∈ 0...walk.size - 1.
+      Edge(walk.elements[i + 1], walk.elements[i]) ∈ graph.edges.elements
+    ensures  result.graph = graph
+    let edges = graph.edges
     let path = [walk.fetch(seen)].dup
     assert chain(edges.elements, path.elements + [walk.elements[walk.size - 1]])
       by chain_next(edges.elements, path.elements, walk.elements[walk.size - 1])
@@ -240,7 +234,7 @@ module TopologicalSort
       path << node
       i -= 1
     end
-    new Cycle(nodes: path)
+    new Cycle(graph: graph, nodes: path)
   end
 
   # An edge goes from each node of `path` to the next

@@ -1,4 +1,4 @@
-import TopologicalSort::{Edge, Order}
+import TopologicalSort::{Edge, Graph, Order}
 
 # Sorts clothes in an order to put them on, where an edge goes from each to one that is put on after it, and prints the
 # order, and the cycle that an edge from the jacket to the shirt makes
@@ -20,9 +20,8 @@ edges << new Edge(from: :belt, to: :jacket)
 edges << new Edge(from: :tie, to: :jacket)
 let cyclic = edges.dup
 cyclic << new Edge(from: :jacket, to: :shirt)
-let nodes = clothes :: frozen Set⟨Symbol⟩
-let graphs = [edges :: frozen Set⟨Edge⟩, cyclic :: frozen Set⟨Edge⟩]
+let graphs = [new Graph(nodes: clothes, edges: edges), new Graph(nodes: clothes, edges: cyclic)]
 graphs.each do |graph|
-  let found = TopologicalSort.sort(nodes, graph)
+  let found = TopologicalSort.sort(graph)
   puts "#{found.is_a?(Order) ? "order" : "cycle"}: #{found.nodes.join(", ")}"
 end
