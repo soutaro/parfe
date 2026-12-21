@@ -2878,13 +2878,70 @@ module Roupe
       # Whether the loop or the block calls the block of the method. The block changes any field, so what the code
       # knows of the fields where a round begins is the invariants of the class: they hold before the first round, which
       # is checked here, and where each round ends.
+      #
+      # The same holds of a loop or a block that calls a method of `self` that needs the invariants, which it changes:
+      # they hold where each round begins, as they hold where the method of the call returns.
       private def keeps_invariants(node, locals, place, location, context)
         frame = context.frame
-        unless frame && calls_block?(node, locals)
+        unless frame
           return false
         end
-        check_invariants(frame, locals, "#{place}, which calls the block of the method", location)
+        if calls_block?(node, locals)
+          check_invariants(frame, locals, "#{place}, which calls the block of the method", location)
+          return true
+        end
+        called = self_call(node, locals, context)
+        unless called
+          return false
+        end
+        check_invariants(frame, locals, "#{place}, which calls `#{called}`", location)
         true
+      end
+
+      # The name of a method of `self` that the code calls, which needs the invariants of the class, or nil
+      private def self_call(value, locals, context, depth = ::Roupe::TypeChecker::Checker::DEPTH)
+
+        if depth <= 0
+          return nil
+        end
+        case value
+        when ::Roupe::AST::CallNode
+          receiver = value.receiver
+          self_type = context.self_type
+          if (receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)) && self_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+            found = lookup(self_type, value.name)
+            if found && needs_invariants?(found.method, receiver, self_type, nil, locals, context)
+              return value.name
+            end
+          end
+          value.to_h.values.freeze.each do |field|
+            name = self_call(field, locals, context, depth - 1)
+            if name
+              return name
+            end
+          end
+          nil
+        when ::Array
+          value.dup.freeze.each do |element|
+            name = self_call(element, locals, context, depth - 1)
+            if name
+              return name
+            end
+          end
+          nil
+        when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
+          nil
+        when ::Data
+          value.to_h.values.freeze.each do |field|
+            name = self_call(field, locals, context, depth - 1)
+            if name
+              return name
+            end
+          end
+          nil
+        else
+          nil
+        end
       end
 
       # The state where a round of a loop or of a block that keeps the invariants begins, and after it
@@ -7445,8 +7502,9 @@ module Roupe
           end
           current = current.forget_families(receiver_families, @verifier.kept(object, inside, current))
         end
-        if frame && on_self && !changes.empty? && !inherited
-          # The method keeps the invariants
+        if frame && on_self && !inherited && (!changes.empty? || !reads)
+          # The method keeps the invariants, which hold before it: also one that changes only what `self` owns, which
+          # is not known after it
           current = assume_invariants(frame, current)
         end
         # A method raises by `raises … when` with its condition, before it changes anything: the state where the
