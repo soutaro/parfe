@@ -277,14 +277,15 @@ module Roupe
       new ::Roupe::Builder::Parsed(program: nil, diagnostic: new ::Roupe::Diagnostic(message: error.message.dup, location: error.location))
     end
 
-    # The indexes of the units, each after the ones it needs when it is loaded.
+    # The indexes of the units, each after the ones it needs when it is loaded, or none, with the error of the files of a
+    # cycle, which need each other.
     #
     # A constant it uses needs the file of its definition, or the first file that declares it when it has none, which
     # creates it, and the files that implement it, which have its methods. A namespace it opens needs only its
     # definition: opening creates the namespace too. A class is created after its superclass and the modules that it
     # mixes in, without their methods, which an object finds when it is called; but the code in the body of a class in
     # an implementation can call the methods that the class has from them, so it needs their implementations too.
-    private def load_order(units :: view Array⟨Unit⟩, results :: view Array⟨Emitter::Result⟩, environment :: Environment, diagnostics :: Array⟨Diagnostic⟩) → Array⟨Integer⟩
+    private def load_order(units :: view Array⟨Unit⟩, results :: view Array⟨Emitter::Result⟩, environment :: Environment, diagnostics :: Array⟨Diagnostic⟩) → frozen Array⟨Integer⟩
       modifies diagnostics
       let indexes = new Hash⟨frozen String, Integer⟩()
       units.each_with_index { |unit, index| indexes[unit.name] = index }
@@ -314,39 +315,41 @@ module Roupe
           end
           found
         end
-        (used + created + opened).uniq - [index]
-      end
+        ((used + created + opened).uniq - [index]).freeze
+      end :: frozen Array⟨frozen Array⟨Integer⟩⟩
 
-      let order = new Array⟨Integer⟩()
-      let remaining = (0...units.size).to_a
-      # Each round takes one unit
-      var rounds = units.size
-      while rounds > 0 && !remaining.empty?
-        decreases rounds
-        rounds -= 1
-        let ready = remaining.find { |index| dependencies.fetch(index).all? { |dependency| order.include?(dependency) } }
-        if ready.nil?
-          # Every remaining unit needs another remaining one, so following them reaches a cycle, after as many steps
-          # as there are remaining units at most
-          let path = [remaining.fetch(0)].dup
-          var steps = remaining.size
-          while steps > 0 && path.count(path.fetch(-1)) <= 1
-            decreases steps
-            steps -= 1
-            let last = path.fetch(-1)
-            path << (dependencies.fetch(last).find { |dependency| remaining.include?(dependency) } || last)
+      let all = new Set⟨Integer⟩()
+      (0...units.size).each { |index| all << index }
+      let files = all :: frozen Set⟨Integer⟩
+      # Each dependency is the index of a unit, as `indexes` has only those, so `files` has it
+      let needs = new Set⟨::Roupe::LoadOrder::Need⟩()
+      var index = 0
+      while index < dependencies.size
+        invariant ∀ n ∈ needs.elements. n.file ∈ files.elements ∧ n.needed ∈ files.elements
+        decreases dependencies.size - index
+        let needed = dependencies.fetch(index)
+        var position = 0
+        while position < needed.size
+          invariant ∀ n ∈ needs.elements. n.file ∈ files.elements ∧ n.needed ∈ files.elements
+          decreases needed.size - position
+          let dependency = needed.fetch(position)
+          if files.include?(index) && files.include?(dependency)
+            needs << new ::Roupe::LoadOrder::Need(file: index, needed: dependency)
           end
-          let cycle = path.drop(path.index(path.fetch(-1)) || 0)
-          diagnostics << new ::Roupe::Diagnostic(
-            message: "the files need each other when they are loaded: #{cycle.map { |index| units.fetch(index).name }.join(" → ")}",
-            location: units.fetch(cycle.fetch(0)).program.location
-          )
-          return order
+          position += 1
         end
-        order << ready
-        remaining.delete(ready)
+        index += 1
       end
-      order
+      let sorted = ::Roupe::LoadOrder.sort(files, needs)
+      if sorted.is_a?(::Roupe::LoadOrder::Cycle)
+        let cycle = sorted.files
+        diagnostics << new ::Roupe::Diagnostic(
+          message: "the files need each other when they are loaded: #{cycle.map { |file| units.fetch(file).name }.join(" → ")}",
+          location: units.fetch(cycle.fetch(0)).program.location
+        )
+        return []
+      end
+      sorted.files
     end
 
     # The index of the file that defines the class, module, or constant of the program, or nil

@@ -277,7 +277,8 @@ module Roupe
       ::Roupe::Builder::Parsed.new(program: nil, diagnostic: ::Roupe::Diagnostic.new(message: error.message.dup, location: error.location))
     end
 
-    # The indexes of the units, each after the ones it needs when it is loaded.
+    # The indexes of the units, each after the ones it needs when it is loaded, or none, with the error of the files of a
+    # cycle, which need each other.
     #
     # A constant it uses needs the file of its definition, or the first file that declares it when it has none, which
     # creates it, and the files that implement it, which have its methods. A namespace it opens needs only its
@@ -295,7 +296,7 @@ module Roupe
           ancestors[created] = ((ancestors[created] || ([].freeze)) + [ancestor].freeze).freeze
         end
       end
-      dependencies = (0...results.size).map do |index|
+      dependencies = ((0...results.size).map do |index|
         compiled = results.fetch(index)
         used = compiled.load_references.flat_map { |path| with_methods(path, environment, indexes) }
         created = compiled.ancestors.filter_map do |pair|
@@ -314,39 +315,41 @@ module Roupe
           end
           found
         end
-        (used + created + opened).uniq - [index].freeze
-      end
+        ((used + created + opened).uniq - [index].freeze).freeze
+      end).freeze
 
-      order = ::Array.new()
-      remaining = (0...units.size).to_a
-      # Each round takes one unit
-      rounds = units.size
-      while rounds > 0 && !remaining.empty?
+      all = ::Set.new()
+      (0...units.size).each { |index| all << index }
+      files = (all).freeze
+      # Each dependency is the index of a unit, as `indexes` has only those, so `files` has it
+      needs = ::Set.new()
+      index = 0
+      while index < dependencies.size
 
-        rounds -= 1
-        ready = remaining.find { |index| dependencies.fetch(index).all? { |dependency| order.include?(dependency) } }
-        if ready.nil?
-          # Every remaining unit needs another remaining one, so following them reaches a cycle, after as many steps
-          # as there are remaining units at most
-          path = [remaining.fetch(0)].freeze.dup
-          steps = remaining.size
-          while steps > 0 && path.count(path.fetch(-1)) <= 1
 
-            steps -= 1
-            last = path.fetch(-1)
-            path << (dependencies.fetch(last).find { |dependency| remaining.include?(dependency) } || last)
+        needed = dependencies.fetch(index)
+        position = 0
+        while position < needed.size
+
+
+          dependency = needed.fetch(position)
+          if files.include?(index) && files.include?(dependency)
+            needs << ::Roupe::LoadOrder::Need.new(file: index, needed: dependency)
           end
-          cycle = path.drop(path.index(path.fetch(-1)) || 0)
-          diagnostics << ::Roupe::Diagnostic.new(
-            message: "the files need each other when they are loaded: #{cycle.map { |index| units.fetch(index).name }.join(" → ".freeze)}",
-            location: units.fetch(cycle.fetch(0)).program.location
-          )
-          return order
+          position += 1
         end
-        order << ready
-        remaining.delete(ready)
+        index += 1
       end
-      order
+      sorted = ::Roupe::LoadOrder.sort(files, needs)
+      if sorted.is_a?(::Roupe::LoadOrder::Cycle)
+        cycle = sorted.files
+        diagnostics << ::Roupe::Diagnostic.new(
+          message: "the files need each other when they are loaded: #{cycle.map { |file| units.fetch(file).name }.join(" → ".freeze)}",
+          location: units.fetch(cycle.fetch(0)).program.location
+        )
+        return [].freeze
+      end
+      (sorted.files).freeze
     end
 
     # The index of the file that defines the class, module, or constant of the program, or nil
