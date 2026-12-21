@@ -36,6 +36,9 @@ module Roupe
     # The declarations, by their absolute paths
 
 
+    # A declaration is at its path
+
+
     # The paths of the classes and the constants that only the implementations declare
 
 

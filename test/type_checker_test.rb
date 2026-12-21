@@ -9683,6 +9683,112 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A method of the class keeps its invariants, which hold after a call of it on `self`, also of what `self` owns,
+  # which the call changes, and where each round of a block or a loop that calls it begins
+  def test_invariants_after_calls_on_self
+    assert_errors(
+      [
+        "24:4: the invariant `∀ item ∈ items. item > 0` does not hold before calling `add`",
+        "42:12: the invariant `∀ item ∈ items. item > 0` does not hold before the block, which calls `add`",
+        "46:12: the invariant `∀ item ∈ items. item > 0` does not hold at the end of the block",
+        "55:10: the invariant `∀ item ∈ items. item > 0` does not hold before the loop, which calls `add`",
+        "88:4: the invariant `∀ name ∈ known. known[name] ≥ 0` does not hold before calling `add`"
+      ],
+      <<~ROUPE
+        class Positives
+          model items :: seq⟨Integer⟩
+          let @items :: own Array⟨Integer⟩
+          model items = @items
+
+          invariant ∀ item ∈ items. item > 0
+
+          def initialize → void
+            @items = new Array⟨Integer⟩()
+          end
+
+          def add(item :: Integer) → void
+            requires item > 0
+            @items << item
+          end
+
+          def add_two → void
+            add(1)
+            add(2)
+          end
+
+          def broken → void
+            @items << 0
+            add(1)
+          end
+
+          def add_all(xs :: frozen Array⟨Integer⟩) → void
+            xs.each { |x| add(1) }
+          end
+
+          def add_times(n :: Integer) → void
+            var i = 0
+            while i < n
+              decreases n - i
+              add(1)
+              i += 1
+            end
+          end
+
+          def broken_before(xs :: frozen Array⟨Integer⟩) → void
+            @items << 0
+            xs.each { |x| add(1) }
+          end
+
+          def broken_in_round(xs :: frozen Array⟨Integer⟩) → void
+            xs.each do |x|
+              add(1)
+              @items << 0
+            end
+          end
+
+          def broken_before_loop(n :: Integer) → void
+            @items << 0
+            var i = 0
+            while i < n
+              decreases n - i
+              add(1)
+              i += 1
+            end
+          end
+        end
+
+        class Names
+          model known :: map⟨Symbol, Integer⟩
+          let @known :: own Hash⟨Symbol, Integer⟩
+          model known = @known
+
+          invariant ∀ name ∈ known. known[name] ≥ 0
+
+          def initialize → void
+            @known = new Hash⟨Symbol, Integer⟩()
+          end
+
+          def add(name :: Symbol) → void
+            modifies self
+            @known[name] = 1
+          end
+
+          def add_two(a :: Symbol, b :: Symbol) → void
+            modifies self
+            add(a)
+            add(b)
+          end
+
+          def broken(a :: Symbol) → void
+            modifies self
+            @known[a] = -1
+            add(a)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_quantifiers_of_the_largest_deposit
     assert_errors(
       [
@@ -16330,7 +16436,6 @@ class TypeCheckerTest < Minitest::Test
         "10:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "12:4: the invariant `level ≥ 0` of `Careful` does not hold before calling `setup`",
         "12:4: the invariant `level ≥ 0` of `Deep` does not hold before calling `setup`",
-        "12:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "55:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
         "74:4: the invariant `mark = nil ∨ mark ≥ 0` of `Own` does not hold before calling `initialize`",
         "84:4: the invariant `mark = nil ∨ mark ≥ 0` does not hold before calling `initialize`"

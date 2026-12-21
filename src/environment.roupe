@@ -36,6 +36,9 @@ module Roupe
     # The declarations, by their absolute paths
     model declared :: map⟨seq⟨Symbol⟩, Declaration⟩
 
+    # A declaration is at its path
+    invariant ∀ path ∈ declared. declared[path].path.elements = path
+
     # The paths of the classes and the constants that only the implementations declare
     model internals :: map⟨seq⟨Symbol⟩, bool⟩
 
