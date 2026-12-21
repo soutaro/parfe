@@ -388,17 +388,22 @@ module Roupe
         unless term
           return
         end
+        if changing?(term)
+          node = refinement.formula
+          error("`#{node.location.text.gsub(/\s+/, " ".freeze)}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
+        end
+      end
+
+      # Whether the term reads the state of an object that changes, of a field whose version is not that of a frozen
+      # object
+      def changing?(term)
         functions = ::Hash.new()
         ::Roupe::TypeChecker::SMT.functions(term, functions)
-        changing = functions.keys.any? do |function|
+        functions.keys.any? do |function|
           # The state of a frozen object does not change
           version = @values.frozen_version?(function) ? nil : @values.version(function)
           family = version ? @values.family(version.family) : nil
           family ? family.mutable : false
-        end
-        if changing
-          node = refinement.formula
-          error("`#{node.location.text.gsub(/\s+/, " ".freeze)}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
         end
       end
 

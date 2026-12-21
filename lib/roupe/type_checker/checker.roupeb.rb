@@ -6934,6 +6934,8 @@ module Roupe
 
       # An invariant in a class body or in a `data` is read once, which reports its errors. That of a `data` holds of
       # every value of the `data`, as the values do not change: `new` and `with` prove it of the values that they make.
+      # So it reads the fields, and the state of the objects in them that do not change, as a frozen array: the
+      # value does not see what other code does to an object that changes, as an array that it is given and keeps.
       private def check_invariant_formula(node, context)
         class_name = context.class_name
         definition = class_name ? @definitions.class_definition(class_name) : nil
@@ -6943,9 +6945,15 @@ module Roupe
         end
         state = ::Roupe::TypeChecker::Locals.empty(@values).with(receiver: @values.fresh("self".freeze, definition.self_type), owner: definition.name)
         types = type_context(context)
-        if translate(node.formula, state_scope(state, types), ::Roupe::Shared::Table.new(), true) && definition.kind == :class
+        term = translate(node.formula, state_scope(state, types), ::Roupe::Shared::Table.new(), true)
+        unless term
+          return
+        end
+        if definition.kind == :class
           check_inherited_invariant(node, definition, types)
           check_created_invariant(node, definition, types)
+        elsif @verifier.changing?(term)
+          error("the invariant `#{text_of(node.formula)}` of a `data` reads an object that can change after the value is made: write its field `frozen T`", node.formula.location)
         end
       end
 
