@@ -293,7 +293,17 @@ module Roupe
       # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
       # is itself, or nil here.
       def self.content_key(subject)
-        unless subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && subject.name == [:Array].freeze && (subject.ownership == :frozen || subject.ownership == :freezing)
+        unless subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (subject.ownership == :frozen || subject.ownership == :freezing)
+          return nil
+        end
+        element = plain_elements(subject)
+        element ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:seq].freeze, arguments: [element].freeze) : nil
+      end
+
+      # The type of the elements of an array of integers and symbols, as `Array⟨Symbol⟩`, whose `==`, `eql?`, and `hash`
+      # compare the elements, which are equal where they are the same value; or nil
+      def self.plain_elements(subject)
+        unless subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && subject.name == [:Array].freeze
           return nil
         end
         element = subject.arguments[0]
@@ -304,7 +314,7 @@ module Roupe
           (member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.name == [:Symbol].freeze || member.name == [:Integer].freeze) && member.arguments.empty?) ||
             (member.is_a?(::Roupe::TypeChecker::Types::Literal) && (member.value.is_a?(::Symbol) || member.value.is_a?(::Integer)))
         end
-        plain ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:seq].freeze, arguments: [element].freeze) : nil
+        plain ? element : nil
       end
 
       def self.optional(subject)

@@ -3996,6 +3996,10 @@ module Roupe
           unless other
             return nil
           end
+          elements = array_equality(receiver, receiver_type, argument, other, locals)
+          if elements
+            return node.name == :== ? elements : ::Roupe::TypeChecker::SMT.negation(elements)
+          end
           # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
           # are equal to no such value
           constant = argument.is_a?(::Roupe::AST::NilNode) || argument.is_a?(::Roupe::AST::TrueNode) || argument.is_a?(::Roupe::AST::FalseNode) || argument.is_a?(::Roupe::AST::SymbolNode)
@@ -4010,6 +4014,31 @@ module Roupe
           return node.name == :== ? equality : ::Roupe::TypeChecker::SMT.negation(equality)
         end
         nil
+      end
+
+      # `xs == ys` of two arrays of integers and symbols, of a local variable, which compares their elements: whether
+      # they have the same elements. It is nil of the other values.
+      private def array_equality(receiver, receiver_type, argument, other, locals)
+        local = argument.is_a?(::Roupe::AST::LocalVariableReadNode) ? locals.get(argument.name) : nil
+        unless local
+          return nil
+        end
+        left = plain_sequence(receiver, receiver_type, locals)
+        right = plain_sequence(other, local.current, locals)
+        left && right ? ::Roupe::TypeChecker::SMT.equality(left, right) : nil
+      end
+
+      # The elements of an array of integers and symbols, or nil of another value. The elements of an array that is
+      # frozen, which do not change, are not those of a state, so an array that can be frozen or not is another value.
+      private def plain_sequence(array, subject, locals)
+        types = members(subject)
+        frozen_types = types.select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+        if types.any? { |member| ::Roupe::TypeChecker::Types.plain_elements(member).nil? } || (!frozen_types.empty? && frozen_types.size < types.size)
+          return nil
+        end
+        only = types[0]
+        reader = only ? @verifier.accessor(only, :elements) : nil
+        reader ? reader.read(locals, array) : nil
       end
 
       # `nil`, `true`, `false`, and the symbols are equal only to themselves

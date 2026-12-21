@@ -6273,6 +6273,48 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A106:6: cannot prove `a = b`/, errors[6])
   end
 
+  # `==` of two arrays of integers and symbols compares their elements, which are equal where they are the same value,
+  # so it is whether the arrays have the same elements; that of arrays of strings says nothing
+  def test_equality_of_arrays_of_symbols
+    assert_errors(
+      [
+        "28:4: the postcondition `result ⇔ a.elements = b.elements` of `strings` does not hold, when result = true"
+      ],
+      <<~ROUPE
+        class Paths
+          def self.same(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+
+          def self.differ(a :: view Array⟨Integer⟩, b :: view Array⟨Integer⟩) → bool
+            ensures result ⇔ a.elements ≠ b.elements
+            a != b
+          end
+
+          def self.branch(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → Integer
+            ensures a.elements = [:x] ∧ b.elements = [:x] ⇒ result = 1
+            if a == b
+              1
+            else
+              2
+            end
+          end
+
+          def self.frozen(a :: frozen Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+
+          def self.strings(a :: view Array⟨String⟩, b :: view Array⟨String⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+        end
+      ROUPE
+    )
+  end
+
   # `check!` runs `=` as `==` of Ruby
   def test_check_of_equality
     assert_errors(

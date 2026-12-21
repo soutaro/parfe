@@ -3972,7 +3972,7 @@ module Roupe
 
       # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
       # are compared by identity, where it is `=`.
-      private pure def predicate_fact(node :: AST::CallNode, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::term?
+      private def predicate_fact(node :: AST::CallNode, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::term?
         let arguments = node.arguments
         let argument = arguments[0]
         if arguments.empty?
@@ -3996,6 +3996,10 @@ module Roupe
           unless other
             return nil
           end
+          let elements = array_equality(receiver, receiver_type, argument, other, locals)
+          if elements
+            return node.name == :== ? elements : SMT.negation(elements)
+          end
           # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
           # are equal to no such value
           let constant = argument.is_a?(AST::NilNode) || argument.is_a?(AST::TrueNode) || argument.is_a?(AST::FalseNode) || argument.is_a?(AST::SymbolNode)
@@ -4010,6 +4014,31 @@ module Roupe
           return node.name == :== ? equality : SMT.negation(equality)
         end
         nil
+      end
+
+      # `xs == ys` of two arrays of integers and symbols, of a local variable, which compares their elements: whether
+      # they have the same elements. It is nil of the other values.
+      private def array_equality(receiver :: SMT::term, receiver_type :: Types::ty, argument :: AST::node, other :: SMT::term, locals :: Locals) → SMT::term?
+        let local = argument.is_a?(AST::LocalVariableReadNode) ? locals.get(argument.name) : nil
+        unless local
+          return nil
+        end
+        let left = plain_sequence(receiver, receiver_type, locals)
+        let right = plain_sequence(other, local.current, locals)
+        left && right ? SMT.equality(left, right) : nil
+      end
+
+      # The elements of an array of integers and symbols, or nil of another value. The elements of an array that is
+      # frozen, which do not change, are not those of a state, so an array that can be frozen or not is another value.
+      private def plain_sequence(array :: SMT::term, subject :: Types::ty, locals :: Locals) → SMT::term?
+        let types = members(subject)
+        let frozen_types = types.select { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
+        if types.any? { |member| Types.plain_elements(member).nil? } || (!frozen_types.empty? && frozen_types.size < types.size)
+          return nil
+        end
+        let only = types[0]
+        let reader = only ? @verifier.accessor(only, :elements) : nil
+        reader ? reader.read(locals, array) : nil
       end
 
       # `nil`, `true`, `false`, and the symbols are equal only to themselves
