@@ -18596,6 +18596,94 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A hash finds a frozen array of integers and symbols by its elements, so its entries are a map of the sequences
+  def test_map_models_of_arrays
+    errors = check(<<~ROUPE)
+      class Registry
+        model known :: map⟨seq⟨Symbol⟩, Integer⟩
+        let @known :: own Hash⟨frozen Array⟨Symbol⟩, Integer⟩
+        model known = @known
+
+        def initialize → void
+          ensures known′ = {}
+          @known = new Hash⟨frozen Array⟨Symbol⟩, Integer⟩()
+        end
+
+        def add(path :: frozen Array⟨Symbol⟩, n :: Integer) → void
+          modifies known
+          ensures known′ = known + {path.elements => n}
+          @known[path] = n
+        end
+
+        pure def find(path :: view Array⟨Symbol⟩) → Integer?
+          ensures result = known[path.elements]
+          @known[path]
+        end
+
+        pure def deep?(path :: view Array⟨Symbol⟩) → bool
+          ensures result ⇔ path.elements ∈ known ∧ path.size > 1
+          let found = @known[path]
+          found ? path.size > 1 : false
+        end
+      end
+
+      class User
+        # Another array with the same symbols is the same key
+        def self.same → Integer
+          ensures result = 1
+          let registry = new Registry()
+          registry.add([:A, :B], 1)
+          registry.find([:A, :B].dup) || 0
+        end
+
+        def self.other → Integer
+          ensures result = 1
+          let registry = new Registry()
+          registry.add([:A, :B], 1)
+          registry.find([:A].dup) || 0
+        end
+
+        pure def self.lookup(index :: Hash⟨frozen Array⟨Integer⟩, Symbol⟩, key :: view Array⟨Integer⟩) → Symbol?
+          ensures result = index.entries[key.elements]
+          index[key]
+        end
+
+        def self.store(index :: Hash⟨frozen Array⟨Integer⟩, Symbol⟩, key :: frozen Array⟨Integer⟩) → void
+          modifies index
+          ensures key.elements ∈ index.entries′
+          index[key] = :x
+        end
+
+        # An array that is not frozen can change after it is a key, and a string is not of the keys by their contents
+        pure def self.mutable(index :: Hash⟨Array⟨Symbol⟩, Integer⟩, key :: Array⟨Symbol⟩) → Integer?
+          ensures result = index.entries[key.elements]
+          index[key]
+        end
+
+        pure def self.strings(index :: Hash⟨frozen Array⟨String⟩, Integer⟩, key :: frozen Array⟨String⟩) → Integer?
+          ensures result = index.entries[key.elements]
+          index[key]
+        end
+      end
+
+      class Named
+        model index :: map⟨seq⟨String⟩, Integer⟩
+        let @index :: own Hash⟨frozen Array⟨String⟩, Integer⟩
+        model index = @index
+
+        def initialize → void
+          @index = new Hash⟨frozen Array⟨String⟩, Integer⟩()
+        end
+      end
+    ROUPE
+    assert_equal 5, errors.size, errors.join("\n")
+    assert_equal "69:8: the model `index` is `map⟨seq⟨String⟩, Integer⟩`, and `@index` is `own Hash⟨frozen Array⟨String⟩, Integer⟩`", errors[0]
+    assert_match(/\A42:4: the postcondition `result = 1` of `other` does not hold/, errors[1])
+    assert_match(/\A59:4: the postcondition `result = index.entries\[key.elements\]` of `mutable` does not hold/, errors[2])
+    assert_match(/\A64:4: the postcondition `result = index.entries\[key.elements\]` of `strings` does not hold/, errors[3])
+    assert_equal "69:8: the entries of `@index` are not known for the model `index`: a hash finds keys of `frozen Array⟨String⟩` by `eql?` and `hash`, which do not compare them by identity", errors[4]
+  end
+
   # A set of the specifications is its members, and `∀` and `∃` of a set or of the keys of a map are written for the
   # values of a query
   def test_sets

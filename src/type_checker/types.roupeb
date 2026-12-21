@@ -288,6 +288,25 @@ module Roupe
         end
       end
 
+      # The type of the keys of the map of the specifications that has the entries of a `Hash` whose keys are of the
+      # type, where the hash finds them by their contents, which do not change: `seq⟨T⟩` of a frozen array of integers
+      # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
+      # is itself, or nil here.
+      pure def self.content_key(subject :: ty) → ClassInstance?
+        unless subject.is_a?(ClassInstance) && subject.name == [:Array] && (subject.ownership == :frozen || subject.ownership == :freezing)
+          return nil
+        end
+        let element = subject.arguments[0]
+        unless element
+          return nil
+        end
+        let plain = (element.is_a?(Union) ? element.types : ([element] :: frozen Array⟨ty⟩)).all? do |member|
+          (member.is_a?(ClassInstance) && (member.name == [:Symbol] || member.name == [:Integer]) && member.arguments.empty?) ||
+            (member.is_a?(Literal) && (member.value.is_a?(Symbol) || member.value.is_a?(Integer)))
+        end
+        plain ? new ClassInstance(name: [:seq], arguments: [element]) : nil
+      end
+
       pure def self.optional(subject :: ty) → ty
         union([subject, new Nil()])
       end

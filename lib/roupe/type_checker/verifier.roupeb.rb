@@ -614,8 +614,15 @@ module Roupe
             state = state_family(definition.name)
             fixed = frozen_ownership?(receiver_type.ownership) ? @values.frozen_version(state) : nil
             mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            keys = ancestor.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new()
+            # A hash finds a frozen array of integers and symbols by its elements, which are the keys of its entries
+            content = definition.name == [:Hash].freeze && name == :entries ? ::Roupe::TypeChecker::Types.content_key(keys) : nil
+            if content
+              values = ancestor.arguments[1] || ::Roupe::TypeChecker::Types::Unknown.new()
+              return ::Roupe::TypeChecker::Accessor.new(family: state, type: map_type(content, values), observer: function, fixed: fixed, model: true)
+            end
             if (definition.name == [:Hash].freeze && name == :entries) || (definition.name == [:Set].freeze && name == :elements)
-              @hash_keys << (ancestor.arguments[0] || ::Roupe::TypeChecker::Types::Unknown.new())
+              @hash_keys << keys
             end
             return ::Roupe::TypeChecker::Accessor.new(family: state, type: ::Roupe::TypeChecker::Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
@@ -1735,13 +1742,35 @@ module Roupe
         ::Roupe::TypeChecker::SMT.map(pairs.reduce(::Roupe::TypeChecker::SMT.empty_map) { |array, (key, item)| ::Roupe::TypeChecker::SMT.apply("store".freeze, [array, key, item].freeze) })
       end
 
+      # The term of a key of a map whose keys are sequences, as the entries of a `Hash` of frozen arrays of integers and
+      # symbols, which finds an array by its elements: an array is its elements, in the state of the scope, and so is a
+      # value of a type parameter, which is the type of the keys of the `Hash` in its contracts
+      private def key_term(key, key_type, scope)
+
+        found = members(key.type)
+        member = found[0]
+        unless element_type(key_type) && key_type.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && found.size == 1
+          return key.term
+        end
+        array =
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.name == [:Array].freeze
+            member
+          elsif member.is_a?(::Roupe::TypeChecker::Types::Variable)
+            ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: key_type.arguments)
+          else
+            nil
+          end
+        reader = array ? accessor(array, :elements) : nil
+        reader ? reader.read(scope.state, key.term) : key.term
+      end
+
       # The type without nil, which a map does not have as a value
       private def non_nil(subject)
         ::Roupe::TypeChecker::Types.union(members(subject).reject { |member| member.is_a?(::Roupe::TypeChecker::Types::Nil) })
       end
 
       # The array of the map, with the entries stored in it, where a later one takes the place of an earlier one
-      private def stored(array, entries, scope, labels)
+      private def stored(array, entries, scope, labels, key_type = nil)
 
         stored_array = array
         keys = ::Array.new()
@@ -1752,8 +1781,9 @@ module Roupe
           unless key && item
             return nil
           end
-          stored_array = ::Roupe::TypeChecker::SMT.apply("store".freeze, [stored_array, key.term, item.term].freeze)
-          keys << key.type
+          key_value = key_type ? key_term(key, key_type, scope) : key.term
+          stored_array = ::Roupe::TypeChecker::SMT.apply("store".freeze, [stored_array, key_value, item.term].freeze)
+          keys << (key_value == key.term ? key.type : key_type || key.type)
           values << item.type
         end
         [stored_array, keys.freeze, values.freeze].freeze
@@ -1780,12 +1810,12 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        written = stored(::Roupe::TypeChecker::SMT.map_of(left.term), added.entries, scope, labels)
+        key_type, value_type = entries
+        written = stored(::Roupe::TypeChecker::SMT.map_of(left.term), added.entries, scope, labels, key_type)
         unless written
           return nil
         end
         array, keys, values = written
-        key_type, value_type = entries
         ::Roupe::TypeChecker::Bound.new(
           term: ::Roupe::TypeChecker::SMT.map(array),
           type: map_type(::Roupe::TypeChecker::Types.union([key_type].freeze + keys), non_nil(::Roupe::TypeChecker::Types.union([value_type].freeze + values)))
@@ -1809,7 +1839,7 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        term = ::Roupe::TypeChecker::SMT.apply("select".freeze, [::Roupe::TypeChecker::SMT.map_of(object.term), key.term].freeze)
+        term = ::Roupe::TypeChecker::SMT.apply("select".freeze, [::Roupe::TypeChecker::SMT.map_of(object.term), key_term(key, key_type, scope)].freeze)
         @map_values[term.to_s] = value_type
         ::Roupe::TypeChecker::Bound.new(term: term, type: ::Roupe::TypeChecker::Types.union([value_type, ::Roupe::TypeChecker::Types::Nil.new()].freeze))
       end
@@ -2111,10 +2141,13 @@ module Roupe
         unless element && sequence
           return nil
         end
-        if map_types(sequence.type)
+        mapped = map_types(sequence.type)
+        if mapped
           # A key of a map is one that has a value, which is not nil
           @ghost_reads += 1
-          term = ::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply("select".freeze, [::Roupe::TypeChecker::SMT.map_of(sequence.term), element.term].freeze), nil_value))
+          key_type, _value_type = mapped
+          key = key_term(element, key_type, scope)
+          term = ::Roupe::TypeChecker::SMT.negation(::Roupe::TypeChecker::SMT.equality(::Roupe::TypeChecker::SMT.apply("select".freeze, [::Roupe::TypeChecker::SMT.map_of(sequence.term), key].freeze), nil_value))
           return node.operator == :"∈" ? term : ::Roupe::TypeChecker::SMT.negation(term)
         end
         if set_members(sequence.type)

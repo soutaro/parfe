@@ -1121,11 +1121,19 @@ module Roupe
           sequence.arguments == array.arguments
       end
 
-      # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, or the set of the members of the
-      # `Set`, `set⟨T⟩` of `Set⟨T⟩`
+      # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, with `seq⟨T⟩` for keys that the
+      # hash finds by their contents, as `map⟨seq⟨Symbol⟩, V⟩` of `Hash⟨frozen Array⟨Symbol⟩, V⟩`, or the set of the
+      # members of the `Set`, `set⟨T⟩` of `Set⟨T⟩`
       private def entries_of?(map, hash)
-        map.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && map.arguments == hash.arguments &&
-          ((map.name == [:map].freeze && hash.name == [:Hash].freeze) || (map.name == [:set].freeze && hash.name == [:Set].freeze))
+        unless map.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance)
+          return false
+        end
+        if map.name == [:map].freeze && hash.name == [:Hash].freeze
+          key = hash.arguments[0]
+          content = key ? ::Roupe::TypeChecker::Types.content_key(key) : nil
+          return map.arguments == hash.arguments || (!content.nil? && map.arguments == ([content].freeze) + hash.arguments.drop(1))
+        end
+        map.name == [:set].freeze && hash.name == [:Set].freeze && map.arguments == hash.arguments
       end
 
       # The type without `own` and `unique`, which a model does not say

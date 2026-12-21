@@ -288,6 +288,25 @@ module Roupe
         end
       end
 
+      # The type of the keys of the map of the specifications that has the entries of a `Hash` whose keys are of the
+      # type, where the hash finds them by their contents, which do not change: `seq⟨T⟩` of a frozen array of integers
+      # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
+      # is itself, or nil here.
+      def self.content_key(subject)
+        unless subject.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && subject.name == [:Array].freeze && (subject.ownership == :frozen || subject.ownership == :freezing)
+          return nil
+        end
+        element = subject.arguments[0]
+        unless element
+          return nil
+        end
+        plain = (element.is_a?(::Roupe::TypeChecker::Types::Union) ? element.types : ([element].freeze)).all? do |member|
+          (member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.name == [:Symbol].freeze || member.name == [:Integer].freeze) && member.arguments.empty?) ||
+            (member.is_a?(::Roupe::TypeChecker::Types::Literal) && (member.value.is_a?(::Symbol) || member.value.is_a?(::Integer)))
+        end
+        plain ? ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:seq].freeze, arguments: [element].freeze) : nil
+      end
+
       def self.optional(subject)
         union([subject, ::Roupe::TypeChecker::Types::Nil.new()].freeze)
       end
