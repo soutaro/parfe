@@ -16470,6 +16470,37 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An invariant of a `data` reads the state of the objects in its fields that do not change, as a frozen array, and
+  # through the fields of another `data`: the value does not see what other code does to an array or a string that
+  # it is given and keeps, which `new` proved the invariant of
+  def test_invariants_of_data_read_objects_that_do_not_change
+    assert_errors [
+      "6:12: the invariant `items.size > 0` of a `data` reads an object that can change after the value is made: write its field `frozen T`",
+      "10:12: the invariant `name.size > 0` of a `data` reads an object that can change after the value is made: write its field `frozen T`",
+      "18:12: the invariant `inner.items.size ≥ count` of a `data` reads an object that can change after the value is made: write its field `frozen T`"
+    ], <<~ROUPE
+      data Kept(items :: frozen Array⟨Integer⟩)
+        invariant items.size > 0
+      end
+
+      data Shared(items :: Array⟨Integer⟩)
+        invariant items.size > 0
+      end
+
+      data Named(name :: String)
+        invariant name.size > 0
+      end
+
+      data Nested(kept :: Kept, count :: Integer)
+        invariant kept.items.size ≥ count
+      end
+
+      data Deep(inner :: Shared, count :: Integer)
+        invariant inner.items.size ≥ count
+      end
+    ROUPE
+  end
+
   def test_refinements_of_parameters
     errors = check(<<~ROUPE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n

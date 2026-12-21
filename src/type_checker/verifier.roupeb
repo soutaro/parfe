@@ -388,17 +388,22 @@ module Roupe
         unless term
           return
         end
+        if changing?(term)
+          let node = refinement.formula
+          error("`#{node.location.text.gsub(/\s+/, " ")}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
+        end
+      end
+
+      # Whether the term reads the state of an object that changes, of a field whose version is not that of a frozen
+      # object
+      def changing?(term :: SMT::term) → bool
         let functions = new Hash⟨frozen String, bool⟩()
         SMT.functions(term, functions)
-        let changing = functions.keys.any? do |function|
+        functions.keys.any? do |function|
           # The state of a frozen object does not change
           let version = @values.frozen_version?(function) ? nil : @values.version(function)
           let family = version ? @values.family(version.family) : nil
           family ? family.mutable : false
-        end
-        if changing
-          let node = refinement.formula
-          error("`#{node.location.text.gsub(/\s+/, " ")}` reads a field that changes, which a refinement cannot: write it in an `invariant`", node.location)
         end
       end
 
