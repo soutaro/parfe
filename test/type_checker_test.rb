@@ -25241,4 +25241,34 @@ class TypeCheckerTest < Minitest::Test
       ROUPE
     )
   end
+
+  # `Hash#values` gives the value of every key, and `Array#sort` the elements
+  def test_values_of_hashes_and_sorted_elements
+    assert_errors(
+      [
+        "17:4: the postcondition `∀ value ∈ result.elements. value > 0` of `positive` does not hold"
+      ],
+      <<~ROUPE
+        class Prices
+          def self.all(prices :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Integer⟩
+            ensures ∀ name ∈ prices.entries. prices.entries[name] ∈ result.elements
+            ensures ∀ value ∈ result.elements. ∃ name ∈ prices.entries. prices.entries[name] = value
+            prices.values
+          end
+
+          def self.sorted(prices :: view Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            ensures result.size = prices.size
+            ensures ∀ price ∈ prices.elements. price ∈ result.elements
+            ensures ∀ price ∈ result.elements. price ∈ prices.elements
+            prices.sort
+          end
+
+          def self.positive(prices :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Integer⟩
+            ensures ∀ value ∈ result.elements. value > 0
+            prices.values
+          end
+        end
+      ROUPE
+    )
+  end
 end

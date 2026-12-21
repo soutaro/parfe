@@ -12,10 +12,6 @@ module Roupe
   # open it with the bodies of its methods. A class that only `.roupeb` files declare is internal: a specification
   # cannot name it.
   class Environment
-    # The classes of `StandardError` marked `unchecked` whose superclasses are not, and those that are not whose
-    # superclasses are
-    type boundaries = [frozen Array⟨frozen Array⟨Symbol⟩⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩]
-
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`. `extern` tells whether it is declared in `extern`,
     # whose `feature` is the name to `require` (nil for core). `definition` is false when the declaration only opens
     # the namespace.
@@ -33,6 +29,15 @@ module Roupe
     data Scope(namespace :: frozen Array⟨Symbol⟩, imports :: frozen Hash⟨Symbol, frozen Array⟨Symbol⟩⟩)
     end
 
+    # The superclass of a class as it is written, in the namespace where the class is declared
+    data Superclass(name :: AST::Types::Name, namespace :: frozen Array⟨Symbol⟩)
+    end
+
+    # The paths of the classes of `StandardError` where the mark `unchecked` changes from their superclasses, in order:
+    # those marked whose superclasses are not, and those that are not whose superclasses are
+    data Boundaries(unchecked :: frozen Array⟨frozen Array⟨Symbol⟩⟩, checked :: frozen Array⟨frozen Array⟨Symbol⟩⟩)
+    end
+
     # The declarations, by their absolute paths
     model declared :: map⟨seq⟨Symbol⟩, Declaration⟩
 
@@ -47,6 +52,9 @@ module Roupe
 
     # The paths of the classes marked `unchecked`
     model marked :: map⟨seq⟨Symbol⟩, bool⟩
+
+    # The superclasses of the classes, by their absolute paths, as the first declaration with one writes it
+    model superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩
 
     # The path of the constant that `names` names from `path`, with the names from `index` on: the path, where it
     # and each path with the names after it are declared, or nil
@@ -63,6 +71,33 @@ module Roupe
       else if names[0] ∈ scopes[index].imports.entries then walked(declared, scopes[index].imports.entries[names[0]].elements, names, 1)
       else scoped(declared, scopes, names, index + 1)
       decreases scopes.size - index
+
+    # The path of the constant that `names` names from the namespace of the first `size` names of `namespace`, or from
+    # one around it, innermost first, where the first name is declared, as the name of a superclass is looked up; or
+    # nil
+    measure enclosed(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, namespace :: seq⟨Symbol⟩, names :: seq⟨Symbol⟩, size :: Integer) → seq⟨Symbol⟩ | nil ≜
+      if size < 0 then nil
+      else if namespace.first(size) + [names[0]] ∈ declared then walked(declared, namespace.first(size) + [names[0]], names, 1)
+      else enclosed(declared, namespace, names, size - 1)
+      decreases size
+
+    # The path of the superclass of the class at `path`, or nil where it has none, or its name names no constant
+    least function superclass(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, path :: seq⟨Symbol⟩) → seq⟨Symbol⟩ | nil
+      | path ∈ superclasses ∧ superclasses[path].name.absolute ⟹
+        superclass(declared, superclasses, path) = walked(declared, [superclasses[path].name.path.elements[0]], superclasses[path].name.path.elements, 1)
+      | path ∈ superclasses ∧ ¬superclasses[path].name.absolute ⟹
+        superclass(declared, superclasses, path) = enclosed(declared, superclasses[path].namespace.elements, superclasses[path].name.path.elements, superclasses[path].namespace.size)
+
+    # Whether `ancestor` is the class at `path`, or one of its superclasses, and theirs
+    least predicate inherits(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, path :: seq⟨Symbol⟩, ancestor :: seq⟨Symbol⟩)
+      | inherits(declared, superclasses, ancestor, ancestor)
+      | superclass(declared, superclasses, path) = parent ∧ parent ≠ nil ∧ inherits(declared, superclasses, parent, ancestor) ⟹ inherits(declared, superclasses, path, ancestor)
+
+    # Whether the class at `path` inherits `StandardError`, and is marked `unchecked` where its superclass is not, or is
+    # not where its superclass is
+    measure boundary(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, marked :: map⟨seq⟨Symbol⟩, bool⟩, path :: seq⟨Symbol⟩) → bool ≜
+      path ∈ declared ∧ declared[path].kind = :class ∧ inherits(declared, superclasses, path, [:StandardError]) ∧
+        superclass(declared, superclasses, path) ≠ nil ∧ (path ∈ marked ⇔ superclass(declared, superclasses, path) ∉ marked)
 
     # The statements in a body that nest declarations, and are not members
     measure nesting(node :: AST::node) → bool ≜
@@ -107,20 +142,27 @@ module Roupe
 
     # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
     # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
-    pure def unchecked?(path :: view Array⟨Symbol⟩) → bool
-      ensures result ⇔ path.elements ∈ marked
+    pure def unchecked?(path :: view Array⟨Symbol⟩) → bool ≜ path.elements ∈ marked
 
     # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose
     # superclasses are not, and those that are not whose superclasses are, as `Psych::Exception` of `RuntimeError`. An
     # exception of a class that no file declares, as `Encoding::CompatibilityError`, is as the nearest of its ancestors
     # that a file declares, and so the nearest of these.
-    pure def exception_boundaries → boundaries
+    pure def exception_boundaries → Boundaries
+      ensures ∀ path ∈ result.unchecked.elements. path.elements ∈ marked ∧ boundary(declared, superclasses, marked, path.elements)
+      ensures ∀ path ∈ result.checked.elements. path.elements ∉ marked ∧ boundary(declared, superclasses, marked, path.elements)
+      ensures ∀ path ∈ declared. path ∈ marked ∧ boundary(declared, superclasses, marked, path) ⇒ ∃ found ∈ result.unchecked.elements. found.elements = path
+      ensures ∀ path ∈ declared. path ∉ marked ∧ boundary(declared, superclasses, marked, path) ⇒ ∃ found ∈ result.checked.elements. found.elements = path
 
     # The classes that are not marked `unchecked` and whose superclasses are, which inherit the class at the path
     pure def checked_under(path :: view Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      ensures ∀ name ∈ result.elements. name.elements ∉ marked ∧ boundary(declared, superclasses, marked, name.elements) ∧
+        inherits(declared, superclasses, name.elements, path.elements)
+      ensures ∀ name ∈ declared. name ∉ marked ∧ boundary(declared, superclasses, marked, name) ∧ inherits(declared, superclasses, name, path.elements) ⇒
+        ∃ found ∈ result.elements. found.elements = name
 
     # Whether the class at the path inherits `StandardError`, or is it
-    pure def standard_error?(path :: view Array⟨Symbol⟩) → bool
+    pure def standard_error?(path :: view Array⟨Symbol⟩) → bool ≜ inherits(declared, superclasses, path.elements, [:StandardError])
 
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
     pure def erased?(path :: view Array⟨Symbol⟩) → bool
@@ -140,9 +182,11 @@ module Roupe
       ensures ¬absolute ∧ result ≠ nil ⇒ result.elements = scoped(declared, scopes.elements, names.elements, 0)
 
     # Whether `ancestor` is the class at the path or one of its superclasses
-    pure def inherits?(path :: view Array⟨Symbol⟩, ancestor :: view Array⟨Symbol⟩) → bool
+    pure def inherits?(path :: view Array⟨Symbol⟩, ancestor :: view Array⟨Symbol⟩) → bool ≜ inherits(declared, superclasses, path.elements, ancestor.elements)
 
     # The absolute path of the superclass of the class at the path, looked up from the namespaces around it
     pure def superclass_path(path :: view Array⟨Symbol⟩) → fresh Array⟨Symbol⟩?
+      ensures result = nil ⇒ superclass(declared, superclasses, path.elements) = nil
+      ensures result ≠ nil ⇒ result.elements = superclass(declared, superclasses, path.elements)
   end
 end

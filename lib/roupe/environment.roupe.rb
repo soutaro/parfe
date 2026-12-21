@@ -12,10 +12,6 @@ module Roupe
   # open it with the bodies of its methods. A class that only `.roupeb` files declare is internal: a specification
   # cannot name it.
   class Environment
-    # The classes of `StandardError` marked `unchecked` whose superclasses are not, and those that are not whose
-    # superclasses are
-
-
     # A declared constant. `path` is absolute, as `[:Shop, :Item]`. `extern` tells whether it is declared in `extern`,
     # whose `feature` is the name to `require` (nil for core). `definition` is false when the declaration only opens
     # the namespace.
@@ -33,6 +29,15 @@ module Roupe
     ::Roupe::Environment::Scope = ::Data.define(:namespace, :imports); class ::Roupe::Environment::Scope; def initialize(namespace:, imports:) = super(namespace: namespace.freeze, imports: imports.freeze)
     end
 
+    # The superclass of a class as it is written, in the namespace where the class is declared
+    ::Roupe::Environment::Superclass = ::Data.define(:name, :namespace); class ::Roupe::Environment::Superclass; def initialize(name:, namespace:) = super(name: name, namespace: namespace.freeze)
+    end
+
+    # The paths of the classes of `StandardError` where the mark `unchecked` changes from their superclasses, in order:
+    # those marked whose superclasses are not, and those that are not whose superclasses are
+    ::Roupe::Environment::Boundaries = ::Data.define(:unchecked, :checked); class ::Roupe::Environment::Boundaries; def initialize(unchecked:, checked:) = super(unchecked: unchecked.freeze, checked: checked.freeze)
+    end
+
     # The declarations, by their absolute paths
 
 
@@ -48,6 +53,9 @@ module Roupe
     # The paths of the classes marked `unchecked`
 
 
+    # The superclasses of the classes, by their absolute paths, as the first declaration with one writes it
+
+
     # The path of the constant that `names` names from `path`, with the names from `index` on: the path, where it
     # and each path with the names after it are declared, or nil
 
@@ -60,6 +68,33 @@ module Roupe
 
 
 
+
+
+
+
+    # The path of the constant that `names` names from the namespace of the first `size` names of `namespace`, or from
+    # one around it, innermost first, where the first name is declared, as the name of a superclass is looked up; or
+    # nil
+
+
+
+
+
+
+    # The path of the superclass of the class at `path`, or nil where it has none, or its name names no constant
+
+
+
+
+
+
+    # Whether `ancestor` is the class at `path`, or one of its superclasses, and theirs
+
+
+
+
+    # Whether the class at `path` inherits `StandardError`, and is marked `unchecked` where its superclass is not, or is
+    # not where its superclass is
 
 
 
@@ -109,14 +144,21 @@ module Roupe
     # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
 
 
-
     # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose
     # superclasses are not, and those that are not whose superclasses are, as `Psych::Exception` of `RuntimeError`. An
     # exception of a class that no file declares, as `Encoding::CompatibilityError`, is as the nearest of its ancestors
     # that a file declares, and so the nearest of these.
 
 
+
+
+
+
     # The classes that are not marked `unchecked` and whose superclasses are, which inherit the class at the path
+
+
+
+
 
 
     # Whether the class at the path inherits `StandardError`, or is it
@@ -143,6 +185,8 @@ module Roupe
 
 
     # The absolute path of the superclass of the class at the path, looked up from the namespaces around it
+
+
 
   end
 end
