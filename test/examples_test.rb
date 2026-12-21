@@ -272,15 +272,15 @@ class ExamplesTest < Minitest::Test
       name: "next_node takes a node that an edge goes to",
       from: "return last if edge.nil?",
       to: "return last",
-      error: "the postcondition `result is Symbol ⇒ result ∈ remaining.elements′ ∧ (∀ e ∈ edges.elements. e.to = result ⇒ e.from ∉ " \
-        "remaining.elements′)` of `next_node` does not hold"
+      error: "the postcondition `result is Symbol ⇒ result ∈ remaining.elements′ ∧ (∀ e ∈ graph.edges.elements. e.to = result ⇒ " \
+        "e.from ∉ remaining.elements′)` of `next_node` does not hold"
     ),
     Change.new(
       name: "next_node goes along the edge",
       from: "let before = edge.from",
       to: "let before = edge.to",
-      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ edges.elements` of " \
-        "`closed` does not hold"
+      error: "the precondition `0 ≤ seen < walk.size ∧ Edge(walk.elements[seen], walk.elements[walk.size - 1]) ∈ graph.edges.elements` " \
+        "of `closed` does not hold"
     ),
     Change.new(
       name: "closed begins at the last node",
@@ -292,7 +292,8 @@ class ExamplesTest < Minitest::Test
       name: "closed stops a node early",
       from: "while i >= seen",
       to: "while i > seen",
-      error: "the postcondition `cycle(edges.elements, result.nodes.elements)` of `closed` does not hold"
+      error: "the invariant `cycle(graph.edges.elements, nodes.elements)` of `TopologicalSort::Cycle` does not hold of the value that " \
+        "`new` makes"
     )
   ]
 

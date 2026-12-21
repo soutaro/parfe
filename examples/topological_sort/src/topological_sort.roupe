@@ -3,12 +3,20 @@ module TopologicalSort
   data Edge(from :: Symbol, to :: Symbol)
   end
 
+  # A graph: nodes, and edges between them
+  data Graph(nodes :: frozen Set⟨Symbol⟩, edges :: frozen Set⟨Edge⟩)
+    invariant ∀ e ∈ edges.elements. e.from ∈ nodes.elements ∧ e.to ∈ nodes.elements
+  end
+
   # The nodes of a graph, in an order where each edge goes to a node after the one that it goes from
-  data Order(nodes :: frozen Array⟨Symbol⟩)
+  data Order(graph :: Graph, nodes :: frozen Array⟨Symbol⟩)
+    invariant permutation(graph.nodes.elements, nodes.elements) ∧
+      forward(graph.edges.elements, nodes.elements)
   end
 
   # Nodes of a graph, where an edge goes from each to the next, and the last is the first
-  data Cycle(nodes :: frozen Array⟨Symbol⟩)
+  data Cycle(graph :: Graph, nodes :: frozen Array⟨Symbol⟩)
+    invariant cycle(graph.edges.elements, nodes.elements)
   end
 
   # `order` has each node once, and nothing else
@@ -27,10 +35,6 @@ module TopologicalSort
       (∀ i ∈ 0...path.size - 1. Edge(path[i], path[i + 1]) ∈ edges)
 
   # The nodes in an order where every edge goes forward, or a cycle of the edges, which no such order has
-  def self.sort(nodes :: frozen Set⟨Symbol⟩, edges :: frozen Set⟨Edge⟩) → Order | Cycle
-    requires ∀ e ∈ edges.elements. e.from ∈ nodes.elements ∧ e.to ∈ nodes.elements
-    ensures  result is Order ⇒
-      permutation(nodes.elements, result.nodes.elements) ∧
-        forward(edges.elements, result.nodes.elements)
-    ensures  result is Cycle ⇒ cycle(edges.elements, result.nodes.elements)
+  def self.sort(graph :: Graph) → Order | Cycle
+    ensures result.graph = graph
 end
