@@ -33,6 +33,34 @@ module Roupe
     ::Roupe::Environment::Scope = ::Data.define(:namespace, :imports); class ::Roupe::Environment::Scope; def initialize(namespace:, imports:) = super(namespace: namespace.freeze, imports: imports.freeze)
     end
 
+    # The declarations, by their absolute paths
+
+
+    # The paths of the classes and the constants that only the implementations declare
+
+
+    # The paths of the type aliases, the measures, and the lemmas
+
+
+    # The paths of the classes marked `unchecked`
+
+
+    # The path of the constant that `names` names from `path`, with the names from `index` on: the path, where it
+    # and each path with the names after it are declared, or nil
+
+
+
+
+    # The path of the constant that `names` names in the scopes from `index` on, where the first name is looked up,
+    # innermost first: in the namespace of a scope, where it is declared there, and then in the `import`s of the
+    # scope; or nil, where no scope has it
+
+
+
+
+
+
+
     # The statements in a body that nest declarations, and are not members
 
 
@@ -61,18 +89,22 @@ module Roupe
     # Whether only the implementations declare the constant at the absolute path
 
 
+
     # Whether the source is of an implementation, which can name what is internal
 
 
     # The declaration at the absolute path, or nil
 
 
+
     # Whether the constant at the absolute path is of the core: declared in `extern` without a feature, as the classes
     # of Ruby that every program has
 
 
+
     # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
     # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
+
 
 
     # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose
@@ -90,12 +122,17 @@ module Roupe
     # Whether a type alias, a measure, or a lemma is at the absolute path, which the Ruby does not have
 
 
+
     # All that the environment has of the declarations, for a digest of them: not their errors, and not the names of
     # the files of the implementations, as the digest of a location is whether it is of one of them
 
 
     # The absolute path of the constant `names` (as `[:A, :B]` of `A::B`), or nil when it is not declared. The first
     # name is looked up in `scopes`, innermost first, unless the path is `absolute`.
+
+
+
+
 
 
 

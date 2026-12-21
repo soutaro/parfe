@@ -614,8 +614,15 @@ module Roupe
             let state = state_family(definition.name)
             let fixed = frozen_ownership?(receiver_type.ownership) ? @values.frozen_version(state) : nil
             let mapping = @subtyping.mapping(definition.type_parameters, ancestor.arguments)
+            let keys = ancestor.arguments[0] || new Types::Unknown()
+            # A hash finds a frozen array of integers and symbols by its elements, which are the keys of its entries
+            let content = definition.name == [:Hash] && name == :entries ? Types.content_key(keys) : nil
+            if content
+              let values = ancestor.arguments[1] || new Types::Unknown()
+              return new Accessor(family: state, type: map_type(content, values), observer: function, fixed: fixed, model: true)
+            end
             if (definition.name == [:Hash] && name == :entries) || (definition.name == [:Set] && name == :elements)
-              @hash_keys << (ancestor.arguments[0] || new Types::Unknown())
+              @hash_keys << keys
             end
             return new Accessor(family: state, type: Types.substitute(declared, mapping), observer: function, fixed: fixed, model: true)
           end
@@ -1735,13 +1742,35 @@ module Roupe
         SMT.map(pairs.reduce(SMT.empty_map :: SMT::term) { |array, (key, item)| SMT.apply("store", [array, key, item]) })
       end
 
+      # The term of a key of a map whose keys are sequences, as the entries of a `Hash` of frozen arrays of integers and
+      # symbols, which finds an array by its elements: an array is its elements, in the state of the scope, and so is a
+      # value of a type parameter, which is the type of the keys of the `Hash` in its contracts
+      private def key_term(key :: Bound, key_type :: Types::ty, scope :: SpecScope) → SMT::term
+        modifies self
+        let found = members(key.type)
+        let member = found[0]
+        unless element_type(key_type) && key_type.is_a?(Types::ClassInstance) && found.size == 1
+          return key.term
+        end
+        let array =
+          if member.is_a?(Types::ClassInstance) && member.name == [:Array]
+            member
+          elsif member.is_a?(Types::Variable)
+            new Types::ClassInstance(name: [:Array], arguments: key_type.arguments)
+          else
+            nil
+          end
+        let reader = array ? accessor(array, :elements) : nil
+        reader ? reader.read(scope.state, key.term) : key.term
+      end
+
       # The type without nil, which a map does not have as a value
       private pure def non_nil(subject :: Types::ty) → Types::ty
         Types.union(members(subject).reject { |member| member.is_a?(Types::Nil) })
       end
 
       # The array of the map, with the entries stored in it, where a later one takes the place of an earlier one
-      private def stored(array :: SMT::term, entries :: view Array⟨AST::Spec::MapEntry⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → [SMT::term, frozen Array⟨Types::ty⟩, frozen Array⟨Types::ty⟩]?
+      private def stored(array :: SMT::term, entries :: view Array⟨AST::Spec::MapEntry⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, key_type = nil :: Types::ty?) → [SMT::term, frozen Array⟨Types::ty⟩, frozen Array⟨Types::ty⟩]?
         modifies self
         var stored_array = array
         let keys = new Array⟨Types::ty⟩()
@@ -1752,8 +1781,9 @@ module Roupe
           unless key && item
             return nil
           end
-          stored_array = SMT.apply("store", [stored_array, key.term, item.term])
-          keys << key.type
+          let key_value = key_type ? key_term(key, key_type, scope) : key.term
+          stored_array = SMT.apply("store", [stored_array, key_value, item.term])
+          keys << (key_value == key.term ? key.type : key_type || key.type)
           values << item.type
         end
         [stored_array, keys.freeze, values.freeze]
@@ -1780,12 +1810,12 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        let written = stored(SMT.map_of(left.term), added.entries, scope, labels)
+        let key_type, value_type = entries
+        let written = stored(SMT.map_of(left.term), added.entries, scope, labels, key_type)
         unless written
           return nil
         end
         let array, keys, values = written
-        let key_type, value_type = entries
         new Bound(
           term: SMT.map(array),
           type: map_type(Types.union([key_type] + keys), non_nil(Types.union([value_type] + values)))
@@ -1809,7 +1839,7 @@ module Roupe
           return nil
         end
         @ghost_reads += 1
-        let term = SMT.apply("select", [SMT.map_of(object.term), key.term])
+        let term = SMT.apply("select", [SMT.map_of(object.term), key_term(key, key_type, scope)])
         @map_values[term.to_s] = value_type
         new Bound(term: term, type: Types.union([value_type, new Types::Nil()]))
       end
@@ -2111,10 +2141,13 @@ module Roupe
         unless element && sequence
           return nil
         end
-        if map_types(sequence.type)
+        let mapped = map_types(sequence.type)
+        if mapped
           # A key of a map is one that has a value, which is not nil
           @ghost_reads += 1
-          let term = SMT.negation(SMT.equality(SMT.apply("select", [SMT.map_of(sequence.term), element.term]), nil_value))
+          let key_type, _value_type = mapped
+          let key = key_term(element, key_type, scope)
+          let term = SMT.negation(SMT.equality(SMT.apply("select", [SMT.map_of(sequence.term), key]), nil_value))
           return node.operator == :"∈" ? term : SMT.negation(term)
         end
         if set_members(sequence.type)

@@ -1121,11 +1121,19 @@ module Roupe
           sequence.arguments == array.arguments
       end
 
-      # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, or the set of the members of the
-      # `Set`, `set⟨T⟩` of `Set⟨T⟩`
+      # Whether the map is of the entries of the `Hash`, `map⟨K, V⟩` of `Hash⟨K, V⟩`, with `seq⟨T⟩` for keys that the
+      # hash finds by their contents, as `map⟨seq⟨Symbol⟩, V⟩` of `Hash⟨frozen Array⟨Symbol⟩, V⟩`, or the set of the
+      # members of the `Set`, `set⟨T⟩` of `Set⟨T⟩`
       private pure def entries_of?(map :: Types::ty, hash :: Types::ty) → bool
-        map.is_a?(Types::ClassInstance) && hash.is_a?(Types::ClassInstance) && map.arguments == hash.arguments &&
-          ((map.name == [:map] && hash.name == [:Hash]) || (map.name == [:set] && hash.name == [:Set]))
+        unless map.is_a?(Types::ClassInstance) && hash.is_a?(Types::ClassInstance)
+          return false
+        end
+        if map.name == [:map] && hash.name == [:Hash]
+          let key = hash.arguments[0]
+          let content = key ? Types.content_key(key) : nil
+          return map.arguments == hash.arguments || (!content.nil? && map.arguments == ([content] :: frozen Array⟨Types::ty⟩) + hash.arguments.drop(1))
+        end
+        map.name == [:set] && hash.name == [:Set] && map.arguments == hash.arguments
       end
 
       # The type without `own` and `unique`, which a model does not say

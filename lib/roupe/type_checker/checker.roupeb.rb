@@ -411,7 +411,7 @@ module Roupe
             mapped = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.name == [:Hash].freeze && model_type && @verifier.map_types(model_type)
             setted = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && hash.name == [:Set].freeze && model_type && @verifier.set_members(model_type)
             keys = hash.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
-            if keys && !hashed_by_identity?(keys)
+            if keys && !hashed_by_identity?(keys) && !(mapped && ::Roupe::TypeChecker::Types.content_key(keys))
               what = mapped ? "entries".freeze : "members".freeze
               error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash".freeze : "a set".freeze} finds #{mapped ? "keys".freeze : "members".freeze} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
             end

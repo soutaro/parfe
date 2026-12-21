@@ -411,7 +411,7 @@ module Roupe
             let mapped = hash.is_a?(Types::ClassInstance) && hash.name == [:Hash] && model_type && @verifier.map_types(model_type)
             let setted = hash.is_a?(Types::ClassInstance) && hash.name == [:Set] && model_type && @verifier.set_members(model_type)
             let keys = hash.is_a?(Types::ClassInstance) && (mapped || setted) ? hash.arguments[0] : nil
-            if keys && !hashed_by_identity?(keys)
+            if keys && !hashed_by_identity?(keys) && !(mapped && Types.content_key(keys))
               let what = mapped ? "entries" : "members"
               error("the #{what} of `#{name}` are not known for the model `#{declared_model.name}`: #{mapped ? "a hash" : "a set"} finds #{mapped ? "keys" : "members"} of `#{keys}` by `eql?` and `hash`, which do not compare them by identity", declared_model.location)
             end
