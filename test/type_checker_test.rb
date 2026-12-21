@@ -25071,4 +25071,97 @@ class TypeCheckerTest < Minitest::Test
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
   end
+
+  # A loop, a block, and the body of a `rescue` change only the objects whose methods they call, where the receivers are
+  # local variables that they do not assign
+  def test_what_loops_and_blocks_do_not_change
+    errors = check(<<~ROUPE)
+      class Probe
+        def apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies ys
+          requires xs.size = 1 ∧ xs ≠ ys
+          var i = 0
+          while i < n
+            decreases n - i
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def blocks(xs :: Array⟨Integer⟩, zs :: frozen Array⟨Integer⟩) → void
+          requires xs.size = 1
+          let ys = new Array⟨Integer⟩()
+          zs.each { |z| ys << z }
+          assert xs.size = 1
+          assert ys.size = 0
+        end
+
+        def rescued(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies ys
+          requires xs.size = 1 ∧ ys.size = 1 ∧ xs ≠ ys
+          begin
+            ys << 1
+            raise StandardError
+          rescue StandardError
+            assert xs.size = 1
+            assert ys.size = 1
+          end
+        end
+
+        # Two parameters can be the same array
+        def same(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies ys
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def named(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            let ys = xs
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def assigned(xs :: Array⟨Integer⟩, zs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs, zs
+          requires xs.size = 1 ∧ xs ≠ zs
+          var ys = zs
+          var i = 0
+          while i < n
+            invariant ys = zs ∨ ys = xs
+            decreases n - i
+            ys << i
+            ys = xs
+            i += 1
+          end
+          assert xs.size = 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "19:4: cannot prove `ys.size = 0`",
+        "30:6: cannot prove `ys.size = 1`",
+        "44:4: cannot prove `xs.size = 1`",
+        "57:4: cannot prove `xs.size = 1`",
+        # `ys` is one of the two, which the `modifies` does not say of the variable
+        "68:9: `<<` changes an object of `Array`, which is not in the `modifies` of `assigned`",
+        "72:4: cannot prove `xs.size = 1`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
 end

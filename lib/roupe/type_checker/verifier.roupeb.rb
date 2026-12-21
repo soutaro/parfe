@@ -5430,7 +5430,8 @@ module Roupe
         facts
       end
 
-      # The objects that the versions of each field are applied to
+      # The objects that the versions of each field are applied to, except the version of the frozen objects, which
+      # does not change: what the others have for an object that only it is applied to is not read
       private def collect_objects(subject, objects)
 
 
@@ -5439,7 +5440,7 @@ module Roupe
         end
         version = @values.version(subject.function)
         object = subject.arguments[0]
-        if version && object
+        if version && object && !@values.frozen_version?(subject.function)
           found = objects[version.family] || ([].freeze)
           unless found.include?(object)
             objects[version.family] = found + [object].freeze
