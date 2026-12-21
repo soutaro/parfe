@@ -481,9 +481,6 @@ module Roupe
           if clause.is_a?(AST::CallsNode)
             error("`calls` is written of the methods of `extern`, whose bodies are not read", clause.location)
           end
-          if clause.is_a?(AST::TakesNode)
-            error("`#{clause.block} takes` is written of the methods of `extern`, whose bodies are not read", clause.location)
-          end
         end
       end
 
@@ -1124,6 +1121,7 @@ module Roupe
         )
         @method_calls.enter(found)
         frame = frame.with(decreasing: method_decreasing(frame))
+        check_takes_clause(frame)
         # The method freezes what it returns where its type is `frozen T`
         let return_type = Types.freezing(method_type.return_type)
         let inner = context.with(
@@ -4666,7 +4664,7 @@ module Roupe
         if during && !context.keeping.empty? && method_block && !method_block.escaping
           during = during.with(kept: during.kept + context.keeping.map { |keeping| keeping.with(pairs: []) })
         end
-        # What a method of `extern` gives its block, as `blk takes elements, object` says
+        # What the method gives its block, as `blk takes elements, object` says
         if block && during && during.receiver && declaration && method_block && !method_block.escaping
           let given = given_values(declaration, during, receiver_type, arguments, values, current)
           unless given.empty?
@@ -6345,6 +6343,7 @@ module Roupe
         let called = check_arguments(:yield, found.method.overloads.fetch(0), {}, function, node.arguments, nil, nil, node.location, node.location, locals, context, nil)
         let frame = context.frame
         if frame
+          prove_given(frame, called.values, called.locals, node.location)
           check_invariants(frame, called.locals, "before `yield`", node.location)
         end
         check_taken(called.locals, "before `yield`", node.location)
@@ -6378,6 +6377,72 @@ module Roupe
           end
         end
         after
+      end
+
+      # `blk takes` of a method of the program, as `blk takes nodes`, says what the method gives its block, of the
+      # state where it begins, which is proved where `yield` gives it: so the method calls its block only by `yield`,
+      # and does not give it to a call, as `&blk` and `super` without a block do, or call it as a value
+      private def check_takes_clause(frame :: Frame) → void
+        let clause = takes_clause(frame.node)
+        let body = frame.node.body
+        unless clause && body
+          return
+        end
+        let scope = condition_scope(frame)
+        clause.targets.each { |target| @verifier.check_callback_target(target, scope) }
+        if gives_block?(body, clause.block)
+          error("`#{clause.block} takes` of `#{frame.method.name}` is proved where `yield` calls the block, so the method calls it only by `yield`", clause.location)
+        end
+      end
+
+      # That `yield` gives the block of the method what `blk takes` says, of the state where the method begins
+      private def prove_given(frame :: Frame, values :: view Hash⟨Integer | Symbol, SMT::term⟩, locals :: Locals, location :: Location) → void
+        let clause = takes_clause(frame.node)
+        unless clause
+          return
+        end
+        let scope = condition_scope(frame)
+        clause.targets.each_with_index do |target, index|
+          # A `yield` without the value is an error of its arguments
+          let given = values[index]
+          unless given
+            next
+          end
+          let goal = @verifier.given_goal(target, scope, given)
+          if goal
+            let labels = new Shared::Table⟨frozen String, SMT::term⟩()
+            let message = "`yield` gives the block of `#{frame.method.name}` a value that is not of `#{target.location.text}`, as `#{clause.block} takes` says"
+            @verifier.report(@verifier.prove(locals.facts, goal, labels), message, location, labels)
+          end
+        end
+      end
+
+      private pure def takes_clause(node :: AST::DefNode) → AST::TakesNode?
+        let found = node.contract.find { |clause| clause.is_a?(AST::TakesNode) }
+        found.is_a?(AST::TakesNode) ? found : nil
+      end
+
+      # Whether the code gives the block of the method to a call, or reads it as a value: the block parameter, and
+      # `super` without a block, which gives the method of the superclass the block of the method
+      private pure def gives_block?(value :: unknown, name :: Symbol, depth = DEPTH :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return true
+        end
+        case value
+        when AST::LocalVariableReadNode
+          value.name == name
+        when AST::SuperNode
+          value.block.nil? || value.to_h.values.freeze.any? { |field| gives_block?(field, name, depth - 1) }
+        when Array
+          value.dup.freeze.any? { |element| gives_block?(element, name, depth - 1) }
+        when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
+          false
+        when Data
+          value.to_h.values.freeze.any? { |field| gives_block?(field, name, depth - 1) }
+        else
+          false
+        end
       end
 
       # Whether the code calls the block of the method: by `yield`, or with the block parameter, which it calls or
@@ -8085,13 +8150,14 @@ module Roupe
         end
       end
 
-      # What a method of `extern` gives its block, as `blk takes elements, object` says, by the indexes of the
-      # parameters of the block: of the state where it begins, which is the state after the arguments, an element of a
-      # sequence, a member of a set, a value of a map, or the value of another term. The method says what the block
-      # keeps, as `blk keeps self`, so that they are of each round.
+      # What a method gives its block, as `blk takes elements, object` says, by the indexes of the parameters of the
+      # block: of the state where it begins, which is the state after the arguments, an element of a sequence, a
+      # member of a set, a value of a map, or the value of another term. A method of `extern` says what the block
+      # keeps, as `blk keeps self`, so that they are of each round, and a method of the program is proved to give them
+      # where it calls its block, by `yield`.
       private def given_values(method :: MethodDefinition, during :: During, receiver_type :: Types::ty, arguments :: view Array⟨AST::node⟩, values :: view Hash⟨Integer | Symbol, SMT::term⟩, locals :: Locals) → fresh Hash⟨Integer, Given⟩
         let node = method.node
-        let found_clause = node && extern_method?(method) ? node.contract.find { |found| found.is_a?(AST::TakesNode) } : nil
+        let found_clause = node ? node.contract.find { |found| found.is_a?(AST::TakesNode) } : nil
         let clause = found_clause.is_a?(AST::TakesNode) ? found_clause : nil
         let type_context = method.type_context
         let kept_receiver = during.receiver

@@ -761,7 +761,7 @@ module Roupe
 
     # The Ruby expression of a formula, or nil after reporting an error
     private def ruby_formula(node :: AST::Spec::node, context :: Context) → view String?
-      decreases trusted
+      decreases node, 1
       case node
       when ::Roupe::AST::Spec::Quantifier
         let body = ruby_formula(node.body, context)
@@ -839,6 +839,7 @@ module Roupe
 
     # `0...n` or a set
     private def ruby_domain(domain :: AST::Spec::node, context :: Context) → view String?
+      decreases domain, 2
       unless domain.is_a?(::Roupe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -848,6 +849,7 @@ module Roupe
     end
 
     private def ruby_call(node :: AST::Spec::Call, context :: Context) → fresh String?
+      decreases node, 0
       let arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil

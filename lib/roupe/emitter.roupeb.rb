@@ -839,6 +839,7 @@ module Roupe
 
     # `0...n` or a set
     private def ruby_domain(domain, context)
+
       unless domain.is_a?(::Roupe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -848,6 +849,7 @@ module Roupe
     end
 
     private def ruby_call(node, context)
+
       arguments = node.arguments.map { |argument| ruby_formula(argument, context) }
       if arguments.include?(nil)
         return nil

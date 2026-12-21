@@ -11148,7 +11148,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "59:4: the postcondition `result = 42` of `loops` does not hold, when result = 1",
-        "78:14: `decreases` of a method takes integers, sets, and values of `data`, and `:a` is `:a`",
+        "78:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`",
         "84:4: a method has one `decreases`",
         "137:2: `Walker` needs `count` of `Visitor`",
         "133:4: `count` has no body, and has no `decreases`",
@@ -11346,7 +11346,7 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_data_and_sets
     assert_errors(
       [
-        "46:14: `decreases` of a method takes integers, sets, and values of `data`, and `name` is `view String`",
+        "46:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `name` is `view String`",
         "23:4: `decreases name` of `same` does not decrease at the call `same(name)`",
         "28:4: `decreases name` of `made` does not decrease at the call `made(new Name(namespace: name, name: :x))`",
         "42:11: `decreases pair` of `pair` does not decrease at the call `pair(new Pair(left: left, right: left))`",
@@ -11526,6 +11526,74 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A frozen array of values of `data` is a term of `decreases` too: the array of a field is smaller than the value of
+  # the `data` that has it, and an element of a frozen array smaller than the array
+  def test_decreases_of_frozen_arrays
+    assert_errors(
+      [
+        "52:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `xs` is `Array⟨tree⟩`",
+        "25:20: `decreases t` of `again` does not decrease at the call `again_all([t])`"
+      ],
+      <<~ROUPE
+        data Leaf(value :: Integer)
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+        end
+
+        type tree = Leaf | Node
+
+        module Walk
+          def self.count(t :: tree) → Integer
+            decreases t
+            t.is_a?(Node) ? count_all(t.children) : 1
+          end
+
+          def self.count_all(xs :: frozen Array⟨tree⟩) → Integer
+            decreases xs
+            var total = 0
+            xs.each { |x| total += count(x) }
+            total
+          end
+
+          # An array that the method makes is not smaller than its elements
+          def self.again(t :: tree) → Integer
+            decreases t
+            t.is_a?(Node) ? again_all([t]) : 1
+          end
+
+          def self.again_all(xs :: frozen Array⟨tree⟩) → Integer
+            decreases xs
+            xs.size > 0 ? again(xs.fetch(0)) : 0
+          end
+
+          # The first of two terms
+          def self.first(t :: tree, n :: Integer) → Integer
+            decreases t, n
+            if t.is_a?(Node)
+              first_all(t.children, 0)
+            elsif n > 0
+              first(t, n - 1)
+            else
+              0
+            end
+          end
+
+          def self.first_all(xs :: frozen Array⟨tree⟩, n :: Integer) → Integer
+            decreases xs, n
+            xs.size > 0 ? first(xs.fetch(xs.size - 1), 5) : 0
+          end
+
+          # An array that is not frozen is not a term
+          def self.loose(xs :: Array⟨tree⟩) → Integer
+            decreases xs
+            xs.size > 1 ? loose(xs) : 0
+          end
+        end
+      ROUPE
+    )
+  end
+
   # A method of `extern` says what it gives its block, `blk takes elements`, of the state where it begins: the block of
   # `each` of an array is given an element of the array, which is smaller than the value of a `data` that has the
   # array, frozen, in a field
@@ -11537,7 +11605,6 @@ class TypeCheckerTest < Minitest::Test
         "76:6: `none` takes no block, which `blk takes` is of",
         "81:6: `blk takes` is written once, with what each parameter of the block is given",
         "78:16: `nothing` is not a parameter or a variable",
-        "98:4: `blk takes` is written of the methods of `extern`, whose bodies are not read",
         "50:27: `decreases t` of `other` does not decrease at the call `other(x, xs)`",
         "59:49: `decreases t` of `sliced` does not decrease at the call `sliced(pair.fetch(0))`"
       ],
@@ -11636,10 +11703,68 @@ class TypeCheckerTest < Minitest::Test
             total
           end
         end
+      ROUPE
+    )
+  end
 
-        class Program
-          def run(&blk :: λ(Integer) → void) → void
-            blk takes 1
+  # A method of the program says what it gives its block too, `blk takes nodes.elements`, which is proved where `yield`
+  # gives it, of the state where the method begins, so the method calls its block only by `yield`
+  def test_blocks_given_by_methods_of_the_program
+    assert_errors(
+      [
+        "37:4: `yield` gives the block of `other` a value that is not of `nodes.elements`, as `blk takes` says",
+        "42:4: `blk takes` of `passing` is proved where `yield` calls the block, so the method calls it only by `yield`"
+      ],
+      <<~ROUPE
+        data Leaf(value :: Integer)
+        end
+
+        data Node(children :: frozen Array⟨tree⟩)
+        end
+
+        type tree = Leaf | Node
+
+        class Walker
+          def total(t :: tree) → Integer
+            decreases t
+            var sum = 1
+            if t.is_a?(Node)
+              each_child(t.children) { |c| sum += total(c) }
+            end
+            sum
+          end
+
+          # The callers read what `blk takes` says
+          def count(t :: tree) → Integer
+            decreases t
+            var sum = 1
+            if t.is_a?(Node)
+              other(t.children, t) { |c| sum += count(c) }
+            end
+            sum
+          end
+
+          private def each_child(nodes :: frozen Array⟨tree⟩, &blk :: λ(tree) → void) → void
+            blk takes nodes.elements
+            nodes.each { |node| yield(node) }
+          end
+
+          # A value that is not an element
+          private def other(nodes :: frozen Array⟨tree⟩, t :: tree, &blk :: λ(tree) → void) → void
+            blk takes nodes.elements
+            yield(t)
+          end
+
+          # The block is given to another method
+          private def passing(nodes :: frozen Array⟨tree⟩, &blk :: λ(tree) → void) → void
+            blk takes nodes.elements
+            nodes.each(&blk)
+          end
+
+          # Through another method that says it too
+          private def through(nodes :: frozen Array⟨tree⟩, &blk :: λ(tree) → void) → void
+            blk takes nodes.elements
+            each_child(nodes) { |node| yield(node) }
           end
         end
       ROUPE

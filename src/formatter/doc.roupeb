@@ -84,9 +84,13 @@ module Roupe
           let heredocs = new Array⟨[Integer, Heredoc]⟩()
           let stack = new Array⟨item⟩()
           stack.push([0, :break, doc])
+          # Each round takes a document of `doc` from the stack, which takes it once
+          var budget = Renderer.count(doc)
 
           until stack.empty?
-            decreases trusted
+            decreases budget
+            check! budget > 0
+            budget -= 1
             let top = stack.pop
             unless top
               break
@@ -125,13 +129,13 @@ module Roupe
             when ::Roupe::Formatter::Doc::Nest
               stack.push([indent + current.indent, mode, current.doc])
             when ::Roupe::Formatter::Doc::Group
-              if mode == :flat || (!current.hard && fits?([indent, :flat, current.doc], stack, @width - column))
+              if mode == :flat || (!current.hard && fits?([indent, :flat, current.doc], stack, @width - column, budget))
                 stack.push([indent, :flat, current.doc])
               else
                 stack.push([indent, :break, current.doc])
               end
             when ::Roupe::Formatter::Doc::Choice
-              if mode == :flat || (!current.flat.hard && fits?([indent, :flat, current.flat], stack, @width - column))
+              if mode == :flat || (!current.flat.hard && fits?([indent, :flat, current.flat], stack, @width - column, budget))
                 stack.push([indent, :flat, current.flat])
               else
                 stack.push([indent, :break, current.broken])
@@ -141,6 +145,26 @@ module Roupe
           write_heredocs(output, heredocs)
 
           output
+        end
+
+        # The documents that `render` takes from its stack, at most, of a document and those in it: of a choice, those
+        # of one of its two
+        def self.count(current :: doc) → Integer
+          decreases current
+          case current
+          when ::Roupe::Formatter::Doc::Concat
+            current.parts.sum { |part| Renderer.count(part) } + 1
+          when ::Roupe::Formatter::Doc::Nest
+            Renderer.count(current.doc) + 1
+          when ::Roupe::Formatter::Doc::Group
+            Renderer.count(current.doc) + 1
+          when ::Roupe::Formatter::Doc::Choice
+            let flat = Renderer.count(current.flat)
+            let broken = Renderer.count(current.broken)
+            (flat > broken ? flat : broken) + 1
+          else
+            1
+          end
         end
 
         # The bodies of the heredocs of the line, after it. Ruby removes the indentation of the lines that are not only
@@ -163,14 +187,16 @@ module Roupe
           heredocs.clear
         end
 
-        # Whether `item` and what follows it fit in `remaining` columns, up to the next line break
-        private def fits?(first :: item, rest :: view Array⟨item⟩, width :: Float | Integer) → bool
+        # Whether `item` and what follows it fit in `remaining` columns, up to the next line break. It reads at most
+        # `budget` documents, those that `render` has still to take.
+        private def fits?(first :: item, rest :: view Array⟨item⟩, width :: Float | Integer, budget :: Integer) → bool
           var remaining = width
           let stack = new Array⟨item⟩()
           stack.push(first)
           var rest_index = rest.size - 1
+          var left = budget
           while remaining >= 0
-            decreases trusted
+            decreases left
             if stack.empty?
               if rest_index < 0
                 return true
@@ -178,6 +204,8 @@ module Roupe
               stack.push(rest.fetch(rest_index))
               rest_index -= 1
             end
+            check! left > 0
+            left -= 1
             let top = stack.pop
             unless top
               return true
