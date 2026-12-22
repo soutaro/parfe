@@ -3567,19 +3567,9 @@ module Roupe
         when ::Roupe::AST::LocalVariableWriteNode
           names << value.name
           collect_assigned(value.value, names, depth - 1)
-        when ::Roupe::AST::OperatorWriteNode
-          target = value.target
-          if target.is_a?(::Roupe::AST::LocalVariableTargetNode)
-            names << target.name
-          end
-          collect_assigned(value.value, names, depth - 1)
-        when ::Roupe::AST::MultiWriteNode
-          (value.lefts + value.rights).each do |target|
-            if target.is_a?(::Roupe::AST::LocalVariableTargetNode)
-              names << target.name
-            end
-          end
-          collect_assigned(value.value, names, depth - 1)
+        when ::Roupe::AST::LocalVariableTargetNode
+          # `a` of `a += 1`, of `a, *b = xs`, and of `let a = 1`, which declares a variable that has no value before
+          names << value.name
         when ::Array
           value.dup.freeze.each { |element| collect_assigned(element, names, depth - 1) }
         when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
@@ -9477,8 +9467,10 @@ module Roupe
         end
         names = ::Array.new()
         self_names = ::Array.new()
-        collect_called(node, names, self_names, context.method_name)
+        creations = ::Array.new()
+        collect_called(node, names, self_names, creations, context.method_name)
         families = ::Array.new()
+        creations.each { |creation| families.concat(creation_families(creation, context)) }
         names.uniq.each do |name|
           known = @called[name]
           if known
@@ -9529,9 +9521,39 @@ module Roupe
         families.dup
       end
 
+      # The fields of the objects that were there that `new` can change: those of the `modifies` of `initialize`, without
+      # the fields of the new object. `new self` runs the `initialize` of a class that inherits the class of `self`,
+      # which changes no more than that of the class.
+      private def creation_families(node, context)
+        families = ::Array.new()
+        type_node = node.type
+        created = type_node.is_a?(::Roupe::AST::Types::Self) ? context.self_type : @definitions.resolve(type_node, type_context(context))
+        class_name = created.is_a?(::Roupe::TypeChecker::Types::ClassInstance) || created.is_a?(::Roupe::TypeChecker::Types::ClassSingleton) ? created.name : nil
+        definition = class_name ? @definitions.class_definition(class_name) : nil
+        found = definition ? lookup(definition.self_type, :initialize) : nil
+        if definition.nil? || found.nil?
+          return families
+        end
+        method = found.method
+        object = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("object".freeze, definition.self_type), type: definition.self_type)
+        parameters = parameter_bounds(method, nil, ::Roupe::TypeChecker::Locals.empty(@values), {}.freeze)
+        footprint(method, object, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |family, changed|
+          unless changed == object.term
+            families << family
+          end
+        end
+        changed_objects(method, object, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |whole|
+          unless whole.term == object.term
+            families.concat(owned_families(whole.type))
+          end
+        end
+        families.dup
+      end
+
       # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
-      # name, of the superclass, on `self`
-      private def collect_called(value, names, self_names, method_name, depth = ::Roupe::TypeChecker::Checker::DEPTH)
+      # name, of the superclass, on `self`; `a.b += 1` and `xs[i] ||= v` call the methods that read and write; and
+      # `&:name` calls the method of the name. `creations` are the objects created by `new`.
+      private def collect_called(value, names, self_names, creations, method_name, depth = ::Roupe::TypeChecker::Checker::DEPTH)
 
 
         if depth <= 0
@@ -9545,18 +9567,46 @@ module Roupe
           else
             self_names << value.name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name, depth - 1) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
         when ::Roupe::AST::SuperNode
           if method_name
             self_names << method_name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name, depth - 1) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+        when ::Roupe::AST::CallTargetNode
+          writer = :"#{value.name}="
+          if value.receiver.is_a?(::Roupe::AST::SelfNode)
+            self_names << value.name
+            self_names << writer
+          else
+            names << value.name
+            names << writer
+          end
+          collect_called(value.receiver, names, self_names, creations, method_name, depth - 1)
+        when ::Roupe::AST::IndexTargetNode
+          if value.receiver.is_a?(::Roupe::AST::SelfNode)
+            self_names << :[]
+            self_names << :[]=
+          else
+            names << :[]
+            names << :[]=
+          end
+          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+        when ::Roupe::AST::BlockArgumentNode
+          given = value.expression
+          if given.is_a?(::Roupe::AST::SymbolNode)
+            names << given.value
+          end
+          collect_called(given, names, self_names, creations, method_name, depth - 1)
+        when ::Roupe::AST::NewNode
+          creations << value
+          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
         when ::Array
-          value.dup.freeze.each { |element| collect_called(element, names, self_names, method_name, depth - 1) }
+          value.dup.freeze.each { |element| collect_called(element, names, self_names, creations, method_name, depth - 1) }
         when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
           nil
         when ::Data
-          value.to_h.each_value { |field| collect_called(field, names, self_names, method_name, depth - 1) }
+          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
         end
       end
 

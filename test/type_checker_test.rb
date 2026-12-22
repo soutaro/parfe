@@ -17760,6 +17760,142 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # What the syntax changes without a call that is written, in the rounds of loops and of blocks, and before `rescue`
+  def test_what_the_syntax_changes_in_loops_and_blocks
+    errors = check(<<~ROUPE)
+      class Counter
+        var @count :: Integer
+        attr_accessor :count
+
+        def initialize → void
+          @count = 0
+        end
+
+        def raise_to(limit :: Integer) → void
+          modifies @count
+          var i = 0
+          let before = count
+          while i < limit
+            decreases limit - i
+            self.count += 1
+            i += 1
+          end
+          assert count = before
+        end
+
+        def bump → void
+          modifies @count
+          @count += 1
+        end
+      end
+
+      class Adder
+        def initialize(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          xs << 1
+        end
+
+        def self.add(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          [1, 2].each { |_n| new self(xs) }
+          assert xs.size = 1
+        end
+      end
+
+      class Probe
+        def operators(xs :: Array⟨Integer⟩, counter :: Counter) → void
+          modifies xs, counter
+          requires xs.size = 1 ∧ counter.count = 1
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            xs[xs.size] ||= 5
+            counter.count += 1
+            i += 1
+          end
+          assert xs.size = 1
+          assert counter.count = 1
+        end
+
+        def creations(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1 ∧ xs ≠ ys
+          ys.each { |_y| new Adder(xs) }
+          assert xs.size = 1
+        end
+
+        def rescued(xs :: Array⟨Integer⟩) → void
+          modifies xs
+          requires xs.size = 1
+          begin
+            new Adder(xs)
+            raise StandardError
+          rescue StandardError
+            assert xs.size = 1
+          end
+        end
+
+        def symbols(counter :: Counter) → void
+          modifies counter
+          requires counter.count = 1
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            counter.tap(&:bump)
+            i += 1
+          end
+          assert counter.count = 1
+        end
+
+        def variables(xs :: Array⟨Integer⟩, pairs :: Array⟨[Integer, [Integer, Integer]]⟩) → void
+          requires xs.size = 5 ∧ pairs.size > 0
+          var a = 1
+          var b = 1
+          var c = 1
+          var rest = xs.first(2)
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            a, *rest = xs
+            a, (b, c) = pairs.fetch(0)
+            i += 1
+          end
+          assert rest.size = 2
+          assert c = 1
+        end
+
+        # The object that `new` creates is not one that was there
+        def created(counter :: Counter) → void
+          requires counter.count = 1
+          var i = 0
+          while i < 3
+            decreases 3 - i
+            new Counter()
+            i += 1
+          end
+          assert counter.count = 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "18:4: cannot prove `count = before`",
+        "37:4: cannot prove `xs.size = 1`",
+        "52:4: cannot prove `xs.size = 1`",
+        "53:4: cannot prove `counter.count = 1`",
+        "60:4: cannot prove `xs.size = 1`",
+        "70:6: cannot prove `xs.size = 1`",
+        # The block of `tap` is given an object that is not known to be `counter`
+        "80:19: `bump` modifies `@count` of an object that is not in the `modifies` of `symbols`",
+        "83:4: cannot prove `counter.count = 1`",
+        "99:4: cannot prove `rest.size = 2`",
+        "100:4: cannot prove `c = 1`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   def test_blocks_of_calls_in_a_row
     errors = check(<<~ROUPE)
       type amount = { n :: Integer where n > 0 }
