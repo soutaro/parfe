@@ -11,13 +11,16 @@ class CacheTest < Minitest::Test
       decreases n
       if n > 0
         assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
+        show sum_to(n) = sum_to(n - 1) + n ≥ 0
+      else
+        show sum_to(n) = 0
       end
     end
 
     lemma sum_to_small(n :: Integer)
       requires n ≥ 0
       ensures sum_to(n) ≥ 0
-      assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
+      show sum_to(n) ≥ 0 by sum_to_nonnegative(n)
     end
 
     class Counter
@@ -121,7 +124,7 @@ class CacheTest < Minitest::Test
   def test_errors
     ::Dir.mktmpdir do |dir|
       text = changed(PROGRAM, "    @count * 2\n", "    @count * 3\n")
-      expected = ["38:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 84303, @count = 28101"]
+      expected = ["41:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 84303, @count = 28101"]
 
       assert_checked TASKS, 0, expected, text, dir
       assert_checked TASKS, TASKS - 1, expected, text, dir
@@ -153,7 +156,7 @@ class CacheTest < Minitest::Test
   def test_lemmas_that_call_each_other
     ::Dir.mktmpdir do |dir|
       assert_checked TASKS, 0, [], PROGRAM, dir
-      text = changed(PROGRAM, "  if n > 0\n    assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\n  end\n", "  assert sum_to(n) ≥ 0 by sum_to_small(n)\n")
+      text = changed(PROGRAM, /  if n > 0\n.*?\n  end\n/m, "  show sum_to(n) ≥ 0 by sum_to_small(n)\n")
       expected = [
         "11:6: `sum_to_small` calls itself through `sum_to_nonnegative`: write `decreases` with the integers that its calls make smaller"
       ]

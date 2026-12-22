@@ -1154,7 +1154,33 @@ lemma other
       ],
       statement("lemma other(n :: Integer)\n  let m =\n    n - 1\n  assert m ≥ 0 by total(m)\nend")[1][:body]
     )
-    assert_syntax_error "the proof of a lemma is written with `assert`, `let`, and `if`", "lemma total(n :: Integer)\n  n + 1\nend"
+    # `show` ends a proof, with a lemma or without, and is a name elsewhere
+    assert_equal(
+      [[:ShowNode, { formula: compare(spec_var(:n), :"≥", spec_int(0)), lemma: [:Call, { name: :total, arguments: [spec_var(:n)] }] }]],
+      statement("lemma other(n :: Integer)\n  show n ≥ 0\n    by total(n)\nend")[1][:body]
+    )
+    assert_equal call(:show, arguments: [lvar(:n)]), statement("def f(n :: Integer) → void\n  show(n)\nend")[1][:body][1][:body][0]
+    # `case` has a pattern in each `when`
+    assert_equal(
+      [[:ProofCaseNode, {
+        subject: spec_var(:s),
+        clauses: [
+          [:ProofWhenNode, { pattern: [:Sequence], body: [[:ShowNode, { formula: compare(spec_int(0), :"=", spec_int(0)) }]] }],
+          [:ProofWhenNode, {
+            pattern: binary(:+, spec_var(:rest), [:Sequence, { elements: [spec_var(:last)] }]),
+            body: [[:AssertNode, { formula: compare(spec_int(1), :"=", spec_int(1)) }], [:ShowNode, { formula: compare(spec_int(2), :"=", spec_int(2)) }]]
+          }],
+          [:ProofWhenNode, { pattern: spec_var(:other) }]
+        ]
+      }]],
+      statement("lemma other(s :: seq⟨Integer⟩)\n  case s\n\n  when []\n    show 0 = 0\n  when rest + [last] then\n    assert 1 = 1\n    show 2 = 2\n  when other\n  end\nend")[1][:body]
+    )
+    assert_syntax_error "expected `when`, but found `end`", "lemma total(n :: Integer)\n  case n\n  end\nend"
+    assert_syntax_error(
+      "`case` of a proof has a `when` for each shape of the value, and no `else`: `when other` names any value",
+      "lemma total(n :: Integer)\n  case n\n  when 0\n    show n = 0\n  else\n    show n = n\n  end\nend"
+    )
+    assert_syntax_error "the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`", "lemma total(n :: Integer)\n  n + 1\nend"
     assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "lemma total(n :: Integer)\n  assert n = n by foo(1).bar\nend"
     assert_syntax_error "expected a newline after the lemma, but found `ensures`", "lemma total(n :: Integer) ensures n > 0\nend"
   end

@@ -1493,6 +1493,9 @@ class LinkerTest < Minitest::Test
       decreases n
       if n > 0
         assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
+        show sum_to(n) = sum_to(n - 1) + n ≥ 0
+      else
+        show sum_to(n) = 0
       end
     end
 
@@ -1521,13 +1524,13 @@ class LinkerTest < Minitest::Test
     lemma_files = ->(specification, implementation) { { "sums.roupe" => specification, "sums.roupeb" => implementation } }
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION))
     assert_equal(
-      ["src/sums.roupeb:21:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
+      ["src/sums.roupeb:24:4: the postcondition `result = sum_to(n) ∧ result ≥ 0` of `sum` does not hold, when result = -1, n = 28225, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "")))
     )
     assert_equal(
       [
         "src/sums.roupeb:2:2: `sum_to_nonnegative` does not call itself, and has no `decreases`",
-        "src/sums.roupeb:1:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"
+        "src/sums.roupeb:5:4: cannot prove `sum_to(n) = sum_to(n - 1) + n ≥ 0`, when n = 284, sum_to(n) = -20538, sum_to(n - 1) = -20822"
       ],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)", "assert n > 0")))
     )
@@ -1546,7 +1549,7 @@ class LinkerTest < Minitest::Test
       ["src/sums.roupeb:1:6: the parameters of `sum_to_nonnegative` are (n) in the specification"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("lemma sum_to_nonnegative(n)", "lemma sum_to_nonnegative(m)").gsub("(n - 1)", "(m - 1)")))
     )
-    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\nend\n\n"
+    internal = "lemma positive(n :: Integer)\n  requires n > 0\n  ensures sum_to(n) > 0\n  assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)\n  show sum_to(n) = sum_to(n - 1) + n > 0\nend\n\n"
     implementation = internal + LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n    assert sum_to(n) > 0 by positive(n) if n > 0\n")
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, implementation))
     assert_equal(

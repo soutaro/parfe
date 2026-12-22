@@ -44,6 +44,9 @@ module Roupe
 
 
 
+    # A statement of the proof of a lemma
+
+
     # The whole file
     ::Roupe::AST::ProgramNode = ::Data.define(:statements, :location); class ::Roupe::AST::ProgramNode
     end
@@ -775,8 +778,7 @@ module Roupe
     # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
     # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
-    # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
-    # none.
+    # before its `end`, and nil in a specification, where it has none.
     ::Roupe::AST::LemmaNode = ::Data.define(:name, :name_location, :parameters, :contract, :body, :location); class ::Roupe::AST::LemmaNode; def initialize(name:, name_location:, parameters:, contract:, body: nil, location:) = super(name: name, name_location: name_location, parameters: parameters.freeze, contract: contract.freeze, body: body.freeze, location: location)
 
 
@@ -808,6 +810,21 @@ module Roupe
 
 
 
+    end
+
+    # `case s` in the body of a lemma, with the statements of each shape of the value of the term, a `ProofWhenNode` for
+    # each `when`
+    ::Roupe::AST::ProofCaseNode = ::Data.define(:subject, :clauses, :location); class ::Roupe::AST::ProofCaseNode; def initialize(subject:, clauses:, location:) = super(subject: subject, clauses: clauses.freeze, location: location)
+    end
+
+    # `when rest + [last]` of a proof, whose names are the parts of the value in the statements after it. The pattern is
+    # a term, as the conclusion of a rule has them.
+    ::Roupe::AST::ProofWhenNode = ::Data.define(:pattern, :body, :location); class ::Roupe::AST::ProofWhenNode; def initialize(pattern:, body:, location:) = super(pattern: pattern, body: body.freeze, location: location)
+    end
+
+    # `show φ` at the end of a proof or of a case of it: what the postconditions of the lemma follow from. `lemma` is
+    # the lemma of `show φ by total_append(a, b)`, as that of an `AssertNode` is.
+    ::Roupe::AST::ShowNode = ::Data.define(:formula, :lemma, :location); class ::Roupe::AST::ShowNode; def initialize(formula:, lemma: nil, location:) = super(formula: formula, lemma: lemma, location: location)
     end
 
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`

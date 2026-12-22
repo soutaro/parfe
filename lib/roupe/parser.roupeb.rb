@@ -4547,7 +4547,7 @@ module Roupe
       )
     end
 
-    # The statements of the proof of a lemma: `assert`, with `by` or without, `let`, and `if`
+    # The statements of the proof of a lemma: `assert` and `show`, with `by` or without, `let`, `if`, and `case`
     private def parse_proof_statements(terminators)
 
 
@@ -4588,10 +4588,64 @@ module Roupe
         expect(:end)
         return node.with(location: location_from(start))
       end
+      if peek.type == :case
+        return parse_proof_case
+      end
+      # `show` is a name elsewhere
+      if peek.type == :identifier && peek.value == "show".freeze
+        return parse_show
+      end
       if by_statement?
         raise bare_by
       end
-      raise syntax_error("the proof of a lemma is written with `assert`, `let`, and `if`".freeze, peek)
+      raise syntax_error("the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`".freeze, peek)
+    end
+
+    # `case s`, and the statements of each `when`, with the shape of the value in it
+    private def parse_proof_case
+
+
+
+
+      start = peek.location.start_pos
+      advance(:spec)
+      subject = parse_term
+      switch_mode(:expr_beg)
+      skip_separators
+      clauses = ::Array.new()
+      _remaining_before_loop = remaining
+      while peek.type == :when
+
+
+        when_start = peek.location.start_pos
+        advance(:spec)
+        pattern = parse_term
+        switch_mode(:expr_beg)
+        parse_then
+        body = parse_proof_statements([:when, :else, :end].freeze)
+        clauses << ::Roupe::AST::ProofWhenNode.new(pattern: pattern, body: body, location: location_from(when_start))
+      end
+      if clauses.empty?
+        raise expected("`when`".freeze)
+      end
+      if peek.type == :else
+        raise syntax_error("`case` of a proof has a `when` for each shape of the value, and no `else`: `when other` names any value".freeze, peek)
+      end
+      expect(:end)
+      ::Roupe::AST::ProofCaseNode.new(subject: subject, clauses: clauses, location: location_from(start))
+    end
+
+    # `show φ`, and `show φ by total_append(s, t)`
+    private def parse_show
+
+
+
+
+      start = peek.location.start_pos
+      advance(:spec)
+      formula = parse_formula
+      lemma_use = parse_by
+      ::Roupe::AST::ShowNode.new(formula: formula, lemma: lemma_use, location: location_from(start))
     end
 
     # `let full = placed(d, a, n)`, a name of a term for the statements after it
@@ -4662,7 +4716,7 @@ module Roupe
       syntax_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`".freeze, peek)
     end
 
-    # The call of `by total_append(s, t)` after the formula of `assert`
+    # The call of `by total_append(s, t)`, whose next token is `by`
     private def parse_lemma_use
 
 
@@ -4710,8 +4764,18 @@ module Roupe
       start = peek.location.start_pos
       advance(:spec)
       formula = parse_formula
+      lemma_use = parse_by
+      ::Roupe::AST::AssertNode.new(formula: formula, lemma: lemma_use, location: location_from(start))
+    end
+
+    # The call of `by total_append(s, t)` after the formula of `assert` or `show`, or nil without it
+    private def parse_by
+
+
+
+
       lemma_use = nil
-      # `by` can begin the next line of a long `assert`
+      # `by` can begin the next line of a long formula
       if peek.type == :newline && by_after_newlines?
         skip_spec_newlines
       end
@@ -4719,7 +4783,7 @@ module Roupe
         lemma_use = parse_lemma_use
       end
       switch_mode(:expr_end)
-      ::Roupe::AST::AssertNode.new(formula: formula, lemma: lemma_use, location: location_from(start))
+      lemma_use
     end
 
     # `check! φ`

@@ -1123,6 +1123,52 @@ class FormatterTest < Minitest::Test
     assert_equal specification, ::Roupe::Formatter.format(parsed)
   end
 
+  # `case` of a proof has the clauses at its column, and a long chain of `show` has a line for each of its steps
+  def test_cases_of_proofs
+    assert_format(<<~ROUPE, <<~INPUT)
+      lemma sum_at_least_size(s :: seq⟨Integer⟩)
+        ensures   (Σ a ∈ s. a) ≥ s.size
+        decreases s.size
+        # The shapes of `s`
+        case s # a sequence
+        when [] # the base case
+          show (Σ a ∈ s. a) = 0 = s.size
+        when rest + [last]
+          # The induction
+
+          assert (Σ a ∈ rest. a) ≥ rest.size by sum_at_least_size(rest)
+          show (Σ a ∈ s. a) = (Σ a ∈ rest. a) + last ≥ rest.size + 1 = s.size
+        when Entry(kind, nil)
+        when other
+          # Nothing
+        end
+        show total_of_the_sequence(first_sequence, second_sequence) =
+          total_of_the_sequence(first_sequence, []) + total_of_the_sequence([], second_sequence) ≥
+          0
+          by total_append(first_sequence, second_sequence)
+      end
+    ROUPE
+      lemma sum_at_least_size(s :: seq⟨Integer⟩)
+        ensures (Σ a ∈ s. a) >= s.size
+        decreases s.size
+        # The shapes of `s`
+        case   s   # a sequence
+          when   []   # the base case
+          show   (Σ a ∈ s. a)=0=s.size
+          when rest+[ last ] then
+          # The induction
+
+              assert (Σ a ∈ rest. a) >= rest.size by sum_at_least_size(rest)
+              show (Σ a ∈ s. a) = (Σ a ∈ rest. a)+last >= rest.size+1 = s.size
+        when Entry( kind,nil )
+        when other
+          # Nothing
+        end
+        show total_of_the_sequence(first_sequence, second_sequence) = total_of_the_sequence(first_sequence, []) + total_of_the_sequence([], second_sequence) ≥ 0 by total_append(first_sequence, second_sequence)
+      end
+    INPUT
+  end
+
   # A map is written with `=>` between its keys and their values
   def test_maps
     assert_format(<<~ROUPE, <<~INPUT)

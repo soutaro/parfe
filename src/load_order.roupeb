@@ -54,6 +54,7 @@ module Roupe
         (order + [x])[order.size] = x ∧
         (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
         by snoc_at(order, x)
+      show kahn(files, needs, order + [x], rank + {x => order.size}, remaining - {x})
     end
 
     # Where `remaining` is empty, `order` is the files in an order where each is after the files that it needs
@@ -149,6 +150,7 @@ module Roupe
         (walk + [x])[walk.size] = x ∧
         (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
         by snoc_at(walk, x)
+      show walked(needs, remaining, walk + [x], at + {x => walk.size})
     end
 
     lemma unseen_smaller(s :: set⟨Integer⟩, m :: map⟨Integer, Integer⟩, x :: Integer, n :: Integer)
@@ -216,6 +218,7 @@ module Roupe
         (path + [x])[path.size] = x ∧
         (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])
         by snoc_at(path, x)
+      show chain(needs, path + [x])
     end
   end
 end

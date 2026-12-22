@@ -35,7 +35,7 @@ module Roupe
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
       | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
-      | ProofLetNode | ProofIfNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | ElidedNode
+      | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | ElidedNode
 
     # A target of a multiple assignment, or a parameter of a block, which can take a list too: `|a, (b, c)|`
     type target = LocalVariableTargetNode | MultiTargetNode | RequiredParameterNode
@@ -43,6 +43,9 @@ module Roupe
     # A clause of the contract of a method or of a lemma, in the lines after its signature
     type clause = RequiresNode | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode
       | TakesNode | CallsNode
+
+    # A statement of the proof of a lemma
+    type proof_statement = AssertNode | ShowNode | ProofLetNode | ProofIfNode | ProofCaseNode
 
     # The whole file
     data ProgramNode(statements :: StatementsNode, location :: Location)
@@ -775,14 +778,13 @@ module Roupe
     # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
     # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
     # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
-    # the `AssertNode`s, `ProofLetNode`s, and `ProofIfNode`s before its `end`, and nil in a specification, where it has
-    # none.
+    # before its `end`, and nil in a specification, where it has none.
     data LemmaNode(
       name :: Symbol,
       name_location :: Location,
       parameters :: frozen Array⟨LemmaParameterNode⟩,
       contract :: frozen Array⟨clause⟩,
-      body :: ElidedNode | frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩ | nil,
+      body :: ElidedNode | frozen Array⟨proof_statement⟩ | nil,
       location :: Location
     )
     end
@@ -804,10 +806,25 @@ module Roupe
     # `else_body` is empty without `else`, and an `elsif` is a `ProofIfNode` in it.
     data ProofIfNode(
       condition :: Spec::node,
-      then_body :: frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩,
-      else_body :: frozen Array⟨AssertNode | ProofIfNode | ProofLetNode⟩,
+      then_body :: frozen Array⟨proof_statement⟩,
+      else_body :: frozen Array⟨proof_statement⟩,
       location :: Location
     )
+    end
+
+    # `case s` in the body of a lemma, with the statements of each shape of the value of the term, a `ProofWhenNode` for
+    # each `when`
+    data ProofCaseNode(subject :: Spec::node, clauses :: frozen Array⟨ProofWhenNode⟩, location :: Location)
+    end
+
+    # `when rest + [last]` of a proof, whose names are the parts of the value in the statements after it. The pattern is
+    # a term, as the conclusion of a rule has them.
+    data ProofWhenNode(pattern :: Spec::node, body :: frozen Array⟨proof_statement⟩, location :: Location)
+    end
+
+    # `show φ` at the end of a proof or of a case of it: what the postconditions of the lemma follow from. `lemma` is
+    # the lemma of `show φ by total_append(a, b)`, as that of an `AssertNode` is.
+    data ShowNode(formula :: Spec::node, lemma :: Spec::Call?, location :: Location)
     end
 
     # `invariant @balance ≥ 0` in a class body, and after the condition of `while`

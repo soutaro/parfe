@@ -322,11 +322,13 @@ module RBS
       lemma unvisited(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?)
         ensures means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
         if means(d, a, name, ctx) ≠ nil
-          assert means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+          show means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
             by means_complete(d, a, name, ctx, ∅)
         elsif means_from(d, a, name, ctx, ∅) ≠ nil
-          assert means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
+          show means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
             by means_sound(d, a, name, ctx, ∅)
+        else
+          show means_from(d, a, name, ctx, ∅) = nil = means(d, a, name, ctx)
         end
       end
 
@@ -343,6 +345,12 @@ module RBS
           let actx = a[full].context
           assert means(d, a, old, actx) = means_from(d, a, old, actx, v ∪ {full})
             by means_sound(d, a, old, actx, v ∪ {full})
+          show means(d, a, name, ctx) =
+            means(d, a, old, actx) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means_from(d, a, name, ctx, v)
+        else
+          show means(d, a, name, ctx) = full = means_from(d, a, name, ctx, v)
         end
       end
 
@@ -350,9 +358,13 @@ module RBS
         requires  placed_from(d, a, name, ctx, v) ≠ nil
         ensures   placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
         decreases placed_from(d, a, name, ctx, v)
-        if name.namespace ≠ nil
-          assert means(d, a, name.namespace, ctx) = means_from(d, a, name.namespace, ctx, v)
-            by means_sound(d, a, name.namespace, ctx, v)
+        case name.namespace
+        when nil
+          show placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+        when ns
+          assert means(d, a, ns, ctx) = means_from(d, a, ns, ctx, v)
+            by means_sound(d, a, ns, ctx, v)
+          show placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
         end
       end
 
@@ -364,15 +376,17 @@ module RBS
         decreases means(d, a, name, ctx)
         let full = placed(d, a, name, ctx)
         if name.namespace ≠ nil ∧ reaches(d, a, name.namespace, ctx, x)
-          assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
             by no_cycle(d, a, name.namespace, ctx, x)
         elsif full ≠ nil ∧ full ∉ d ∧ full ∈ a ∧ reaches(d, a, a[full].old_name, a[full].context, x)
           let old = a[full].old_name
           let actx = a[full].context
-          assert x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
             by no_cycle(d, a, old, actx, x)
         elsif x ∈ a ∧ reaches(d, a, a[x].old_name, a[x].context, x)
-          assert false by no_cycle(d, a, a[x].old_name, a[x].context, x)
+          show false by no_cycle(d, a, a[x].old_name, a[x].context, x)
+        else
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
         end
       end
 
@@ -391,6 +405,12 @@ module RBS
           assert ¬reaches(d, a, old, actx, full) by no_cycle(d, a, name, ctx, full)
           assert means_from(d, a, old, actx, v ∪ {full}) = means(d, a, old, actx)
             by means_complete(d, a, old, actx, v ∪ {full})
+          show means_from(d, a, name, ctx, v) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means(d, a, old, actx) =
+            means(d, a, name, ctx)
+        else
+          show means_from(d, a, name, ctx, v) = full = means(d, a, name, ctx)
         end
       end
 
@@ -399,9 +419,13 @@ module RBS
         requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
         ensures   placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
         decreases placed(d, a, name, ctx)
-        if name.namespace ≠ nil
-          assert means_from(d, a, name.namespace, ctx, v) = means(d, a, name.namespace, ctx)
-            by means_complete(d, a, name.namespace, ctx, v)
+        case name.namespace
+        when nil
+          show placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+        when ns
+          assert means_from(d, a, ns, ctx, v) = means(d, a, ns, ctx)
+            by means_complete(d, a, ns, ctx, v)
+          show placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
         end
       end
 
@@ -409,13 +433,19 @@ module RBS
       # same in both, as RBS goes through the same aliases
       lemma unchanged(d, a, d2, a2, s, name, ctx)
         assert name.absolute ⇒ (name ∈ d ⇔ name ∈ d2)
-        if ¬(name.absolute ∧ name ∈ d)
+        if name.absolute ∧ name ∈ d
+          show resolved(d2, a2, name, ctx) = name = resolved(d, a, name, ctx)
+        else
           assert means_from(d2, a2, name, ctx, ∅) = means_from(d, a, name, ctx, ∅)
             by means_same(d, a, d2, a2, s, name, ctx, ∅)
           assert means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
             by unvisited(d, a, name, ctx)
           assert means(d2, a2, name, ctx) = means_from(d2, a2, name, ctx, ∅)
             by unvisited(d2, a2, name, ctx)
+          show resolved(d2, a2, name, ctx) =
+            means(d2, a2, name, ctx) =
+            means(d, a, name, ctx) =
+            resolved(d, a, name, ctx)
         end
       end
 
@@ -424,17 +454,25 @@ module RBS
         requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
         ensures   found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
         decreases found_within(d, a, s, ctx, x, k)
-        if ctx = nil
+        case ctx
+        when nil
           let root = TypeName(nil, x, true, k)
           assert (root ∈ d ⇔ root ∈ d2) ∧ a[root] = a2[root]
-        else
-          let here = TypeName(ctx.module_name, x, true, k)
-          if ctx.module_name ≠ nil
+          show found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
+        when Context(outer, m)
+          let here = TypeName(m, x, true, k)
+          if m ≠ nil
             assert (here ∈ d ⇔ here ∈ d2) ∧ a[here] = a2[here]
           end
-          if ctx.module_name = nil ∨ ¬known(d, a, here)
-            assert found(d2, a2, ctx.outer, x, k) = found(d, a, ctx.outer, x, k)
-              by found_same(d, a, d2, a2, s, ctx.outer, x, k)
+          if m ≠ nil ∧ known(d, a, here)
+            show found(d2, a2, ctx, x, k) = here = found(d, a, ctx, x, k)
+          else
+            assert found(d2, a2, outer, x, k) = found(d, a, outer, x, k)
+              by found_same(d, a, d2, a2, s, outer, x, k)
+            show found(d2, a2, ctx, x, k) =
+              found(d2, a2, outer, x, k) =
+              found(d, a, outer, x, k) =
+              found(d, a, ctx, x, k)
           end
         end
       end
@@ -444,18 +482,24 @@ module RBS
         requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
         ensures   placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
         decreases placed_within(d, a, s, name, ctx, v)
-        if name.namespace ≠ nil
-          assert means_from(d2, a2, name.namespace, ctx, v) = means_from(
-            d,
-            a,
-            name.namespace,
-            ctx,
-            v
-          )
-            by means_same(d, a, d2, a2, s, name.namespace, ctx, v)
-        elsif ¬name.absolute
-          assert found(d2, a2, ctx, name.name, name.kind) = found(d, a, ctx, name.name, name.kind)
-            by found_same(d, a, d2, a2, s, ctx, name.name, name.kind)
+        case name.namespace
+        when nil
+          if name.absolute
+            show placed_from(d2, a2, name, ctx, v) =
+              TypeName(nil, name.name, true, name.kind) =
+              placed_from(d, a, name, ctx, v)
+          else
+            assert found(d2, a2, ctx, name.name, name.kind) = found(d, a, ctx, name.name, name.kind)
+              by found_same(d, a, d2, a2, s, ctx, name.name, name.kind)
+            show placed_from(d2, a2, name, ctx, v) =
+              found(d2, a2, ctx, name.name, name.kind) =
+              found(d, a, ctx, name.name, name.kind) =
+              placed_from(d, a, name, ctx, v)
+          end
+        when ns
+          assert means_from(d2, a2, ns, ctx, v) = means_from(d, a, ns, ctx, v)
+            by means_same(d, a, d2, a2, s, ns, ctx, v)
+          show placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
         end
       end
 
@@ -476,6 +520,12 @@ module RBS
           let actx = a[full].context
           assert means_from(d2, a2, old, actx, v ∪ {full}) = means_from(d, a, old, actx, v ∪ {full})
             by means_same(d, a, d2, a2, s, old, actx, v ∪ {full})
+          show means_from(d2, a2, name, ctx, v) =
+            means_from(d2, a2, old, actx, v ∪ {full}) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means_from(d, a, name, ctx, v)
+        else
+          show means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
         end
       end
 
@@ -484,8 +534,16 @@ module RBS
         requires  found_within(d, a, s, ctx, x, k) ∧ s ⊆ t
         ensures   found_within(d, a, t, ctx, x, k)
         decreases found_within(d, a, s, ctx, x, k)
-        if ctx ≠ nil ∧ (ctx.module_name = nil ∨ ¬known(d, a, TypeName(ctx.module_name, x, true, k)))
-          assert found_within(d, a, t, ctx.outer, x, k) by found_more(d, a, s, t, ctx.outer, x, k)
+        case ctx
+        when nil
+          show found_within(d, a, t, ctx, x, k)
+        when Context(outer, m)
+          if m ≠ nil ∧ known(d, a, TypeName(m, x, true, k))
+            show found_within(d, a, t, ctx, x, k)
+          else
+            assert found_within(d, a, t, outer, x, k) by found_more(d, a, s, t, outer, x, k)
+            show found_within(d, a, t, ctx, x, k)
+          end
         end
       end
 
@@ -493,12 +551,18 @@ module RBS
         requires  placed_within(d, a, s, name, ctx, v) ∧ s ⊆ t
         ensures   placed_within(d, a, t, name, ctx, v)
         decreases placed_within(d, a, s, name, ctx, v)
-        if name.namespace ≠ nil
-          assert means_within(d, a, t, name.namespace, ctx, v)
-            by means_more(d, a, s, t, name.namespace, ctx, v)
-        elsif ¬name.absolute
-          assert found_within(d, a, t, ctx, name.name, name.kind)
-            by found_more(d, a, s, t, ctx, name.name, name.kind)
+        case name.namespace
+        when nil
+          if name.absolute
+            show placed_within(d, a, t, name, ctx, v)
+          else
+            assert found_within(d, a, t, ctx, name.name, name.kind)
+              by found_more(d, a, s, t, ctx, name.name, name.kind)
+            show placed_within(d, a, t, name, ctx, v)
+          end
+        when ns
+          assert means_within(d, a, t, ns, ctx, v) by means_more(d, a, s, t, ns, ctx, v)
+          show placed_within(d, a, t, name, ctx, v)
         end
       end
 
@@ -513,6 +577,9 @@ module RBS
           let actx = a[full].context
           assert means_within(d, a, t, old, actx, v ∪ {full})
             by means_more(d, a, s, t, old, actx, v ∪ {full})
+          show means_within(d, a, t, name, ctx, v)
+        else
+          show means_within(d, a, t, name, ctx, v)
         end
       end
     end

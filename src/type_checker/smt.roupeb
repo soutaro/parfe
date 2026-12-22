@@ -377,6 +377,11 @@ module Roupe
         end
       end
 
+      # The terms that `(and a b)` joins, or the term itself
+      pure def self.conjuncts(joined :: term) → fresh Array⟨term⟩
+        joined.is_a?(Apply) && joined.function == "and" ? joined.arguments.dup : [joined].dup
+      end
+
       # `(or a b)`, without `false`
       pure def self.disjunction(terms :: view Array⟨term⟩) → term
         let operands = terms.flat_map { |operand| operand.is_a?(Apply) && operand.function == "or" ? operand.arguments : [operand] }.reject { |operand| false?(operand) }

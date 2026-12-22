@@ -2959,7 +2959,7 @@ module Roupe
             return nil
           end
           target = ::Roupe::AST::Spec::Variable.new(name: :"$#{index}", location: argument.location)
-          reading = rule_pattern(argument, target, before, definition)
+          reading = rule_pattern(argument, target, before, definition.scopes)
         end
         ::Roupe::TypeChecker::MeasureCalls.conjuncts(rule.premises).freeze.each do |conjunct|
           before = reading
@@ -2967,14 +2967,14 @@ module Roupe
             return nil
           end
           equation = ::Roupe::TypeChecker::MeasureCalls.binding(conjunct, before.bound)
-          reading = equation ? rule_pattern(equation.fetch(0), equation.fetch(1), before, definition) : rule_premise(conjunct, before, definition)
+          reading = equation ? rule_pattern(equation.fetch(0), equation.fetch(1), before, definition.scopes) : rule_premise(conjunct, before, definition.scopes)
         end
         read = reading
         unless read
           return nil
         end
         rule_value = rule.value
-        free = rule_value ? rule_free(rule_value, read.scope.variables, {}.freeze, definition) : nil
+        free = rule_value ? rule_free(rule_value, read.scope.variables, {}.freeze, definition.scopes) : nil
         if free
           error(
             "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
@@ -2986,9 +2986,9 @@ module Roupe
       end
 
       # The reading with a formula of the rule that holds where it derives, which narrows the types after it
-      private def rule_premise(node, reading, definition)
+      private def rule_premise(node, reading, scopes); scopes.freeze
 
-        free = rule_free(node, reading.scope.variables, {}.freeze, definition)
+        free = rule_free(node, reading.scope.variables, {}.freeze, scopes)
         if free
           error(
             "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
@@ -3007,7 +3007,7 @@ module Roupe
       # equation: a variable that the term names first is the part of the target where it is, and the formulas hold
       # where the target has the shape of the term. A term is a variable, `s + [x]`, `[x] + s`, `n + 2`, a value of a
       # `data` with its fields, or a term of the variables before it.
-      private def rule_pattern(node, target, given_reading, definition)
+      private def rule_pattern(node, target, given_reading, scopes); scopes.freeze
 
 
         reading = given_reading
@@ -3029,22 +3029,22 @@ module Roupe
           if node.operator == :+ && right.is_a?(::Roupe::AST::Spec::Sequence) && right.elements.size == 1
             size = rule_call(target, :size, [].freeze, location)
             last = ::Roupe::AST::Spec::Binary.new(operator: :-, left: size, right: ::Roupe::AST::Spec::Literal.new(value: 1, location: location), location: location)
-            premised = rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [size, ::Roupe::AST::Spec::Literal.new(value: 0, location: location)].freeze, operators: [:>].freeze, location: location), reading, definition)
-            patterned = premised ? rule_pattern(left, rule_call(target, :first, [last].freeze, location), premised, definition) : nil
-            return patterned ? rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last].freeze, location), patterned, definition) : nil
+            premised = rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [size, ::Roupe::AST::Spec::Literal.new(value: 0, location: location)].freeze, operators: [:>].freeze, location: location), reading, scopes)
+            patterned = premised ? rule_pattern(left, rule_call(target, :first, [last].freeze, location), premised, scopes) : nil
+            return patterned ? rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last].freeze, location), patterned, scopes) : nil
           end
           if [:+, :-].freeze.include?(node.operator) && right.is_a?(::Roupe::AST::Spec::Literal) && right.value.is_a?(::Integer) && !rule_closed?(left, reading.bound)
             # `n + 2` is the argument, of the variable that is 2 less
             other = node.operator == :+ ? :- : :+
-            return rule_pattern(left, ::Roupe::AST::Spec::Binary.new(operator: other, left: target, right: right, location: location), reading, definition)
+            return rule_pattern(left, ::Roupe::AST::Spec::Binary.new(operator: other, left: target, right: right, location: location), reading, scopes)
           end
           if node.operator == :+ && left.is_a?(::Roupe::AST::Spec::Sequence) && left.elements.size == 1
             size = rule_call(target, :size, [].freeze, location)
             rest = ::Roupe::AST::Spec::Binary.new(operator: :-, left: size, right: ::Roupe::AST::Spec::Literal.new(value: 1, location: location), location: location)
-            premised = rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [size, ::Roupe::AST::Spec::Literal.new(value: 0, location: location)].freeze, operators: [:>].freeze, location: location), reading, definition)
+            premised = rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [size, ::Roupe::AST::Spec::Literal.new(value: 0, location: location)].freeze, operators: [:>].freeze, location: location), reading, scopes)
             first = rule_call(target, :[], [::Roupe::AST::Spec::Literal.new(value: 0, location: location)].freeze, location)
-            patterned = premised ? rule_pattern(left.elements.fetch(0), first, premised, definition) : nil
-            return patterned ? rule_pattern(right, rule_call(target, :last, [rest].freeze, location), patterned, definition) : nil
+            patterned = premised ? rule_pattern(left.elements.fetch(0), first, premised, scopes) : nil
+            return patterned ? rule_pattern(right, rule_call(target, :last, [rest].freeze, location), patterned, scopes) : nil
           end
         when ::Roupe::AST::Spec::Data
           created = @definitions.resolve(node.type, reading.scope.type_context)
@@ -3057,75 +3057,75 @@ module Roupe
               error("`#{node.type.path.join("::".freeze)}` has #{fields.size} #{fields.size == 1 ? "field".freeze : "fields".freeze}: #{listed}", location)
               return nil
             end
-            current = rule_premise(::Roupe::AST::Spec::Is.new(subject: target, type: node.type, location: location), reading, definition)
+            current = rule_premise(::Roupe::AST::Spec::Is.new(subject: target, type: node.type, location: location), reading, scopes)
             node.arguments.each_with_index do |argument, index|
               field = fields.fetch(index)
               before = current
-              current = before ? rule_pattern(argument, rule_call(target, field.name, [].freeze, location), before, definition) : nil
+              current = before ? rule_pattern(argument, rule_call(target, field.name, [].freeze, location), before, scopes) : nil
             end
             return current
           end
         end
         # A term of the variables before it, which the target is
-        rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [node, target].freeze, operators: [:"="].freeze, location: location), reading, definition)
+        rule_premise(::Roupe::AST::Spec::Comparison.new(operands: [node, target].freeze, operators: [:"="].freeze, location: location), reading, scopes)
       end
 
       # The first name of the node that is not a variable of the rule, `variables`, of a quantifier or `let` in it, or a
       # measure, or nil
-      private def rule_free(node, variables, bound, definition)
+      private def rule_free(node, variables, bound, scopes); scopes.freeze
 
         case node
         when ::Roupe::AST::Spec::Variable
-          if variables.key?(node.name) || bound.key?(node.name) || @definitions.resolve_measure(node.name, definition.scopes)
+          if variables.key?(node.name) || bound.key?(node.name) || @definitions.resolve_measure(node.name, scopes)
             return nil
           end
           node
         when ::Roupe::AST::Spec::Quantifier
           inner = bound.dup
           node.binders.each do |binder|
-            found = rule_free(binder.domain, variables, inner, definition)
+            found = rule_free(binder.domain, variables, inner, scopes)
             if found
               return found
             end
             inner[binder.name] = true
           end
-          rule_free(node.body, variables, inner, definition)
+          rule_free(node.body, variables, inner, scopes)
         when ::Roupe::AST::Spec::Sum
           inner = bound.dup
           node.binders.each do |binder|
-            found = rule_free(binder.domain, variables, inner, definition)
+            found = rule_free(binder.domain, variables, inner, scopes)
             if found
               return found
             end
             inner[binder.name] = true
           end
-          rule_free(node.body, variables, inner, definition)
+          rule_free(node.body, variables, inner, scopes)
         when ::Roupe::AST::Spec::Comprehension
-          found = rule_free(node.binder.domain, variables, bound, definition)
-          found || rule_free(node.body, variables, bound.merge({ node.binder.name => true }.freeze), definition)
+          found = rule_free(node.binder.domain, variables, bound, scopes)
+          found || rule_free(node.body, variables, bound.merge({ node.binder.name => true }.freeze), scopes)
         when ::Roupe::AST::Spec::Let
-          found = rule_free(node.value, variables, bound, definition)
-          found || rule_free(node.body, variables, bound.merge({ node.name => true }.freeze), definition)
+          found = rule_free(node.value, variables, bound, scopes)
+          found || rule_free(node.body, variables, bound.merge({ node.name => true }.freeze), scopes)
         when ::Roupe::AST::Spec::Range, ::Roupe::AST::Spec::Binary
-          rule_free(node.left, variables, bound, definition) || rule_free(node.right, variables, bound, definition)
+          rule_free(node.left, variables, bound, scopes) || rule_free(node.right, variables, bound, scopes)
         when ::Roupe::AST::Spec::Unary
-          rule_free(node.operand, variables, bound, definition)
+          rule_free(node.operand, variables, bound, scopes)
         when ::Roupe::AST::Spec::Is, ::Roupe::AST::Spec::Post
-          rule_free(node.subject, variables, bound, definition)
+          rule_free(node.subject, variables, bound, scopes)
         when ::Roupe::AST::Spec::If
-          rule_free(node.condition, variables, bound, definition) || rule_free(node.then_branch, variables, bound, definition) ||
-            rule_free(node.else_branch, variables, bound, definition)
+          rule_free(node.condition, variables, bound, scopes) || rule_free(node.then_branch, variables, bound, scopes) ||
+            rule_free(node.else_branch, variables, bound, scopes)
         when ::Roupe::AST::Spec::InstanceVariable
           receiver = node.receiver
-          receiver ? rule_free(receiver, variables, bound, definition) : nil
+          receiver ? rule_free(receiver, variables, bound, scopes) : nil
         when ::Roupe::AST::Spec::Call
           receiver = node.receiver
-          found = receiver ? rule_free(receiver, variables, bound, definition) : nil
+          found = receiver ? rule_free(receiver, variables, bound, scopes) : nil
           if found
             return found
           end
           node.arguments.each do |argument|
-            in_argument = rule_free(argument, variables, bound, definition)
+            in_argument = rule_free(argument, variables, bound, scopes)
             if in_argument
               return in_argument
             end
@@ -3133,7 +3133,7 @@ module Roupe
           nil
         when ::Roupe::AST::Spec::Comparison
           node.operands.each do |operand|
-            found = rule_free(operand, variables, bound, definition)
+            found = rule_free(operand, variables, bound, scopes)
             if found
               return found
             end
@@ -3141,7 +3141,7 @@ module Roupe
           nil
         when ::Roupe::AST::Spec::Sequence
           node.elements.each do |element|
-            found = rule_free(element, variables, bound, definition)
+            found = rule_free(element, variables, bound, scopes)
             if found
               return found
             end
@@ -3149,7 +3149,7 @@ module Roupe
           nil
         when ::Roupe::AST::Spec::Set
           node.elements.each do |element|
-            found = rule_free(element, variables, bound, definition)
+            found = rule_free(element, variables, bound, scopes)
             if found
               return found
             end
@@ -3157,7 +3157,7 @@ module Roupe
           nil
         when ::Roupe::AST::Spec::Data
           node.arguments.each do |argument|
-            found = rule_free(argument, variables, bound, definition)
+            found = rule_free(argument, variables, bound, scopes)
             if found
               return found
             end
@@ -3165,7 +3165,7 @@ module Roupe
           nil
         when ::Roupe::AST::Spec::Map
           node.entries.each do |entry|
-            found = rule_free(entry.key, variables, bound, definition) || rule_free(entry.value, variables, bound, definition)
+            found = rule_free(entry.key, variables, bound, scopes) || rule_free(entry.value, variables, bound, scopes)
             if found
               return found
             end
@@ -3385,6 +3385,17 @@ module Roupe
       ::Roupe::TypeChecker::Verifier::Derivation = ::Data.define(:predicate, :arguments, :height); class ::Roupe::TypeChecker::Verifier::Derivation; def initialize(predicate:, arguments:, height: nil) = super(predicate: predicate, arguments: arguments.freeze, height: height)
       end
 
+      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, the `EnsuresNode`s with their
+      # terms. `types` has what the cases around it say of the types of the values, with which `φ` of `show φ` is read, as
+      # `t.length` where `t` is a `Copy`. `location` is where the proof or the case is written.
+      ::Roupe::TypeChecker::Verifier::Conclusion = ::Data.define(:lemma, :postconditions, :types, :location); class ::Roupe::TypeChecker::Verifier::Conclusion; def initialize(lemma:, postconditions:, types:, location:) = super(lemma: lemma, postconditions: postconditions.freeze, types: types.freeze, location: location)
+
+
+
+
+
+      end
+
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
       # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
@@ -3456,11 +3467,16 @@ module Roupe
           else
             body
           end
-        proved = proof(statements, scope.with(type_context: ::Roupe::TypeChecker::TypeContext.new(scopes: scopes, variables: [].freeze)), facts, labels, proving)
+        unless statements.empty?
+          # A proof that is written says what it concludes, by `show`
+          conclusion = ::Roupe::TypeChecker::Verifier::Conclusion.new(lemma: name, postconditions: postconditions, types: [].freeze, location: node.name_location)
+          proof(statements, scope.with(type_context: ::Roupe::TypeChecker::TypeContext.new(scopes: scopes, variables: [].freeze)), facts, labels, proving, conclusion)
+          return
+        end
         # The errors are of the proof, which is where the lemma is written with its body
         postconditions.each do |clause, term|
           message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ".freeze)}`"
-          report(prove(proved, term, labels), message, node.name_location, labels)
+          report(prove(facts, term, labels), message, node.name_location, labels)
         end
       end
 
@@ -3613,7 +3629,9 @@ module Roupe
 
       # The facts after the statements of a proof, which are proved from the facts before them. A name of `let` is its
       # term in the statements after it, so the facts are written with the term, and hold after its case of `if` too.
-      private def proof(statements, given_scope, given_facts, labels, proving, depth = ::Roupe::TypeChecker::Verifier::DEPTH); statements.freeze
+      # `conclusion` is what the last statement shows, by `show`, or by each case of the `if` or the `case` that it is,
+      # and nil in the cases of an `if` or a `case` before it, which give facts to the statements after them.
+      private def proof(statements, given_scope, given_facts, labels, proving, conclusion, depth = ::Roupe::TypeChecker::Verifier::DEPTH); statements.freeze
 
 
         scope = given_scope
@@ -3621,10 +3639,25 @@ module Roupe
         if depth <= 0
           return facts.dup
         end
-        statements.each do |statement|
+        if conclusion && !conclusion.postconditions.empty?
+          check_end(statements, conclusion)
+        end
+        statements.each_with_index do |statement, index|
+          concluding = index == statements.size - 1 ? conclusion : nil
           case statement
           when ::Roupe::AST::AssertNode
             term = assertion(statement, facts, scope, labels, proving)
+            if term
+              facts += [term].freeze
+            end
+          when ::Roupe::AST::ShowNode
+            term = assertion(statement, facts, scope, labels, proving)
+            unless concluding
+              error("`show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end".freeze, statement.location)
+            end
+            if term && concluding
+              conclude(statement, term, concluding, labels)
+            end
             if term
               facts += [term].freeze
             end
@@ -3648,20 +3681,170 @@ module Roupe
             # The branches have the types that the condition narrows, as the right of `⇒` does
             then_scope = narrow(statement.condition, true, scope, labels)
             else_scope = narrow(statement.condition, false, scope, labels)
-            then_facts = proof(statement.then_body, then_scope, facts + [condition].freeze, labels, proving, depth - 1).drop(facts.size + 1)
-            else_facts = proof(statement.else_body, else_scope, facts + [negation].freeze, labels, proving, depth - 1).drop(facts.size + 1)
+            then_conclusion = concluding && in_case(concluding, [condition].freeze, statement.location)
+            # The end of an `if` without `else` is an error of the `if`
+            else_conclusion = concluding && !statement.else_body.empty? ? in_case(concluding, [negation].freeze, statement.location) : nil
+            then_facts = proof(statement.then_body, then_scope, facts + [condition].freeze, labels, proving, then_conclusion, depth - 1).drop(facts.size + 1)
+            else_facts = proof(statement.else_body, else_scope, facts + [negation].freeze, labels, proving, else_conclusion, depth - 1).drop(facts.size + 1)
             facts += [::Roupe::TypeChecker::SMT.disjunction([::Roupe::TypeChecker::SMT.conjunction([condition].freeze + then_facts), ::Roupe::TypeChecker::SMT.conjunction([negation].freeze + else_facts)].freeze)].freeze
+          when ::Roupe::AST::ProofCaseNode
+            alternatives = ::Array.new()
+            subject = statement.subject
+            unless value(subject, scope, labels)
+              next
+            end
+            # A value that the patterns before do not match, with its type
+            missed = [].freeze
+            missed_scope = scope
+            read = true
+            statement.clauses.each do |clause|
+              pattern = proof_pattern(clause.pattern, scope, ::Hash.new())
+              reading = pattern && rule_pattern(pattern, subject, ::Roupe::TypeChecker::Verifier::RuleReading.new(scope: missed_scope, terms: [].freeze, bound: {}.freeze), scope.type_context.scopes)
+              unless reading
+                read = false
+                next
+              end
+              matched = ::Roupe::TypeChecker::SMT.conjunction(reading.terms)
+              # The names are the parts of the value, so the value is the pattern of them
+              equation = clause.pattern.is_a?(::Roupe::AST::Spec::Variable) ? nil : formula(::Roupe::AST::Spec::Comparison.new(operands: [subject, clause.pattern].freeze, operators: [:"="].freeze, location: clause.pattern.location), reading.scope, labels)
+              given = equation ? missed + [matched, equation].freeze : missed + [matched].freeze
+              shown = proof(clause.body, reading.scope, facts + given, labels, proving, concluding && in_case(concluding, given, clause.location), depth - 1).drop(facts.size + given.size)
+              alternatives << ::Roupe::TypeChecker::SMT.conjunction(given + shown)
+              missed = (missed + [::Roupe::TypeChecker::SMT.negation(matched)].freeze).freeze
+              if clause.pattern.is_a?(::Roupe::AST::Spec::Nil)
+                absent = ::Roupe::AST::Spec::Comparison.new(operands: [subject, clause.pattern].freeze, operators: [:"="].freeze, location: clause.pattern.location)
+                missed_scope = narrow(absent, false, missed_scope, labels)
+              end
+            end
+            if read
+              message = "the `case` has no `when` for some value of `#{subject.location.text.gsub(/\s+/, " ".freeze)}`"
+              report(prove(facts + missed, ::Roupe::TypeChecker::SMT.falsity, labels), message, statement.location, labels)
+              facts += [::Roupe::TypeChecker::SMT.disjunction(alternatives)].freeze
+            end
           else
-            error("the proof of a lemma is written with `assert`, `let`, and `if`".freeze, statement.location)
+            error("the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`".freeze, statement.location)
           end
         end
         facts.dup
+      end
+
+      # Reports the end of a proof, or of a case of it, that does not say what it concludes
+      private def check_end(statements, conclusion); statements.freeze
+
+        last = statements.last
+        case last
+        when nil
+          error("this case of the proof of `#{conclusion.lemma}` does not say what it concludes: write `show φ`, or `show false` of a case that is not possible", conclusion.location)
+        when ::Roupe::AST::AssertNode, ::Roupe::AST::ProofLetNode
+          error("the proof of `#{conclusion.lemma}` does not say what it concludes here: end it with `show φ`, which gives the postconditions", last.location)
+        when ::Roupe::AST::ProofIfNode
+          if last.else_body.empty?
+            error("the proof of `#{conclusion.lemma}` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`", last.location)
+          end
+        end
+      end
+
+      # The conclusion of a case at `location`, whose conditions say more of the types of the values: of which class one
+      # is, and that one is not nil
+      private def in_case(conclusion, conditions, location)
+        types = conditions.flat_map { |condition| ::Roupe::TypeChecker::SMT.conjuncts(condition) }.select { |condition| condition_of_type?(condition) }
+        conclusion.with(types: conclusion.types + types, location: location)
+      end
+
+      private def condition_of_type?(condition)
+        unless condition.is_a?(::Roupe::TypeChecker::SMT::Apply)
+          return false
+        end
+        if condition.function == "not".freeze
+          negated = condition.arguments.fetch(0)
+          return negated.is_a?(::Roupe::TypeChecker::SMT::Apply) && negated.function == "=".freeze && negated.arguments.include?(nil_value)
+        end
+        condition.function.start_with?("is ".freeze)
+      end
+
+      # Proves the postconditions from the formula of `show` alone, so that a reader sees that the proof ends there
+      private def conclude(node, term, conclusion, labels)
+
+        shown = ::Roupe::TypeChecker::SMT.conjuncts(term)
+        conclusion.postconditions.each do |clause, postcondition|
+          if ::Roupe::TypeChecker::SMT.conjuncts(postcondition).all? { |conjunct| shown.include?(conjunct) }
+            next
+          end
+          message = "`#{clause.formula.location.text.gsub(/\s+/, " ".freeze)}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
+          report(prove(conclusion.types + [term].freeze, postcondition, labels), message, node.location, labels)
+        end
+      end
+
+      # The pattern of `when` of a proof as `rule_pattern` reads it, with `s + [x, y]` as `s + [x] + [y]`, and its names
+      # added to `names`, or nil after an error
+      private def proof_pattern(node, scope, names)
+
+
+        case node
+        when ::Roupe::AST::Spec::Nil, ::Roupe::AST::Spec::Literal
+          return node
+        when ::Roupe::AST::Spec::Variable
+          if scope.variables.key?(node.name) || names.key?(node.name)
+            error("`#{node.name}` is already a parameter or a name of the proof: a name of a pattern is of a part of the value", node.location)
+            return nil
+          end
+          names[node.name] = true
+          return node
+        when ::Roupe::AST::Spec::Sequence
+          elements = ::Roupe::AST::Spec::Sequence.new(elements: [].freeze, location: node.location)
+          node.elements.each { |element| elements = pattern_sum(elements, proof_pattern(element, scope, names), false, node.location) }
+          return elements
+        when ::Roupe::AST::Spec::Binary
+          left = node.left
+          right = node.right
+          if node.operator == :+ && right.is_a?(::Roupe::AST::Spec::Sequence) && !right.elements.empty?
+            pattern = proof_pattern(left, scope, names)
+            right.elements.each { |element| pattern = pattern_sum(pattern, proof_pattern(element, scope, names), false, node.location) }
+            return pattern
+          end
+          if node.operator == :+ && left.is_a?(::Roupe::AST::Spec::Sequence) && !left.elements.empty?
+            pattern = proof_pattern(right, scope, names)
+            elements = left.elements.map { |element| proof_pattern(element, scope, names) }
+            elements.reverse.each { |element| pattern = pattern_sum(pattern, element, true, node.location) }
+            return pattern
+          end
+          if [:+, :-].freeze.include?(node.operator) && right.is_a?(::Roupe::AST::Spec::Literal) && right.value.is_a?(::Integer)
+            pattern = proof_pattern(left, scope, names)
+            return pattern && node.with(left: pattern)
+          end
+        when ::Roupe::AST::Spec::Unary
+          operand = node.operand
+          if node.operator == :- && operand.is_a?(::Roupe::AST::Spec::Literal)
+            return node
+          end
+        when ::Roupe::AST::Spec::Data
+          arguments = ::Array.new()
+          node.arguments.each do |argument|
+            pattern = proof_pattern(argument, scope, names)
+            if pattern
+              arguments << pattern
+            end
+          end
+          return arguments.size == node.arguments.size ? node.with(arguments: arguments) : nil
+        end
+        error("a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`".freeze, node.location)
+        nil
+      end
+
+      # `sequence + [element]`, or `[element] + sequence`, of the patterns, or nil where one of them has an error
+      private def pattern_sum(sequence, element, before, location)
+        unless sequence && element
+          return nil
+        end
+        one = ::Roupe::AST::Spec::Sequence.new(elements: [element].freeze, location: location)
+        ::Roupe::AST::Spec::Binary.new(operator: :+, left: before ? one : sequence, right: before ? sequence : one, location: location)
       end
 
       # The term of `assert φ`, which is proved from the facts where it is written, and which holds after it, or nil
       # where it is not proved: an error is reported, and the statements after it do not know it, so that each of them
       # is proved on its own. Of `assert φ by L(a, b)`, it is proved with what the lemma states of the arguments too,
       # which `by_lemma` gives: the statement is how the lemma is used, and the facts after it have `φ` and not the rest.
+      # `show φ` is proved as `assert φ` is.
       def assertion(node, facts, scope, labels, proving)
 
         term = formula(node.formula, scope, labels)

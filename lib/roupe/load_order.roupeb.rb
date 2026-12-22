@@ -56,6 +56,7 @@ module Roupe
 
 
 
+
     # Where `remaining` is empty, `order` is the files in an order where each is after the files that it needs
 
 
@@ -156,6 +157,7 @@ module Roupe
 
 
 
+
     # A member of the set, or nil where it has none
     private_class_method def self.member(set)
 
@@ -206,6 +208,7 @@ module Roupe
     end
 
     # Each file of `path` needs the next
+
 
 
 
