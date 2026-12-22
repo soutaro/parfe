@@ -41,6 +41,7 @@ module Roupe
 
 
 
+
       ROUNDS = 3
 
       # The most instances of the quantifiers of a query
@@ -56,8 +57,10 @@ module Roupe
       ::Roupe::TypeChecker::Quantifiers::Universal = ::Data.define(:atom, :quantifier, :holds); class ::Roupe::TypeChecker::Quantifiers::Universal
       end
 
-      def initialize(values)
+      # `rounds` are the times that the quantifiers are written for the indexes and the members
+      def initialize(values, rounds = ::Roupe::TypeChecker::Quantifiers::ROUNDS)
         @values = values
+        @rounds = rounds
         # The names that stand for the quantifiers
         @atoms = ::Hash.new()
         # Whether each quantifier is written where it holds, and where it does not
@@ -86,6 +89,12 @@ module Roupe
       # SMT-LIB: the new one and the one it is written for
       attr_reader :origins
 
+      # Whether the assertions have no quantifier that says something of every index or member, for which more rounds
+      # can write more
+      def whole?
+        @universals.empty?
+      end
+
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
       def expand(assertions, unfolding = nil)
@@ -101,7 +110,7 @@ module Roupe
         @pending.clear
         @pending.concat(assertions)
         round = 0
-        rounds = ::Roupe::TypeChecker::Quantifiers::ROUNDS
+        rounds = @rounds
         fuel = ::Roupe::TypeChecker::Quantifiers::FUEL
         continue = true
         # The rounds after the last one that instantiates the quantifiers write what is pending, and add nothing

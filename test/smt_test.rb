@@ -144,6 +144,26 @@ class SMTTest < Minitest::Test
     end
   end
 
+  # Whether Z3 finds soon that a query is not satisfiable: not where it is, where Z3 does not say, or where a command is
+  # wrong, for which the query is given to `check`
+  def test_solver_refutes
+    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    begin
+      assert solver.refutes?(["(declare-const x Int)", "(assert (< x x))"])
+      refute solver.refutes?(["(declare-const x Int)", "(assert (< 1 x 3))"])
+      refute solver.refutes?(["(declare-const x Int)", "(assert (< y 1))", "(assert (< x x))"])
+      products = ["(declare-const x Int)", "(declare-const y Int)", "(declare-const z Int)", "(assert (< 0 x y z))"]
+      refute solver.refutes?(products + ["(assert (= (* z z z) (+ (* x x x) (* y y y))))"])
+
+      # The queries after it do not see them
+      answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
+      assert_equal :sat, answer.status, answer.message
+      assert_equal({ "x" => "2" }, answer.values)
+    ensure
+      solver.close
+    end
+  end
+
   # A query that Z3 does not answer with the limit of its resources is given to it again after `(reset)`
   def test_solver_asks_again
     solver = ::Roupe::TypeChecker::SMT::Solver.new(limit: 1)

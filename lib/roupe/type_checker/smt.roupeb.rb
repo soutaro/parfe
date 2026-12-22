@@ -672,6 +672,9 @@ module Roupe
         # The resources of Z3, as its `rlimit` counts them, for a query after the others: about a third of a second
         LIMIT = 2_000_000
 
+        # The resources of Z3 for a query that is asked again with more assertions where it does not answer
+        SHORT_LIMIT = 500_000
+
         # What `z3 --version` prints, as `Z3 version 4.13.0 - 64 bit`, or nil when Z3 does not run
         def self.version
           text = ::IO.popen(["z3".freeze, "--version".freeze].freeze, err: ::File::NULL) { |io| io.read }
@@ -723,6 +726,16 @@ module Roupe
           end
           @pipe.tell(again ? "(reset)\n#{::Roupe::TypeChecker::SMT::Solver::OPTIONS}" : "(pop 1)\n".freeze)
           ::Roupe::TypeChecker::SMT::Answer.new(status: status, values: values, message: status == :rejected ? lines.join("\n".freeze).freeze : nil)
+        end
+
+        # Whether Z3 finds soon that the commands are not satisfiable
+        def refutes?(commands)
+          lines = @pipe.ask("(push 1)\n#{commands.join("\n".freeze)}\n(set-option :rlimit #{::Roupe::TypeChecker::SMT::Solver::SHORT_LIMIT})\n(check-sat)\n(set-option :rlimit 0)\n(echo \"end\")\n", "end".freeze)
+          unless lines
+            return false
+          end
+          @pipe.tell("(pop 1)\n".freeze)
+          status_of(lines) == :unsat
         end
 
         # Has Z3 forget the queries that it has answered, so that it answers the next ones as when it has just started,

@@ -59,6 +59,17 @@ module Roupe
         @entered.set(@counter.value)
       end
 
+      # The number of the last name
+      def count
+        @counter.value
+      end
+
+      # The names after the number are used no more, as those of a query that Z3 does not answer, and the next names
+      # have their numbers
+      def forget_after(number)
+        @counter.set(number)
+      end
+
       def declare_family(family)
         unless @families.key?(family.name)
           @families[family.name] = family
