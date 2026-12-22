@@ -7,7 +7,7 @@ module Roupe
     # A call in a method, or in a block of a call there, which runs while the method does, is of the method. It calls
     # the method that it reads, and the methods of the program that take its place where the class of the receiver
     # chooses: the overrides, the implementations of an interface, and the methods of a class that redefines it. The
-    # methods that call each other are a group, the strongly connected components of the calls, and each call in a
+    # methods that call each other are a group, those of one rank of `CallGroups` that has a call, and each call in a
     # group is where `decreases` of the method that makes it is proved to decrease. A lambda and an escaping block call
     # only `pure` methods, which do not call a lambda or an escaping block, so no group goes through them.
     #
@@ -114,28 +114,22 @@ module Roupe
       def groups(left_out = [] :: frozen Array⟨MethodDefinition⟩) → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
         let left = new Hash⟨[frozen String, Integer], bool⟩()
         left_out.each { |method| left[MethodCalls.identity(method)] = true }
-        let edges = (0...@methods.size).map do |number|
-          if left.key?(@identities.fetch(number))
-            [] :: frozen Array⟨Integer⟩
-          else
-            @edges.fetch(number).reject { |callee| left.key?(@identities.fetch(callee)) }.freeze
+        let calls = new Set⟨CallGroups::Call⟩()
+        (0...@methods.size).each do |number|
+          unless left.key?(@identities.fetch(number))
+            @edges.fetch(number).each do |callee|
+              unless left.key?(@identities.fetch(callee))
+                calls << new CallGroups::Call(caller: number, callee: callee)
+              end
+            end
           end
         end
-        let grouped = new Array⟨frozen Array⟨Integer⟩⟩()
-        let alone = new Array⟨Integer⟩()
-        MeasureCalls::Tarjan.components(edges).each do |component|
-          let first = component.fetch(0)
-          if left.key?(@identities.fetch(first))
-            next
-          end
-          if component.size > 1 || edges.fetch(first).include?(first)
-            grouped << component.sort.freeze
-          else
-            alone << first
-          end
-        end
-        let groups = grouped.sort_by { |group| group.fetch(0) }.map { |group| group.map { |number| @methods.fetch(number) }.freeze }
-        let others = alone.sort.map { |number| @methods.fetch(number) }
+        let grouped = MeasureCalls.recursive_groups(@methods.size, calls.dup)
+        let members = new Hash⟨Integer, bool⟩()
+        grouped.each { |group| group.each { |number| members[number] = true } }
+        let alone = (0...@methods.size).to_a.reject { |number| members.key?(number) || left.key?(@identities.fetch(number)) }
+        let groups = grouped.map { |group| group.map { |number| @methods.fetch(number) }.freeze }
+        let others = alone.map { |number| @methods.fetch(number) }
         [groups.freeze, others.freeze] :: [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
       end
 
