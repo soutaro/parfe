@@ -6,51 +6,206 @@ module Roupe
   #
   # A class of a specification and its implementation are the declarations of the same constant. The implementation
   # of a method writes the names of its parameters and its body, and the types and the contract are of the
-  # specification, so a method of the implementation here is the two together: the declaration of the specification
-  # with the names, the clauses that the implementation adds for the proof, and the body.
+  # specification, so a method of the implementation here is the two together: the declaration of the specification,
+  # the clauses that the implementation adds for the proof, and the body.
   #
   # A class that only the implementations declare is internal, and its methods are written with their types.
   class Linker
-    # The implementations with their methods linked, and what the type checker reads of the links: the method of an
-    # implementation for its declaration in a specification
+    # --- What the files declare
+
+    # The path of a method of the class at `namespace`: `Cart#add` is `[:Cart, :instance, :add]`, and `Cart.build` is
+    # `[:Cart, :self, :build]`
+    measure method_path(namespace :: seq⟨Symbol⟩, node :: AST::DefNode) → seq⟨Symbol⟩ ≜
+      namespace + [if node.singleton then :self else :instance, node.name]
+
+    # The declarations with the one of the path, which is the first of the path
+    measure with_first(before :: map⟨seq⟨Symbol⟩, AST::node⟩, path :: seq⟨Symbol⟩, node :: AST::node) → map⟨seq⟨Symbol⟩, AST::node⟩ ≜
+      if path ∈ before then before else before + {path => node}
+
+    # The classes, the modules, the `data`, the methods, the models, the lemmas, and the attributes that the files declare,
+    # by their paths. That of `:count` of `attr_reader :count` in the class `Cart` is `[:Cart, :attr_reader, :count]`.
+    least function declared_by(programs :: seq⟨AST::ProgramNode⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
+      | declared_by([]) = {}
+      | declared_by(programs + [program]) = declared_in(program.statements.body.elements, [], declared_by(programs))
+
+    # The ones `before` the statements, and those of the statements, which are in `namespace`
+    least function declared_in(statements :: seq⟨AST::node⟩, namespace :: seq⟨Symbol⟩, before :: map⟨seq⟨Symbol⟩, AST::node⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
+      | declared_in([], namespace, before) = before
+      | declared_in(statements + [node], namespace, before) = declared_with(node, namespace, declared_in(statements, namespace, before))
+
+    # The ones `before` the statement, and those of the statement
+    least function declared_with(node :: AST::node, namespace :: seq⟨Symbol⟩, before :: map⟨seq⟨Symbol⟩, AST::node⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
+      | node is AST::DefNode ⟹ declared_with(node, namespace, before) = with_first(before, method_path(namespace, node), node)
+      | node is AST::ModelNode ⟹ declared_with(node, namespace, before) = with_first(before, namespace + [:model, node.name], node)
+      | node is AST::LemmaNode ⟹ declared_with(node, namespace, before) = with_first(before, namespace + [node.name], node)
+      | node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ⟹
+        declared_with(node, namespace, before) =
+          declared_in(node.body.body.elements, namespace + [node.name], with_first(before, namespace + [node.name], node))
+      | node is AST::CallNode ∧ defines_attributes(node) ⟹
+        declared_with(node, namespace, before) = declared_attributes(node.arguments.elements, namespace + [node.name], before)
+      | ¬(node is AST::DefNode ∨ node is AST::ModelNode ∨ node is AST::LemmaNode ∨ nesting(node)) ∧ (node is AST::CallNode ⇒ ¬defines_attributes(node)) ⟹
+        declared_with(node, namespace, before) = before
+
+    # The ones `before` the arguments of `attr_reader`, `attr_writer`, or `attr_accessor`, and those of the arguments
+    least function declared_attributes(arguments :: seq⟨AST::node⟩, namespace :: seq⟨Symbol⟩, before :: map⟨seq⟨Symbol⟩, AST::node⟩) → map⟨seq⟨Symbol⟩, AST::node⟩ | nil
+      | declared_attributes([], namespace, before) = before
+      | argument is AST::SymbolNode ⟹
+        declared_attributes(arguments + [argument], namespace, before) =
+          with_first(declared_attributes(arguments, namespace, before), namespace + [argument.value], argument)
+      | ¬(argument is AST::SymbolNode) ⟹
+        declared_attributes(arguments + [argument], namespace, before) = declared_attributes(arguments, namespace, before)
+
+    measure defines_attributes(node :: AST::CallNode) → bool ≜
+      node.receiver = nil ∧ (node.name = :attr_reader ∨ node.name = :attr_writer ∨ node.name = :attr_accessor)
+
+    # The statements that have others in a namespace of their own
+    measure nesting(node :: AST::node) → bool ≜ node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode
+
+    # --- What the implementations add
+
+    # `method` is the declaration with the body of `written`, which is the method as the implementation writes it, and
+    # with clauses for the proof after the contract of the declaration
+    measure fulfills(method :: AST::DefNode, written :: AST::DefNode, declaration :: AST::DefNode) → bool ≜
+      method.name = written.name ∧ method.singleton = written.singleton ∧ method.body = written.body ∧ method.location = written.location ∧
+        method.visibility = declaration.visibility ∧ method.modifier = declaration.modifier ∧ method.final = declaration.final ∧
+        method.pure = declaration.pure ∧ method.trusted = declaration.trusted ∧ method.type_parameters = declaration.type_parameters ∧
+        method.parameters = declaration.parameters ∧ method.return_type = declaration.return_type ∧ method.formula = declaration.formula ∧
+        declaration.contract.elements ⊑ method.contract.elements ∧
+        ∀ clause ∈ method.contract.elements.last(method.contract.size - declaration.contract.size). method_clause(clause)
+
+    # The clauses that the implementation of a method can add
+    measure method_clause(clause :: AST::clause) → bool ≜
+      clause is AST::EnsuresNode ∨ clause is AST::DecreasesNode ∨ clause is AST::ModifiesNode
+
+    # `proven` is the lemma of the declaration with the proof of `written`, and with the `decreases` of the proof
+    measure proves(proven :: AST::LemmaNode, written :: AST::LemmaNode, declaration :: AST::LemmaNode) → bool ≜
+      proven.name = written.name ∧ proven.body = written.body ∧ proven.location = written.location ∧
+        proven.parameters = declaration.parameters ∧ declaration.contract.elements ⊑ proven.contract.elements ∧
+        ∀ clause ∈ proven.contract.elements.last(proven.contract.size - declaration.contract.size). clause is AST::DecreasesNode
+
+    # `statements` are the ones of an implementation, `written`, linked to the declarations of the specifications: each of
+    # them, in their order
+    least predicate linked(statements :: seq⟨AST::node⟩, written :: seq⟨AST::node⟩, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩)
+      | linked([], [], namespace, declared)
+      | linked(statements, written, namespace, declared) ∧ links(node, source, namespace, declared) ⟹
+        linked(statements + [node], written + [source], namespace, declared)
+
+    # `node` is `source`, a statement of an implementation, linked to the declarations of the specifications. A method
+    # that they declare implements its declaration. One that they do not is as it is written: it is not `trusted`, and it
+    # is not public where they declare its class. The superclass and the other members of such a class that its users
+    # read are not written in the implementation, and neither is `extern`.
+    least predicate links(node :: AST::node, source :: AST::node, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩)
+      | source is AST::DefNode ∧ method_path(namespace, source) ∈ declared ∧ implemented(node, source, declared[method_path(namespace, source)]) ⟹
+        links(node, source, namespace, declared)
+      | source is AST::DefNode ∧ method_path(namespace, source) ∉ declared ∧ ¬source.trusted ∧ (namespace ∈ declared ⇒ source.visibility ≠ :public) ⟹
+        links(source, source, namespace, declared)
+      | source is AST::LemmaNode ∧ namespace + [source.name] ∈ declared ∧ proved(node, source, declared[namespace + [source.name]]) ⟹
+        links(node, source, namespace, declared)
+      | source is AST::LemmaNode ∧ namespace + [source.name] ∉ declared ⟹ links(source, source, namespace, declared)
+      | (node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode) ∧
+          (source is AST::ClassNode ∨ source is AST::ModuleNode ∨ source is AST::DataNode) ∧ opens(node, source) ∧
+          (namespace + [source.name] ∈ declared ⇒ headless(source)) ∧
+          linked(node.body.body.elements, source.body.body.elements, namespace + [source.name], declared) ⟹
+        links(node, source, namespace, declared)
+      | ¬(source is AST::DefNode ∨ source is AST::LemmaNode ∨ source is AST::ExternNode ∨ nesting(source)) ∧
+          (namespace ∈ declared ⇒ ¬shown(source) ∧ (source is AST::CallNode ⇒ reads_declared(source, namespace, declared))) ⟹
+        links(source, source, namespace, declared)
+
+    # The class, the module, or the `data` is `source`, with other statements in it
+    measure opens(node :: AST::node, source :: AST::node) → bool ≜
+      (node is AST::ClassNode ∧ source is AST::ClassNode ∧ node.name = source.name ∧ node.type_parameters = source.type_parameters ∧
+        node.superclass = source.superclass ∧ node.visibility = source.visibility ∧ node.unchecked = source.unchecked ∧ node.location = source.location) ∨
+        (node is AST::ModuleNode ∧ source is AST::ModuleNode ∧ node.name = source.name ∧ node.type_parameters = source.type_parameters ∧
+          node.visibility = source.visibility ∧ node.location = source.location) ∨
+        (node is AST::DataNode ∧ source is AST::DataNode ∧ node.name = source.name ∧ node.type_parameters = source.type_parameters ∧
+          node.fields = source.fields ∧ node.visibility = source.visibility ∧ node.new_visibility = source.new_visibility ∧ node.location = source.location)
+
+    measure implemented(node :: AST::node, written :: AST::DefNode, declaration :: AST::node) → bool ≜
+      node is AST::DefNode ∧ declaration is AST::DefNode ∧ fulfills(node, written, declaration)
+
+    measure proved(node :: AST::node, written :: AST::LemmaNode, declaration :: AST::node) → bool ≜
+      node is AST::LemmaNode ∧ declaration is AST::LemmaNode ∧ proves(node, written, declaration)
+
+    # A class without a superclass and without type parameters, as an implementation opens it
+    measure headless(node :: AST::node) → bool ≜
+      (node is AST::ClassNode ⇒ node.superclass = nil ∧ node.type_parameters.size = 0) ∧ (node is AST::ModuleNode ⇒ node.type_parameters.size = 0)
+
+    # The members that the users of a class read, which are in its specification
+    measure shown(node :: AST::node) → bool ≜ node is AST::MixNode ∨ node is AST::ImplementsNode ∨ node is AST::ModelNode
+
+    # The methods that `attr_reader` and `attr_accessor` define are declared
+    measure reads_declared(node :: AST::CallNode, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩) → bool ≜
+      node.receiver = nil ∧ (node.name = :attr_reader ∨ node.name = :attr_accessor) ⇒
+        ∀ argument ∈ node.arguments.elements. argument is AST::SymbolNode ⇒ namespace + [:instance, argument.value] ∈ declared
+
+    # Whether the specifications declare a method at the path that an implementation has to have
+    measure required(declared :: map⟨seq⟨Symbol⟩, AST::node⟩, path :: seq⟨Symbol⟩) → bool ≜
+      path ∈ declared ∧ declared[path] is AST::DefNode ∧ declared[path].modifier ≠ :abstract
+
+    # --- The links
+
+    # A method or a lemma of the specifications, `declaration`, with the one that implements it, as it is `written`, and
+    # as the type checker reads it, `linked`
+    data Link(declaration :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode, linked :: AST::DefNode | AST::LemmaNode)
+      invariant (written is AST::DefNode ∧ implemented(linked, written, declaration)) ∨ (written is AST::LemmaNode ∧ proved(linked, written, declaration))
+    end
+
+    # The method `name` of the class at `namespace` that `argument` of `definer`, one of `attr_reader`, `attr_writer`, and
+    # `attr_accessor`, defines. The name of a writer, `count=` of `:count`, is not said, as a formula does not make a
+    # symbol.
+    data Attribute(namespace :: frozen Array⟨Symbol⟩, name :: Symbol, definer :: Symbol, argument :: AST::SymbolNode)
+      invariant definer = :attr_reader ⇒ name = argument.value
+      invariant definer = :attr_reader ∨ definer = :attr_writer ∨ definer = :attr_accessor
+    end
+
+    # The attribute defines the method of the path, and its argument is one of those that the implementations have,
+    # whose declarations are `written`
+    measure defines(attribute :: Attribute, path :: seq⟨Symbol⟩, written :: map⟨seq⟨Symbol⟩, AST::node⟩) → bool ≜
+      path = attribute.namespace.elements + [:instance, attribute.name] ∧
+        written[attribute.namespace.elements + [attribute.definer, attribute.argument.value]] = attribute.argument
+
+    # The attribute is as the declaration of its method says: `attr_reader` and the others prove no contract and no
+    # formula, their methods are public, and a writer changes its object. The type checker compares the types.
+    measure suits(attribute :: Attribute, declaration :: AST::node) → bool ≜
+      declaration is AST::DefNode ∧ declaration.contract.size = 0 ∧ declaration.formula = nil ∧ declaration.visibility = :public ∧
+        declaration.modifier ≠ :abstract ∧ (declaration.pure ⇒ attribute.name = attribute.argument.value)
+
+    # What the type checker and the emitter read of the links: the methods and the lemmas of the specifications that are
+    # implemented, by their paths, and the attributes, which define the other methods
+    data Linkage(
+      links = {} :: frozen Hash⟨frozen Array⟨Symbol⟩, Link⟩,
+      attributes = {} :: frozen Hash⟨frozen Array⟨Symbol⟩, Attribute⟩
+    )
+      # The declarations of the methods and the lemmas by the keys (`AST.key`) of those that implement them
+      pure def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
+    end
+
+    # The declarations of the specifications and those of the implementations, by their paths, the implementations with
+    # their methods linked to the specifications, the links, and the errors
     data Result(
+      declared :: frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩,
+      written :: frozen Hash⟨frozen Array⟨Symbol⟩, AST::node⟩,
       implementations :: frozen Array⟨AST::ProgramNode⟩,
       linkage :: Linkage,
       diagnostics :: frozen Array⟨Diagnostic⟩
     )
     end
 
-    # The declarations of the methods in the specifications, with the methods that implement them. The nodes are
-    # found by their keys (`AST.key`), and not by their fields, which a hash would read whole.
-    class Linkage
-      def initialize → void
-
-      # `written` is the method as the implementation writes it, without the types
-      def link(declaration :: AST::DefNode | AST::LemmaNode, implementation :: AST::DefNode | AST::LemmaNode, written :: AST::DefNode | AST::LemmaNode) → void
-
-      # The declarations of the methods by the keys of the methods that implement them, which the emitter reads
-      pure def declarations → fresh Hash⟨[frozen String, Integer], AST::DefNode | AST::LemmaNode⟩
-
-      # The method that implements the declaration of a specification, or nil
-      pure def implementation(declaration :: AST::DefNode | AST::LemmaNode) → AST::DefNode | AST::LemmaNode | nil
-
-      # Whether the method is of an implementation, with its declaration in a specification
-      pure def linked?(node :: AST::DefNode | AST::LemmaNode) → bool
-    end
-
-    # The implementations, linked to the specifications: a program for each, in their order, which spans its source
+    # The implementations, linked to the specifications: a program for each, in their order, which spans its source.
+    # Where there is no error, no statement of them is left out, and no method of the specifications is without its
+    # implementation.
     def self.link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
+      ensures result.declared.entries = declared_by(specifications.elements) ∧ result.written.entries = declared_by(implementations.elements)
       ensures result.implementations.size = implementations.size
-      ensures ∀ i ∈ 0...implementations.size.
-        result.implementations.elements[i].location = implementations.elements[i].location
-
-    def initialize → void
-
-    # The implementations, linked to the specifications: a program for each, in their order, which spans its source
-    def link(specifications :: view Array⟨AST::ProgramNode⟩, implementations :: view Array⟨AST::ProgramNode⟩) → Result
-      modifies self
-      ensures result.implementations.size = implementations.size
-      ensures ∀ i ∈ 0...implementations.size.
-        result.implementations.elements[i].location = implementations.elements[i].location
+      ensures ∀ i ∈ 0...implementations.size. result.implementations.elements[i].location = implementations.elements[i].location
+      ensures ∀ path ∈ result.linkage.links.entries.
+        result.linkage.links.entries[path].declaration = result.declared.entries[path] ∧ result.linkage.links.entries[path].written = result.written.entries[path]
+      ensures ∀ path ∈ result.linkage.attributes.entries.
+        defines(result.linkage.attributes.entries[path], path, result.written.entries) ∧
+          path ∈ result.declared.entries ∧ suits(result.linkage.attributes.entries[path], result.declared.entries[path])
+      ensures result.diagnostics.size = 0 ⇒ ∀ i ∈ 0...implementations.size.
+        linked(result.implementations.elements[i].statements.body.elements, implementations.elements[i].statements.body.elements, [], result.declared.entries)
+      ensures result.diagnostics.size = 0 ⇒ ∀ path ∈ result.declared.entries.
+        required(result.declared.entries, path) ⇒ path ∈ result.linkage.links.entries ∨ path ∈ result.linkage.attributes.entries
   end
 end

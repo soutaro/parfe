@@ -70,13 +70,15 @@ module Roupe
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
-      # `defined` has the calls whose terms are written, by their texts, and `whole` is whether no call is left without
-      # its term because of the rounds.
+      # `defined` has the calls whose terms are written, by their texts, `whole` is whether no call is left without its
+      # term because of the rounds, and `left` is whether the assertions have calls that the goal does not have, which
+      # are left without their terms.
       data Expanded(
         assertions :: frozen Array⟨SMT::term⟩,
         origins :: frozen Array⟨[frozen String, frozen String]⟩,
         defined :: frozen Hash⟨frozen String, bool⟩,
-        whole :: bool
+        whole :: bool,
+        left :: bool
       )
       end
 
@@ -140,12 +142,13 @@ module Roupe
 
       # What the functions are of the calls of the assertions, and of the calls of what this writes, `rounds` times,
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
-      # `ending`
-      pure def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩, rounds = ROUNDS :: Integer) → Expanded
+      # `ending`. Where there is a `goal`, one of the assertions, the calls are those of it only.
+      pure def expand(assertions :: view Array⟨SMT::term⟩, ending :: view Array⟨frozen String⟩, rounds = ROUNDS :: Integer, goal = nil :: SMT::term?) → Expanded
         let origins = new Array⟨[frozen String, frozen String]⟩()
         let written = new Array⟨SMT::term⟩()
         written.concat(assertions)
-        var pending = assertions.map { |assertion| new Pending(term: assertion, numbers: nil) }.freeze :: frozen Array⟨Pending⟩
+        let subjects = (goal ? [goal] : assertions.dup.freeze) :: frozen Array⟨SMT::term⟩
+        var pending = subjects.map { |subject| new Pending(term: subject, numbers: nil) }.freeze :: frozen Array⟨Pending⟩
         let defined = new Hash⟨frozen String, bool⟩()
         var round = 0
         var whole = true
@@ -183,7 +186,8 @@ module Roupe
           pending = unfolded.dup.freeze
           round += 1
         end
-        new Expanded(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole)
+        let left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call.to_s) && !ending.include?(call.function) } }
+        new Expanded(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole && !left, left: left)
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of
