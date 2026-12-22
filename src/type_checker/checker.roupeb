@@ -6787,10 +6787,10 @@ module Roupe
           let condition = clause.is_a?(AST::RaisesNode) ? clause.condition : nil
           if condition
             let labels = new Shared::Table⟨frozen String, SMT::term⟩()
-            let term = translate(condition, condition_scope(frame), labels, false)
+            let raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ")
+            let message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
+            let term = read_formula(condition, condition_scope(frame), labels, message, location, false)
             if term
-              let raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ")
-              let message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
               @verifier.report(@verifier.prove(current.facts, SMT.negation(term), labels), message, location, labels)
             end
           end
@@ -7992,7 +7992,7 @@ module Roupe
         let scope = new SpecScope(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {})
         node.contract.each do |clause|
           if clause.is_a?(AST::RequiresNode)
-            prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location)
+            prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location, node.body.nil?)
           end
         end
       end
@@ -9436,13 +9436,37 @@ module Roupe
         term
       end
 
-      # Reports `message` unless the facts imply the formula
-      private def prove_formula(locals :: Locals, node :: AST::Spec::node, scope :: SpecScope, message :: view String, location :: Location) → void
+      # Reports `message` unless the facts imply the formula. `tolerant` is whether the formula is of a method without a
+      # body, whose products of two parameters are not errors where it is declared.
+      private def prove_formula(locals :: Locals, node :: AST::Spec::node, scope :: SpecScope, message :: view String, location :: Location, tolerant = false :: bool) → void
         let labels = new Shared::Table⟨frozen String, SMT::term⟩()
-        let term = translate(node, scope, labels, false)
+        let term = read_formula(node, scope, labels, message, location, tolerant)
         if term
           @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
         end
+      end
+
+      # The term of a formula that is to be proved. One that is not read is not proved, so its errors are reported: they
+      # are those of the formula where it is written, which are reported once, or, where the formula has none there,
+      # the error is that of the proof.
+      private def read_formula(node :: AST::Spec::node, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, message :: view String, location :: Location, tolerant :: bool) → SMT::term?
+        let count = @diagnostics.size
+        let called = scope.with(called: true)
+        let term = @verifier.formula(node, called, labels)
+        if @diagnostics.size == count
+          return term
+        end
+        let errors = @diagnostics.truncate(count).freeze
+        let first = errors.first
+        if tolerant && first
+          @verifier.check_declared_formula(node, called)
+          if @diagnostics.truncate(count).empty?
+            error("#{message}: #{first.message}", location)
+            return nil
+          end
+        end
+        errors.each { |found| error(found.message, found.location) }
+        nil
       end
 
       # Reports `message` unless the facts where the method leaves imply the formula of the two states. What the formula
@@ -9450,7 +9474,7 @@ module Roupe
       # it, is not known: the message says it.
       private def prove_left(frame :: Frame, left :: Locals, node :: AST::Spec::node, scope :: SpecScope, message :: view String, location :: Location) → void
         let labels = new Shared::Table⟨frozen String, SMT::term⟩()
-        let term = translate(node, scope, labels, false)
+        let term = read_formula(node, scope, labels, message, location, false)
         if term
           let answer = @verifier.prove(left.facts, term, labels)
           let reads = answer.status == :unsat ? ([] :: frozen Array⟨[frozen String, SMT::Apply]⟩) : @verifier.unknown_reads(labels)

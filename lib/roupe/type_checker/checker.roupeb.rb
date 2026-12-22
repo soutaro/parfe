@@ -6787,10 +6787,10 @@ module Roupe
           condition = clause.is_a?(::Roupe::AST::RaisesNode) ? clause.condition : nil
           if condition
             labels = ::Roupe::Shared::Table.new()
-            term = translate(condition, condition_scope(frame), labels, false)
+            raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ".freeze)
+            message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
+            term = read_formula(condition, condition_scope(frame), labels, message, location, false)
             if term
-              raised = clause.types.map { |declared| "`#{declared.location.text}`" }.join(", ".freeze)
-              message = "`#{frame.method.name}` returns when `#{text_of(condition)}`, and it raises #{raised} then"
               @verifier.report(@verifier.prove(current.facts, ::Roupe::TypeChecker::SMT.negation(term), labels), message, location, labels)
             end
           end
@@ -7992,7 +7992,7 @@ module Roupe
         scope = ::Roupe::TypeChecker::SpecScope.new(variables: parameters, receiver: receiver, state: locals, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
         node.contract.each do |clause|
           if clause.is_a?(::Roupe::AST::RequiresNode)
-            prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location)
+            prove_formula(locals, clause.formula, scope, "the precondition `#{text_of(clause.formula)}` of `#{method.name}` does not hold", location, node.body.nil?)
           end
         end
       end
@@ -9436,13 +9436,37 @@ module Roupe
         term
       end
 
-      # Reports `message` unless the facts imply the formula
-      private def prove_formula(locals, node, scope, message, location)
+      # Reports `message` unless the facts imply the formula. `tolerant` is whether the formula is of a method without a
+      # body, whose products of two parameters are not errors where it is declared.
+      private def prove_formula(locals, node, scope, message, location, tolerant = false)
         labels = ::Roupe::Shared::Table.new()
-        term = translate(node, scope, labels, false)
+        term = read_formula(node, scope, labels, message, location, tolerant)
         if term
           @verifier.report(@verifier.prove(locals.facts, term, labels), message, location, labels)
         end
+      end
+
+      # The term of a formula that is to be proved. One that is not read is not proved, so its errors are reported: they
+      # are those of the formula where it is written, which are reported once, or, where the formula has none there,
+      # the error is that of the proof.
+      private def read_formula(node, scope, labels, message, location, tolerant)
+        count = @diagnostics.size
+        called = scope.with(called: true)
+        term = @verifier.formula(node, called, labels)
+        if @diagnostics.size == count
+          return term
+        end
+        errors = @diagnostics.truncate(count).freeze
+        first = errors.first
+        if tolerant && first
+          @verifier.check_declared_formula(node, called)
+          if @diagnostics.truncate(count).empty?
+            error("#{message}: #{first.message}", location)
+            return nil
+          end
+        end
+        errors.each { |found| error(found.message, found.location) }
+        nil
       end
 
       # Reports `message` unless the facts where the method leaves imply the formula of the two states. What the formula
@@ -9450,7 +9474,7 @@ module Roupe
       # it, is not known: the message says it.
       private def prove_left(frame, left, node, scope, message, location)
         labels = ::Roupe::Shared::Table.new()
-        term = translate(node, scope, labels, false)
+        term = read_formula(node, scope, labels, message, location, false)
         if term
           answer = @verifier.prove(left.facts, term, labels)
           reads = answer.status == :unsat ? ([].freeze) : @verifier.unknown_reads(labels)
