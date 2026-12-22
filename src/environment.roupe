@@ -6,7 +6,8 @@ module Roupe
   # not have.
   #
   # A class or a module can be opened in many places, but only one of them is its definition, which has the members:
-  # the superclass, the methods, the instance variables, `mix`, and so on. The others only nest declarations in it.
+  # the superclass, the methods, the instance variables, `mix`, and so on. The others only nest declarations in it,
+  # but those of `extern` that open a class or a module of `extern`, which add methods to it.
   #
   # The definition of a class with a specification is in its `.roupe` file, and the `.roupeb` files that implement it
   # open it with the bodies of its methods. A class that only `.roupeb` files declare is internal: a specification

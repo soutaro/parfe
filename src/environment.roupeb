@@ -278,7 +278,15 @@ module Roupe
           let path = (namespace + [statement.name]).freeze
           let superclass = statement.superclass
           let definition = !superclass.nil? || members?(statement.body)
-          if superclass && !@superclasses.key?(path)
+          # A declaration of `extern` adds to a class that another `extern` defines, whose superclass and mark are
+          # written there
+          let defined = definition && external ? external_definition(path) : nil
+          if superclass && defined
+            @diagnostics << new ::Roupe::Diagnostic(
+              message: "the superclass of `#{path.join("::")}` is written where it is declared, at #{defined.location}",
+              location: superclass.location
+            )
+          elsif superclass && !@superclasses.key?(path)
             @superclasses[path] = new ::Roupe::Environment::Superclass(name: superclass, namespace: namespace)
           end
           declare(path, :class, external, feature, definition, statement.name_location)
@@ -286,6 +294,11 @@ module Roupe
             if @implementation && !@internal.key?(path)
               @diagnostics << new ::Roupe::Diagnostic(
                 message: "`unchecked` is written in the specification of `#{path.join("::")}`",
+                location: statement.name_location
+              )
+            elsif defined
+              @diagnostics << new ::Roupe::Diagnostic(
+                message: "`unchecked` is written where `#{path.join("::")}` is declared, at #{defined.location}",
                 location: statement.name_location
               )
             else
@@ -315,6 +328,12 @@ module Roupe
 
     private pure def members?(body :: AST::StatementsNode) → bool
       body.body.any? { |statement| !::Roupe::Environment.nested?(statement) }
+    end
+
+    # The definition of the class or the module at the path, where it is of `extern`
+    private pure def external_definition(path :: frozen Array⟨Symbol⟩) → Declaration?
+      let existing = @declarations[path]
+      existing && existing.extern && existing.definition && (existing.kind == :class || existing.kind == :module) ? existing : nil
     end
 
     private def declare(path :: frozen Array⟨Symbol⟩, kind :: :class | :constant | :data | :interface | :module, external :: bool, feature :: frozen String?, definition :: bool, location :: Location) → void
@@ -355,9 +374,12 @@ module Roupe
           message: "`#{name}` is declared as a #{existing.kind} at #{existing.location}", location: location
         )
       elsif existing.definition && definition
-        @diagnostics << new ::Roupe::Diagnostic(
-          message: "`#{name}` is already defined at #{existing.location}", location: location
-        )
+        # A declaration of `extern` adds to a class or a module that another `extern` defines
+        unless external && existing.extern && (kind == :class || kind == :module)
+          @diagnostics << new ::Roupe::Diagnostic(
+            message: "`#{name}` is already defined at #{existing.location}", location: location
+          )
+        end
       elsif definition
         @declarations[path] = declaration
       end

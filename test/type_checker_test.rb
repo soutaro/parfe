@@ -5714,6 +5714,139 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # An `extern` that declares a class or a module that another `extern` declares, as those of the prelude, adds its
+  # methods to it, with their contracts, which the proofs trust
+  def test_extern_adds_methods
+    assert_errors(
+      ["40:4: the precondition `times > 0` of `beep` does not hold, when times = 0"],
+      <<~ROUPE
+        extern
+          class Array⟨T⟩
+            pure def second → T?
+              ensures size ≥ 2 ⇒ result = elements[1]
+          end
+
+          module Kernel
+            def beep(times :: Integer) → Integer
+              requires times > 0
+              ensures  result = times
+          end
+
+          class Gadget⟨out T⟩
+            def initialize(part :: T) → void
+
+            pure def part → T
+          end
+        end
+
+        extern
+          class Gadget⟨out T⟩
+            pure def self.spare → Integer
+              ensures result = 1
+
+            pure def spin(turns :: Integer) → Integer
+            pure def spin → Integer
+              ensures result = 0
+          end
+        end
+
+        class Pair
+          def self.second_of(xs :: frozen Array⟨Integer⟩) → Integer
+            requires xs.size = 2
+            ensures  result = xs.elements[1]
+            xs.second || 0
+          end
+
+          def self.ring(times :: Integer) → Integer
+            ensures result = times
+            beep(times)
+          end
+
+          def self.turn(gadget :: Gadget⟨Integer⟩) → Integer
+            ensures result = 1
+            gadget.spin + Gadget.spare
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # It writes the type parameters as the class has them, and declares methods that the class does not have, and
+  # nothing else of the class: what the class says of a method is read where the class is declared
+  def test_extern_adds_methods_only
+    assert_errors(
+      [
+        "21:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
+        "25:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
+        "29:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
+        "33:9: `Tools` is declared without type parameters at test.roupe:13:9, and what adds to it writes the same",
+        "38:13: `Gadget#part` is already declared at test.roupe:5:13",
+        "39:18: `Gadget.build` is already declared at test.roupe:7:18",
+        "40:13: `Gadget#weight` is already declared at test.roupe:18:13",
+        "41:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
+        "42:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
+        "43:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
+        "44:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it"
+      ],
+      <<~ROUPE
+        extern
+          class Gadget⟨out T⟩
+            def initialize(part :: T) → void
+
+            pure def part → T
+
+            pure def self.build → Gadget⟨Integer⟩
+          end
+
+          interface Turning
+          end
+
+          module Tools
+            pure def self.count → Integer
+          end
+
+          class Gadget⟨out T⟩
+            pure def weight → Integer
+          end
+
+          class Gadget⟨T⟩
+            pure def one → Integer
+          end
+
+          class Gadget⟨out T < Integer⟩
+            pure def two → Integer
+          end
+
+          class Gadget
+            pure def three → Integer
+          end
+
+          module Tools⟨T⟩
+            pure def self.four → Integer
+          end
+
+          class Gadget⟨out T⟩
+            pure def part → T
+            pure def self.build → Gadget⟨Integer⟩
+            pure def weight → Integer
+            let @part :: T
+            invariant true
+            mix Tools
+            implements Turning
+            pure def five → Integer
+            LIMIT :: Integer
+          end
+        end
+
+        class Pair
+          def self.five(gadget :: Gadget⟨Integer⟩) → Integer
+            gadget.five + Gadget::LIMIT
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_declarations_in_code
     assert_errors(
       [

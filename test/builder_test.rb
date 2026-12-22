@@ -636,6 +636,108 @@ class BuilderTest < Minitest::Test
     end
   end
 
+  # An `extern` adds methods to a class that another `extern` declares, as a library does to a class of the core.
+  # A call of a method names no constant, so `loader.rb` requires the feature of such an `extern` whatever the
+  # files name
+  def test_extern_adds_to_a_class
+    files = {
+      "roupe.yml" => CONFIG,
+      "extern/shellwords.roupe" => <<~ROUPE,
+        extern "shellwords"
+          class String
+            pure def shellescape → String
+          end
+
+          module Shellwords
+            def self.escape(text :: String) → String
+          end
+        end
+
+        extern
+          module Kernel
+          end
+        end
+      ROUPE
+      "src/report.roupe" => <<~ROUPE,
+        class Report
+          def self.command → String
+        end
+      ROUPE
+      "src/report.roupeb" => <<~ROUPE
+        class Report
+          def self.command
+            "ls " + "a b".shellescape
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      assert_includes ::File.read(::File.join(project.output, "loader.rb")), "\nrequire \"shellwords\"\n"
+      assert_equal "ls a\\ b\n", run_ruby(project, "puts Report.command")
+    end
+  end
+
+  # What a class is, with its superclass and whether its exceptions are checked, is written where it is declared, and
+  # only a class or a module of `extern` is added to
+  def test_extern_adds_to_a_class_of_extern_only
+    files = {
+      "roupe.yml" => CONFIG,
+      "extern/gadget.roupe" => <<~ROUPE,
+        extern
+          class Gadget
+            def spin → Integer
+          end
+
+          class Broken < StandardError
+            def part → Integer
+          end
+
+          interface Turning
+            def turn → Integer
+          end
+        end
+      ROUPE
+      "extern/more.roupe" => <<~ROUPE,
+        extern
+          class Gadget < Object
+            def stop → Integer
+          end
+
+          unchecked class Broken
+            def whole → Integer
+          end
+
+          interface Turning
+            def back → Integer
+          end
+        end
+      ROUPE
+      "src/report.roupe" => <<~ROUPE,
+        class Report
+          def self.command → String
+        end
+      ROUPE
+      "src/report.roupeb" => <<~ROUPE
+        class Report
+          def self.command
+            "ls"
+          end
+        end
+      ROUPE
+    }
+    build(files) do |project, result|
+      assert_equal(
+        [
+          "extern/more.roupe:2:17: the superclass of `Gadget` is written where it is declared, at extern/gadget.roupe:2:8",
+          "extern/more.roupe:6:18: `unchecked` is written where `Broken` is declared, at extern/gadget.roupe:6:8",
+          "extern/more.roupe:10:12: `Turning` is already defined at extern/gadget.roupe:10:12"
+        ],
+        result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      )
+    end
+  end
+
   # The prelude declares libraries of Ruby's standard library, which `loader.rb` requires where a program uses them
   def test_libraries_of_the_prelude
     files = {

@@ -226,8 +226,46 @@ module Roupe
       end
       let loader = ::File.join(@project.output, ::Roupe::Builder::LOADER).freeze
       ::FileUtils.mkdir_p(@project.output)
-      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units.fetch(index).output }))
+      let required = (features + adding_features(loaded.programs, environment)).uniq.sort
+      ::File.write(loader, loader_source(required, order.map { |index| units.fetch(index).output }))
       new ::Roupe::Builder::Result(files: files + [loader], diagnostics: [])
+    end
+
+    # The features of the `extern` declarations that add methods to a class or a module of another feature, or of the
+    # core: a call of a method names no constant, so the loader requires them whatever the files name
+    private def adding_features(programs :: frozen Array⟨AST::ProgramNode⟩, environment :: Environment) → Array⟨frozen String⟩
+      let found = new Array⟨frozen String⟩()
+      programs.each { |program| collect_adding(program.statements, [], nil, environment, found) }
+      found
+    end
+
+    private def collect_adding(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, feature :: frozen String?, environment :: Environment, found :: Array⟨frozen String⟩) → void
+      modifies found
+      decreases statements
+      statements.body.each do |statement|
+        case statement
+        when ::Roupe::AST::ExternNode
+          collect_adding(statement.statements, namespace, statement.feature, environment, found)
+        when ::Roupe::AST::ClassNode
+          let path = (namespace + [statement.name]).freeze
+          if feature && adds?(path, statement.body, feature, environment)
+            found << feature
+          end
+          collect_adding(statement.body, path, feature, environment, found)
+        when ::Roupe::AST::ModuleNode
+          let path = (namespace + [statement.name]).freeze
+          if feature && adds?(path, statement.body, feature, environment)
+            found << feature
+          end
+          collect_adding(statement.body, path, feature, environment, found)
+        end
+      end
+    end
+
+    # Whether the body has members of the class or the module at the path, which is declared with another feature
+    private pure def adds?(path :: frozen Array⟨Symbol⟩, body :: AST::StatementsNode, feature :: frozen String, environment :: Environment) → bool
+      let declaration = environment.declaration(path)
+      !declaration.nil? && declaration.feature != feature && body.body.any? { |member| !::Roupe::Environment.nested?(member) }
     end
 
     private def files(directory :: view String, suffix :: view String) → fresh Array⟨String⟩
