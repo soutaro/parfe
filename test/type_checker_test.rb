@@ -79,8 +79,8 @@ class TypeCheckerTest < Minitest::Test
       "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
       "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
-      "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -15922, step = -15922, sum_to(step) = 0",
-      "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -53547",
+      "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
+      "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
       "27:12: `@missing` is not declared in the class",
       "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
       "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
@@ -10658,7 +10658,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures
     assert_errors(
       [
-        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 25909, n = 31762, total = 25909, sum_to(i) = 25908",
+        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 1, n = 9726, total = 2, sum_to(i) = 1",
         "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
         "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
@@ -10741,7 +10741,7 @@ class TypeCheckerTest < Minitest::Test
   # What a measure of sequences is of the sequences written with parts, by its term of the parts
   def test_recursive_measures_of_sequences
     assert_errors(
-      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 126501, total(entries) = 0"],
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 11494, total(entries) = 0"],
       <<~ROUPE
         data Entry(amount :: Integer, memo :: String)
         end
@@ -10769,7 +10769,7 @@ class TypeCheckerTest < Minitest::Test
   # each call, as the rest of the term is
   def test_recursive_measures_with_quantifiers_of_ranges
     assert_errors(
-      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 44364, s[1] = 44363"],
+      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 11650, s[1] = 0"],
       <<~ROUPE
         # The elements of `s` from `i` are each at most those after it
         measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
@@ -10888,11 +10888,11 @@ class TypeCheckerTest < Minitest::Test
   def test_lemmas
     assert_errors(
       [
-        "16:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1",
-        "29:4: cannot prove `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1",
+        "16:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
+        "29:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
         "33:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1",
         "38:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
-        "45:4: cannot prove `sum_to(n) ≥ 0`, when n = 1144, sum_to(n) = -1"
+        "45:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"
       ],
       <<~ROUPE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
@@ -11135,7 +11135,7 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_proofs
     assert_errors(
       [
-        "12:4: cannot prove `sum_to(n) ≥ n`, when n = 20539, sum_to(n) = 20538",
+        "12:4: cannot prove `sum_to(n) ≥ n`, when n = 28883, sum_to(n) = 28882",
         "17:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
         "31:18: `refined` takes 1 argument",
         "32:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
@@ -13636,7 +13636,7 @@ class TypeCheckerTest < Minitest::Test
         "45:12: the preconditions of `unshown` do not show that `means(d, a, n)` has a value, whose derivation `decreases` is, when means(d, a, n) = nil",
         "47:4: `decreases means(d, a, n)` of `unshown` does not decrease at `by unshown(d, a, a[n])`",
         "49:2: cannot prove `n ∈ d`",
-        "71:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = 1",
+        "71:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = nil",
         "77:2: this rule and the one on line 76 can give `overlapping` two values of the same arguments",
         "79:39: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
         "83:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
@@ -13859,8 +13859,8 @@ class TypeCheckerTest < Minitest::Test
   def test_induction_on_derivations
     assert_errors(
       [
-        "54:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 8855, even(n) = true",
-        "59:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 2437, even(n) = false",
+        "54:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 5853, even(n) = true",
+        "59:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 8365, even(n) = false",
         "60:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
         "68:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
         "78:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
@@ -18430,14 +18430,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 16",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 15",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 9",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 11",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"

@@ -27,6 +27,7 @@ module Roupe
     # So `:unsat` for what is written is `:unsat` for the assertions, and `:sat` can be for what is not written.
     class Quantifiers
       let @values :: Values
+      let @rounds :: Integer
       let @atoms :: own Hash⟨SMT::Quantifier, frozen String⟩
       let @sides :: own Hash⟨SMT::Quantifier, frozen Array⟨bool⟩⟩
       let @universals :: own Array⟨Universal⟩
@@ -56,8 +57,10 @@ module Roupe
       data Universal(atom :: SMT::term, quantifier :: SMT::Quantifier, holds :: bool)
       end
 
-      def initialize(values :: Values) → void
+      # `rounds` are the times that the quantifiers are written for the indexes and the members
+      def initialize(values :: Values, rounds = ROUNDS :: Integer) → void
         @values = values
+        @rounds = rounds
         # The names that stand for the quantifiers
         @atoms = new Hash()
         # Whether each quantifier is written where it holds, and where it does not
@@ -86,6 +89,12 @@ module Roupe
       # SMT-LIB: the new one and the one it is written for
       attr_reader :origins
 
+      # Whether the assertions have no quantifier that says something of every index or member, for which more rounds
+      # can write more
+      pure def whole? → bool
+        @universals.empty?
+      end
+
       # The assertions without quantifiers. `unfolding`, a `Recursions::Unfolding`, gives the assertions to write with
       # what is written for an index or a member.
       def expand(assertions :: view Array⟨SMT::term⟩, unfolding = nil :: Recursions::Unfolding?) → fresh Array⟨SMT::term⟩
@@ -101,7 +110,7 @@ module Roupe
         @pending.clear
         @pending.concat(assertions)
         var round = 0
-        let rounds = ROUNDS
+        let rounds = @rounds
         var fuel = FUEL
         var continue = true
         # The rounds after the last one that instantiates the quantifiers write what is pending, and add nothing

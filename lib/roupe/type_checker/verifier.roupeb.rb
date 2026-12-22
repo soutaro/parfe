@@ -4425,8 +4425,24 @@ module Roupe
 
       # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
       # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
-      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums
-      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(assertions:, wanted:, shown:, sums:) = super(assertions: assertions.freeze, wanted: wanted.freeze, shown: shown.freeze, sums: sums.freeze)
+      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums. `whole` is whether a query
+      # of more rounds is the same.
+      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums, :whole); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(assertions:, wanted:, shown:, sums:, whole:) = super(assertions: assertions.freeze, wanted: wanted.freeze, shown: shown.freeze, sums: sums.freeze, whole: whole)
+
+
+
+
+
+
+      end
+
+      # The commands of a query, the terms whose values it asks for, with their texts, and its constants
+      ::Roupe::TypeChecker::Verifier::Written = ::Data.define(:commands, :queried, :asked, :constants); class ::Roupe::TypeChecker::Verifier::Written; def initialize(commands:, queried:, asked:, constants:) = super(commands: commands.freeze, queried: queried.freeze, asked: asked.freeze, constants: constants.freeze)
+
+
+
+
+
       end
 
       # The names of the values in the assertions of a query, the applications in them, and the facts of their types
@@ -4456,11 +4472,37 @@ module Roupe
 
       end
 
-      # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
-      # names, the facts of their types, and the facts of the classes
+      # Whether the assertions can hold, with the values of the terms asked where they can. The quantifiers and the
+      # measures are written for the terms of the query first, and not for those that this writes: most proofs need no
+      # more, and all the rounds can write ten times as many assertions. Where Z3 does not find soon that the first ones
+      # cannot hold, which says that all of them cannot, it is asked again with all the rounds.
       private def query(given, asked)
 
-        prepared = prepared_query(given, asked)
+        count = @values.count
+        shallow = prepared_query(given, asked, true)
+        if shallow.whole
+          return answered(shallow)
+        end
+        if @solver.refutes?(written_query(shallow).commands)
+          return ::Roupe::TypeChecker::SMT::Answer.new(status: :unsat, values: {}.freeze, message: nil)
+        end
+        @values.forget_after(count)
+        answered(prepared_query(given, asked, false))
+      end
+
+      # What Z3 answers for the query
+      private def answered(prepared)
+
+        written = written_query(prepared)
+        quoted = written.constants.map { |name| ::Roupe::TypeChecker::SMT.quote(name).dup.freeze }
+        answer = @solver.check(written.commands, written.asked + quoted)
+        with_values(answer, prepared, written.queried, written.asked, written.constants)
+      end
+
+      # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
+      # names, the facts of their types, and the facts of the classes
+      private def written_query(prepared)
+
         typing = query_types(prepared.assertions)
         theories = theory_facts(prepared, typing)
         declared = query_declarations(prepared, typing, theories)
@@ -4497,25 +4539,24 @@ module Roupe
           commands << "(assert #{::Roupe::TypeChecker::SMT.equality(name, ::Roupe::TypeChecker::SMT.text(::Roupe::TypeChecker::SMT.apply("text.of".freeze, [name].freeze)))})"
         end
         commands.concat(asserted)
-        quoted = constants.map { |name| ::Roupe::TypeChecker::SMT.quote(name).dup.freeze }
-        answer = @solver.check(commands, asked_texts + quoted)
-        answered(answer, prepared, queried, asked_texts, constants)
+        ::Roupe::TypeChecker::Verifier::Written.new(commands: commands, queried: queried, asked: asked_texts, constants: constants)
       end
 
       # The query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written, and
-      # the fields of the objects expanded
-      private def prepared_query(given, asked)
+      # the fields of the objects expanded. The quantifiers and the measures are written once, where it is `shallow`,
+      # and not for what this writes.
+      private def prepared_query(given, asked, shallow)
 
         wanted = asked.dup.freeze
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
         # they are written for
-        quantifiers = ::Roupe::TypeChecker::Quantifiers.new(@values)
+        quantifiers = ::Roupe::TypeChecker::Quantifiers.new(@values, shallow ? 1 : ::Roupe::TypeChecker::Quantifiers::ROUNDS)
         # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
         # shown are of the functions
         sums = ::Roupe::TypeChecker::Sums.new()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
-        recursion = @recursions.expand(given + quantified_refinements(given), @ending)
+        recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Roupe::TypeChecker::Recursions::ROUNDS)
         stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
@@ -4563,7 +4604,7 @@ module Roupe
         # changes no answer, as its observers can be any values that they say
         expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
         expanded += data_facts(expanded)
-        ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
+        ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?)
       end
 
       # The facts of the refinements with quantifiers or sums of the types of the values that the assertions name, which
@@ -4822,7 +4863,7 @@ module Roupe
       end
 
       # The answer with the values of the terms as the query asks them
-      private def answered(answer, prepared, queried, asked_texts, constants); queried.freeze
+      private def with_values(answer, prepared, queried, asked_texts, constants); queried.freeze
         wanted = prepared.wanted
         shown = prepared.shown
         # The values are of the terms as they are written here, with the predicates of the classes, and of the

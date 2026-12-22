@@ -4425,8 +4425,24 @@ module Roupe
 
       # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
       # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
-      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums
-      data Prepared(assertions :: frozen Array⟨SMT::term⟩, wanted :: frozen Array⟨SMT::term⟩, shown :: frozen Array⟨SMT::term⟩, sums :: frozen Array⟨frozen String⟩)
+      # `wanted`, the terms that are written for them, `shown`, and the functions of the sums. `whole` is whether a query
+      # of more rounds is the same.
+      data Prepared(
+        assertions :: frozen Array⟨SMT::term⟩,
+        wanted :: frozen Array⟨SMT::term⟩,
+        shown :: frozen Array⟨SMT::term⟩,
+        sums :: frozen Array⟨frozen String⟩,
+        whole :: bool
+      )
+      end
+
+      # The commands of a query, the terms whose values it asks for, with their texts, and its constants
+      data Written(
+        commands :: frozen Array⟨view String⟩,
+        queried :: frozen Array⟨SMT::term⟩,
+        asked :: frozen Array⟨frozen String⟩,
+        constants :: frozen Array⟨frozen String⟩
+      )
       end
 
       # The names of the values in the assertions of a query, the applications in them, and the facts of their types
@@ -4456,11 +4472,37 @@ module Roupe
       )
       end
 
-      # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
-      # names, the facts of their types, and the facts of the classes
+      # Whether the assertions can hold, with the values of the terms asked where they can. The quantifiers and the
+      # measures are written for the terms of the query first, and not for those that this writes: most proofs need no
+      # more, and all the rounds can write ten times as many assertions. Where Z3 does not find soon that the first ones
+      # cannot hold, which says that all of them cannot, it is asked again with all the rounds.
       private def query(given :: view Array⟨SMT::term⟩, asked :: view Array⟨SMT::term⟩) → SMT::Answer
         modifies self
-        let prepared = prepared_query(given, asked)
+        let count = @values.count
+        let shallow = prepared_query(given, asked, true)
+        if shallow.whole
+          return answered(shallow)
+        end
+        if @solver.refutes?(written_query(shallow).commands)
+          return new SMT::Answer(status: :unsat, values: {}, message: nil)
+        end
+        @values.forget_after(count)
+        answered(prepared_query(given, asked, false))
+      end
+
+      # What Z3 answers for the query
+      private def answered(prepared :: Prepared) → SMT::Answer
+        modifies self
+        let written = written_query(prepared)
+        let quoted = written.constants.map { |name| SMT.quote(name).dup.freeze }
+        let answer = @solver.check(written.commands, written.asked + quoted)
+        with_values(answer, prepared, written.queried, written.asked, written.constants)
+      end
+
+      # The assertions with the facts of the versions of the fields for the objects in them, the declarations of the
+      # names, the facts of their types, and the facts of the classes
+      private def written_query(prepared :: Prepared) → Written
+        modifies self
         let typing = query_types(prepared.assertions)
         let theories = theory_facts(prepared, typing)
         let declared = query_declarations(prepared, typing, theories)
@@ -4497,25 +4539,24 @@ module Roupe
           commands << "(assert #{SMT.equality(name, SMT.text(SMT.apply("text.of", [name])))})"
         end
         commands.concat(asserted)
-        let quoted = constants.map { |name| SMT.quote(name).dup.freeze }
-        let answer = @solver.check(commands, asked_texts + quoted)
-        answered(answer, prepared, queried, asked_texts, constants)
+        new Written(commands: commands, queried: queried, asked: asked_texts, constants: constants)
       end
 
       # The query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written, and
-      # the fields of the objects expanded
-      private def prepared_query(given :: view Array⟨SMT::term⟩, asked :: view Array⟨SMT::term⟩) → Prepared
+      # the fields of the objects expanded. The quantifiers and the measures are written once, where it is `shallow`,
+      # and not for what this writes.
+      private def prepared_query(given :: view Array⟨SMT::term⟩, asked :: view Array⟨SMT::term⟩, shallow :: bool) → Prepared
         modifies self
         var wanted = asked.dup.freeze
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
         # they are written for
-        let quantifiers = new Quantifiers(@values)
+        let quantifiers = new Quantifiers(@values, shallow ? 1 : Quantifiers::ROUNDS)
         # The sums are functions of their sequences, with what they are of the sequences of the query, and the values
         # shown are of the functions
         let sums = new Sums()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
-        let recursion = @recursions.expand(given + quantified_refinements(given), @ending)
+        let recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : Recursions::ROUNDS)
         let stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
@@ -4563,7 +4604,7 @@ module Roupe
         # changes no answer, as its observers can be any values that they say
         var expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
         expanded += data_facts(expanded)
-        new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions)
+        new Prepared(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?)
       end
 
       # The facts of the refinements with quantifiers or sums of the types of the values that the assertions name, which
@@ -4822,7 +4863,7 @@ module Roupe
       end
 
       # The answer with the values of the terms as the query asks them
-      private pure def answered(answer :: SMT::Answer, prepared :: Prepared, queried :: frozen Array⟨SMT::term⟩, asked_texts :: view Array⟨frozen String⟩, constants :: view Array⟨frozen String⟩) → SMT::Answer
+      private pure def with_values(answer :: SMT::Answer, prepared :: Prepared, queried :: frozen Array⟨SMT::term⟩, asked_texts :: view Array⟨frozen String⟩, constants :: view Array⟨frozen String⟩) → SMT::Answer
         let wanted = prepared.wanted
         let shown = prepared.shown
         # The values are of the terms as they are written here, with the predicates of the classes, and of the
