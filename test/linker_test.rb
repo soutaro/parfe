@@ -793,6 +793,15 @@ class LinkerTest < Minitest::Test
       ["src/box.roupe:4:14: `Box::small` is internal to the implementation, and a specification cannot name it"],
       check({ "box.roupe" => specification, "box.roupeb" => shadowing })
     )
+    # So does the type of the variable of `∀`
+    quantified = specification.sub("  def get → small\n", "  def get → small\n    ensures ∀ x :: large ∈ [result]. x ≤ 10\n")
+    assert_equal(
+      [
+        "src/box.roupe:5:21: `Box::large` is internal to the implementation, and a specification cannot name it",
+        "src/box.roupe:5:21: `x` is `Box::large`, and the elements of `[result]` are `small`"
+      ],
+      check({ "box.roupe" => quantified, "box.roupeb" => implementation })
+    )
     assert_equal(
       ["src/box.roupeb:1:0: `small` is already declared"],
       check({ "box.roupe" => specification, "box.roupeb" => "type small = Integer\n\n" + implementation })

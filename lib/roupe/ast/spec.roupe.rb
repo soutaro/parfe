@@ -19,8 +19,9 @@ module Roupe
       ::Roupe::AST::Spec::Sum = ::Data.define(:binders, :body, :location); class ::Roupe::AST::Spec::Sum; def initialize(binders:, body:, location:) = super(binders: binders.freeze, body: body, location: location)
       end
 
-      # `i ∈ 0...xs.size`. `domain` is a `Range`, or a term of a set.
-      ::Roupe::AST::Spec::Binder = ::Data.define(:name, :name_location, :domain, :location); class ::Roupe::AST::Spec::Binder
+      # `i ∈ 0...xs.size` and `x :: Integer ∈ s`. `type` is the type that is written, or nil, and `domain` is a `Range`,
+      # or a term of a sequence, a set, or a map.
+      ::Roupe::AST::Spec::Binder = ::Data.define(:name, :name_location, :type, :domain, :location); class ::Roupe::AST::Spec::Binder; def initialize(name:, name_location:, type: nil, domain:, location:) = super(name: name, name_location: name_location, type: type, domain: domain, location: location)
       end
 
       # `0...xs.size` in a binder

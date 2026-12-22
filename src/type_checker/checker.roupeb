@@ -8072,7 +8072,7 @@ module Roupe
             # A method of a class that inherits the class of the receiver reads its object as one of its own class
             let object = owner && !candidate.singleton && !(method && candidate.node.equal?(method.node)) ? receiver.with(type: owner.self_type) : receiver
             let parameters = parameter_bounds(candidate, arguments, before, values)
-            let scope = new SpecScope(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: candidate.type_context, narrowed: {})
+            let scope = new SpecScope(variables: parameters, receiver: object, state: state, post: nil, result: nil, type_context: candidate.type_context, narrowed: {}, called: true)
             # The values shown are of the method that calls
             let labels = decreasing.labels
             let count = @diagnostics.size
@@ -8235,7 +8235,7 @@ module Roupe
         end
         let scope = new SpecScope(
           variables: parameter_bounds(method, arguments, before, values), receiver: receiver, state: state, post: nil, result: nil,
-          type_context: type_context, narrowed: {}
+          type_context: type_context, narrowed: {}, called: true
         )
         clauses.each do |clause|
           let clause_type = clause.type
@@ -8281,7 +8281,7 @@ module Roupe
         let receiver = new Bound(term: kept_receiver.bound.term, type: receiver_type)
         let scope = new SpecScope(
           variables: parameter_bounds(method, arguments, locals, values), receiver: receiver, state: locals, post: nil, result: nil,
-          type_context: type_context, narrowed: {}
+          type_context: type_context, narrowed: {}, called: true
         )
         let given = new Hash⟨Integer, Given⟩()
         clause.targets.each_with_index do |target, index|
@@ -9413,10 +9413,10 @@ module Roupe
       end
 
       # The term of a formula. With `report`, its errors are reported, and without it, a formula with errors is nil:
-      # its errors are reported where it is read first.
+      # its errors are reported where it is read first, and it can be one that is read for a call.
       private def translate(node :: AST::Spec::node, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, report :: bool) → SMT::term?
         let count = @diagnostics.size
-        let term = @verifier.formula(node, scope, labels)
+        let term = @verifier.formula(node, report ? scope : scope.with(called: true), labels)
         if !report && @diagnostics.size > count
           @diagnostics.truncate(count)
           return nil
@@ -9428,7 +9428,7 @@ module Roupe
       # strings that the block of the call gives. A formula with errors is nil, as they are reported where it is declared.
       private def translate_given(node :: AST::Spec::node, scope :: SpecScope) → SMT::term?
         let count = @diagnostics.size
-        let term = @verifier.given_formula(node, scope, new Shared::Table⟨frozen String, SMT::term⟩())
+        let term = @verifier.given_formula(node, scope.with(called: true), new Shared::Table⟨frozen String, SMT::term⟩())
         if @diagnostics.size > count
           @diagnostics.truncate(count)
           return nil
