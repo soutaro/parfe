@@ -13811,7 +13811,7 @@ class TypeCheckerTest < Minitest::Test
   def test_least_functions_that_call_each_other
     assert_errors(
       [
-        "29:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`, when means(d, a, Name([], :C), []) = nil",
+        "29:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
         "46:2: this rule and the one on line 45 can give `first` two values of the same arguments"
       ],
       <<~ROUPE
@@ -14325,6 +14325,41 @@ class TypeCheckerTest < Minitest::Test
         end
       ROUPE
     )
+  end
+
+  def test_values_of_data_written_under_conditions
+    # A value that a formula writes where a condition narrows its field is of the type of the field there only: `x` of
+    # `Box(x)` is an integer where `x is Integer` holds, and not where the method returns for a symbol
+    assert_errors [
+      "7:4: the postcondition `(x is Integer ⇒ Box(x).value = x) ∧ result = 1` of `narrowed` does not hold, when result = 2",
+      "12:4: the postcondition `(x ≠ nil ⇒ Box(x).value = x) ∧ result = 1` of `present` does not hold, when x = nil, Box(x).value = nil, result = 2",
+      "17:4: the postcondition `(if x is Integer then Box(x).value = x else true) ∧ result = 1` of `branched` does not hold, when result = 2"
+    ], <<~ROUPE
+      data Box(value :: Integer)
+      end
+
+      class Probe
+        def narrowed(x :: Integer | Symbol) → Integer
+          ensures (x is Integer ⇒ Box(x).value = x) ∧ result = 1
+          x.is_a?(Integer) ? 1 : 2
+        end
+
+        def present(x :: Integer?) → Integer
+          ensures (x ≠ nil ⇒ Box(x).value = x) ∧ result = 1
+          x ? 1 : 2
+        end
+
+        def branched(x :: Integer | Symbol) → Integer
+          ensures (if x is Integer then Box(x).value = x else true) ∧ result = 1
+          x.is_a?(Integer) ? 1 : 2
+        end
+
+        def written(x :: Integer | Symbol) → Integer
+          ensures (x is Integer ⇒ Box(x).value + 1 > x) ∧ result = 1
+          1
+        end
+      end
+    ROUPE
   end
 
   def test_values_of_data_that_are_not_written
