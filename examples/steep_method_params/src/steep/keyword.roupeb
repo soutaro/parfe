@@ -1,0 +1,130 @@
+module Steep
+  module Keyword
+    def self.build(method_type, definition)
+      let left = rest_of(method_type, definition)
+      new MethodParams(
+        method_type: method_type,
+        definition: definition,
+        params: params(method_type, definition),
+        rest: left,
+        arity_error: missing?(method_type, definition)
+      )
+    end
+
+    # What the loop of `params` keeps: `params` are the parameters of the first `n` of `keys`
+    measure typed_params(p :: Params, q :: Params, params :: map⟨Symbol, Param⟩) → bool ≜
+      ∀ x ∈ params. x ∈ q.keywords.entries ∧ typed_param(p, q, x, params[x])
+
+    lemma typed_params_next(p :: Params, q :: Params, params :: map⟨Symbol, Param⟩, x :: Symbol, param :: Param)
+      requires typed_params(p, q, params) ∧ x ∈ q.keywords.entries ∧ typed_param(p, q, x, param)
+      ensures  typed_params(p, q, params + {x => param})
+    end
+
+    # The parameters of the keywords of the `def`
+    private pure def self.params(
+      method_type :: Params,
+      definition :: Params
+    ) → fresh Hash⟨Symbol, Param⟩
+      ensures ∀ x ∈ definition.keywords.entries. x ∈ result.entries
+      ensures typed_params(method_type, definition, result.entries)
+      let params = new Hash⟨Symbol, Param⟩
+      let keys = definition.keywords.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ j ∈ 0...i.
+          keys.elements[j] ∈ definition.keywords.entries ⇒ keys.elements[j] ∈ params.entries
+        invariant typed_params(method_type, definition, params.entries)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let entry = definition.keywords[x]
+        unless entry.nil?
+          let param = param(method_type, x, entry)
+          assert typed_params(method_type, definition, params.entries + {x => param})
+            by typed_params_next(method_type, definition, params.entries, x, param)
+          params[x] = param
+        end
+        i += 1
+      end
+      params
+    end
+
+    # The parameter of the keyword `x`, `entry`, of the `def`
+    private pure def self.param(method_type :: Params, x :: Symbol, entry :: Entry) → Param
+      ensures result.name = entry.value ∧
+        result.types.elements = (if value(method_type, x) = nil
+          then ∅
+          else {value(method_type, x)}) ∧
+        (result.error ⇔
+          x ∉ method_type.keywords.entries ∨
+            ¬(method_type.keywords.entries[x].optional ⇔ entry.optional))
+      let types = new Set⟨Symbol⟩
+      let declared = method_type.keywords[x]
+      let rest = method_type.rest
+      if declared
+        types << declared.value
+        let error = declared.optional ? !entry.optional : entry.optional
+        new Param(name: entry.value, types: types, error: error)
+      else
+        types << rest if rest
+        new Param(name: entry.value, types: types, error: true)
+      end
+    end
+
+    # The rest parameter of the `def`, or nil where it has none
+    private pure def self.rest_of(method_type :: Params, definition :: Params) → Param?
+      ensures if definition.rest = nil
+        then result = nil
+        else result ≠ nil ∧
+          result.name = definition.rest ∧
+          (result.error ⇔ method_type.rest = nil) ∧
+          rest_types(method_type, definition, result.types.elements)
+      let name = definition.rest
+      return nil if name.nil?
+      let types = new Set⟨Symbol⟩
+      let rest = method_type.rest
+      types << rest if rest
+      let keys = method_type.keywords.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant method_type.rest ≠ nil ⇒ method_type.rest ∈ types.elements
+        invariant ∀ j ∈ 0...i.
+          keys.elements[j] ∈ method_type.keywords.entries ∧
+            keys.elements[j] ∉ definition.keywords.entries ⇒
+            method_type.keywords.entries[keys.elements[j]].value ∈ types.elements
+        invariant ∀ t ∈ types.elements.
+          t = method_type.rest ∨
+            (∃ x ∈ method_type.keywords.entries.
+              x ∉ definition.keywords.entries ∧ method_type.keywords.entries[x].value = t)
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        let entry = method_type.keywords[x]
+        types << entry.value if entry && definition.keywords[x].nil?
+        i += 1
+      end
+      new Param(name: name, types: types, error: rest.nil?)
+    end
+
+    # The method type has a parameter that the `def` has not
+    private pure def self.missing?(method_type :: Params, definition :: Params) → bool
+      ensures result ⇔
+        method_type.rest ≠ nil ∧ definition.rest = nil ∨
+          (∃ x ∈ method_type.keywords.entries. x ∉ definition.keywords.entries)
+      return true if !method_type.rest.nil? && definition.rest.nil?
+      let keys = method_type.keywords.keys
+      var i = 0
+      while i < keys.size
+        invariant 0 ≤ i ≤ keys.size
+        invariant ∀ j ∈ 0...i.
+          keys.elements[j] ∈ method_type.keywords.entries ⇒
+            keys.elements[j] ∈ definition.keywords.entries
+        decreases keys.size - i
+        let x = keys.fetch(i)
+        return true if !method_type.keywords[x].nil? && definition.keywords[x].nil?
+        i += 1
+      end
+      false
+    end
+  end
+end

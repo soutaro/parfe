@@ -1,0 +1,275 @@
+module Steep
+  module Positional
+    lemma given(p :: Params, q :: Params, b :: Integer, a :: Integer, k :: Integer, j :: Integer)
+      requires gives(p, k, b, a) ∧ gives(q, j, b, a)
+      ensures  reaches(p, k, q, j) ∧ 0 ≤ k < p.list.size ∧ 0 ≤ j < q.list.size
+    end
+
+    lemma typed(p, b, a, k, j)
+      let q = p.method_type
+      assert reaches(q, k, p.definition, j) ∧ 0 ≤ k < q.list.size ∧ 0 ≤ j < p.definition.list.size
+        by given(q, p.definition, b, a, k, j)
+      assert q.list.elements[k] ∈ types(q, p.definition, j, q.list.size)
+        by joined(q, p.definition, j, q.list.size, k)
+      show q.list.elements[k] ∈ p.params.elements[j].types.elements
+    end
+
+    lemma joined(p :: Params, q :: Params, j :: Integer, n :: Integer, k :: Integer)
+      requires  0 ≤ k < n ∧ joins(p, k, q, j)
+      ensures   p.list.elements[k] ∈ types(p, q, j, n)
+      decreases n
+      if k = n - 1
+        show p.list.elements[k] ∈ types(p, q, j, n)
+      else
+        show p.list.elements[k] ∈ types(p, q, j, n) by joined(p, q, j, n - 1, k)
+      end
+    end
+
+    # The parameters are of the same kinds where there is no error
+    measure same(p :: Params, q :: Params) → bool ≜
+      p.required = q.required ∧
+        p.optional = q.optional ∧
+        p.rest = q.rest ∧
+        p.trailing = q.trailing ∧
+        p.list.size = q.list.size
+
+    lemma same_kinds(p :: Params, q :: Params, params :: seq⟨Param⟩)
+      requires p.required ≤ q.required ∧
+        p.optional ≤ q.optional ∧
+        p.rest ≤ q.rest ∧
+        p.trailing ≤ q.trailing
+      requires params.size = q.list.size ∧
+        (∀ j ∈ 0...q.list.size. ¬params[j].error ∧ matched(p, q, j))
+      ensures  same(p, q)
+      assert q.required > 0 ⇒ ¬params[q.required - 1].error
+      assert q.optional > 0 ⇒ ¬params[q.required + q.optional - 1].error
+      assert q.rest = 1 ⇒ ¬params[q.required + q.optional].error
+      assert q.trailing > 0 ⇒ ¬params[q.list.size - q.trailing].error
+      show same(p, q)
+    end
+
+    lemma no_error(p :: MethodParams)
+      requires ¬p.arity_error ∧ (∀ i ∈ 0...p.params.size. ¬p.params.elements[i].error)
+      ensures  same(p.method_type, p.definition)
+      assert ∀ j ∈ 0...p.definition.list.size.
+        ¬p.params.elements[j].error ∧ matched(p.method_type, p.definition, j)
+      show same(p.method_type, p.definition)
+        by same_kinds(p.method_type, p.definition, p.params.elements)
+    end
+
+    lemma same_joins(p :: Params, q :: Params, k :: Integer, j :: Integer)
+      requires same(p, q) ∧ 0 ≤ k < p.list.size ∧ 0 ≤ j < q.list.size
+      ensures  joins(p, k, q, j) ⇔ k = j
+    end
+
+    # The place of the parameter of `p` that matches the `j`th of `q`
+    measure match(p :: Params, q :: Params, j :: Integer) → Integer ≜
+      if j < q.required + q.optional
+        then j
+        else if j < q.list.size - q.trailing
+          then p.required + p.optional
+          else p.list.size - (q.list.size - j)
+
+    lemma match_joins(p :: Params, q :: Params, j :: Integer)
+      requires 0 ≤ j < q.list.size ∧ matched(p, q, j)
+      ensures  joins(p, match(p, q, j), q, j) ∧ 0 ≤ match(p, q, j) < p.list.size
+    end
+
+    lemma some_type(p :: Params, q :: Params, j :: Integer)
+      requires 0 ≤ j < q.list.size ∧ matched(p, q, j)
+      ensures  types(p, q, j, p.list.size) ≠ ∅
+      let k = match(p, q, j)
+      assert joins(p, k, q, j) ∧ 0 ≤ k < p.list.size by match_joins(p, q, j)
+      assert p.list.elements[k] ∈ types(p, q, j, p.list.size) by joined(p, q, j, p.list.size, k)
+      show types(p, q, j, p.list.size) ≠ ∅
+    end
+
+    lemma typed_or_error(p, j)
+      if p.params.elements[j].error
+        show p.params.elements[j].error
+      else
+        show p.params.elements[j].types.elements ≠ ∅ by some_type(p.method_type, p.definition, j)
+      end
+    end
+
+    lemma exact(p, j)
+      assert same(p.method_type, p.definition) by no_error(p)
+      show p.params.elements[j].types.elements = {p.method_type.list.elements[j]}
+        by same_types(p.method_type, p.definition, j, p.method_type.list.size)
+    end
+
+    lemma same_types(p :: Params, q :: Params, j :: Integer, n :: Integer)
+      requires  same(p, q) ∧ 0 ≤ j < q.list.size ∧ 0 ≤ n ≤ p.list.size
+      ensures   j < n ⇒ types(p, q, j, n) = {p.list.elements[j]}
+      ensures   j ≥ n ⇒ types(p, q, j, n) = ∅
+      decreases n
+      if n = 0
+        show types(p, q, j, n) = ∅ ∧ j ≥ n
+      else
+        assert joins(p, n - 1, q, j) ⇔ n - 1 = j by same_joins(p, q, n - 1, j)
+        assert (j < n - 1 ⇒ types(p, q, j, n - 1) = {p.list.elements[j]}) ∧
+          (j ≥ n - 1 ⇒ types(p, q, j, n - 1) = ∅)
+          by same_types(p, q, j, n - 1)
+        show (j < n ⇒ types(p, q, j, n) = {p.list.elements[j]}) ∧ (j ≥ n ⇒ types(p, q, j, n) = ∅)
+      end
+    end
+
+    lemma accepted(p, n)
+      assert same(p.method_type, p.definition) by no_error(p)
+      show accepts(p.definition, n)
+    end
+
+    # What the loop of `build` keeps: `params` are the first parameters of `q`
+    measure typed_params(p :: Params, q :: Params, params :: seq⟨Param⟩) → bool ≜
+      ∀ j ∈ 0...params.size. typed_param(p, q, j, params[j])
+
+    lemma typed_params_next(p :: Params, q :: Params, params :: seq⟨Param⟩, x :: Param)
+      requires typed_params(p, q, params) ∧ typed_param(p, q, params.size, x)
+      ensures  typed_params(p, q, params + [x])
+    end
+
+    def self.build(method_type, definition)
+      let params = new Array⟨Param⟩
+      var j = 0
+      while j < definition.list.size
+        invariant 0 ≤ j ≤ definition.list.size ∧ params.size = j
+        invariant typed_params(method_type, definition, params.elements)
+        decreases definition.list.size - j
+        let param = param(method_type, definition, j)
+        assert typed_params(method_type, definition, params.elements + [param])
+          by typed_params_next(method_type, definition, params.elements, param)
+        params << param
+        j += 1
+      end
+      new MethodParams(
+        method_type: method_type,
+        definition: definition,
+        params: params,
+        arity_error: fewer?(definition, method_type)
+      )
+    end
+
+    # `p` has fewer parameters of a kind than `q`
+    private pure def self.fewer?(p :: Params, q :: Params) → bool
+      ensures result ⇔
+        p.required < q.required ∨
+          p.optional < q.optional ∨
+          p.rest < q.rest ∨
+          p.trailing < q.trailing
+      return true if p.required < q.required
+      return true if p.optional < q.optional
+      return true if p.rest < q.rest
+      p.trailing < q.trailing
+    end
+
+    # The `j`th parameter of the `def`
+    private pure def self.param(method_type :: Params, definition :: Params, j :: Integer) → Param
+      requires 0 ≤ j < definition.list.size
+      ensures  typed_param(method_type, definition, j, result)
+      let found = new Set⟨Symbol⟩
+      var k = 0
+      while k < method_type.list.size
+        invariant 0 ≤ k ≤ method_type.list.size
+        invariant found.elements = types(method_type, definition, j, k)
+        decreases method_type.list.size - k
+        if reaches?(method_type, k, definition, j) || matches?(method_type, k, definition, j)
+          found << method_type.list.fetch(k)
+        end
+        k += 1
+      end
+      new Param(
+        name: definition.list.fetch(j),
+        types: found,
+        error: !matched?(method_type, definition, j)
+      )
+    end
+
+    private pure def self.reaches?(p :: Params, k :: Integer, q :: Params, j :: Integer) → bool
+      ensures result ⇔ reaches(p, k, q, j)
+      let b = larger(before(p, k), before(q, j))
+      let a = larger(after(p, k), after(q, j))
+      gives?(p, k, b, a) && gives?(q, j, b, a)
+    end
+
+    private pure def self.larger(a :: Integer, b :: Integer) → Integer
+      ensures result = max(a, b)
+      if a < b
+        b
+      else
+        a
+      end
+    end
+
+    private pure def self.before(p :: Params, k :: Integer) → Integer
+      ensures result = before(p, k)
+      if k < p.required + p.optional
+        k
+      elsif k < p.list.size - p.trailing
+        p.required + p.optional
+      else
+        k - p.optional - p.rest
+      end
+    end
+
+    private pure def self.after(p :: Params, k :: Integer) → Integer
+      ensures result = after(p, k)
+      if k < p.required
+        p.required - 1 - k + p.trailing
+      elsif k < p.list.size - p.trailing
+        p.trailing
+      else
+        p.list.size - 1 - k
+      end
+    end
+
+    private pure def self.gives?(p :: Params, k :: Integer, b :: Integer, a :: Integer) → bool
+      ensures result ⇔ gives(p, k, b, a)
+      return false if b < 0 || a < 0
+      return false unless accepts?(p, b + 1 + a)
+      place(p, b, a) == k
+    end
+
+    private pure def self.accepts?(p :: Params, n :: Integer) → bool
+      ensures result ⇔ accepts(p, n)
+      p.required + p.trailing <= n && (p.rest == 1 || n <= p.list.size)
+    end
+
+    private pure def self.place(p :: Params, b :: Integer, a :: Integer) → Integer
+      ensures result = place(p, b, a)
+      if b < p.required
+        b
+      elsif a < p.trailing
+        p.list.size - 1 - a
+      elsif b < p.required + p.optional
+        b
+      else
+        p.required + p.optional
+      end
+    end
+
+    private pure def self.matched?(p :: Params, q :: Params, j :: Integer) → bool
+      ensures result ⇔ matched(p, q, j)
+      if j < q.required
+        j < p.required
+      elsif j < q.required + q.optional
+        p.required <= j && j < p.required + p.optional
+      elsif j < q.list.size - q.trailing
+        p.rest == 1
+      else
+        q.list.size - j <= p.trailing
+      end
+    end
+
+    private pure def self.matches?(p :: Params, k :: Integer, q :: Params, j :: Integer) → bool
+      ensures result ⇔ matches(p, k, q, j)
+      return false unless matched?(p, q, j)
+      if j < q.required + q.optional
+        k == j
+      elsif j < q.list.size - q.trailing
+        k == p.required + p.optional
+      else
+        p.list.size - k == q.list.size - j
+      end
+    end
+  end
+end

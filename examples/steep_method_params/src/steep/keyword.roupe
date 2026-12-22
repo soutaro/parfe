@@ -1,0 +1,98 @@
+module Steep
+  module Keyword
+    # A keyword of a method type, with its type, or of a `def`, with the name of its variable
+    data Entry(value :: Symbol, optional :: bool)
+    end
+
+    # The keyword parameters of a method type or of a `def`: `(a: Integer, ?b: String, **Symbol)`, and
+    # `def f(a:, b: "", **c)`
+    data Params(keywords :: frozen Hash⟨Symbol, Entry⟩, rest :: Symbol?)
+    end
+
+    # The keyword parameters of a `def` with the types that a method type gives them, and whether it is an error of the
+    # `def`, as the method type has a parameter that the `def` has not
+    data MethodParams(
+      method_type :: Params,
+      definition :: Params,
+      params :: frozen Hash⟨Symbol, Param⟩,
+      rest :: Param?,
+      arity_error :: bool
+    )
+      invariant (∀ x ∈ definition.keywords.entries. x ∈ params.entries) ∧
+        (∀ x ∈ params.entries.
+          x ∈ definition.keywords.entries ∧
+            typed_param(method_type, definition, x, params.entries[x]))
+      invariant if definition.rest = nil
+        then rest = nil
+        else rest ≠ nil ∧
+          rest.name = definition.rest ∧
+          (rest.error ⇔ method_type.rest = nil) ∧
+          rest_types(method_type, definition, rest.types.elements)
+      invariant arity_error ⇔
+        method_type.rest ≠ nil ∧ definition.rest = nil ∨
+          (∃ x ∈ method_type.keywords.entries. x ∉ definition.keywords.entries)
+    end
+
+    # A call with the keywords `names` has those that it needs, and no other than there are
+    measure accepts(p :: Params, names :: set⟨Symbol⟩) → bool ≜
+      (∀ x ∈ p.keywords.entries. p.keywords.entries[x].optional ∨ x ∈ names) ∧
+        (p.rest = nil ⇒ (∀ x ∈ names. x ∈ p.keywords.entries))
+
+    # The type of the argument of the keyword `x`, or nil where no call has one
+    measure value(p :: Params, x :: Symbol) → Symbol? ≜
+      if x ∈ p.keywords.entries then p.keywords.entries[x].value else p.rest
+
+    # The `def` receives every call that the method type accepts, where there is no error
+    lemma accepted(p :: MethodParams, names :: set⟨Symbol⟩)
+      requires ¬p.arity_error ∧
+        (∀ x ∈ p.params.entries. ¬p.params.entries[x].error) ∧
+        (p.rest ≠ nil ⇒ ¬p.rest.error)
+      requires accepts(p.method_type, names)
+      ensures  accepts(p.definition, names)
+
+    # An argument that the method type gives a type is of a type of the parameter that receives it
+    lemma typed(p :: MethodParams, names :: set⟨Symbol⟩, x :: Symbol)
+      requires accepts(p.method_type, names) ∧ accepts(p.definition, names) ∧ x ∈ names
+      ensures  x ∈ p.params.entries ⇒ value(p.method_type, x) ∈ p.params.entries[x].types.elements
+      ensures  x ∉ p.params.entries ⇒ p.rest ≠ nil ∧ value(p.method_type, x) ∈ p.rest.types.elements
+
+    # A parameter of the `def` has a type, or is an error
+    lemma typed_or_error(p :: MethodParams, x :: Symbol)
+      ensures x ∈ p.params.entries ⇒
+        p.params.entries[x].error ∨ p.params.entries[x].types.elements ≠ ∅
+      ensures p.rest ≠ nil ⇒ p.rest.error ∨ p.rest.types.elements ≠ ∅
+
+    # Where there is no error, a parameter has the type of its keyword only, and the rest parameter that of the rest
+    lemma exact(p :: MethodParams, x :: Symbol)
+      requires ¬p.arity_error ∧
+        (∀ y ∈ p.params.entries. ¬p.params.entries[y].error) ∧
+        (p.rest ≠ nil ⇒ ¬p.rest.error)
+      ensures  x ∈ p.params.entries ⇒ p.params.entries[x].types.elements = {value(p.method_type, x)}
+      ensures  p.rest ≠ nil ⇒
+        p.method_type.rest ∈ p.rest.types.elements ∧
+          (∀ t ∈ p.rest.types.elements. t = p.method_type.rest)
+
+    pure def self.build(method_type :: Params, definition :: Params) → MethodParams
+      ensures result.method_type = method_type ∧ result.definition = definition
+
+    # `param` is the parameter of the keyword `x` of `q`
+    measure typed_param(p :: Params, q :: Params, x :: Symbol, param :: Param) → bool ≜
+      param.name = value(q, x) ∧
+        (param.error ⇔ ¬matched(p, q, x)) ∧
+        param.types.elements = (if value(p, x) = nil then ∅ else {value(p, x)})
+
+    # `p` has the keyword `x` of `q`, which is optional in both or in neither
+    measure matched(p :: Params, q :: Params, x :: Symbol) → bool ≜
+      x ∈ q.keywords.entries ∧
+        x ∈ p.keywords.entries ∧
+        (p.keywords.entries[x].optional ⇔ q.keywords.entries[x].optional)
+
+    # `types` are those of the arguments of the keywords that `q` does not have
+    measure rest_types(p :: Params, q :: Params, types :: set⟨Symbol⟩) → bool ≜
+      (p.rest ≠ nil ⇒ p.rest ∈ types) ∧
+        (∀ x ∈ p.keywords.entries. x ∉ q.keywords.entries ⇒ p.keywords.entries[x].value ∈ types) ∧
+        (∀ t ∈ types.
+          t = p.rest ∨
+            (∃ x ∈ p.keywords.entries. x ∉ q.keywords.entries ∧ p.keywords.entries[x].value = t))
+  end
+end

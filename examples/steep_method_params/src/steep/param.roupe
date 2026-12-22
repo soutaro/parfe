@@ -1,0 +1,6 @@
+module Steep
+  # A parameter of a `def`: its name, the types of the arguments that it can receive, whose union is its type, and
+  # whether it is an error, as the method type has no parameter of its kind at its place, or of its name
+  data Param(name :: Symbol, types :: frozen Set⟨Symbol⟩, error :: bool)
+  end
+end

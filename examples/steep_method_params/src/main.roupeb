@@ -1,0 +1,102 @@
+import Steep::{Keyword, Param, Positional}
+
+# The positional parameters of a method type and of a `def`
+data Example(
+  name :: frozen String,
+  method_type :: Positional::Params,
+  definition :: Positional::Params
+)
+end
+
+module Report
+  # The parameters with their types, and the errors
+  pure def self.line(params :: view Array⟨Param⟩, arity_error :: bool) → String
+    let texts = params.map do |param|
+      "#{param.name}: #{param.types.to_a.join(" | ")}#{param.error ? " (error)" : ""}"
+    end
+    "#{texts.join(", ")}#{arity_error ? " (arity error)" : ""}"
+  end
+end
+
+let examples = [
+  # `(*Integer, String) -> void` and `def post(*a, b)`
+  new Example(
+    name: "post",
+    method_type: new Positional::Params(
+      list: [:Integer, :String],
+      required: 0,
+      optional: 0,
+      rest: 1,
+      trailing: 1
+    ),
+    definition: new Positional::Params(
+      list: [:a, :b],
+      required: 0,
+      optional: 0,
+      rest: 1,
+      trailing: 1
+    )
+  ),
+  # `(Integer, ?String, Symbol) -> void` and `def tail(a, b = "")`
+  new Example(
+    name: "tail",
+    method_type: new Positional::Params(
+      list: [:Integer, :String, :Symbol],
+      required: 1,
+      optional: 1,
+      rest: 0,
+      trailing: 1
+    ),
+    definition: new Positional::Params(
+      list: [:a, :b],
+      required: 1,
+      optional: 1,
+      rest: 0,
+      trailing: 0
+    )
+  ),
+  # `(Integer, ?String, ?Symbol) -> void` and `def last(a, b = "", c)`, whose `c` receives the last argument
+  new Example(
+    name: "last",
+    method_type: new Positional::Params(
+      list: [:Integer, :String, :Symbol],
+      required: 1,
+      optional: 2,
+      rest: 0,
+      trailing: 0
+    ),
+    definition: new Positional::Params(
+      list: [:a, :b, :c],
+      required: 1,
+      optional: 1,
+      rest: 0,
+      trailing: 1
+    )
+  )
+]
+examples.each do |example|
+  let typed = Positional.build(example.method_type, example.definition)
+  puts "#{example.name}: #{Report.line(typed.params, typed.arity_error)}"
+end
+
+# `(a: Integer, b: String, ?d: Symbol, **Float) -> void` and `def keywords(a:, b: "", **c)`
+let method_type = new Keyword::Params(
+  keywords: {
+    a: new Keyword::Entry(value: :Integer, optional: false),
+    b: new Keyword::Entry(value: :String, optional: false),
+    d: new Keyword::Entry(value: :Symbol, optional: true)
+  },
+  rest: :Float
+)
+let definition = new Keyword::Params(
+  keywords: {
+    a: new Keyword::Entry(value: :a, optional: false),
+    b: new Keyword::Entry(value: :b, optional: true)
+  },
+  rest: :c
+)
+let typed = Keyword.build(method_type, definition)
+let params = typed.params.values
+let rest = typed.rest
+params << rest if rest
+puts "keywords: #{Report.line(params, typed.arity_error)}"

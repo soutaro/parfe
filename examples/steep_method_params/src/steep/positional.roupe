@@ -1,0 +1,136 @@
+module Steep
+  module Positional
+    # The positional parameters of a method type or of a `def`: the types or the names, in their order, and how many of
+    # them are of each kind, in the order of the kinds: `[:Integer, :String, :Symbol, :Float]` of
+    # `(Integer, ?String, *Symbol, Float)`, and `[:a, :b, :c, :d]` of `def f(a, b = "", *c, d)`, with one of each
+    data Params(
+      list :: frozen Array⟨Symbol⟩,
+      required :: Integer,
+      optional :: Integer,
+      rest :: Integer,
+      trailing :: Integer
+    )
+      invariant required ≥ 0 ∧ optional ≥ 0 ∧ 0 ≤ rest ≤ 1 ∧ trailing ≥ 0
+      invariant list.size = required + optional + rest + trailing
+    end
+
+    # The positional parameters of a `def` with the types that a method type gives them, and whether it is an error of
+    # the `def`, as the method type has more parameters of a kind. What the types are good for, the lemmas say.
+    data MethodParams(
+      method_type :: Params,
+      definition :: Params,
+      params :: frozen Array⟨Param⟩,
+      arity_error :: bool
+    )
+      invariant params.size = definition.list.size ∧
+        (∀ j ∈ 0...definition.list.size.
+          typed_param(method_type, definition, j, params.elements[j]))
+      invariant arity_error ⇔
+        definition.required < method_type.required ∨
+          definition.optional < method_type.optional ∨
+          definition.rest < method_type.rest ∨
+          definition.trailing < method_type.trailing
+    end
+
+    # A call with `n` arguments has the parameters that it needs, and no more than there are
+    measure accepts(p :: Params, n :: Integer) → bool ≜
+      p.required + p.trailing ≤ n ∧ (p.rest = 0 ⇒ n ≤ p.list.size)
+
+    # The parameter that receives the argument that has `b` arguments before it and `a` after it: the first arguments are
+    # of the required parameters, the last are of the trailing ones, and those between are of the optional ones, and then
+    # of the rest parameter
+    measure place(p :: Params, b :: Integer, a :: Integer) → Integer ≜
+      if b < p.required
+        then b
+        else if a < p.trailing
+          then p.list.size - 1 - a
+          else if b < p.required + p.optional then b else p.required + p.optional
+
+    # A call that is accepted gives the `k`th parameter the argument with `b` arguments before it and `a` after it
+    measure gives(p :: Params, k :: Integer, b :: Integer, a :: Integer) → bool ≜
+      b ≥ 0 ∧ a ≥ 0 ∧ accepts(p, b + 1 + a) ∧ place(p, b, a) = k
+
+    # The `def` receives every call that the method type accepts, where there is no error
+    lemma accepted(p :: MethodParams, n :: Integer)
+      requires ¬p.arity_error ∧ (∀ j ∈ 0...p.params.size. ¬p.params.elements[j].error)
+      requires accepts(p.method_type, n)
+      ensures  accepts(p.definition, n)
+
+    # An argument that the method type gives a type and the `def` gives a parameter is of a type of the parameter
+    lemma typed(p :: MethodParams, b :: Integer, a :: Integer, k :: Integer, j :: Integer)
+      requires gives(p.method_type, k, b, a) ∧ gives(p.definition, j, b, a)
+      ensures  p.method_type.list.elements[k] ∈ p.params.elements[j].types.elements
+
+    # A parameter of the `def` has a type, or is an error
+    lemma typed_or_error(p :: MethodParams, j :: Integer)
+      requires 0 ≤ j < p.params.size
+      ensures  p.params.elements[j].error ∨ p.params.elements[j].types.elements ≠ ∅
+
+    # Where there is no error, a parameter has the type at its place only
+    lemma exact(p :: MethodParams, j :: Integer)
+      requires ¬p.arity_error ∧ (∀ i ∈ 0...p.params.size. ¬p.params.elements[i].error)
+      requires 0 ≤ j < p.params.size
+      ensures  p.params.elements[j].types.elements = {p.method_type.list.elements[j]}
+
+    pure def self.build(method_type :: Params, definition :: Params) → MethodParams
+      ensures result.method_type = method_type ∧ result.definition = definition
+
+    # `param` is the `j`th parameter of `q`
+    measure typed_param(p :: Params, q :: Params, j :: Integer, param :: Param) → bool ≜
+      param.name = q.list.elements[j] ∧
+        (param.error ⇔ ¬matched(p, q, j)) ∧
+        param.types.elements = types(p, q, j, p.list.size)
+
+    # The fewest arguments that a call has before one of the `k`th parameter
+    measure before(p :: Params, k :: Integer) → Integer ≜
+      if k < p.required + p.optional
+        then k
+        else if k < p.list.size - p.trailing
+          then p.required + p.optional
+          else k - p.optional - p.rest
+
+    # The fewest arguments that a call has after one of the `k`th parameter
+    measure after(p :: Params, k :: Integer) → Integer ≜
+      if k < p.required
+        then p.required - 1 - k + p.trailing
+        else if k < p.list.size - p.trailing then p.trailing else p.list.size - 1 - k
+
+    measure max(a :: Integer, b :: Integer) → Integer ≜ if a < b then b else a
+
+    # Some call of both gives an argument to the `k`th parameter of `p` and to the `j`th of `q`: the shortest that has as
+    # many arguments before and after it as both need does, where any does, which `typed` says
+    measure reaches(p :: Params, k :: Integer, q :: Params, j :: Integer) → bool ≜
+      gives(p, k, max(before(p, k), before(q, j)), max(after(p, k), after(q, j))) ∧
+        gives(q, j, max(before(p, k), before(q, j)), max(after(p, k), after(q, j)))
+
+    # `p` has a parameter of the kind of the `j`th of `q` at the same place, from the last for the trailing ones
+    measure matched(p :: Params, q :: Params, j :: Integer) → bool ≜
+      if j < q.required
+        then j < p.required
+        else if j < q.required + q.optional
+          then p.required ≤ j < p.required + p.optional
+          else if j < q.list.size - q.trailing then p.rest = 1 else q.list.size - j ≤ p.trailing
+
+    # The `k`th parameter of `p` is that one
+    measure matches(p :: Params, k :: Integer, q :: Params, j :: Integer) → bool ≜
+      matched(p, q, j) ∧
+        (if j < q.required + q.optional
+          then k = j
+          else if j < q.list.size - q.trailing
+            then k = p.required + p.optional
+            else p.list.size - k = q.list.size - j)
+
+    # The types of the first `n` parameters of `p`, but of those only that have an argument of the `j`th of `q` in some call
+    # of both, and of the one that the `j`th matches
+    measure types(p :: Params, q :: Params, j :: Integer, n :: Integer) → set⟨Symbol⟩ ≜
+      if n ≤ 0
+        then ∅
+        else if joins(p, n - 1, q, j)
+          then types(p, q, j, n - 1) ∪ {p.list.elements[n - 1]}
+          else types(p, q, j, n - 1)
+      decreases n
+
+    measure joins(p :: Params, k :: Integer, q :: Params, j :: Integer) → bool ≜
+      reaches(p, k, q, j) ∨ matches(p, k, q, j)
+  end
+end

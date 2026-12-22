@@ -297,6 +297,49 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  # The changes of the files of `examples/steep_method_params/src/steep` that its README marks, by their files
+  STEEP_CHANGES = {
+    "positional.roupeb" => [
+      Change.new(
+        name: "build leaves out the last parameter",
+        from: "while j < definition.list.size\n",
+        to: "while j < definition.list.size - 1\n",
+        error: "the invariant `params.size = definition.list.size ∧ (∀ j ∈ 0...definition.list.size. typed_param(method_type, " \
+          "definition, j, params.elements[j]))` of `Steep::Positional::MethodParams` does not hold of the value that `new` makes"
+      ),
+      Change.new(
+        name: "param takes the type of the parameter that matches only",
+        from: "if reaches?(method_type, k, definition, j) || matches?(method_type, k, definition, j)",
+        to: "if matches?(method_type, k, definition, j)",
+        error: "the loop invariant `found.elements = types(method_type, definition, j, k)` does not hold at the end of the loop"
+      ),
+      Change.new(
+        name: "fewer? does not count the trailing parameters",
+        from: "      p.trailing < q.trailing\n    end",
+        to: "      false\n    end",
+        error: "the postcondition `result ⇔ p.required < q.required ∨ p.optional < q.optional ∨ p.rest < q.rest ∨ p.trailing < " \
+          "q.trailing` of `fewer?` does not hold"
+      )
+    ],
+    "keyword.roupeb" => [
+      Change.new(
+        name: "param reports no error of a keyword that the method type does not have",
+        from: "new Param(name: entry.value, types: types, error: true)",
+        to: "new Param(name: entry.value, types: types, error: rest.nil?)",
+        error: "the postcondition `result.name = entry.value ∧ result.types.elements = (if value(method_type, x) = nil then ∅ else " \
+          "{value(method_type, x)}) ∧ (result.error ⇔ x ∉ method_type.keywords.entries ∨ " \
+          "¬(method_type.keywords.entries[x].optional ⇔ entry.optional))` of `param` does not hold"
+      ),
+      Change.new(
+        name: "missing? does not see the keywords",
+        from: "        return true if !method_type.keywords[x].nil? && definition.keywords[x].nil?\n",
+        to: "",
+        error: "the loop invariant `∀ j ∈ 0...i. keys.elements[j] ∈ method_type.keywords.entries ⇒ keys.elements[j] ∈ " \
+          "definition.keywords.entries` does not hold at the end of the loop"
+      )
+    ]
+  }
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -402,6 +445,25 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.roupeb", change)]
     end
     assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_steep_method_params
+    assert_equal(<<~OUTPUT, run_example("steep_method_params"))
+      post: a: Integer, b: String
+      tail: a: Integer, b: String | Symbol (arity error)
+      last: a: Integer, b: String, c: String | Symbol (error) (arity error)
+      keywords: a: Integer, b: String (error), c: Float | Symbol (arity error)
+    OUTPUT
+  end
+
+  # The specification of the parameters rejects the bodies that leave out a parameter, a type, or an error
+  def test_steep_method_params_rejects_the_changes_of_the_bodies
+    STEEP_CHANGES.each do |file, changes|
+      errors = changes.to_h do |change|
+        [change.name, first_error_of_changed_example("steep_method_params", "src/steep/#{file}", change)]
+      end
+      assert_equal(changes.to_h { |change| [change.name, change.error] }, errors)
+    end
   end
 
   # The specification of the account rejects the bodies that do something else
