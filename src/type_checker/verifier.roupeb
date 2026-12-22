@@ -2959,7 +2959,7 @@ module Roupe
             return nil
           end
           let target = new AST::Spec::Variable(name: :"$#{index}", location: argument.location)
-          reading = rule_pattern(argument, target, before, definition)
+          reading = rule_pattern(argument, target, before, definition.scopes)
         end
         MeasureCalls.conjuncts(rule.premises).freeze.each do |conjunct|
           let before = reading
@@ -2967,14 +2967,14 @@ module Roupe
             return nil
           end
           let equation = MeasureCalls.binding(conjunct, before.bound)
-          reading = equation ? rule_pattern(equation.fetch(0), equation.fetch(1), before, definition) : rule_premise(conjunct, before, definition)
+          reading = equation ? rule_pattern(equation.fetch(0), equation.fetch(1), before, definition.scopes) : rule_premise(conjunct, before, definition.scopes)
         end
         let read = reading
         unless read
           return nil
         end
         let rule_value = rule.value
-        let free = rule_value ? rule_free(rule_value, read.scope.variables, {}, definition) : nil
+        let free = rule_value ? rule_free(rule_value, read.scope.variables, {}, definition.scopes) : nil
         if free
           error(
             "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
@@ -2986,9 +2986,9 @@ module Roupe
       end
 
       # The reading with a formula of the rule that holds where it derives, which narrows the types after it
-      private def rule_premise(node :: AST::Spec::node, reading :: RuleReading, definition :: MeasureDefinition) → RuleReading?
+      private def rule_premise(node :: AST::Spec::node, reading :: RuleReading, scopes :: frozen Array⟨Environment::Scope⟩) → RuleReading?
         modifies self
-        let free = rule_free(node, reading.scope.variables, {}, definition)
+        let free = rule_free(node, reading.scope.variables, {}, scopes)
         if free
           error(
             "`#{free.name}` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
@@ -3007,7 +3007,7 @@ module Roupe
       # equation: a variable that the term names first is the part of the target where it is, and the formulas hold
       # where the target has the shape of the term. A term is a variable, `s + [x]`, `[x] + s`, `n + 2`, a value of a
       # `data` with its fields, or a term of the variables before it.
-      private def rule_pattern(node :: AST::Spec::node, target :: AST::Spec::node, given_reading :: RuleReading, definition :: MeasureDefinition) → RuleReading?
+      private def rule_pattern(node :: AST::Spec::node, target :: AST::Spec::node, given_reading :: RuleReading, scopes :: frozen Array⟨Environment::Scope⟩) → RuleReading?
         modifies self
         decreases node
         let reading = given_reading
@@ -3029,22 +3029,22 @@ module Roupe
           if node.operator == :+ && right.is_a?(AST::Spec::Sequence) && right.elements.size == 1
             let size = rule_call(target, :size, [], location)
             let last = new AST::Spec::Binary(operator: :-, left: size, right: new AST::Spec::Literal(value: 1, location: location), location: location)
-            let premised = rule_premise(new AST::Spec::Comparison(operands: [size, new AST::Spec::Literal(value: 0, location: location)], operators: [:>], location: location), reading, definition)
-            let patterned = premised ? rule_pattern(left, rule_call(target, :first, [last], location), premised, definition) : nil
-            return patterned ? rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last], location), patterned, definition) : nil
+            let premised = rule_premise(new AST::Spec::Comparison(operands: [size, new AST::Spec::Literal(value: 0, location: location)], operators: [:>], location: location), reading, scopes)
+            let patterned = premised ? rule_pattern(left, rule_call(target, :first, [last], location), premised, scopes) : nil
+            return patterned ? rule_pattern(right.elements.fetch(0), rule_call(target, :[], [last], location), patterned, scopes) : nil
           end
           if [:+, :-].include?(node.operator) && right.is_a?(AST::Spec::Literal) && right.value.is_a?(Integer) && !rule_closed?(left, reading.bound)
             # `n + 2` is the argument, of the variable that is 2 less
             let other = node.operator == :+ ? :- : :+
-            return rule_pattern(left, new AST::Spec::Binary(operator: other, left: target, right: right, location: location), reading, definition)
+            return rule_pattern(left, new AST::Spec::Binary(operator: other, left: target, right: right, location: location), reading, scopes)
           end
           if node.operator == :+ && left.is_a?(AST::Spec::Sequence) && left.elements.size == 1
             let size = rule_call(target, :size, [], location)
             let rest = new AST::Spec::Binary(operator: :-, left: size, right: new AST::Spec::Literal(value: 1, location: location), location: location)
-            let premised = rule_premise(new AST::Spec::Comparison(operands: [size, new AST::Spec::Literal(value: 0, location: location)], operators: [:>], location: location), reading, definition)
+            let premised = rule_premise(new AST::Spec::Comparison(operands: [size, new AST::Spec::Literal(value: 0, location: location)], operators: [:>], location: location), reading, scopes)
             let first = rule_call(target, :[], [new AST::Spec::Literal(value: 0, location: location)], location)
-            let patterned = premised ? rule_pattern(left.elements.fetch(0), first, premised, definition) : nil
-            return patterned ? rule_pattern(right, rule_call(target, :last, [rest], location), patterned, definition) : nil
+            let patterned = premised ? rule_pattern(left.elements.fetch(0), first, premised, scopes) : nil
+            return patterned ? rule_pattern(right, rule_call(target, :last, [rest], location), patterned, scopes) : nil
           end
         when AST::Spec::Data
           let created = @definitions.resolve(node.type, reading.scope.type_context)
@@ -3057,75 +3057,75 @@ module Roupe
               error("`#{node.type.path.join("::")}` has #{fields.size} #{fields.size == 1 ? "field" : "fields"}: #{listed}", location)
               return nil
             end
-            var current = rule_premise(new AST::Spec::Is(subject: target, type: node.type, location: location), reading, definition)
+            var current = rule_premise(new AST::Spec::Is(subject: target, type: node.type, location: location), reading, scopes)
             node.arguments.each_with_index do |argument, index|
               let field = fields.fetch(index)
               let before = current
-              current = before ? rule_pattern(argument, rule_call(target, field.name, [], location), before, definition) : nil
+              current = before ? rule_pattern(argument, rule_call(target, field.name, [], location), before, scopes) : nil
             end
             return current
           end
         end
         # A term of the variables before it, which the target is
-        rule_premise(new AST::Spec::Comparison(operands: [node, target], operators: [:"="], location: location), reading, definition)
+        rule_premise(new AST::Spec::Comparison(operands: [node, target], operators: [:"="], location: location), reading, scopes)
       end
 
       # The first name of the node that is not a variable of the rule, `variables`, of a quantifier or `let` in it, or a
       # measure, or nil
-      private pure def rule_free(node :: AST::Spec::node, variables :: view Hash⟨Symbol, Bound⟩, bound :: view Hash⟨Symbol, bool⟩, definition :: MeasureDefinition) → AST::Spec::Variable?
+      private pure def rule_free(node :: AST::Spec::node, variables :: view Hash⟨Symbol, Bound⟩, bound :: view Hash⟨Symbol, bool⟩, scopes :: frozen Array⟨Environment::Scope⟩) → AST::Spec::Variable?
         decreases node
         case node
         when AST::Spec::Variable
-          if variables.key?(node.name) || bound.key?(node.name) || @definitions.resolve_measure(node.name, definition.scopes)
+          if variables.key?(node.name) || bound.key?(node.name) || @definitions.resolve_measure(node.name, scopes)
             return nil
           end
           node
         when AST::Spec::Quantifier
           let inner = bound.dup
           node.binders.each do |binder|
-            let found = rule_free(binder.domain, variables, inner, definition)
+            let found = rule_free(binder.domain, variables, inner, scopes)
             if found
               return found
             end
             inner[binder.name] = true
           end
-          rule_free(node.body, variables, inner, definition)
+          rule_free(node.body, variables, inner, scopes)
         when AST::Spec::Sum
           let inner = bound.dup
           node.binders.each do |binder|
-            let found = rule_free(binder.domain, variables, inner, definition)
+            let found = rule_free(binder.domain, variables, inner, scopes)
             if found
               return found
             end
             inner[binder.name] = true
           end
-          rule_free(node.body, variables, inner, definition)
+          rule_free(node.body, variables, inner, scopes)
         when AST::Spec::Comprehension
-          let found = rule_free(node.binder.domain, variables, bound, definition)
-          found || rule_free(node.body, variables, bound.merge({ node.binder.name => true }), definition)
+          let found = rule_free(node.binder.domain, variables, bound, scopes)
+          found || rule_free(node.body, variables, bound.merge({ node.binder.name => true }), scopes)
         when AST::Spec::Let
-          let found = rule_free(node.value, variables, bound, definition)
-          found || rule_free(node.body, variables, bound.merge({ node.name => true }), definition)
+          let found = rule_free(node.value, variables, bound, scopes)
+          found || rule_free(node.body, variables, bound.merge({ node.name => true }), scopes)
         when AST::Spec::Range, AST::Spec::Binary
-          rule_free(node.left, variables, bound, definition) || rule_free(node.right, variables, bound, definition)
+          rule_free(node.left, variables, bound, scopes) || rule_free(node.right, variables, bound, scopes)
         when AST::Spec::Unary
-          rule_free(node.operand, variables, bound, definition)
+          rule_free(node.operand, variables, bound, scopes)
         when AST::Spec::Is, AST::Spec::Post
-          rule_free(node.subject, variables, bound, definition)
+          rule_free(node.subject, variables, bound, scopes)
         when AST::Spec::If
-          rule_free(node.condition, variables, bound, definition) || rule_free(node.then_branch, variables, bound, definition) ||
-            rule_free(node.else_branch, variables, bound, definition)
+          rule_free(node.condition, variables, bound, scopes) || rule_free(node.then_branch, variables, bound, scopes) ||
+            rule_free(node.else_branch, variables, bound, scopes)
         when AST::Spec::InstanceVariable
           let receiver = node.receiver
-          receiver ? rule_free(receiver, variables, bound, definition) : nil
+          receiver ? rule_free(receiver, variables, bound, scopes) : nil
         when AST::Spec::Call
           let receiver = node.receiver
-          let found = receiver ? rule_free(receiver, variables, bound, definition) : nil
+          let found = receiver ? rule_free(receiver, variables, bound, scopes) : nil
           if found
             return found
           end
           node.arguments.each do |argument|
-            let in_argument = rule_free(argument, variables, bound, definition)
+            let in_argument = rule_free(argument, variables, bound, scopes)
             if in_argument
               return in_argument
             end
@@ -3133,7 +3133,7 @@ module Roupe
           nil
         when AST::Spec::Comparison
           node.operands.each do |operand|
-            let found = rule_free(operand, variables, bound, definition)
+            let found = rule_free(operand, variables, bound, scopes)
             if found
               return found
             end
@@ -3141,7 +3141,7 @@ module Roupe
           nil
         when AST::Spec::Sequence
           node.elements.each do |element|
-            let found = rule_free(element, variables, bound, definition)
+            let found = rule_free(element, variables, bound, scopes)
             if found
               return found
             end
@@ -3149,7 +3149,7 @@ module Roupe
           nil
         when AST::Spec::Set
           node.elements.each do |element|
-            let found = rule_free(element, variables, bound, definition)
+            let found = rule_free(element, variables, bound, scopes)
             if found
               return found
             end
@@ -3157,7 +3157,7 @@ module Roupe
           nil
         when AST::Spec::Data
           node.arguments.each do |argument|
-            let found = rule_free(argument, variables, bound, definition)
+            let found = rule_free(argument, variables, bound, scopes)
             if found
               return found
             end
@@ -3165,7 +3165,7 @@ module Roupe
           nil
         when AST::Spec::Map
           node.entries.each do |entry|
-            let found = rule_free(entry.key, variables, bound, definition) || rule_free(entry.value, variables, bound, definition)
+            let found = rule_free(entry.key, variables, bound, scopes) || rule_free(entry.value, variables, bound, scopes)
             if found
               return found
             end
@@ -3385,6 +3385,17 @@ module Roupe
       data Derivation(predicate :: MeasureDefinition, arguments :: frozen Array⟨SMT::term⟩, height :: SMT::term?)
       end
 
+      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, the `EnsuresNode`s with their
+      # terms. `types` has what the cases around it say of the types of the values, with which `φ` of `show φ` is read, as
+      # `t.length` where `t` is a `Copy`. `location` is where the proof or the case is written.
+      data Conclusion(
+        lemma :: Symbol,
+        postconditions :: frozen Array⟨[AST::EnsuresNode, SMT::term]⟩,
+        types :: frozen Array⟨SMT::term⟩,
+        location :: Location
+      )
+      end
+
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
       # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
@@ -3452,15 +3463,20 @@ module Roupe
         let statements =
           case body
           when nil, AST::ElidedNode
-            [] :: frozen Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩
+            [] :: frozen Array⟨AST::proof_statement⟩
           else
             body
           end
-        let proved = proof(statements, scope.with(type_context: new TypeContext(scopes: scopes, variables: [])), facts, labels, proving)
+        unless statements.empty?
+          # A proof that is written says what it concludes, by `show`
+          let conclusion = new Conclusion(lemma: name, postconditions: postconditions, types: [], location: node.name_location)
+          proof(statements, scope.with(type_context: new TypeContext(scopes: scopes, variables: [])), facts, labels, proving, conclusion)
+          return
+        end
         # The errors are of the proof, which is where the lemma is written with its body
         postconditions.each do |clause, term|
           let message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ")}`"
-          report(prove(proved, term, labels), message, node.name_location, labels)
+          report(prove(facts, term, labels), message, node.name_location, labels)
         end
       end
 
@@ -3613,7 +3629,9 @@ module Roupe
 
       # The facts after the statements of a proof, which are proved from the facts before them. A name of `let` is its
       # term in the statements after it, so the facts are written with the term, and hold after its case of `if` too.
-      private def proof(statements :: frozen Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩, given_scope :: SpecScope, given_facts :: view Array⟨SMT::term⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩, proving :: Proving?, depth = DEPTH :: Integer) → fresh Array⟨SMT::term⟩
+      # `conclusion` is what the last statement shows, by `show`, or by each case of the `if` or the `case` that it is,
+      # and nil in the cases of an `if` or a `case` before it, which give facts to the statements after them.
+      private def proof(statements :: frozen Array⟨AST::proof_statement⟩, given_scope :: SpecScope, given_facts :: view Array⟨SMT::term⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩, proving :: Proving?, conclusion :: Conclusion?, depth = DEPTH :: Integer) → fresh Array⟨SMT::term⟩
         decreases depth
         modifies self
         var scope = given_scope
@@ -3621,10 +3639,25 @@ module Roupe
         if depth <= 0
           return facts.dup
         end
-        statements.each do |statement|
+        if conclusion && !conclusion.postconditions.empty?
+          check_end(statements, conclusion)
+        end
+        statements.each_with_index do |statement, index|
+          let concluding = index == statements.size - 1 ? conclusion : nil
           case statement
           when AST::AssertNode
             let term = assertion(statement, facts, scope, labels, proving)
+            if term
+              facts += [term]
+            end
+          when AST::ShowNode
+            let term = assertion(statement, facts, scope, labels, proving)
+            unless concluding
+              error("`show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end", statement.location)
+            end
+            if term && concluding
+              conclude(statement, term, concluding, labels)
+            end
             if term
               facts += [term]
             end
@@ -3648,21 +3681,171 @@ module Roupe
             # The branches have the types that the condition narrows, as the right of `⇒` does
             let then_scope = narrow(statement.condition, true, scope, labels)
             let else_scope = narrow(statement.condition, false, scope, labels)
-            let then_facts = proof(statement.then_body, then_scope, facts + [condition], labels, proving, depth - 1).drop(facts.size + 1)
-            let else_facts = proof(statement.else_body, else_scope, facts + [negation], labels, proving, depth - 1).drop(facts.size + 1)
+            let then_conclusion = concluding && in_case(concluding, [condition], statement.location)
+            # The end of an `if` without `else` is an error of the `if`
+            let else_conclusion = concluding && !statement.else_body.empty? ? in_case(concluding, [negation], statement.location) : nil
+            let then_facts = proof(statement.then_body, then_scope, facts + [condition], labels, proving, then_conclusion, depth - 1).drop(facts.size + 1)
+            let else_facts = proof(statement.else_body, else_scope, facts + [negation], labels, proving, else_conclusion, depth - 1).drop(facts.size + 1)
             facts += [SMT.disjunction([SMT.conjunction([condition] + then_facts), SMT.conjunction([negation] + else_facts)])]
+          when AST::ProofCaseNode
+            let alternatives = new Array⟨SMT::term⟩()
+            let subject = statement.subject
+            unless value(subject, scope, labels)
+              next
+            end
+            # A value that the patterns before do not match, with its type
+            var missed = [] :: frozen Array⟨SMT::term⟩
+            var missed_scope = scope
+            var read = true
+            statement.clauses.each do |clause|
+              let pattern = proof_pattern(clause.pattern, scope, new Hash⟨Symbol, bool⟩())
+              let reading = pattern && rule_pattern(pattern, subject, new RuleReading(scope: missed_scope, terms: [], bound: {}), scope.type_context.scopes)
+              unless reading
+                read = false
+                next
+              end
+              let matched = SMT.conjunction(reading.terms)
+              # The names are the parts of the value, so the value is the pattern of them
+              let equation = clause.pattern.is_a?(AST::Spec::Variable) ? nil : formula(new AST::Spec::Comparison(operands: [subject, clause.pattern], operators: [:"="], location: clause.pattern.location), reading.scope, labels)
+              let given = equation ? missed + [matched, equation] : missed + [matched]
+              let shown = proof(clause.body, reading.scope, facts + given, labels, proving, concluding && in_case(concluding, given, clause.location), depth - 1).drop(facts.size + given.size)
+              alternatives << SMT.conjunction(given + shown)
+              missed = (missed + [SMT.negation(matched)]).freeze
+              if clause.pattern.is_a?(AST::Spec::Nil)
+                let absent = new AST::Spec::Comparison(operands: [subject, clause.pattern], operators: [:"="], location: clause.pattern.location)
+                missed_scope = narrow(absent, false, missed_scope, labels)
+              end
+            end
+            if read
+              let message = "the `case` has no `when` for some value of `#{subject.location.text.gsub(/\s+/, " ")}`"
+              report(prove(facts + missed, SMT.falsity, labels), message, statement.location, labels)
+              facts += [SMT.disjunction(alternatives)]
+            end
           else
-            error("the proof of a lemma is written with `assert`, `let`, and `if`", statement.location)
+            error("the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`", statement.location)
           end
         end
         facts.dup
+      end
+
+      # Reports the end of a proof, or of a case of it, that does not say what it concludes
+      private def check_end(statements :: frozen Array⟨AST::proof_statement⟩, conclusion :: Conclusion) → void
+        modifies self
+        let last = statements.last
+        case last
+        when nil
+          error("this case of the proof of `#{conclusion.lemma}` does not say what it concludes: write `show φ`, or `show false` of a case that is not possible", conclusion.location)
+        when AST::AssertNode, AST::ProofLetNode
+          error("the proof of `#{conclusion.lemma}` does not say what it concludes here: end it with `show φ`, which gives the postconditions", last.location)
+        when AST::ProofIfNode
+          if last.else_body.empty?
+            error("the proof of `#{conclusion.lemma}` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`", last.location)
+          end
+        end
+      end
+
+      # The conclusion of a case at `location`, whose conditions say more of the types of the values: of which class one
+      # is, and that one is not nil
+      private pure def in_case(conclusion :: Conclusion, conditions :: view Array⟨SMT::term⟩, location :: Location) → Conclusion
+        let types = conditions.flat_map { |condition| SMT.conjuncts(condition) }.select { |condition| condition_of_type?(condition) }
+        conclusion.with(types: conclusion.types + types, location: location)
+      end
+
+      private pure def condition_of_type?(condition :: SMT::term) → bool
+        unless condition.is_a?(SMT::Apply)
+          return false
+        end
+        if condition.function == "not"
+          let negated = condition.arguments.fetch(0)
+          return negated.is_a?(SMT::Apply) && negated.function == "=" && negated.arguments.include?(nil_value)
+        end
+        condition.function.start_with?("is ")
+      end
+
+      # Proves the postconditions from the formula of `show` alone, so that a reader sees that the proof ends there
+      private def conclude(node :: AST::ShowNode, term :: SMT::term, conclusion :: Conclusion, labels :: Shared::Table⟨frozen String, SMT::term⟩) → void
+        modifies self
+        let shown = SMT.conjuncts(term)
+        conclusion.postconditions.each do |clause, postcondition|
+          if SMT.conjuncts(postcondition).all? { |conjunct| shown.include?(conjunct) }
+            next
+          end
+          let message = "`#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
+          report(prove(conclusion.types + [term], postcondition, labels), message, node.location, labels)
+        end
+      end
+
+      # The pattern of `when` of a proof as `rule_pattern` reads it, with `s + [x, y]` as `s + [x] + [y]`, and its names
+      # added to `names`, or nil after an error
+      private def proof_pattern(node :: AST::Spec::node, scope :: SpecScope, names :: Hash⟨Symbol, bool⟩) → AST::Spec::node?
+        modifies self, names
+        decreases node
+        case node
+        when AST::Spec::Nil, AST::Spec::Literal
+          return node
+        when AST::Spec::Variable
+          if scope.variables.key?(node.name) || names.key?(node.name)
+            error("`#{node.name}` is already a parameter or a name of the proof: a name of a pattern is of a part of the value", node.location)
+            return nil
+          end
+          names[node.name] = true
+          return node
+        when AST::Spec::Sequence
+          var elements = new AST::Spec::Sequence(elements: [], location: node.location) :: AST::Spec::node?
+          node.elements.each { |element| elements = pattern_sum(elements, proof_pattern(element, scope, names), false, node.location) }
+          return elements
+        when AST::Spec::Binary
+          let left = node.left
+          let right = node.right
+          if node.operator == :+ && right.is_a?(AST::Spec::Sequence) && !right.elements.empty?
+            var pattern = proof_pattern(left, scope, names)
+            right.elements.each { |element| pattern = pattern_sum(pattern, proof_pattern(element, scope, names), false, node.location) }
+            return pattern
+          end
+          if node.operator == :+ && left.is_a?(AST::Spec::Sequence) && !left.elements.empty?
+            var pattern = proof_pattern(right, scope, names)
+            let elements = left.elements.map { |element| proof_pattern(element, scope, names) }
+            elements.reverse.each { |element| pattern = pattern_sum(pattern, element, true, node.location) }
+            return pattern
+          end
+          if [:+, :-].include?(node.operator) && right.is_a?(AST::Spec::Literal) && right.value.is_a?(Integer)
+            let pattern = proof_pattern(left, scope, names)
+            return pattern && node.with(left: pattern)
+          end
+        when AST::Spec::Unary
+          let operand = node.operand
+          if node.operator == :- && operand.is_a?(AST::Spec::Literal)
+            return node
+          end
+        when AST::Spec::Data
+          let arguments = new Array⟨AST::Spec::node⟩()
+          node.arguments.each do |argument|
+            let pattern = proof_pattern(argument, scope, names)
+            if pattern
+              arguments << pattern
+            end
+          end
+          return arguments.size == node.arguments.size ? node.with(arguments: arguments) : nil
+        end
+        error("a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`", node.location)
+        nil
+      end
+
+      # `sequence + [element]`, or `[element] + sequence`, of the patterns, or nil where one of them has an error
+      private pure def pattern_sum(sequence :: AST::Spec::node?, element :: AST::Spec::node?, before :: bool, location :: Location) → AST::Spec::node?
+        unless sequence && element
+          return nil
+        end
+        let one = new AST::Spec::Sequence(elements: [element], location: location)
+        new AST::Spec::Binary(operator: :+, left: before ? one : sequence, right: before ? sequence : one, location: location)
       end
 
       # The term of `assert φ`, which is proved from the facts where it is written, and which holds after it, or nil
       # where it is not proved: an error is reported, and the statements after it do not know it, so that each of them
       # is proved on its own. Of `assert φ by L(a, b)`, it is proved with what the lemma states of the arguments too,
       # which `by_lemma` gives: the statement is how the lemma is used, and the facts after it have `φ` and not the rest.
-      def assertion(node :: AST::AssertNode, facts :: view Array⟨SMT::term⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, proving :: Proving?) → SMT::term?
+      # `show φ` is proved as `assert φ` is.
+      def assertion(node :: AST::AssertNode | AST::ShowNode, facts :: view Array⟨SMT::term⟩, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩, proving :: Proving?) → SMT::term?
         modifies self
         let term = formula(node.formula, scope, labels)
         let lemma_definition = node.lemma

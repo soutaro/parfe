@@ -37,9 +37,13 @@ module LZ77
     requires  decoded(tokens) ≠ nil ∧ 0 ≤ n ≤ tokens.size
     ensures   decoded(tokens.first(n)) ≠ nil
     decreases decoded(tokens)
-    if n < tokens.size
-      assert tokens = tokens.first(tokens.size - 1) + [tokens[tokens.size - 1]]
-      assert decoded(tokens.first(n)) ≠ nil by decoded_first(tokens.first(tokens.size - 1), n)
+    if n = tokens.size
+      show tokens.first(n) = tokens ∧ decoded(tokens) ≠ nil
+    else
+      let rest = tokens.first(tokens.size - 1)
+      assert tokens = rest + [tokens[tokens.size - 1]]
+      assert decoded(rest.first(n)) ≠ nil by decoded_first(rest, n)
+      show tokens.first(n) = rest.first(n) ∧ decoded(rest.first(n)) ≠ nil
     end
   end
 
@@ -48,13 +52,15 @@ module LZ77
     requires  1 ≤ d ≤ i ∧ 0 ≤ l ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
     ensures   copied(s.first(i), d, l) = s.first(i + l)
     decreases l
-    if l > 0
+    if l = 0
+      show copied(s.first(i), d, l) = s.first(i) = s.first(i + l)
+    else
       assert s[i] = s[i - d]
       assert s.first(i).size = i ∧ s.first(i)[i - d] = s[i - d]
       assert s.first(i + 1) = s.first(i) + [s[i]] by bytes_first_snoc(s, i)
-      assert copied(s.first(i), d, l) = copied(s.first(i + 1), d, l - 1)
       assert repeats(s, i + 1, d, i + l)
       assert copied(s.first(i + 1), d, l - 1) = s.first(i + l) by copied_first(s, i + 1, d, l - 1)
+      show copied(s.first(i), d, l) = copied(s.first(i + 1), d, l - 1) = s.first(i + l)
     end
   end
 
@@ -69,12 +75,14 @@ module LZ77
   lemma decoded_step(tokens :: seq⟨token⟩, s :: seq⟨Integer⟩, i :: Integer, t :: token)
     requires 0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i) ∧ fits(s, i, t)
     ensures  decoded(tokens + [t]) = s.first(i + t.length)
-    if t is Literal
-      assert s.first(i + 1) = s.first(i) + [t.byte] by bytes_first_snoc(s, i)
-    end
-    if t is Copy
-      assert copied(s.first(i), t.distance, t.length) = s.first(i + t.length)
-        by copied_first(s, i, t.distance, t.length)
+    case t
+    when Literal(byte)
+      assert s.first(i + 1) = s.first(i) + [byte] by bytes_first_snoc(s, i)
+      show decoded(tokens + [t]) = s.first(i) + [byte] = s.first(i + t.length)
+    when Copy(distance, length)
+      assert copied(s.first(i), distance, length) = s.first(i + length)
+        by copied_first(s, i, distance, length)
+      show decoded(tokens + [t]) = copied(s.first(i), distance, length) = s.first(i + t.length)
     end
   end
 
@@ -84,36 +92,42 @@ module LZ77
     requires  decoded(tokens) = p ∧ p ⊑ s
     ensures   tokens.size + parse(s, p.size).size ≥ parse(s, 0).size
     decreases decoded(tokens)
-    if tokens.size > 0
-      let ts = tokens.first(tokens.size - 1)
-      let t = tokens[tokens.size - 1]
-      let q = decoded(ts)
-      assert tokens = ts + [t]
-      assert q ≠ nil
-      if q ≠ nil
-        if t is Literal
-          assert q + [t.byte] = p
-          assert q ⊑ s ∧ s[q.size] = t.byte by prefix_of_snoc(q, t.byte, s)
+    case tokens
+    when []
+      show tokens.size = 0 ∧ p.size = 0
+    when ts + [t]
+      case decoded(ts)
+      when nil
+        show false
+      when q
+        case t
+        when Literal(byte)
+          assert q + [byte] = p
+          assert q ⊑ s ∧ s[q.size] = byte by prefix_of_snoc(q, byte, s)
           assert ts.size + parse(s, q.size).size ≥ parse(s, 0).size by fewest_prefix(ts, q, s)
           assert parse(s, q.size).size ≤ parse(s, p.size).size + 1 by literal_step(s, q.size)
-        end
-        if t is Copy
-          assert t.distance ≤ q.size ∧ copied(q, t.distance, t.length) = p
+        when Copy(distance, length)
+          assert distance ≤ q.size ∧ copied(q, distance, length) = p
           assert q ⊑ s ∧
-            q.size + t.length ≤ s.size ∧
-            repeats(s, q.size, t.distance, q.size + t.length) ∧
-            p.size = q.size + t.length
-            by copied_prefix(q, t.distance, t.length, s)
-          assert copyable(s, q.size, t.length, 1) by copyable_at(s, q.size, t.length, 1, t.distance)
+            q.size + length ≤ s.size ∧
+            repeats(s, q.size, distance, q.size + length) ∧
+            p.size = q.size + length
+            by copied_prefix(q, distance, length, s)
           assert ts.size + parse(s, q.size).size ≥ parse(s, 0).size by fewest_prefix(ts, q, s)
-          assert parse(s, q.size).size ≤ parse(s, p.size).size + 1 by copy_step(s, q.size, t.length)
+          assert copyable(s, q.size, length, 1) by copyable_at(s, q.size, length, 1, distance)
+          assert parse(s, q.size).size ≤ parse(s, p.size).size + 1 by copy_step(s, q.size, length)
         end
+        show tokens.size + parse(s, p.size).size =
+          ts.size + 1 + parse(s, p.size).size ≥
+          ts.size + parse(s, q.size).size ≥
+          parse(s, 0).size
       end
     end
   end
 
   lemma fewest(tokens, s)
     assert tokens.size + parse(s, s.size).size ≥ parse(s, 0).size by fewest_prefix(tokens, s, s)
+    show tokens.size = tokens.size + parse(s, s.size).size ≥ parse(s, 0).size
   end
 
   # A byte as it is can be the first token of the bytes from `i`
@@ -121,14 +135,18 @@ module LZ77
     requires 0 ≤ i < s.size
     ensures  parse(s, i).size ≤ parse(s, i + 1).size + 1
     assert parse_from(s, i, 258).size ≤ parse(s, i + 1).size + 1 by literal_from(s, i, 258)
+    show parse(s, i).size = parse_from(s, i, 258).size ≤ parse(s, i + 1).size + 1
   end
 
   lemma literal_from(s :: seq⟨Integer⟩, i :: Integer, l :: Integer)
     requires  0 ≤ i < s.size ∧ 2 ≤ l
     ensures   parse_from(s, i, l).size ≤ parse(s, i + 1).size + 1
     decreases l
-    if l ≥ 3
+    if l = 2
+      show parse_from(s, i, l).size = parse(s, i + 1).size + 1
+    else
       assert parse_from(s, i, l - 1).size ≤ parse(s, i + 1).size + 1 by literal_from(s, i, l - 1)
+      show parse_from(s, i, l).size ≤ parse_from(s, i, l - 1).size ≤ parse(s, i + 1).size + 1
     end
   end
 
@@ -137,14 +155,18 @@ module LZ77
     requires copyable(s, i, l, 1)
     ensures  parse(s, i).size ≤ parse(s, i + l).size + 1
     assert parse_from(s, i, 258).size ≤ parse(s, i + l).size + 1 by copy_from(s, i, 258, l)
+    show parse(s, i).size = parse_from(s, i, 258).size ≤ parse(s, i + l).size + 1
   end
 
   lemma copy_from(s :: seq⟨Integer⟩, i :: Integer, m :: Integer, l :: Integer)
     requires  l ≤ m ≤ 258 ∧ copyable(s, i, l, 1)
     ensures   parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
     decreases m - l
-    if m > l
+    if m = l
+      show parse_from(s, i, m).size ≤ parse(s, i + l).size + 1
+    else
       assert parse_from(s, i, m - 1).size ≤ parse(s, i + l).size + 1 by copy_from(s, i, m - 1, l)
+      show parse_from(s, i, m).size ≤ parse_from(s, i, m - 1).size ≤ parse(s, i + l).size + 1
     end
   end
 
@@ -155,11 +177,16 @@ module LZ77
       nearest(s, i, l, d) ≤ 32768 ∧
       repeats(s, i, nearest(s, i, l, d), i + l)
     decreases i - d
-    if ¬repeats(s, i, d, i + l)
-      assert d + 1 ≤ nearest(s, i, l, d + 1) ≤ i ∧
-        nearest(s, i, l, d + 1) ≤ 32768 ∧
-        repeats(s, i, nearest(s, i, l, d + 1), i + l)
+    if repeats(s, i, d, i + l)
+      show nearest(s, i, l, d) = d ≤ i ∧ d ≤ 32768 ∧ repeats(s, i, d, i + l)
+    else
+      let nearer = nearest(s, i, l, d + 1)
+      assert d + 1 ≤ nearer ≤ i ∧ nearer ≤ 32768 ∧ repeats(s, i, nearer, i + l)
         by nearest_repeats(s, i, l, d + 1)
+      show nearest(s, i, l, d) = nearer ∧
+        d < nearer ≤ i ∧
+        nearer ≤ 32768 ∧
+        repeats(s, i, nearer, i + l)
     end
   end
 
@@ -173,16 +200,19 @@ module LZ77
     ensures   leads(s, i, parse_from(s, i, l)[0], l)
     ensures   fits(s, i, parse_from(s, i, l)[0]) ∧ parse_from(s, i, l)[0].length ≥ 1
     decreases l
-    if l ≥ 3
-      if copyable(s, i, l, 1) ∧ parse(s, i + l).size + 1 ≤ parse_from(s, i, l - 1).size
-        assert 1 ≤ nearest(s, i, l, 1) ≤ i ∧ repeats(s, i, nearest(s, i, l, 1), i + l)
-          by nearest_repeats(s, i, l, 1)
-      else
-        assert leads(s, i, parse_from(s, i, l - 1)[0], l - 1) ∧
-          fits(s, i, parse_from(s, i, l - 1)[0]) ∧
-          parse_from(s, i, l - 1)[0].length ≥ 1
-          by parse_from_step(s, i, l - 1)
-      end
+    let t = parse_from(s, i, l)[0]
+    if l = 2
+      assert t = Literal(s[i])
+      show leads(s, i, t, l) ∧ fits(s, i, t) ∧ t.length ≥ 1
+    elsif copyable(s, i, l, 1) ∧ parse(s, i + l).size + 1 ≤ parse_from(s, i, l - 1).size
+      assert 1 ≤ nearest(s, i, l, 1) ≤ i ∧ repeats(s, i, nearest(s, i, l, 1), i + l)
+        by nearest_repeats(s, i, l, 1)
+      assert t = Copy(nearest(s, i, l, 1), l)
+      show leads(s, i, t, l) ∧ fits(s, i, t) ∧ t.length ≥ 1
+    else
+      assert t = parse_from(s, i, l - 1)[0]
+      assert leads(s, i, t, l - 1) ∧ fits(s, i, t) ∧ t.length ≥ 1 by parse_from_step(s, i, l - 1)
+      show leads(s, i, t, l) ∧ fits(s, i, t) ∧ t.length ≥ 1
     end
   end
 
@@ -191,18 +221,22 @@ module LZ77
     requires  0 ≤ i ≤ s.size ∧ decoded(tokens) = s.first(i)
     ensures   decoded(tokens + parse(s, i)) = s
     decreases s.size - i
-    if i < s.size
+    if i = s.size
+      show tokens + parse(s, i) = tokens ∧ decoded(tokens) = s.first(s.size) = s
+    else
       let t = parse_from(s, i, 258)[0]
       assert leads(s, i, t, 258) ∧ fits(s, i, t) ∧ t.length ≥ 1 by parse_from_step(s, i, 258)
       assert decoded(tokens + [t]) = s.first(i + t.length) by decoded_step(tokens, s, i, t)
       assert decoded(tokens + [t] + parse(s, i + t.length)) = s
         by decoded_parse(tokens + [t], s, i + t.length)
       assert tokens + parse(s, i) = tokens + [t] + parse(s, i + t.length)
+      show decoded(tokens + parse(s, i)) = decoded(tokens + [t] + parse(s, i + t.length)) = s
     end
   end
 
   lemma parsed(s)
     assert decoded([] + parse(s, 0)) = s by decoded_parse([], s, 0)
+    show decoded(parse(s, 0)) = decoded([] + parse(s, 0)) = s
   end
 
   # The bytes that repeat at a distance can be copied at that distance, or a nearer one
@@ -210,8 +244,11 @@ module LZ77
     requires  1 ≤ from ≤ d ≤ i ∧ d ≤ 32768 ∧ 3 ≤ l ≤ 258 ∧ i + l ≤ s.size ∧ repeats(s, i, d, i + l)
     ensures   copyable(s, i, l, from)
     decreases d - from
-    if from < d
+    if from = d
+      show copyable(s, i, l, from)
+    else
       assert copyable(s, i, l, from + 1) by copyable_at(s, i, l, from + 1, d)
+      show copyable(s, i, l, from)
     end
   end
 
@@ -223,7 +260,13 @@ module LZ77
       repeats(s, p.size, d, p.size + l) ∧
       copied(p, d, l).size = p.size + l
     decreases l
-    if l > 0
+    if l = 0
+      show copied(p, d, l) = p ∧
+        p ⊑ s ∧
+        p.size + l ≤ s.size ∧
+        repeats(s, p.size, d, p.size + l) ∧
+        copied(p, d, l).size = p.size + l
+    else
       let x = p[p.size - d]
       assert copied(p, d, l) = copied(p + [x], d, l - 1)
       assert p + [x] ⊑ s ∧
@@ -233,6 +276,10 @@ module LZ77
         by copied_prefix(p + [x], d, l - 1, s)
       assert p ⊑ s ∧ s[p.size] = x by prefix_of_snoc(p, x, s)
       assert s[p.size - d] = x by prefix_index(p, s, p.size - d)
+      show p ⊑ s ∧
+        p.size + l ≤ s.size ∧
+        repeats(s, p.size, d, p.size + l) ∧
+        copied(p, d, l).size = p.size + l
     end
   end
 

@@ -4535,7 +4535,7 @@ module Roupe
       if peek.type == :modifies || peek.type == :raises
         raise syntax_error("a lemma changes nothing and raises nothing: its clauses are `requires`, `ensures`, and `decreases`", peek)
       end
-      var body = nil :: frozen Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩ | nil
+      var body = nil :: frozen Array⟨AST::proof_statement⟩ | nil
       unless @specification
         body = parse_proof_statements([:end]).freeze
         expect(:end)
@@ -4547,14 +4547,14 @@ module Roupe
       )
     end
 
-    # The statements of the proof of a lemma: `assert`, with `by` or without, `let`, and `if`
-    private def parse_proof_statements(terminators :: view Array⟨Symbol⟩) → fresh Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩
+    # The statements of the proof of a lemma: `assert` and `show`, with `by` or without, `let`, `if`, and `case`
+    private def parse_proof_statements(terminators :: view Array⟨Symbol⟩) → fresh Array⟨AST::proof_statement⟩
       decreases remaining, 2
       raises SyntaxError
       modifies self
       ensures remaining′ ≤ remaining
       skip_separators
-      let body = new Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩()
+      let body = new Array⟨AST::proof_statement⟩()
       let _remaining_before_loop = remaining
       until terminators.include?(peek.type)
         decreases remaining
@@ -4571,7 +4571,7 @@ module Roupe
       body
     end
 
-    private def parse_proof_statement → AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode
+    private def parse_proof_statement → AST::proof_statement
       decreases remaining, 1
       raises SyntaxError
       modifies self
@@ -4588,10 +4588,64 @@ module Roupe
         expect(:end)
         return node.with(location: location_from(start))
       end
+      if peek.type == :case
+        return parse_proof_case
+      end
+      # `show` is a name elsewhere
+      if peek.type == :identifier && peek.value == "show"
+        return parse_show
+      end
       if by_statement?
         raise bare_by
       end
-      raise syntax_error("the proof of a lemma is written with `assert`, `let`, and `if`", peek)
+      raise syntax_error("the proof of a lemma is written with `assert`, `let`, `if`, `case`, and `show`", peek)
+    end
+
+    # `case s`, and the statements of each `when`, with the shape of the value in it
+    private def parse_proof_case → AST::ProofCaseNode
+      decreases remaining, 0
+      raises SyntaxError
+      modifies self
+      ensures remaining′ < remaining
+      let start = peek.location.start_pos
+      advance(:spec)
+      let subject = parse_term
+      switch_mode(:expr_beg)
+      skip_separators
+      let clauses = new Array⟨AST::ProofWhenNode⟩()
+      let _remaining_before_loop = remaining
+      while peek.type == :when
+        decreases remaining
+        invariant remaining ≤ _remaining_before_loop
+        let when_start = peek.location.start_pos
+        advance(:spec)
+        let pattern = parse_term
+        switch_mode(:expr_beg)
+        parse_then
+        let body = parse_proof_statements([:when, :else, :end])
+        clauses << new ::Roupe::AST::ProofWhenNode(pattern: pattern, body: body, location: location_from(when_start))
+      end
+      if clauses.empty?
+        raise expected("`when`")
+      end
+      if peek.type == :else
+        raise syntax_error("`case` of a proof has a `when` for each shape of the value, and no `else`: `when other` names any value", peek)
+      end
+      expect(:end)
+      new ::Roupe::AST::ProofCaseNode(subject: subject, clauses: clauses, location: location_from(start))
+    end
+
+    # `show φ`, and `show φ by total_append(s, t)`
+    private def parse_show → AST::ShowNode
+      decreases remaining, 0
+      raises SyntaxError
+      modifies self
+      ensures remaining′ < remaining
+      let start = peek.location.start_pos
+      advance(:spec)
+      let formula = parse_formula
+      let lemma_use = parse_by
+      new ::Roupe::AST::ShowNode(formula: formula, lemma: lemma_use, location: location_from(start))
     end
 
     # `let full = placed(d, a, n)`, a name of a term for the statements after it
@@ -4622,7 +4676,7 @@ module Roupe
       switch_mode(:expr_beg)
       parse_then
       let then_body = parse_proof_statements([:elsif, :else, :end])
-      var else_body = [] :: frozen Array⟨AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode⟩
+      var else_body = [] :: frozen Array⟨AST::proof_statement⟩
       if peek.type == :elsif
         else_body = [parse_proof_branches]
       elsif accept(:else)
@@ -4662,7 +4716,7 @@ module Roupe
       syntax_error("`by` is written after `assert φ`, of what the lemma shows here, as `assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)`", peek)
     end
 
-    # The call of `by total_append(s, t)` after the formula of `assert`
+    # The call of `by total_append(s, t)`, whose next token is `by`
     private def parse_lemma_use → AST::Spec::Call
       decreases remaining, 0
       raises SyntaxError
@@ -4710,8 +4764,18 @@ module Roupe
       let start = peek.location.start_pos
       advance(:spec)
       let formula = parse_formula
+      let lemma_use = parse_by
+      new ::Roupe::AST::AssertNode(formula: formula, lemma: lemma_use, location: location_from(start))
+    end
+
+    # The call of `by total_append(s, t)` after the formula of `assert` or `show`, or nil without it
+    private def parse_by → AST::Spec::Call?
+      decreases remaining, 1
+      raises SyntaxError
+      modifies self
+      ensures remaining′ ≤ remaining
       var lemma_use = nil :: AST::Spec::Call?
-      # `by` can begin the next line of a long `assert`
+      # `by` can begin the next line of a long formula
       if peek.type == :newline && by_after_newlines?
         skip_spec_newlines
       end
@@ -4719,7 +4783,7 @@ module Roupe
         lemma_use = parse_lemma_use
       end
       switch_mode(:expr_end)
-      new ::Roupe::AST::AssertNode(formula: formula, lemma: lemma_use, location: location_from(start))
+      lemma_use
     end
 
     # `check! φ`

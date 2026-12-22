@@ -67,6 +67,7 @@ module TopologicalSort
       (order + [x])[order.size] = x ∧
       (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
       by snoc_at(order, x)
+    show kahn(nodes, edges, order + [x], rank + {x => order.size}, remaining - {x})
   end
 
   # Where `remaining` is empty, `order` is the nodes in an order where every edge goes forward
@@ -169,6 +170,7 @@ module TopologicalSort
       (walk + [x])[walk.size] = x ∧
       (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
       by snoc_at(walk, x)
+    show walked(edges, remaining, walk + [x], at + {x => walk.size})
   end
 
   lemma unseen_smaller(s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, x :: Symbol, n :: Integer)
@@ -248,5 +250,6 @@ module TopologicalSort
       (path + [x])[path.size] = x ∧
       (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])
       by snoc_at(path, x)
+    show chain(edges, path + [x])
   end
 end

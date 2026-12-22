@@ -64,14 +64,25 @@ module Roupe
 
         case statement
         when ::Roupe::AST::AssertNode
-          lemma_use = statement.lemma
-          callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
-          if callee
-            found << callee
-          end
+          lemma_used(statement.lemma, definition, found)
+        when ::Roupe::AST::ShowNode
+          lemma_used(statement.lemma, definition, found)
         when ::Roupe::AST::ProofIfNode
           statement.then_body.each { |inner| collect(inner, definition, found) }
           statement.else_body.each { |inner| collect(inner, definition, found) }
+        when ::Roupe::AST::ProofCaseNode
+          statement.clauses.each do |clause|
+            clause.body.each { |inner| collect(inner, definition, found) }
+          end
+        end
+      end
+
+      # The lemma of `by` of a statement
+      private def lemma_used(lemma_use, definition, found)
+
+        callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
+        if callee
+          found << callee
         end
       end
     end

@@ -59,19 +59,30 @@ module Roupe
       end
 
       # The lemmas that the statement calls
-      private def collect(statement :: AST::AssertNode | AST::ProofIfNode | AST::ProofLetNode, definition :: LemmaDefinition, found :: Array⟨LemmaDefinition⟩) → void
+      private def collect(statement :: AST::proof_statement, definition :: LemmaDefinition, found :: Array⟨LemmaDefinition⟩) → void
         modifies found
         decreases statement
         case statement
         when AST::AssertNode
-          let lemma_use = statement.lemma
-          let callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
-          if callee
-            found << callee
-          end
+          lemma_used(statement.lemma, definition, found)
+        when AST::ShowNode
+          lemma_used(statement.lemma, definition, found)
         when AST::ProofIfNode
           statement.then_body.each { |inner| collect(inner, definition, found) }
           statement.else_body.each { |inner| collect(inner, definition, found) }
+        when AST::ProofCaseNode
+          statement.clauses.each do |clause|
+            clause.body.each { |inner| collect(inner, definition, found) }
+          end
+        end
+      end
+
+      # The lemma of `by` of a statement
+      private def lemma_used(lemma_use :: AST::Spec::Call?, definition :: LemmaDefinition, found :: Array⟨LemmaDefinition⟩) → void
+        modifies found
+        let callee = lemma_use && @definitions.resolve_lemma(lemma_use.name, definition.scopes)
+        if callee
+          found << callee
         end
       end
     end

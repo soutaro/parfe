@@ -824,10 +824,7 @@ module Roupe
       when ::Roupe::AST::ConstraintNode
         concat("constraint ".freeze, spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
       when ::Roupe::AST::AssertNode
-        doc = concat("assert ".freeze, spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
-        lemma_use = node.lemma
-        # `by` is in the line where the formula ends, or begins the next line of a long `assert`
-        lemma_use ? group(concat(doc, nest(concat(line, "by ".freeze, spec_doc(lemma_use, ::Roupe::Formatter::SPEC_QUANTIFIER))))) : doc
+        proved_doc("assert ".freeze, node)
       when ::Roupe::AST::LemmaNode
         lemma_doc(node)
       when ::Roupe::AST::CheckNode
@@ -1514,13 +1511,17 @@ module Roupe
         end
       when ::Roupe::AST::Spec::Comparison
         parts = ::Array.new()
+        # A long chain, as the steps of `show s = t = u`, has a line for each step
+        step = node.operands.size > 2 ? line : text(" ".freeze)
         node.operands.each_with_index do |operand, index|
           if index > 0
-            parts << text(" #{node.operators.fetch(index - 1)} ")
+            parts << text(" #{node.operators.fetch(index - 1)}")
+            parts << step
           end
           parts << spec_doc(operand, ::Roupe::Formatter::SPEC_SUM)
         end
-        parenthesize(concat(*parts), ::Roupe::Formatter::SPEC_COMPARISON, min)
+        chain = concat(*parts)
+        parenthesize(node.operands.size > 2 ? group(nest(chain)) : chain, ::Roupe::Formatter::SPEC_COMPARISON, min)
       when ::Roupe::AST::Spec::Is
         doc = concat(spec_doc(node.subject, ::Roupe::Formatter::SPEC_SUM), " is ".freeze, type_doc(node.type, false))
         parenthesize(doc, ::Roupe::Formatter::SPEC_COMPARISON, min)
@@ -1800,7 +1801,51 @@ module Roupe
       if node.is_a?(::Roupe::AST::ProofLetNode)
         return concat("let #{node.name} = ", spec_doc(node.value, ::Roupe::Formatter::SPEC_SUM))
       end
+      if node.is_a?(::Roupe::AST::ProofCaseNode)
+        return proof_case_doc(node)
+      end
+      if node.is_a?(::Roupe::AST::ShowNode)
+        return proved_doc("show ".freeze, node)
+      end
       statement_doc(node)
+    end
+
+    # `assert φ` or `show φ`, with `by` and the lemma that shows it
+    private def proved_doc(keyword, node)
+
+
+      doc = concat(keyword, spec_doc(node.formula, ::Roupe::Formatter::SPEC_QUANTIFIER))
+      lemma_use = node.lemma
+      # `by` is in the line where the formula ends, or begins the next line of a long one
+      lemma_use ? group(concat(doc, nest(concat(line, "by ".freeze, spec_doc(lemma_use, ::Roupe::Formatter::SPEC_QUANTIFIER))))) : doc
+    end
+
+    # `case s` with the statements of each `when`, before `end`
+    private def proof_case_doc(node)
+
+
+      first = node.clauses[0]
+      comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
+      parts = [concat("case ".freeze, spec_doc(node.subject, ::Roupe::Formatter::SPEC_SUM), comment)].freeze.dup
+      node.clauses.each_with_index do |clause, index|
+        following = node.clauses[index + 1]
+        parts << hardline
+        parts << proof_when_doc(clause, following ? following.location.start_pos : node.location.end_pos)
+      end
+      parts << hardline
+      parts << text("end".freeze)
+      concat(*parts)
+    end
+
+    # `when rest + [last]` with the statements after it, before `limit`
+    private def proof_when_doc(node, limit)
+
+
+      first = node.body[0]
+      comment = header_comment(node.location.start_line, first ? first.location.start_pos : limit)
+      header = concat("when ".freeze, spec_doc(node.pattern, ::Roupe::Formatter::SPEC_SUM), comment)
+      body = lines_doc(node.body, limit) { |statement| proof_doc(statement) }
+      empty?(body) ? header : concat(header, nest(hardline, body))
     end
 
     # `if φ` or `elsif φ` with the statements of its case, and those of the other cases, before `end`

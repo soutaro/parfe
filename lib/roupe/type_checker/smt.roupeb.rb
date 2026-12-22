@@ -377,6 +377,11 @@ module Roupe
         end
       end
 
+      # The terms that `(and a b)` joins, or the term itself
+      def self.conjuncts(joined)
+        joined.is_a?(::Roupe::TypeChecker::SMT::Apply) && joined.function == "and".freeze ? joined.arguments.dup : [joined].freeze.dup
+      end
+
       # `(or a b)`, without `false`
       def self.disjunction(terms)
         operands = terms.flat_map { |operand| operand.is_a?(::Roupe::TypeChecker::SMT::Apply) && operand.function == "or".freeze ? operand.arguments : [operand].freeze }.reject { |operand| false?(operand) }
