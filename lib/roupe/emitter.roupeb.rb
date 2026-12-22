@@ -268,7 +268,8 @@ module Roupe
     # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
     # know whether the program has loaded the files and the libraries that define it.
     private def stop_unchecked(node)
-      unchecked, checked = @boundaries
+      unchecked = @boundaries.unchecked
+      checked = @boundaries.checked
       stop = ::Roupe::Emitter::STOP
       marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ".freeze)
       stopping = "!$!.is_a?(::StandardError) || [#{unchecked.map { |path| boundary_class(path) }.join(", ".freeze)}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"

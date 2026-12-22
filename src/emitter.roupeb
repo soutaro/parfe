@@ -17,7 +17,7 @@ module Roupe
     let @namespaces :: own Array⟨frozen Array⟨Symbol⟩⟩
     let @ancestors :: own Array⟨[frozen Array⟨Symbol⟩, frozen Array⟨Symbol⟩]⟩
     let @diagnostics :: own Array⟨Diagnostic⟩
-    let @boundaries :: Environment::boundaries
+    let @boundaries :: Environment::Boundaries
 
     # Replaces the bytes from `start_pos` to `end_pos` with `text`
     data Edit(start_pos :: Integer, end_pos :: Integer, text :: frozen String)
@@ -268,7 +268,8 @@ module Roupe
     # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
     # know whether the program has loaded the files and the libraries that define it.
     private def stop_unchecked(node :: AST::BeginNode) → void
-      let unchecked, checked = @boundaries
+      let unchecked = @boundaries.unchecked
+      let checked = @boundaries.checked
       let stop = ::Roupe::Emitter::STOP
       let marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ")
       let stopping = "!$!.is_a?(::StandardError) || [#{unchecked.map { |path| boundary_class(path) }.join(", ")}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"

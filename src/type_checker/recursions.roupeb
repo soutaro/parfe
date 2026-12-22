@@ -2,9 +2,9 @@
 
 module Roupe
   module TypeChecker
-    # What the queries say of the measures that call themselves, directly or through others. Z3 is not given what one
-    # is of every argument: a quantifier over the values, which Z3 would read as often as it finds a call in what it
-    # reads, does not end.
+    # What the queries say of the measures that call themselves, directly or through others, and of the least predicates
+    # and functions. Z3 is not given what one is of every argument: a quantifier over the values, which Z3 would read as
+    # often as it finds a call in what it reads, does not end.
     #
     # Each measure of a group, in a state, is a function of the queries, `(rec.0.sum_to n)`, whose term is the term of
     # the measure with the parameters `?r.0`, `?r.1`, and so on, and which calls the functions of the group. Two groups

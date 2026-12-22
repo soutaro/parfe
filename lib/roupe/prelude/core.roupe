@@ -589,6 +589,9 @@ extern
     pure def reverse → fresh Array⟨T⟩
     pure def sort → fresh Array⟨T⟩
       calls <=> of elements
+      ensures result.size = size
+      ensures ∀ x ∈ result.elements. x ∈ elements
+      ensures ∀ x ∈ elements. x ∈ result.elements
     pure def uniq → fresh Array⟨T⟩
       calls hash, eql? of elements
     pure def compact → fresh Array⟨T⟩
@@ -680,6 +683,8 @@ extern
       ensures entries′ = {}
     pure def keys → fresh Array⟨K⟩
     pure def values → fresh Array⟨V⟩
+      ensures ∀ value ∈ result.elements. value ≠ nil ⇒ ∃ key ∈ entries. entries[key] = value
+      ensures ∀ key ∈ entries. entries[key] ∈ result.elements
     pure def size → Integer
       ensures result ≥ 0
     pure def length → Integer

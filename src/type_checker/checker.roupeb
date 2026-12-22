@@ -117,6 +117,31 @@ module Roupe
     data Raised(type :: Types::ClassInstance, location :: Location, locals = nil :: Locals?)
     end
 
+    # The methods that a piece of code calls: `names` are those called on receivers other than `self`, `self_names` those
+    # called on `self`, `apart` those called on local variables, with the variable, which `names` does not have, and
+    # `creations` the objects created by `new`
+    data CalledMethods(
+      names :: frozen Array⟨Symbol⟩,
+      self_names :: frozen Array⟨Symbol⟩,
+      apart :: frozen Array⟨[Symbol, Symbol]⟩,
+      creations :: frozen Array⟨AST::NewNode⟩
+    )
+    end
+
+    # The methods of `CalledMethods`, as they are collected
+    data Calls(
+      names :: Shared::Log⟨Symbol⟩,
+      self_names :: Shared::Log⟨Symbol⟩,
+      apart :: Shared::Log⟨[Symbol, Symbol]⟩,
+      creations :: Shared::Log⟨AST::NewNode⟩
+    )
+    end
+
+    # What a piece of code can change of the objects: `families` are the fields of any object, and `objects` the other
+    # fields, each with an object, the only ones that have it changed
+    data Changes(families :: frozen Array⟨frozen String⟩, objects :: frozen Array⟨[frozen String, SMT::term]⟩)
+    end
+
     # An `ensure` clause that the code leaves through, with the context of its `begin` and the names of the variables
     # from before it, which the clause sees wherever its body is left. `found` collects the errors of the clause where
     # it runs after the code has left.
@@ -3216,7 +3241,8 @@ module Roupe
         # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
         let read = new Array⟨Symbol⟩()
         collect_read([condition_node, body], false, read)
-        var entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body], locals, context))
+        let changes = changes_of([condition_node, body], assigned, locals, context)
+        var entry = forget_changes(release(locals, read, nil).reset(assigned).havoc_fields(fields), changes)
         let keeps = keeps_invariants([condition_node, body], locals, "before the loop", condition_node.location, context)
         entry = kept_invariants(entry, keeps, context)
         # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
@@ -3381,7 +3407,9 @@ module Roupe
         # the body gives is only read in the clause
         let read = new Array⟨Symbol⟩()
         collect_read(node.statements, false, read)
-        let rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, locals, context))
+        let assigned = assigned_names(node.statements)
+        let released = release(locals, read, :view).reset(assigned).havoc_fields(assigned_fields(node.statements, context))
+        let rescue_locals = forget_changes(released, changes_of(node.statements, assigned, locals, context))
         let rescued_types = new Array⟨Types::ty⟩()
         node.rescue_clauses.each do |clause|
           let exceptions = new Array⟨Types::ty⟩()
@@ -3972,7 +4000,7 @@ module Roupe
 
       # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
       # are compared by identity, where it is `=`.
-      private pure def predicate_fact(node :: AST::CallNode, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::term?
+      private def predicate_fact(node :: AST::CallNode, receiver :: SMT::term, receiver_type :: Types::ty, locals :: Locals, context :: Context) → SMT::term?
         let arguments = node.arguments
         let argument = arguments[0]
         if arguments.empty?
@@ -3996,6 +4024,10 @@ module Roupe
           unless other
             return nil
           end
+          let elements = array_equality(receiver, receiver_type, argument, other, locals)
+          if elements
+            return node.name == :== ? elements : SMT.negation(elements)
+          end
           # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
           # are equal to no such value
           let constant = argument.is_a?(AST::NilNode) || argument.is_a?(AST::TrueNode) || argument.is_a?(AST::FalseNode) || argument.is_a?(AST::SymbolNode)
@@ -4010,6 +4042,31 @@ module Roupe
           return node.name == :== ? equality : SMT.negation(equality)
         end
         nil
+      end
+
+      # `xs == ys` of two arrays of integers and symbols, of a local variable, which compares their elements: whether
+      # they have the same elements. It is nil of the other values.
+      private def array_equality(receiver :: SMT::term, receiver_type :: Types::ty, argument :: AST::node, other :: SMT::term, locals :: Locals) → SMT::term?
+        let local = argument.is_a?(AST::LocalVariableReadNode) ? locals.get(argument.name) : nil
+        unless local
+          return nil
+        end
+        let left = plain_sequence(receiver, receiver_type, locals)
+        let right = plain_sequence(other, local.current, locals)
+        left && right ? SMT.equality(left, right) : nil
+      end
+
+      # The elements of an array of integers and symbols, or nil of another value. The elements of an array that is
+      # frozen, which do not change, are not those of a state, so an array that can be frozen or not is another value.
+      private def plain_sequence(array :: SMT::term, subject :: Types::ty, locals :: Locals) → SMT::term?
+        let types = members(subject)
+        let frozen_types = types.select { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
+        if types.any? { |member| Types.plain_elements(member).nil? } || (!frozen_types.empty? && frozen_types.size < types.size)
+          return nil
+        end
+        let only = types[0]
+        let reader = only ? @verifier.accessor(only, :elements) : nil
+        reader ? reader.read(locals, array) : nil
       end
 
       # `nil`, `true`, `false`, and the symbols are equal only to themselves
@@ -5198,15 +5255,16 @@ module Roupe
         # in it and after it. An escaping block runs after the method, which may have changed anything.
         let assigned = assigned_names(node.body)
         let fields = escapes ? ([] :: frozen Array⟨Symbol⟩) : assigned_fields(node.body, context)
-        let families = escapes ? ([] :: frozen Array⟨frozen String⟩) : changed_families(node.body, locals, context)
+        let changes = escapes ? new Changes(families: [], objects: []) : changes_of(node.body, assigned, locals, context)
+        let families = (changes.families + changes.objects.map { |family, _object| family }).uniq.freeze
         # A new object that a round gives is shared, and an escaping block has the new objects that it reads
         let read = new Array⟨Symbol⟩()
         collect_read(node.body, escapes, read)
         let released = release(locals, read, nil)
         let needed = !escapes && !during.nil? && during.keeps
         let keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block", node.location, context))
-        let changed = during ? (families + during.families).uniq : families
-        var inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
+        let running_families = during ? during.families : ([] :: frozen Array⟨frozen String⟩)
+        var inner = escapes ? escaped(released) : kept_invariants(forget_changes(released.havoc(assigned).havoc_fields(fields), changes).havoc_families(running_families), keeps, context)
         unless escapes
           inner = held_rounds(inner, released, node, fields, during, context)
         end
@@ -5274,7 +5332,7 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        let after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        let after = kept_invariants(forget_changes(released.reset(assigned).havoc_fields(fields), changes), keeps, context)
         escapes ? after : kept_after(after, released, during)
       end
 
@@ -9211,6 +9269,40 @@ module Roupe
         end
       end
 
+      # The parameters of the method as names that no query has, to read the fields that its `modifies` names. They are not
+      # new values, whose numbers would be of the calls of a loop: Z3 can answer a query with other numbers later, or
+      # not at all, so a proof before a call would be found, or not, by what is after it.
+      private pure def named_parameters(method :: MethodDefinition) → frozen Hash⟨Symbol, Bound⟩
+        let bounds = new Hash⟨Symbol, Bound⟩()
+        let node = method.node
+        let parameters = node ? node.parameters : nil
+        unless parameters
+          return bounds
+        end
+        let method_type = method.overloads.fetch(0)
+        let method_parameters = method_type.parameters
+        let owner = @definitions.class_definition(method.owner)
+        let upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [], method_type.type_parameters)
+        let types = method_parameters.requireds + method_parameters.optionals
+        let names = parameters.requireds.map { |parameter| parameter.is_a?(AST::RequiredParameterNode) ? parameter.name : nil } + parameters.optionals.map { |parameter| parameter.name }
+        names.each_with_index do |name, index|
+          if name
+            bounds[name] = new Bound(term: SMT.named("?#{name}"), type: @subtyping.bounded_by(types[index] || unknown_type, upper_bounds))
+          end
+        end
+        let rest = parameters.rest
+        let rest_name = rest.is_a?(AST::RestParameterNode) ? rest.name : nil
+        if rest_name
+          let array = new Types::ClassInstance(name: [:Array], arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)])
+          bounds[rest_name] = new Bound(term: SMT.named("?#{rest_name}"), type: array)
+        end
+        parameters.keywords.each do |parameter|
+          let declared = method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type
+          bounds[parameter.name] = new Bound(term: SMT.named("?#{parameter.name}"), type: @subtyping.bounded_by(declared, upper_bounds))
+        end
+        bounds.dup
+      end
+
       # The values of the parameters of the method: the values of the arguments that the checker knows, and new values
       # of the types of the others. The arguments are those of a call, or nil where the method is read without one, of
       # any arguments. A call that does not give an optional parameter gives it its default value, which is known where
@@ -9465,13 +9557,81 @@ module Roupe
         if with_block && calls_block?(node, locals)
           return @verifier.changing_families
         end
-        let names = new Array⟨Symbol⟩()
-        let self_names = new Array⟨Symbol⟩()
-        let creations = new Array⟨AST::NewNode⟩()
-        collect_called(node, names, self_names, creations, context.method_name)
+        called_families(called_methods(node, [], context), context).dup
+      end
+
+      # The state after the changes, of the code that `changes_of` reads
+      private pure def forget_changes(locals :: Locals, changes :: Changes) → Locals
+        changes.objects.reduce(locals.havoc_families(changes.families)) do |current, (family, object)|
+          let found = @values.family(family)
+          found ? current.update(family, object, found.type) : current
+        end
+      end
+
+      # What the calls in the code can change, which runs any number of times: the fields of any object, as
+      # `changed_families` says, but where each call that changes a field is of a method that changes only its receiver,
+      # and the receiver is a local variable that the code does not assign, the field of those objects only. `assigned`
+      # are the variables that the code assigns.
+      private def changes_of(node :: AST::BeginNode | AST::StatementsNode | view Array⟨AST::node⟩, assigned :: view Array⟨Symbol⟩, locals :: Locals, context :: Context) → Changes
+        if calls_block?(node, locals)
+          return new Changes(families: @verifier.changing_families, objects: [])
+        end
+        let steady = new Hash⟨Symbol, Bound⟩()
+        locals.variables.each do |name, local|
+          unless assigned.include?(name)
+            steady[name] = new Bound(term: local.value, type: local.current)
+          end
+        end
+        let called = called_methods(node, steady.keys, context)
+        let others = new Array⟨Symbol⟩()
+        let objects = new Array⟨[frozen String, SMT::term]⟩()
+        called.apart.uniq.each do |variable, name|
+          let receiver = steady[variable]
+          let changed = receiver ? receiver_families(receiver, name) : nil
+          if receiver && changed
+            changed.each { |family| objects << [family, receiver.term] }
+          else
+            others << name
+          end
+        end
+        let families = called_families(called.with(names: called.names + others), context).freeze
+        new Changes(families: families, objects: objects.reject { |family, _object| families.include?(family) }.uniq)
+      end
+
+      # The fields of the receiver that the method changes, or nil where it can change those of another object
+      private pure def receiver_families(receiver :: Bound, name :: Symbol) → frozen Array⟨frozen String⟩ | nil
+        let found_members = members(receiver.type)
+        let only = found_members.size == 1 ? found_members[0] : nil
+        let found = only.is_a?(Types::ClassInstance) ? lookup(only, name) : nil
+        unless only.is_a?(Types::ClassInstance) && found
+          return nil
+        end
+        let method = found.method
+        let node = method.node
+        let parameters = named_parameters(method)
+        let changes = footprint(method, receiver, parameters, Locals.empty(@values))
+        let wholes = changed_objects(method, receiver, parameters, Locals.empty(@values))
+        let owned = wholes.flat_map { |whole| owned_families(whole.type) } + (node && !node.pure ? represented(only.name) : [])
+        if owned.empty? && changes.all? { |_family, changed| changed == receiver.term }
+          changes.map { |family, _changed| family }
+        end
+      end
+
+      # The methods that the code calls. `variables` are the local variables whose calls are apart from the others.
+      private pure def called_methods(node :: AST::BeginNode | AST::StatementsNode | view Array⟨AST::node⟩, variables :: view Array⟨Symbol⟩, context :: Context) → CalledMethods
+        let calls = new Calls(
+          names: new Shared::Log⟨Symbol⟩(), self_names: new Shared::Log⟨Symbol⟩(), apart: new Shared::Log⟨[Symbol, Symbol]⟩(),
+          creations: new Shared::Log⟨AST::NewNode⟩()
+        )
+        collect_called(node, calls, variables, context.method_name)
+        new CalledMethods(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, creations: calls.creations.to_a)
+      end
+
+      # The fields that calls of the methods can change, of any object
+      private def called_families(called :: CalledMethods, context :: Context) → fresh Array⟨frozen String⟩
         let families = new Array⟨frozen String⟩()
-        creations.each { |creation| families.concat(creation_families(creation, context)) }
-        names.uniq.each do |name|
+        called.creations.each { |creation| families.concat(creation_families(creation, context)) }
+        called.names.uniq.each do |name|
           let known = @called[name]
           if known
             families.concat(known)
@@ -9489,7 +9649,7 @@ module Roupe
           related_classes(class_name).each do |related|
             let definition = @definitions.class_definition(related)
             if definition
-              self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
+              called.self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
             end
           end
         end
@@ -9506,8 +9666,8 @@ module Roupe
       # The fields that a call of the method, which is of the class or one that the class inherits, can change
       private pure def changed_by(definition :: ClassDefinition, method :: MethodDefinition) → fresh Array⟨frozen String⟩
         let families = new Array⟨frozen String⟩()
-        let receiver = new Bound(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
-        let parameters = parameter_bounds(method, nil, Locals.empty(@values), {})
+        let receiver = new Bound(term: SMT.named("?self"), type: definition.self_type)
+        let parameters = named_parameters(method)
         footprint(method, receiver, parameters, Locals.empty(@values)).each do |family, _changed|
           families << family
         end
@@ -9535,8 +9695,8 @@ module Roupe
           return families
         end
         let method = found.method
-        let object = new Bound(term: @verifier.fresh("object", definition.self_type), type: definition.self_type)
-        let parameters = parameter_bounds(method, nil, Locals.empty(@values), {})
+        let object = new Bound(term: SMT.named("?self"), type: definition.self_type)
+        let parameters = named_parameters(method)
         footprint(method, object, parameters, Locals.empty(@values)).each do |family, changed|
           unless changed == object.term
             families << family
@@ -9550,63 +9710,51 @@ module Roupe
         families.dup
       end
 
-      # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
-      # name, of the superclass, on `self`; `a.b += 1` and `xs[i] ||= v` call the methods that read and write; and
-      # `&:name` calls the method of the name. `creations` are the objects created by `new`.
-      private def collect_called(value :: unknown, names :: Array⟨Symbol⟩, self_names :: Array⟨Symbol⟩, creations :: Array⟨AST::NewNode⟩, method_name :: Symbol?, depth = DEPTH :: Integer) → void
+      # Collects the methods that the code calls: `super` calls the method of the name, of the superclass, on `self`;
+      # `a.b += 1` and `xs[i] ||= v` call the methods that read and write; and `&:name` calls the method of the name
+      private pure def collect_called(value :: unknown, calls :: Calls, variables :: view Array⟨Symbol⟩, method_name :: Symbol?, depth = DEPTH :: Integer) → void
         decreases depth
-        modifies names, self_names, creations
         if depth <= 0
           return
         end
         case value
         when AST::CallNode
-          let receiver = value.receiver
-          if receiver && !receiver.is_a?(AST::SelfNode)
-            names << value.name
-          else
-            self_names << value.name
-          end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          add_call(value.receiver, value.name, calls, variables)
         when AST::SuperNode
           if method_name
-            self_names << method_name
+            calls.self_names << method_name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
         when AST::CallTargetNode
-          let writer = :"#{value.name}="
-          if value.receiver.is_a?(AST::SelfNode)
-            self_names << value.name
-            self_names << writer
-          else
-            names << value.name
-            names << writer
-          end
-          collect_called(value.receiver, names, self_names, creations, method_name, depth - 1)
+          add_call(value.receiver, value.name, calls, variables)
+          add_call(value.receiver, :"#{value.name}=", calls, variables)
         when AST::IndexTargetNode
-          if value.receiver.is_a?(AST::SelfNode)
-            self_names << :[]
-            self_names << :[]=
-          else
-            names << :[]
-            names << :[]=
-          end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          add_call(value.receiver, :[], calls, variables)
+          add_call(value.receiver, :[]=, calls, variables)
         when AST::BlockArgumentNode
           let given = value.expression
           if given.is_a?(AST::SymbolNode)
-            names << given.value
+            calls.names << given.value
           end
-          collect_called(given, names, self_names, creations, method_name, depth - 1)
         when AST::NewNode
-          creations << value
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          calls.creations << value
+        end
+        case value
         when Array
-          value.dup.freeze.each { |element| collect_called(element, names, self_names, creations, method_name, depth - 1) }
+          value.dup.freeze.each { |element| collect_called(element, calls, variables, method_name, depth - 1) }
         when Location, AST::DefNode, AST::LambdaNode, AST::RactorNode
           nil
         when Data
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          value.to_h.each_value { |field| collect_called(field, calls, variables, method_name, depth - 1) }
+        end
+      end
+
+      private pure def add_call(receiver :: AST::node?, name :: Symbol, calls :: Calls, variables :: view Array⟨Symbol⟩) → void
+        if receiver.nil? || receiver.is_a?(AST::SelfNode)
+          calls.self_names << name
+        elsif receiver.is_a?(AST::LocalVariableReadNode) && variables.include?(receiver.name)
+          calls.apart << [receiver.name, name]
+        else
+          calls.names << name
         end
       end
 

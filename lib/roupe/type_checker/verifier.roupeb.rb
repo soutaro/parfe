@@ -449,6 +449,16 @@ module Roupe
         proved_type?(bound.term, expected)
       end
 
+      # The type that a formula reads a parameter as, whose type is `declared`, of a value of the type `given`: a frozen
+      # object given to a `view` is read as a frozen one, whose state is the same in every state
+      private def read_type(given, declared)
+        objects = members(given).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
+        unless !objects.empty? && objects.all? { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && frozen_ownership?(member.ownership) }
+          return declared
+        end
+        ::Roupe::TypeChecker::Types.union(members(declared).map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :view ? member.with(ownership: :frozen) : member })
+      end
+
       # What the error of a value that is not given says after the types, where the type of the value is the one that
       # it is given as, and the invariants of a `data` are not proved of it
       private def unproved_note(bound, expected)
@@ -2290,7 +2300,8 @@ module Roupe
       # A call of a measure is its term with the arguments for the parameters, in the state of the call. A measure of a
       # group, which calls itself directly or through the others of the group, is a function of the queries instead,
       # which says what it is of the arguments of the calls that it is given (`Recursions`), and its `decreases`
-      # decreases at each call of a measure of the group, so that the calls end.
+      # decreases at each call of a measure of the group, so that the calls end. A least predicate or function is one
+      # too, whether it calls itself or not.
 
       # A group of measures whose terms are being read in the state: a call of one of them there is of its placeholder
       ::Roupe::TypeChecker::Verifier::Recursing = ::Data.define(:group, :state); class ::Roupe::TypeChecker::Verifier::Recursing; def initialize(group:, state:) = super(group: group.freeze, state: state)
@@ -2358,9 +2369,11 @@ module Roupe
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
             return nil
           end
-          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: declared)
+          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, declared))
         end
-        group = @measure_calls.group(definition)
+        # The rules of a least predicate or function are many terms, which a call that is the argument of a call would
+        # write in each place of the parameter
+        group = @measure_calls.group(definition) || (definition.node.rules ? [definition].freeze : nil)
         if group
           called = recursive_call(definition, group, variables, scope.state)
           deriving = @deriving.last
@@ -3957,7 +3970,7 @@ module Roupe
             end
             refined << [argument, declared, type_fact(bound.term, declared)].freeze
           end
-          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: declared)
+          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, declared))
         end
         called = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
         preconditions = ::Array.new()
@@ -4131,7 +4144,7 @@ module Roupe
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
-          variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: expected)
+          variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, expected))
         end
         formula_value(defined, object, variables, scope.state, node.location)
       end
@@ -5430,7 +5443,8 @@ module Roupe
         facts
       end
 
-      # The objects that the versions of each field are applied to
+      # The objects that the versions of each field are applied to, except the version of the frozen objects, which
+      # does not change: what the others have for an object that only it is applied to is not read
       private def collect_objects(subject, objects)
 
 
@@ -5439,7 +5453,7 @@ module Roupe
         end
         version = @values.version(subject.function)
         object = subject.arguments[0]
-        if version && object
+        if version && object && !@values.frozen_version?(subject.function)
           found = objects[version.family] || ([].freeze)
           unless found.include?(object)
             objects[version.family] = found + [object].freeze

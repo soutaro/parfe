@@ -6273,6 +6273,48 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A106:6: cannot prove `a = b`/, errors[6])
   end
 
+  # `==` of two arrays of integers and symbols compares their elements, which are equal where they are the same value,
+  # so it is whether the arrays have the same elements; that of arrays of strings says nothing
+  def test_equality_of_arrays_of_symbols
+    assert_errors(
+      [
+        "28:4: the postcondition `result ⇔ a.elements = b.elements` of `strings` does not hold, when result = true"
+      ],
+      <<~ROUPE
+        class Paths
+          def self.same(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+
+          def self.differ(a :: view Array⟨Integer⟩, b :: view Array⟨Integer⟩) → bool
+            ensures result ⇔ a.elements ≠ b.elements
+            a != b
+          end
+
+          def self.branch(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → Integer
+            ensures a.elements = [:x] ∧ b.elements = [:x] ⇒ result = 1
+            if a == b
+              1
+            else
+              2
+            end
+          end
+
+          def self.frozen(a :: frozen Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+
+          def self.strings(a :: view Array⟨String⟩, b :: view Array⟨String⟩) → bool
+            ensures result ⇔ a.elements = b.elements
+            a == b
+          end
+        end
+      ROUPE
+    )
+  end
+
   # `check!` runs `=` as `==` of Ruby
   def test_check_of_equality
     assert_errors(
@@ -25027,6 +25069,206 @@ class TypeCheckerTest < Minitest::Test
         "386:4: cannot prove `sub.extra = extra`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A loop, a block, and the body of a `rescue` change only the objects whose methods they call, where the receivers are
+  # local variables that they do not assign
+  def test_what_loops_and_blocks_do_not_change
+    errors = check(<<~ROUPE)
+      class Probe
+        def apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies ys
+          requires xs.size = 1 ∧ xs ≠ ys
+          var i = 0
+          while i < n
+            decreases n - i
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def blocks(xs :: Array⟨Integer⟩, zs :: frozen Array⟨Integer⟩) → void
+          requires xs.size = 1
+          let ys = new Array⟨Integer⟩()
+          zs.each { |z| ys << z }
+          assert xs.size = 1
+          assert ys.size = 0
+        end
+
+        def rescued(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩) → void
+          modifies ys
+          requires xs.size = 1 ∧ ys.size = 1 ∧ xs ≠ ys
+          begin
+            ys << 1
+            raise StandardError
+          rescue StandardError
+            assert xs.size = 1
+            assert ys.size = 1
+          end
+        end
+
+        # Two parameters can be the same array
+        def same(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
+          modifies ys
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def named(xs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs
+          requires xs.size = 1
+          var i = 0
+          while i < n
+            decreases n - i
+            let ys = xs
+            ys << i
+            i += 1
+          end
+          assert xs.size = 1
+        end
+
+        def assigned(xs :: Array⟨Integer⟩, zs :: Array⟨Integer⟩, n :: Integer) → void
+          modifies xs, zs
+          requires xs.size = 1 ∧ xs ≠ zs
+          var ys = zs
+          var i = 0
+          while i < n
+            invariant ys = zs ∨ ys = xs
+            decreases n - i
+            ys << i
+            ys = xs
+            i += 1
+          end
+          assert xs.size = 1
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "19:4: cannot prove `ys.size = 0`",
+        "30:6: cannot prove `ys.size = 1`",
+        "44:4: cannot prove `xs.size = 1`",
+        "57:4: cannot prove `xs.size = 1`",
+        # `ys` is one of the two, which the `modifies` does not say of the variable
+        "68:9: `<<` changes an object of `Array`, which is not in the `modifies` of `assigned`",
+        "72:4: cannot prove `xs.size = 1`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
+  # A frozen array that is given to a `view` of a method with a formula is read as it is where the block reads it
+  def test_formulas_of_views_in_blocks
+    assert_errors(
+      [
+        "23:4: the postcondition `∀ path ∈ paths.elements. path ∈ result.elements` of `all` does not hold"
+      ],
+      <<~ROUPE
+        class Table
+          let @marks :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
+          model marked :: map⟨seq⟨Symbol⟩, bool⟩
+          model marked = @marks
+
+          def initialize → void
+            @marks = new Hash()
+          end
+
+          pure def marked?(path :: view Array⟨Symbol⟩) → bool ≜ path.elements ∈ marked
+            !@marks[path].nil?
+          end
+
+          pure def select(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+            ensures ∀ path ∈ result.elements. path ∈ paths.elements ∧ path.elements ∈ marked
+            ensures ∀ path ∈ paths.elements. path.elements ∈ marked ⇒ path ∈ result.elements
+            paths.select { |path| marked?(path) }
+          end
+
+          pure def all(paths :: view Array⟨frozen Array⟨Symbol⟩⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+            ensures ∀ path ∈ result.elements. path ∈ paths.elements
+            ensures ∀ path ∈ paths.elements. path ∈ result.elements
+            paths.select { |path| marked?(path) }
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A least function that does not call itself is a function of the queries, so a call of a call does not write its
+  # rules in each place of the argument
+  def test_calls_of_least_functions_that_do_not_call_themselves
+    assert_errors(
+      [
+        "25:8: the proof of `total` does not show `step(m, n) ≠ nil`, when step(m, n) = nil"
+      ],
+      <<~ROUPE
+        module Steps
+          least function step(m :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
+            | n ∈ m ∧ m[n] ≠ :stop ⟹ step(m, n) = m[n]
+            | n ∈ m ∧ m[n] = :stop ⟹ step(m, n) = n
+
+          least predicate reaches(m :: map⟨Symbol, Symbol⟩, n :: Symbol, last :: Symbol)
+            | reaches(m, last, last)
+            | step(m, n) = next_one ∧ next_one ≠ nil ∧ reaches(m, next_one, last) ⟹ reaches(m, n, last)
+
+          # Nothing outside a set that `step` does not leave is reached from it
+          lemma inside(m :: map⟨Symbol, Symbol⟩, seen :: set⟨Symbol⟩, n :: Symbol, last :: Symbol)
+            requires reaches(m, n, last)
+            requires n ∈ seen
+            requires ∀ k ∈ seen. k ≠ last ∧ step(m, k) ≠ nil ∧ step(m, k) ∈ seen
+            ensures false
+            decreases reaches(m, n, last)
+            let after = step(m, n)
+            if after ≠ nil
+              show false by inside(m, seen, after, last)
+            else
+              show false
+            end
+          end
+
+          lemma total(m :: map⟨Symbol, Symbol⟩, n :: Symbol)
+            requires n ≠ :stop
+            ensures step(m, n) ≠ nil
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # `Hash#values` gives the value of every key, and `Array#sort` the elements
+  def test_values_of_hashes_and_sorted_elements
+    assert_errors(
+      [
+        "17:4: the postcondition `∀ value ∈ result.elements. value > 0` of `positive` does not hold"
+      ],
+      <<~ROUPE
+        class Prices
+          def self.all(prices :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Integer⟩
+            ensures ∀ name ∈ prices.entries. prices.entries[name] ∈ result.elements
+            ensures ∀ value ∈ result.elements. ∃ name ∈ prices.entries. prices.entries[name] = value
+            prices.values
+          end
+
+          def self.sorted(prices :: view Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            ensures result.size = prices.size
+            ensures ∀ price ∈ prices.elements. price ∈ result.elements
+            ensures ∀ price ∈ result.elements. price ∈ prices.elements
+            prices.sort
+          end
+
+          def self.positive(prices :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Integer⟩
+            ensures ∀ value ∈ result.elements. value > 0
+            prices.values
+          end
+        end
+      ROUPE
     )
   end
 end

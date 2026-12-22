@@ -9,12 +9,13 @@ module Roupe
     let @erased :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
     var @implementation :: bool
     let @implementation_sources :: own Hash⟨frozen String, bool⟩
-    let @superclasses :: own Hash⟨frozen Array⟨Symbol⟩, [AST::Types::Name, frozen Array⟨Symbol⟩]⟩
+    let @superclasses :: own Hash⟨frozen Array⟨Symbol⟩, Superclass⟩
     let @unchecked :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
     model declared = @declarations
     model internals = @internal
     model erasures = @erased
     model marked = @unchecked
+    model superclasses = @superclasses
 
     def self.nested?(node)
       case node
@@ -85,25 +86,35 @@ module Roupe
     end
 
     def exception_boundaries
-      let unchecked = new Array⟨frozen Array⟨Symbol⟩⟩()
-      let checked = new Array⟨frozen Array⟨Symbol⟩⟩()
-      @declarations.each_value do |declaration|
-        let path = declaration.path
-        let superclass = superclass_path(path)
-        if declaration.kind == :class && superclass && standard_error?(path)
-          if unchecked?(path) && !unchecked?(superclass)
-            unchecked << path
-          elsif !unchecked?(path) && unchecked?(superclass)
-            checked << path
-          end
-        end
+      new ::Roupe::Environment::Boundaries(unchecked: boundary_paths(true), checked: boundary_paths(false))
+    end
+
+    # The paths of the declarations, in order
+    private pure def declared_paths → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      ensures ∀ path ∈ declared. ∃ found ∈ result.elements. found.elements = path
+      @declarations.values.map { |declaration| declaration.path }.sort
+    end
+
+    # The paths of the classes where the mark `unchecked` changes, of those that are marked, or of those that are not, in
+    # order
+    private pure def boundary_paths(mark :: bool) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      ensures ∀ path ∈ result.elements. (path.elements ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path.elements)
+      ensures ∀ path ∈ declared. (path ∈ marked ⇔ mark) ∧ boundary(declared, superclasses, marked, path) ⇒ ∃ found ∈ result.elements. found.elements = path
+      declared_paths.select { |path| unchecked?(path) == mark && boundary?(path) }
+    end
+
+    # Whether the mark `unchecked` of the class at the path, which inherits `StandardError`, is not that of its superclass
+    private pure def boundary?(path :: view Array⟨Symbol⟩) → bool ≜ boundary(declared, superclasses, marked, path.elements)
+      let declaration = @declarations[path]
+      let superclass = superclass_path(path)
+      if declaration.nil? || superclass.nil? || declaration.kind != :class || !standard_error?(path)
+        return false
       end
-      [unchecked.sort.freeze, checked.sort.freeze]
+      unchecked?(path) ? !unchecked?(superclass) : unchecked?(superclass)
     end
 
     def checked_under(path)
-      let _unchecked, checked = exception_boundaries
-      checked.select { |name| inherits?(name, path) }
+      exception_boundaries.checked.select { |name| inherits?(name, path) }
     end
 
     def standard_error?(path)
@@ -175,18 +186,57 @@ module Roupe
     end
 
     def inherits?(path, ancestor)
-      # A chain of superclasses without a cycle has at most one class more than the classes that have superclasses
-      var rounds = @superclasses.size + 1
-      var current = path :: view Array⟨Symbol⟩?
-      while current && rounds > 0
-        decreases rounds
+      var current = path.dup.freeze :: frozen Array⟨Symbol⟩
+      # The classes passed, which a chain of superclasses that comes back to one of them does not leave
+      let visited = new Hash⟨frozen Array⟨Symbol⟩, bool⟩()
+      while true
+        invariant inherits(declared, superclasses, current.elements, ancestor.elements) ⇔ inherits(declared, superclasses, path.elements, ancestor.elements)
+        invariant ∀ seen ∈ visited.entries. seen ≠ ancestor.elements ∧ superclass(declared, superclasses, seen) ≠ nil ∧
+          (superclass(declared, superclasses, seen) ∈ visited.entries ∨ superclass(declared, superclasses, seen) = current.elements)
+        decreases superclasses.keys - visited.entries.keys
         if current == ancestor
           return true
         end
-        current = superclass_path(current)
-        rounds -= 1
+        unless visited[current].nil?
+          assert ¬inherits(declared, superclasses, current.elements, ancestor.elements)
+            by cycled(declared, superclasses, visited.entries, current.elements, ancestor.elements)
+          return false
+        end
+        let parent = superclass_path(current)
+        unless parent
+          return false
+        end
+        visited[current] = true
+        current = parent.freeze
       end
       false
+    end
+
+    # A class whose chain of superclasses stays in `seen`, where none is `ancestor`, does not inherit it
+    lemma cycled(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩, path :: seq⟨Symbol⟩, ancestor :: seq⟨Symbol⟩)
+      requires path ∈ seen
+      requires ∀ other ∈ seen. other ≠ ancestor ∧ superclass(declared, superclasses, other) ≠ nil ∧ superclass(declared, superclasses, other) ∈ seen
+      ensures ¬inherits(declared, superclasses, path, ancestor)
+      if inherits(declared, superclasses, path, ancestor)
+        show false by cycle(declared, superclasses, seen, path, ancestor)
+      else
+        show ¬inherits(declared, superclasses, path, ancestor)
+      end
+    end
+
+    # No derivation of `inherits` stays in `seen`
+    lemma cycle(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩, path :: seq⟨Symbol⟩, ancestor :: seq⟨Symbol⟩)
+      requires inherits(declared, superclasses, path, ancestor)
+      requires path ∈ seen
+      requires ∀ other ∈ seen. other ≠ ancestor ∧ superclass(declared, superclasses, other) ≠ nil ∧ superclass(declared, superclasses, other) ∈ seen
+      ensures false
+      decreases inherits(declared, superclasses, path, ancestor)
+      let parent = superclass(declared, superclasses, path)
+      if parent ≠ nil
+        show false by cycle(declared, superclasses, seen, parent, ancestor)
+      else
+        show false
+      end
     end
 
     def superclass_path(path)
@@ -194,9 +244,29 @@ module Roupe
       unless written
         return nil
       end
-      let name, namespace = written
-      let scopes = (0..namespace.size).map { |size| new ::Roupe::Environment::Scope(namespace: namespace.first(size), imports: {}) }
-      resolve(name.path, name.absolute, scopes.reverse)
+      let names = written.name.path
+      let first = names.fetch(0)
+      if written.name.absolute
+        return walk([first], names)
+      end
+      enclose(names, written.namespace, written.namespace.size)
+    end
+
+    # The path of the constant that `names` names from the namespace of the first `size` names of `namespace`, or from
+    # one around it, where the first name is declared
+    private pure def enclose(names :: view Array⟨Symbol⟩, namespace :: view Array⟨Symbol⟩, size :: Integer) → fresh Array⟨Symbol⟩?
+      requires names.size ≥ 1
+      ensures  result = nil ⇒ enclosed(declared, namespace.elements, names.elements, size) = nil
+      ensures  result ≠ nil ⇒ result.elements = enclosed(declared, namespace.elements, names.elements, size)
+      decreases size + 1
+      if size < 0
+        return nil
+      end
+      let path = namespace.first(size) + [names.fetch(0)]
+      if @declarations[path]
+        return walk(path, names)
+      end
+      enclose(names, namespace, size - 1)
     end
 
     private def collect(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, external :: bool, feature :: frozen String?) → void
@@ -209,7 +279,7 @@ module Roupe
           let superclass = statement.superclass
           let definition = !superclass.nil? || members?(statement.body)
           if superclass && !@superclasses.key?(path)
-            @superclasses[path] = [superclass, namespace]
+            @superclasses[path] = new ::Roupe::Environment::Superclass(name: superclass, namespace: namespace)
           end
           declare(path, :class, external, feature, definition, statement.name_location)
           if statement.unchecked

@@ -117,6 +117,31 @@ module Roupe
     ::Roupe::TypeChecker::Raised = ::Data.define(:type, :location, :locals); class ::Roupe::TypeChecker::Raised; def initialize(type:, location:, locals: nil) = super(type: type, location: location, locals: locals)
     end
 
+    # The methods that a piece of code calls: `names` are those called on receivers other than `self`, `self_names` those
+    # called on `self`, `apart` those called on local variables, with the variable, which `names` does not have, and
+    # `creations` the objects created by `new`
+    ::Roupe::TypeChecker::CalledMethods = ::Data.define(:names, :self_names, :apart, :creations); class ::Roupe::TypeChecker::CalledMethods; def initialize(names:, self_names:, apart:, creations:) = super(names: names.freeze, self_names: self_names.freeze, apart: apart.freeze, creations: creations.freeze)
+
+
+
+
+
+    end
+
+    # The methods of `CalledMethods`, as they are collected
+    ::Roupe::TypeChecker::Calls = ::Data.define(:names, :self_names, :apart, :creations); class ::Roupe::TypeChecker::Calls
+
+
+
+
+
+    end
+
+    # What a piece of code can change of the objects: `families` are the fields of any object, and `objects` the other
+    # fields, each with an object, the only ones that have it changed
+    ::Roupe::TypeChecker::Changes = ::Data.define(:families, :objects); class ::Roupe::TypeChecker::Changes; def initialize(families:, objects:) = super(families: families.freeze, objects: objects.freeze)
+    end
+
     # An `ensure` clause that the code leaves through, with the context of its `begin` and the names of the variables
     # from before it, which the clause sees wherever its body is left. `found` collects the errors of the clause where
     # it runs after the code has left.
@@ -3216,7 +3241,8 @@ module Roupe
         # A new object that a round gives is shared, so that the next rounds do not give it again as a new one
         read = ::Array.new()
         collect_read([condition_node, body].freeze, false, read)
-        entry = release(locals, read, nil).reset(assigned).havoc_fields(fields).havoc_families(changed_families([condition_node, body].freeze, locals, context))
+        changes = changes_of([condition_node, body].freeze, assigned, locals, context)
+        entry = forget_changes(release(locals, read, nil).reset(assigned).havoc_fields(fields), changes)
         keeps = keeps_invariants([condition_node, body].freeze, locals, "before the loop".freeze, condition_node.location, context)
         entry = kept_invariants(entry, keeps, context)
         # What a block around keeps is as it was before the loop where a round begins, as each round keeps it
@@ -3381,7 +3407,9 @@ module Roupe
         # the body gives is only read in the clause
         read = ::Array.new()
         collect_read(node.statements, false, read)
-        rescue_locals = release(locals, read, :view).reset(assigned_names(node.statements)).havoc_fields(assigned_fields(node.statements, context)).havoc_families(changed_families(node.statements, locals, context))
+        assigned = assigned_names(node.statements)
+        released = release(locals, read, :view).reset(assigned).havoc_fields(assigned_fields(node.statements, context))
+        rescue_locals = forget_changes(released, changes_of(node.statements, assigned, locals, context))
         rescued_types = ::Array.new()
         node.rescue_clauses.each do |clause|
           exceptions = ::Array.new()
@@ -3996,6 +4024,10 @@ module Roupe
           unless other
             return nil
           end
+          elements = array_equality(receiver, receiver_type, argument, other, locals)
+          if elements
+            return node.name == :== ? elements : ::Roupe::TypeChecker::SMT.negation(elements)
+          end
           # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
           # are equal to no such value
           constant = argument.is_a?(::Roupe::AST::NilNode) || argument.is_a?(::Roupe::AST::TrueNode) || argument.is_a?(::Roupe::AST::FalseNode) || argument.is_a?(::Roupe::AST::SymbolNode)
@@ -4010,6 +4042,31 @@ module Roupe
           return node.name == :== ? equality : ::Roupe::TypeChecker::SMT.negation(equality)
         end
         nil
+      end
+
+      # `xs == ys` of two arrays of integers and symbols, of a local variable, which compares their elements: whether
+      # they have the same elements. It is nil of the other values.
+      private def array_equality(receiver, receiver_type, argument, other, locals)
+        local = argument.is_a?(::Roupe::AST::LocalVariableReadNode) ? locals.get(argument.name) : nil
+        unless local
+          return nil
+        end
+        left = plain_sequence(receiver, receiver_type, locals)
+        right = plain_sequence(other, local.current, locals)
+        left && right ? ::Roupe::TypeChecker::SMT.equality(left, right) : nil
+      end
+
+      # The elements of an array of integers and symbols, or nil of another value. The elements of an array that is
+      # frozen, which do not change, are not those of a state, so an array that can be frozen or not is another value.
+      private def plain_sequence(array, subject, locals)
+        types = members(subject)
+        frozen_types = types.select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :frozen }
+        if types.any? { |member| ::Roupe::TypeChecker::Types.plain_elements(member).nil? } || (!frozen_types.empty? && frozen_types.size < types.size)
+          return nil
+        end
+        only = types[0]
+        reader = only ? @verifier.accessor(only, :elements) : nil
+        reader ? reader.read(locals, array) : nil
       end
 
       # `nil`, `true`, `false`, and the symbols are equal only to themselves
@@ -5198,15 +5255,16 @@ module Roupe
         # in it and after it. An escaping block runs after the method, which may have changed anything.
         assigned = assigned_names(node.body)
         fields = escapes ? ([].freeze) : assigned_fields(node.body, context)
-        families = escapes ? ([].freeze) : changed_families(node.body, locals, context)
+        changes = escapes ? ::Roupe::TypeChecker::Changes.new(families: [].freeze, objects: [].freeze) : changes_of(node.body, assigned, locals, context)
+        families = (changes.families + changes.objects.map { |family, _object| family }).uniq.freeze
         # A new object that a round gives is shared, and an escaping block has the new objects that it reads
         read = ::Array.new()
         collect_read(node.body, escapes, read)
         released = release(locals, read, nil)
         needed = !escapes && !during.nil? && during.keeps
         keeps = needed || (!escapes && keeps_invariants(node.body, locals, "before the block".freeze, node.location, context))
-        changed = during ? (families + during.families).uniq : families
-        inner = escapes ? escaped(released) : kept_invariants(released.havoc(assigned).havoc_fields(fields).havoc_families(changed), keeps, context)
+        running_families = during ? during.families : ([].freeze)
+        inner = escapes ? escaped(released) : kept_invariants(forget_changes(released.havoc(assigned).havoc_fields(fields), changes).havoc_families(running_families), keeps, context)
         unless escapes
           inner = held_rounds(inner, released, node, fields, during, context)
         end
@@ -5274,7 +5332,7 @@ module Roupe
             error("`#{exception.type}` can be raised in the escaping block, but `#{function}` does not raise it", exception.location)
           end
         end
-        after = kept_invariants(released.reset(assigned).havoc_fields(fields).havoc_families(families), keeps, context)
+        after = kept_invariants(forget_changes(released.reset(assigned).havoc_fields(fields), changes), keeps, context)
         escapes ? after : kept_after(after, released, during)
       end
 
@@ -9211,6 +9269,40 @@ module Roupe
         end
       end
 
+      # The parameters of the method as names that no query has, to read the fields that its `modifies` names. They are not
+      # new values, whose numbers would be of the calls of a loop: Z3 can answer a query with other numbers later, or
+      # not at all, so a proof before a call would be found, or not, by what is after it.
+      private def named_parameters(method)
+        bounds = ::Hash.new()
+        node = method.node
+        parameters = node ? node.parameters : nil
+        unless parameters
+          return (bounds).freeze
+        end
+        method_type = method.overloads.fetch(0)
+        method_parameters = method_type.parameters
+        owner = @definitions.class_definition(method.owner)
+        upper_bounds = @subtyping.bounds(owner ? owner.type_parameters : [].freeze, method_type.type_parameters)
+        types = method_parameters.requireds + method_parameters.optionals
+        names = parameters.requireds.map { |parameter| parameter.is_a?(::Roupe::AST::RequiredParameterNode) ? parameter.name : nil } + parameters.optionals.map { |parameter| parameter.name }
+        names.each_with_index do |name, index|
+          if name
+            bounds[name] = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named("?#{name}"), type: @subtyping.bounded_by(types[index] || unknown_type, upper_bounds))
+          end
+        end
+        rest = parameters.rest
+        rest_name = rest.is_a?(::Roupe::AST::RestParameterNode) ? rest.name : nil
+        if rest_name
+          array = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Array].freeze, arguments: [@subtyping.bounded_by(method_parameters.rest || unknown_type, upper_bounds)].freeze)
+          bounds[rest_name] = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named("?#{rest_name}"), type: array)
+        end
+        parameters.keywords.each do |parameter|
+          declared = method_parameters.required_keywords[parameter.name] || method_parameters.optional_keywords[parameter.name] || unknown_type
+          bounds[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named("?#{parameter.name}"), type: @subtyping.bounded_by(declared, upper_bounds))
+        end
+        (bounds.dup).freeze
+      end
+
       # The values of the parameters of the method: the values of the arguments that the checker knows, and new values
       # of the types of the others. The arguments are those of a call, or nil where the method is read without one, of
       # any arguments. A call that does not give an optional parameter gives it its default value, which is known where
@@ -9465,13 +9557,81 @@ module Roupe
         if with_block && calls_block?(node, locals)
           return @verifier.changing_families
         end
-        names = ::Array.new()
-        self_names = ::Array.new()
-        creations = ::Array.new()
-        collect_called(node, names, self_names, creations, context.method_name)
+        called_families(called_methods(node, [].freeze, context), context).dup
+      end
+
+      # The state after the changes, of the code that `changes_of` reads
+      private def forget_changes(locals, changes)
+        changes.objects.reduce(locals.havoc_families(changes.families)) do |current, (family, object)|
+          found = @values.family(family)
+          found ? current.update(family, object, found.type) : current
+        end
+      end
+
+      # What the calls in the code can change, which runs any number of times: the fields of any object, as
+      # `changed_families` says, but where each call that changes a field is of a method that changes only its receiver,
+      # and the receiver is a local variable that the code does not assign, the field of those objects only. `assigned`
+      # are the variables that the code assigns.
+      private def changes_of(node, assigned, locals, context)
+        if calls_block?(node, locals)
+          return ::Roupe::TypeChecker::Changes.new(families: @verifier.changing_families, objects: [].freeze)
+        end
+        steady = ::Hash.new()
+        locals.variables.each do |name, local|
+          unless assigned.include?(name)
+            steady[name] = ::Roupe::TypeChecker::Bound.new(term: local.value, type: local.current)
+          end
+        end
+        called = called_methods(node, steady.keys, context)
+        others = ::Array.new()
+        objects = ::Array.new()
+        called.apart.uniq.each do |variable, name|
+          receiver = steady[variable]
+          changed = receiver ? receiver_families(receiver, name) : nil
+          if receiver && changed
+            changed.each { |family| objects << [family, receiver.term].freeze }
+          else
+            others << name
+          end
+        end
+        families = called_families(called.with(names: called.names + others), context).freeze
+        ::Roupe::TypeChecker::Changes.new(families: families, objects: objects.reject { |family, _object| families.include?(family) }.uniq)
+      end
+
+      # The fields of the receiver that the method changes, or nil where it can change those of another object
+      private def receiver_families(receiver, name)
+        found_members = members(receiver.type)
+        only = found_members.size == 1 ? found_members[0] : nil
+        found = only.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? lookup(only, name) : nil
+        unless only.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && found
+          return (nil).freeze
+        end
+        method = found.method
+        node = method.node
+        parameters = named_parameters(method)
+        changes = footprint(method, receiver, parameters, ::Roupe::TypeChecker::Locals.empty(@values))
+        wholes = changed_objects(method, receiver, parameters, ::Roupe::TypeChecker::Locals.empty(@values))
+        owned = wholes.flat_map { |whole| owned_families(whole.type) } + (node && !node.pure ? represented(only.name) : [].freeze)
+        if owned.empty? && changes.all? { |_family, changed| changed == receiver.term }
+          (changes.map { |family, _changed| family }).freeze
+        end
+      end
+
+      # The methods that the code calls. `variables` are the local variables whose calls are apart from the others.
+      private def called_methods(node, variables, context)
+        calls = ::Roupe::TypeChecker::Calls.new(
+          names: ::Roupe::Shared::Log.new(), self_names: ::Roupe::Shared::Log.new(), apart: ::Roupe::Shared::Log.new(),
+          creations: ::Roupe::Shared::Log.new()
+        )
+        collect_called(node, calls, variables, context.method_name)
+        ::Roupe::TypeChecker::CalledMethods.new(names: calls.names.to_a, self_names: calls.self_names.to_a, apart: calls.apart.to_a, creations: calls.creations.to_a)
+      end
+
+      # The fields that calls of the methods can change, of any object
+      private def called_families(called, context)
         families = ::Array.new()
-        creations.each { |creation| families.concat(creation_families(creation, context)) }
-        names.uniq.each do |name|
+        called.creations.each { |creation| families.concat(creation_families(creation, context)) }
+        called.names.uniq.each do |name|
           known = @called[name]
           if known
             families.concat(known)
@@ -9489,7 +9649,7 @@ module Roupe
           related_classes(class_name).each do |related|
             definition = @definitions.class_definition(related)
             if definition
-              self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
+              called.self_names.uniq.each { |name| families.concat(method_families(definition, name)) }
             end
           end
         end
@@ -9506,8 +9666,8 @@ module Roupe
       # The fields that a call of the method, which is of the class or one that the class inherits, can change
       private def changed_by(definition, method)
         families = ::Array.new()
-        receiver = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("object".freeze, definition.self_type), type: definition.self_type)
-        parameters = parameter_bounds(method, nil, ::Roupe::TypeChecker::Locals.empty(@values), {}.freeze)
+        receiver = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named("?self".freeze), type: definition.self_type)
+        parameters = named_parameters(method)
         footprint(method, receiver, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |family, _changed|
           families << family
         end
@@ -9535,8 +9695,8 @@ module Roupe
           return families
         end
         method = found.method
-        object = ::Roupe::TypeChecker::Bound.new(term: @verifier.fresh("object".freeze, definition.self_type), type: definition.self_type)
-        parameters = parameter_bounds(method, nil, ::Roupe::TypeChecker::Locals.empty(@values), {}.freeze)
+        object = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named("?self".freeze), type: definition.self_type)
+        parameters = named_parameters(method)
         footprint(method, object, parameters, ::Roupe::TypeChecker::Locals.empty(@values)).each do |family, changed|
           unless changed == object.term
             families << family
@@ -9550,63 +9710,51 @@ module Roupe
         families.dup
       end
 
-      # The names of the methods called on receivers other than `self`, and on `self`: `super` calls the method of the
-      # name, of the superclass, on `self`; `a.b += 1` and `xs[i] ||= v` call the methods that read and write; and
-      # `&:name` calls the method of the name. `creations` are the objects created by `new`.
-      private def collect_called(value, names, self_names, creations, method_name, depth = ::Roupe::TypeChecker::Checker::DEPTH)
-
+      # Collects the methods that the code calls: `super` calls the method of the name, of the superclass, on `self`;
+      # `a.b += 1` and `xs[i] ||= v` call the methods that read and write; and `&:name` calls the method of the name
+      private def collect_called(value, calls, variables, method_name, depth = ::Roupe::TypeChecker::Checker::DEPTH)
 
         if depth <= 0
           return
         end
         case value
         when ::Roupe::AST::CallNode
-          receiver = value.receiver
-          if receiver && !receiver.is_a?(::Roupe::AST::SelfNode)
-            names << value.name
-          else
-            self_names << value.name
-          end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          add_call(value.receiver, value.name, calls, variables)
         when ::Roupe::AST::SuperNode
           if method_name
-            self_names << method_name
+            calls.self_names << method_name
           end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
         when ::Roupe::AST::CallTargetNode
-          writer = :"#{value.name}="
-          if value.receiver.is_a?(::Roupe::AST::SelfNode)
-            self_names << value.name
-            self_names << writer
-          else
-            names << value.name
-            names << writer
-          end
-          collect_called(value.receiver, names, self_names, creations, method_name, depth - 1)
+          add_call(value.receiver, value.name, calls, variables)
+          add_call(value.receiver, :"#{value.name}=", calls, variables)
         when ::Roupe::AST::IndexTargetNode
-          if value.receiver.is_a?(::Roupe::AST::SelfNode)
-            self_names << :[]
-            self_names << :[]=
-          else
-            names << :[]
-            names << :[]=
-          end
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          add_call(value.receiver, :[], calls, variables)
+          add_call(value.receiver, :[]=, calls, variables)
         when ::Roupe::AST::BlockArgumentNode
           given = value.expression
           if given.is_a?(::Roupe::AST::SymbolNode)
-            names << given.value
+            calls.names << given.value
           end
-          collect_called(given, names, self_names, creations, method_name, depth - 1)
         when ::Roupe::AST::NewNode
-          creations << value
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          calls.creations << value
+        end
+        case value
         when ::Array
-          value.dup.freeze.each { |element| collect_called(element, names, self_names, creations, method_name, depth - 1) }
+          value.dup.freeze.each { |element| collect_called(element, calls, variables, method_name, depth - 1) }
         when ::Roupe::Location, ::Roupe::AST::DefNode, ::Roupe::AST::LambdaNode, ::Roupe::AST::RactorNode
           nil
         when ::Data
-          value.to_h.each_value { |field| collect_called(field, names, self_names, creations, method_name, depth - 1) }
+          value.to_h.each_value { |field| collect_called(field, calls, variables, method_name, depth - 1) }
+        end
+      end
+
+      private def add_call(receiver, name, calls, variables)
+        if receiver.nil? || receiver.is_a?(::Roupe::AST::SelfNode)
+          calls.self_names << name
+        elsif receiver.is_a?(::Roupe::AST::LocalVariableReadNode) && variables.include?(receiver.name)
+          calls.apart << [receiver.name, name].freeze
+        else
+          calls.names << name
         end
       end
 

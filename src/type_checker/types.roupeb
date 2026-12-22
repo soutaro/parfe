@@ -293,7 +293,17 @@ module Roupe
       # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
       # is itself, or nil here.
       pure def self.content_key(subject :: ty) → ClassInstance?
-        unless subject.is_a?(ClassInstance) && subject.name == [:Array] && (subject.ownership == :frozen || subject.ownership == :freezing)
+        unless subject.is_a?(ClassInstance) && (subject.ownership == :frozen || subject.ownership == :freezing)
+          return nil
+        end
+        let element = plain_elements(subject)
+        element ? new ClassInstance(name: [:seq], arguments: [element]) : nil
+      end
+
+      # The type of the elements of an array of integers and symbols, as `Array⟨Symbol⟩`, whose `==`, `eql?`, and `hash`
+      # compare the elements, which are equal where they are the same value; or nil
+      pure def self.plain_elements(subject :: ty) → ty?
+        unless subject.is_a?(ClassInstance) && subject.name == [:Array]
           return nil
         end
         let element = subject.arguments[0]
@@ -304,7 +314,7 @@ module Roupe
           (member.is_a?(ClassInstance) && (member.name == [:Symbol] || member.name == [:Integer]) && member.arguments.empty?) ||
             (member.is_a?(Literal) && (member.value.is_a?(Symbol) || member.value.is_a?(Integer)))
         end
-        plain ? new ClassInstance(name: [:seq], arguments: [element]) : nil
+        plain ? element : nil
       end
 
       pure def self.optional(subject :: ty) → ty

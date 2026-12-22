@@ -16,6 +16,7 @@ module Roupe
 
 
 
+
     def self.nested?(node)
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
@@ -85,25 +86,35 @@ module Roupe
     end
 
     def exception_boundaries
-      unchecked = ::Array.new()
-      checked = ::Array.new()
-      @declarations.each_value do |declaration|
-        path = declaration.path
-        superclass = superclass_path(path)
-        if declaration.kind == :class && superclass && standard_error?(path)
-          if unchecked?(path) && !unchecked?(superclass)
-            unchecked << path
-          elsif !unchecked?(path) && unchecked?(superclass)
-            checked << path
-          end
-        end
+      ::Roupe::Environment::Boundaries.new(unchecked: boundary_paths(true), checked: boundary_paths(false))
+    end
+
+    # The paths of the declarations, in order
+    private def declared_paths
+
+      @declarations.values.map { |declaration| declaration.path }.sort
+    end
+
+    # The paths of the classes where the mark `unchecked` changes, of those that are marked, or of those that are not, in
+    # order
+    private def boundary_paths(mark)
+
+
+      declared_paths.select { |path| unchecked?(path) == mark && boundary?(path) }
+    end
+
+    # Whether the mark `unchecked` of the class at the path, which inherits `StandardError`, is not that of its superclass
+    private def boundary?(path)
+      declaration = @declarations[path]
+      superclass = superclass_path(path)
+      if declaration.nil? || superclass.nil? || declaration.kind != :class || !standard_error?(path)
+        return false
       end
-      [unchecked.sort.freeze, checked.sort.freeze].freeze
+      unchecked?(path) ? !unchecked?(superclass) : unchecked?(superclass)
     end
 
     def checked_under(path)
-      _unchecked, checked = exception_boundaries
-      checked.select { |name| inherits?(name, path) }
+      exception_boundaries.checked.select { |name| inherits?(name, path) }
     end
 
     def standard_error?(path)
@@ -175,28 +186,87 @@ module Roupe
     end
 
     def inherits?(path, ancestor)
-      # A chain of superclasses without a cycle has at most one class more than the classes that have superclasses
-      rounds = @superclasses.size + 1
-      current = path
-      while current && rounds > 0
+      current = (path.dup.freeze).freeze
+      # The classes passed, which a chain of superclasses that comes back to one of them does not leave
+      visited = ::Hash.new()
+      while true
+
+
+
 
         if current == ancestor
           return true
         end
-        current = superclass_path(current)
-        rounds -= 1
+        unless visited[current].nil?
+
+
+          return false
+        end
+        parent = superclass_path(current)
+        unless parent
+          return false
+        end
+        visited[current] = true
+        current = parent.freeze
       end
       false
     end
+
+    # A class whose chain of superclasses stays in `seen`, where none is `ancestor`, does not inherit it
+
+
+
+
+
+
+
+
+
+
+
+    # No derivation of `inherits` stays in `seen`
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     def superclass_path(path)
       written = @superclasses[path]
       unless written
         return nil
       end
-      name, namespace = written
-      scopes = (0..namespace.size).map { |size| ::Roupe::Environment::Scope.new(namespace: namespace.first(size), imports: {}.freeze) }
-      resolve(name.path, name.absolute, scopes.reverse)
+      names = written.name.path
+      first = names.fetch(0)
+      if written.name.absolute
+        return walk([first].freeze, names)
+      end
+      enclose(names, written.namespace, written.namespace.size)
+    end
+
+    # The path of the constant that `names` names from the namespace of the first `size` names of `namespace`, or from
+    # one around it, where the first name is declared
+    private def enclose(names, namespace, size)
+
+
+
+
+      if size < 0
+        return nil
+      end
+      path = namespace.first(size) + [names.fetch(0)].freeze
+      if @declarations[path]
+        return walk(path, names)
+      end
+      enclose(names, namespace, size - 1)
     end
 
     private def collect(statements, namespace, external, feature); namespace.freeze; feature.freeze
@@ -209,7 +279,7 @@ module Roupe
           superclass = statement.superclass
           definition = !superclass.nil? || members?(statement.body)
           if superclass && !@superclasses.key?(path)
-            @superclasses[path] = [superclass, namespace].freeze
+            @superclasses[path] = ::Roupe::Environment::Superclass.new(name: superclass, namespace: namespace)
           end
           declare(path, :class, external, feature, definition, statement.name_location)
           if statement.unchecked
