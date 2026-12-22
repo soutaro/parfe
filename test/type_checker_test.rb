@@ -18735,6 +18735,191 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The variable of `∀`, `∃`, `Σ`, and a comprehension is of the type that is written with it
+  def test_types_of_binders
+    assert_empty check(<<~'ROUPE')
+      data Entry(kind :: Symbol, amount :: Integer)
+      end
+
+      type amount = Integer | nil
+
+      measure total(entries :: seq⟨Entry⟩) → Integer ≜ Σ entry :: Entry ∈ entries. entry.amount
+
+      lemma member(s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, a :: Symbol)
+        requires ∀ x :: Symbol ∈ s. x ∈ m
+        requires ∀ k :: Symbol ∈ m. m[k] > 0
+        requires a ∈ s
+        ensures m[a] ≠ nil
+      end
+
+      class Probe
+        def add(entries :: Array⟨Entry⟩, entry :: Entry) → void
+          requires ∀ e :: Entry ∈ entries.elements, i :: Integer ∈ 0...2. e.amount ≥ i
+          requires entry.amount > 4
+          modifies entries
+          ensures total(entries.elements′) = total(entries.elements) + entry.amount
+          ensures ∃ e :: Entry ∈ entries.elements′. e.amount > 4
+          ensures ∀ e :: Object ∈ entries.elements′. e is Entry
+          ensures [e.amount | e :: Entry ∈ entries.elements′] = [e.amount | e ∈ entries.elements] + [entry.amount]
+          entries << entry
+        end
+
+        # What is known of the values is of the elements, also where the type that is written is larger
+        def wider(xs :: Array⟨Integer⟩) → void
+          assert ∀ x :: Integer? ∈ xs.elements. x ≠ nil
+          assert ∀ x :: amount ∈ xs.elements. x ≠ nil ⇒ x + 1 > x
+        end
+      end
+    ROUPE
+  end
+
+  def test_types_of_binders_that_the_values_are_not_of
+    assert_errors(
+      [
+        "22:22: cannot find the type `Missing`",
+        "2:21: `i` is `Symbol`, and the integers of `0...amount` are `Integer`",
+        "7:72: `number` is `String`, and the elements of `numbers` are `Integer`",
+        "16:22: `x` is `String`, and the elements of `xs.elements` are `Integer`",
+        "17:22: `x` is `positive`, and the elements of `xs.elements` are `Integer`",
+        "18:22: `i` is `Symbol`, and the integers of `0...xs.size` are `Integer`",
+        "19:22: `x` is `Integer`, and the members of `s` are `Symbol`",
+        "20:22: `k` is `Integer`, and the keys of `m` are `Symbol`",
+        "21:23: `x` is `Symbol`, and the elements of `xs.elements` are `Integer`",
+        "28:46: `x` can be nil, which is not an integer: write `x ≠ nil ⇒` before it",
+        "32:22: `x` is `T`, and the elements of `xs.elements` are `Integer`",
+        "33:22: `y` is `Integer`, and the elements of `ys.elements` are `T`",
+        "11:21: `x` is `Symbol`, and the elements of `xs.elements` are `Integer`"
+      ],
+      <<~'ROUPE'
+        data Entry(kind :: Symbol, amount :: Integer)
+          invariant ∀ i :: Symbol ∈ 0...amount. true
+        end
+
+        type positive = { n :: Integer where n > 0 }
+
+        measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number :: String ∈ numbers. number
+
+        interface Sized
+          abstract def size(xs :: Array⟨Integer⟩) → Integer
+            ensures ∀ x :: Symbol ∈ xs.elements. result > 0
+        end
+
+        class Probe
+          def types(xs :: Array⟨Integer⟩, s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩) → void
+            requires ∀ x :: String ∈ xs.elements. true
+            requires ∃ x :: positive ∈ xs.elements. x > 0
+            requires ∀ i :: Symbol ∈ 0...xs.size. true
+            requires ∀ x :: Integer ∈ s. true
+            requires ∀ k :: Integer ∈ m. true
+            requires [x | x :: Symbol ∈ xs.elements].size = 0
+            requires ∀ x :: Missing ∈ xs.elements. true
+            ensures total(xs.elements) = 0
+          end
+
+          # The formula reads the variable as one of the type that is written
+          def wider(xs :: Array⟨Integer⟩) → void
+            assert ∀ x :: Integer? ∈ xs.elements. x + 1 > x
+          end
+
+          def generic⟨T⟩(xs :: Array⟨Integer⟩, ys :: Array⟨T⟩) → void
+            requires ∀ x :: T ∈ xs.elements. true
+            requires ∀ y :: Integer ∈ ys.elements. true
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The formulas of a contract are read for its calls with the types of the calls, where the type that is written with
+  # a binder is not of the call: they are proved there all the same
+  def test_types_of_binders_at_calls
+    assert_errors(
+      [
+        "62:4: cannot prove `box.sized?(0)`",
+        "64:8: the precondition `∀ x :: T ∈ items. n > 0` of `put` does not hold",
+        "66:4: the precondition `∀ x :: T ∈ xs.elements. n > 0` of `take` does not hold",
+        "73:10: the precondition `∀ c :: own Counter ∈ counters. n > 0` of `put` does not hold"
+      ],
+      <<~'ROUPE'
+        class Counter
+          let @count :: Integer
+          attr_reader :count
+
+          def initialize(count :: Integer) → void
+            ensures @count′ = count
+            @count = count
+          end
+        end
+
+        class Group
+          let @counters :: own Array⟨own Counter⟩
+          model counters :: seq⟨own Counter⟩
+          model counters = @counters
+
+          def initialize → void
+            @counters = new Array⟨own Counter⟩()
+          end
+
+          pure def put(n :: Integer) → void
+            requires ∀ c :: own Counter ∈ counters. n > 0
+          end
+        end
+
+        class Box⟨T⟩
+          var @items :: frozen Array⟨T⟩
+          model items :: seq⟨T⟩
+          model items = @items
+
+          def initialize(given :: frozen Array⟨T⟩) → void
+            ensures items′ = given.elements
+            @items = given
+          end
+
+          pure def sized?(n :: Integer) → bool ≜ ∀ x :: T ∈ items. n > 0
+            @items.empty? || n > 0
+          end
+
+          def put(n :: Integer) → void
+            requires ∀ x :: T ∈ items. n > 0
+          end
+
+          pure def size → Integer
+            ensures ∀ x :: T ∈ items. result = 5
+            @items.empty? ? 0 : 5
+          end
+        end
+
+        class Probe
+          def take⟨T⟩(xs :: Array⟨T⟩, n :: Integer) → Array⟨T⟩
+            requires ∀ x :: T ∈ xs.elements. n > 0
+            ensures ∀ x :: T ∈ result.elements. n > 0
+            xs
+          end
+
+          def calls(box :: Box⟨Integer⟩, xs :: Array⟨Integer⟩) → void
+            requires box.items.size > 0 ∧ box.items[0] = 1
+            requires xs.size > 0 ∧ xs.elements[0] = 1
+            let size = box.size
+            assert size = 5
+            assert box.sized?(1)
+            assert box.sized?(0)
+            box.put(1)
+            box.put(0)
+            take(xs, 1)
+            take(xs, 0)
+          end
+
+          # The counters of the group are only read here
+          def views(group :: Group) → void
+            requires group.counters.size > 0 ∧ group.counters[0].count = 1
+            group.put(1)
+            group.put(0)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_texts_of_objects_with_a_reader_named_text
     errors = check(<<~'ROUPE')
       class Label

@@ -19,8 +19,9 @@ module Roupe
       data Sum(binders :: frozen Array⟨Binder⟩, body :: node, location :: Location)
       end
 
-      # `i ∈ 0...xs.size`. `domain` is a `Range`, or a term of a set.
-      data Binder(name :: Symbol, name_location :: Location, domain :: node, location :: Location)
+      # `i ∈ 0...xs.size` and `x :: Integer ∈ s`. `type` is the type that is written, or nil, and `domain` is a `Range`,
+      # or a term of a sequence, a set, or a map.
+      data Binder(name :: Symbol, name_location :: Location, type :: Types::node?, domain :: node, location :: Location)
       end
 
       # `0...xs.size` in a binder

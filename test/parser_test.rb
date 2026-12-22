@@ -1439,6 +1439,21 @@ end")[1][:body][1][:body][0]
       formula("[x + 1 | x ∈ s + t] = [[y |\n  y in u]]")
     )
     assert_equal(
+      [:Quantifier, {
+        kind: :forall,
+        binders: [
+          [:Binder, { name: :x, type: named(:Integer), domain: spec_var(:s) }],
+          [:Binder, { name: :m, type: [:Optional, { type: named(:AST, :node) }], domain: spec_var(:t) }]
+        ],
+        body: compare(spec_var(:x), :>, spec_int(0))
+      }],
+      formula("∀ x :: Integer ∈ s, m :: AST::node? in t. x > 0")
+    )
+    assert_equal(
+      [:Comprehension, { body: spec_var(:x), binder: [:Binder, { name: :x, type: [:Union, { types: [named(:Circle), named(:Rect)] }], domain: spec_var(:s) }] }],
+      formula("[x | x :: Circle | Rect ∈ s]")
+    )
+    assert_equal(
       [:If, { condition: compare(spec_var(:x), :"=", [:Nil]), then_branch: spec_int(0), else_branch: binary(:+, spec_var(:x), spec_int(1)) }],
       formula("if x = nil then 0 else x + 1")
     )
@@ -1470,6 +1485,8 @@ end"
     assert_syntax_error "expected `.` and a space after the binders, but found `=`", "assert Σ x ∈ s = 0"
     assert_syntax_error "expected `∈`, but found `.`", "assert (Σ x. x) = 0"
     assert_syntax_error "expected `∈`, but found `]`", "assert [x | x] = s"
+    assert_syntax_error "expected `∈`, but found `.`", "assert ∀ x :: Integer. x > 0"
+    assert_syntax_error "expected a type, but found `∈`", "assert ∀ x :: ∈ s. x > 0"
     assert_syntax_error "expected a name, but found `1`", "assert [x | 1 ∈ s] = s"
     assert_syntax_error "expected `]`, but found `,`", "assert [x + y | x ∈ s, y ∈ t] = s"
     assert_syntax_error "expected `]`, but found `|`", "assert [x, y | x ∈ s] = s"

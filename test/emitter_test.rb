@@ -400,6 +400,7 @@ class EmitterTest < Minitest::Test
       raise "check! failed: x ≠ nil ∧ x is Integer" unless ((x != nil) && x.is_a?(::Integer))
       raise "check! failed: ∀ i ∈ 0...xs.size, j ∈ s. xs[i] ≤ j" unless (0...xs.size).all? { |i| s.all? { |j| (xs[i] <= j) } }
       raise "check! failed: ∃ i ∈ 1..n. i = 2" unless (1..n).any? { |i| (i == 2) }
+      raise "check! failed: ∀ j :: Integer ∈ s. j ≤ 3" unless s.all? { |j| (j <= 3) }
       raise "check! failed: a ⇒ b ⇔ ¬c" unless ((!a || b) == !c)
       raise "check! failed: 0 ≤ i < n" unless (0 <= i && i < n)
       raise "check! failed: x ∈ s ∧ x ∉ t ∧ s ⊆ t ∪ u ∩ ∅" unless ((s.include?(x) && !t.include?(x)) && s.subset?((t | (u & ::Set[]))))
@@ -414,6 +415,7 @@ class EmitterTest < Minitest::Test
       check! x ≠ nil ∧ x is Integer
       check! ∀ i ∈ 0...xs.size, j ∈ s. xs[i] ≤ j
       check! ∃ i ∈ 1..n. i = 2
+      check! ∀ j :: Integer ∈ s. j ≤ 3
       check! a ⇒ b ⇔ ¬c
       check! 0 ≤ i < n
       check! x ∈ s ∧ x ∉ t ∧ s ⊆ t ∪ u ∩ ∅

@@ -5242,7 +5242,7 @@ module Roupe
       ::Roupe::AST::Spec::Set.new(elements: elements, location: location_from(start))
     end
 
-    # `| x ∈ s]` after the term of a comprehension, which reads `x`
+    # `| x ∈ s]` and `| x :: Integer ∈ s]` after the term of a comprehension, which reads `x`
     private def parse_comprehension(body, start)
 
 
@@ -5252,13 +5252,10 @@ module Roupe
       skip_spec_newlines
       binder_start = peek.location.start_pos
       name = expect(:identifier, :spec)
-      unless peek.type == :"∈" || peek.type == :in
-        raise expected("`∈`".freeze)
-      end
-      advance(:spec)
+      ty = parse_binder_type
       domain = parse_term
       binder = ::Roupe::AST::Spec::Binder.new(
-        name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(binder_start)
+        name: name.value.to_sym, name_location: name.location, type: ty, domain: domain, location: location_from(binder_start)
       )
       skip_spec_newlines
       expect(:"]", :spec)
@@ -5295,7 +5292,26 @@ module Roupe
       ::Roupe::AST::Spec::Sum.new(binders: binders, body: body, location: location_from(start))
     end
 
-    # `i ∈ 0...n, x ∈ s. `, whose names are declared in the scope
+    # `:: Integer ∈` and `∈` after the name of a binder: the type that is written, or nil
+    private def parse_binder_type
+
+
+
+
+      ty = nil
+      if peek.type == :annotation
+        advance(:type)
+        ty = parse_type
+        switch_mode(:spec)
+      end
+      unless peek.type == :"∈" || peek.type == :in
+        raise expected("`∈`".freeze)
+      end
+      advance(:spec)
+      ty
+    end
+
+    # `i ∈ 0...n, x :: Integer ∈ s. `, whose names are declared in the scope
     private def parse_binders
 
 
@@ -5308,10 +5324,7 @@ module Roupe
 
         start = peek.location.start_pos
         name = expect(:identifier, :spec)
-        unless peek.type == :"∈" || peek.type == :in
-          raise expected("`∈`".freeze)
-        end
-        advance(:spec)
+        ty = parse_binder_type
         domain_start = peek.location.start_pos
         domain = parse_term
         if peek.type == :"..." || peek.type == :".."
@@ -5320,7 +5333,7 @@ module Roupe
           domain = ::Roupe::AST::Spec::Range.new(left: domain, right: right, exclude_end: operator.type == :"...", location: location_from(domain_start))
         end
         declare(name.value.to_sym)
-        binders << ::Roupe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, domain: domain, location: location_from(start))
+        binders << ::Roupe::AST::Spec::Binder.new(name: name.value.to_sym, name_location: name.location, type: ty, domain: domain, location: location_from(start))
         unless accept(:",", :spec)
           break
         end

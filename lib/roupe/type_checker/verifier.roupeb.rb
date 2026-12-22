@@ -55,7 +55,11 @@ module Roupe
     # `x ≠ nil` in `x ≠ nil ⇒ x > 0`. `refined` is the name of the value in the formula of a refinement, which reads
     # no other variable. `blocks` has the block of the method, by the name of its parameter, in the postconditions of a
     # method of `extern`, which call it, and it is nil elsewhere.
-    ::Roupe::TypeChecker::SpecScope = ::Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks); class ::Roupe::TypeChecker::SpecScope; def initialize(variables:, receiver: nil, state:, post: nil, result: nil, type_context:, narrowed:, refined: nil, blocks: nil) = super(variables: variables.freeze, receiver: receiver, state: state, post: post, result: result, type_context: type_context, narrowed: narrowed.freeze, refined: refined, blocks: blocks.freeze)
+    #
+    # A formula is read where it is written, which reports its errors, and again for the calls of what it is of, where
+    # `called` is true: the types of its values there can be others, as `Integer` for a type parameter, and `view T`.
+    ::Roupe::TypeChecker::SpecScope = ::Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks, :called); class ::Roupe::TypeChecker::SpecScope; def initialize(variables:, receiver: nil, state:, post: nil, result: nil, type_context:, narrowed:, refined: nil, blocks: nil, called: false) = super(variables: variables.freeze, receiver: receiver, state: state, post: post, result: result, type_context: type_context, narrowed: narrowed.freeze, refined: refined, blocks: blocks.freeze, called: called)
+
 
 
 
@@ -352,7 +356,7 @@ module Roupe
           count = @diagnostics.size
           scope = ::Roupe::TypeChecker::SpecScope.new(
             variables: {}.freeze, receiver: ::Roupe::TypeChecker::Bound.new(term: value, type: member), state: ::Roupe::TypeChecker::Locals.empty(@values), post: nil, result: nil,
-            type_context: invariant_definition.type_context, narrowed: {}.freeze
+            type_context: invariant_definition.type_context, narrowed: {}.freeze, called: true
           )
           term = formula(invariant_definition.node.formula, scope, ::Roupe::Shared::Table.new())
           if @diagnostics.size > count
@@ -369,7 +373,7 @@ module Roupe
       def refinement_fact(refinement, value)
 
         count = @diagnostics.size
-        term = refinement_formula(refinement, value)
+        term = refinement_formula(refinement, value, true)
         if @diagnostics.size > count
           @diagnostics.truncate(count)
           return nil
@@ -387,7 +391,7 @@ module Roupe
           return
         end
         @checked[key] = true
-        term = refinement_formula(refinement, ::Roupe::TypeChecker::SMT.named("value".freeze))
+        term = refinement_formula(refinement, ::Roupe::TypeChecker::SMT.named("value".freeze), false)
         unless term
           return
         end
@@ -417,11 +421,11 @@ module Roupe
       end
 
       # The formula of the refinement, whose name is the value
-      private def refinement_formula(refinement, value)
+      private def refinement_formula(refinement, value, called)
 
         scope = ::Roupe::TypeChecker::SpecScope.new(
           variables: { refinement.name => ::Roupe::TypeChecker::Bound.new(term: value, type: refinement.base) }.freeze, receiver: nil, state: ::Roupe::TypeChecker::Locals.empty(@values),
-          post: nil, result: nil, type_context: refinement.context, narrowed: {}.freeze, refined: refinement.name
+          post: nil, result: nil, type_context: refinement.context, narrowed: {}.freeze, refined: refinement.name, called: called
         )
         formula(refinement.formula, scope, ::Roupe::Shared::Table.new())
       end
@@ -1671,7 +1675,7 @@ module Roupe
         @ghost_reads += 1
         variable = ::Roupe::TypeChecker::SMT.named("?#{@binding}")
         @binding += 1
-        bound = ::Roupe::TypeChecker::Bound.new(term: variable, type: elements)
+        bound = ::Roupe::TypeChecker::Bound.new(term: variable, type: binder_type(binder, elements, "elements".freeze, scope))
         body = value(node.body, scope.with(variables: scope.variables.merge({ binder.name => bound }.freeze)), ::Roupe::Shared::Table.new())
         @binding -= 1
         unless body
@@ -2230,7 +2234,8 @@ module Roupe
             return nil
           end
           high = domain.exclude_end ? last : ::Roupe::TypeChecker::SMT.apply("+".freeze, [last, ::Roupe::TypeChecker::SMT.number(1)].freeze)
-          bound = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.integer(variable), type: ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze))
+          integer = ::Roupe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
+          bound = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.integer(variable), type: binder_type(binder, integer, "integers".freeze, scope))
         else
           sequence = value(domain, scope, labels)
           unless sequence
@@ -2243,8 +2248,9 @@ module Roupe
             set = keys ? ::Roupe::TypeChecker::SMT.apply("map.keys".freeze, [::Roupe::TypeChecker::SMT.map_of(sequence.term)].freeze) : ::Roupe::TypeChecker::SMT.set_of(sequence.term)
             member_type = (keys ? keys[0] : set_members(sequence.type)) || ::Roupe::TypeChecker::Types::Unknown.new()
             @set_members[set.to_s] = member_type
+            read_as = binder_type(binder, member_type, keys ? "keys".freeze : "members".freeze, scope)
             @binding += 1
-            inner = scope.with(variables: scope.variables.merge({ binder.name => ::Roupe::TypeChecker::Bound.new(term: variable, type: member_type) }.freeze))
+            inner = scope.with(variables: scope.variables.merge({ binder.name => ::Roupe::TypeChecker::Bound.new(term: variable, type: read_as) }.freeze))
             if keys
               # The value of a key of the map is not nil
               _key_type, value_type = keys
@@ -2268,12 +2274,33 @@ module Roupe
           high = ::Roupe::TypeChecker::SMT.apply("seq.len".freeze, [terms].freeze)
           element = ::Roupe::TypeChecker::SMT.apply("seq.nth".freeze, [terms, variable].freeze)
           @elements[element.to_s] = elements
-          bound = ::Roupe::TypeChecker::Bound.new(term: element, type: elements)
+          bound = ::Roupe::TypeChecker::Bound.new(term: element, type: binder_type(binder, elements, "elements".freeze, scope))
         end
         @binding += 1
         body = quantifier(node, rest, scope.with(variables: scope.variables.merge({ binder.name => bound }.freeze)), ::Roupe::Shared::Table.new(), given)
         @binding -= 1
         body ? ::Roupe::TypeChecker::SMT::Quantifier.new(kind: node.kind, variable: variable, low: low, high: high, body: body) : nil
+      end
+
+      # The type that a formula reads the variable of a binder as, whose values, the `kind` of its domain, are of the type
+      # `given`: the type that is written, which the values are of, or theirs. What a proof knows of the values is of
+      # `given`, whatever is written. A formula that is read for a call has its error where it is written.
+      private def binder_type(binder, given, kind, scope)
+        written = binder.type
+        unless written
+          return given
+        end
+        declared = @definitions.resolve(written, scope.type_context)
+        if declared.is_a?(::Roupe::TypeChecker::Types::Invalid)
+          return given
+        end
+        if @subtyping.subtype?(given, declared)
+          return read_type(given, declared)
+        end
+        unless scope.called
+          error("`#{binder.name}` is `#{declared}`, and the #{kind} of `#{binder.domain.location.text}` are `#{given}`", written.location)
+        end
+        given
       end
 
       # --- Sums
@@ -2310,7 +2337,7 @@ module Roupe
         @ghost_reads += 1
         variable = ::Roupe::TypeChecker::SMT.named("?#{@binding}")
         @binding += 1
-        bound = ::Roupe::TypeChecker::Bound.new(term: variable, type: elements)
+        bound = ::Roupe::TypeChecker::Bound.new(term: variable, type: binder_type(binder, elements, "elements".freeze, scope))
         body = summation(node, rest, scope.with(variables: scope.variables.merge({ binder.name => bound }.freeze)), ::Roupe::Shared::Table.new())
         @binding -= 1
         body ? ::Roupe::TypeChecker::SMT::Sum.new(variable: variable, sequence: ::Roupe::TypeChecker::SMT.sequence_of(sequence.term), body: body) : nil
@@ -2347,7 +2374,7 @@ module Roupe
           check_least(definition, variables)
           return
         end
-        measure_term(definition, variables, ::Roupe::TypeChecker::Locals.empty(@values))
+        measure_term(definition, variables, ::Roupe::TypeChecker::Locals.empty(@values), false)
         group = @measure_calls.group(definition)
         decreasing = definition.node.decreases
         if group && group.any? { |member| member.node.rules }
@@ -2404,15 +2431,16 @@ module Roupe
           return called
         end
         # The errors of the term are of the declaration, which `check_measure` reports too
-        measure_term(definition, variables, scope.state)
+        measure_term(definition, variables, scope.state, true)
       end
 
-      # The term of the measure with the values of its parameters. A measure of `bool` is a formula.
-      private def measure_term(definition, variables, state)
+      # The term of the measure with the values of its parameters, those of a call where `called` is true. A measure of
+      # `bool` is a formula.
+      private def measure_term(definition, variables, state, called)
 
         context = ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze)
         node = definition.node
-        scope = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
+        scope = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: called)
         declared = @definitions.resolve(node.return_type, context)
         if node.rules && least_function?(definition)
           term = least_value(definition, scope)
@@ -2489,7 +2517,7 @@ module Roupe
         # numbered after it, is of the same function as the others
         binding = @binding
         @binding = 0
-        found = measure_term(definition, variables, state)
+        found = measure_term(definition, variables, state, true)
         @binding = binding
         unless found
           return nil
@@ -2525,7 +2553,7 @@ module Roupe
           return nil
         end
         context = ::Roupe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze)
-        decreases_numbers(definition, ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze))
+        decreases_numbers(definition, ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true))
       end
 
       # Whether `decreases` of a measure has as many terms as the other one
@@ -2617,7 +2645,7 @@ module Roupe
           end
           variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: @definitions.resolve(parameter.type, context))
         end
-        called_scope = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
+        called_scope = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true)
         called = integer_terms(callee_decreases.terms, called_scope, "a measure".freeze)
         own_decreases = definition.node.decreases
         unless called && own_decreases
@@ -3238,7 +3266,7 @@ module Roupe
             return
           end
         end
-        measure_term(definition, variables, ::Roupe::TypeChecker::Locals.empty(@values))
+        measure_term(definition, variables, ::Roupe::TypeChecker::Locals.empty(@values), false)
         group = @measure_calls.group(definition)
         if group
           measures = group.reject { |member| member.node.rules }
@@ -3998,7 +4026,7 @@ module Roupe
           end
           variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, declared))
         end
-        called = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
+        called = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true)
         preconditions = ::Array.new()
         postconditions = ::Array.new()
         numbers = (nil).freeze
@@ -4194,7 +4222,7 @@ module Roupe
         end
         mapping = @subtyping.mapping(defined.definition.type_parameters, defined.ancestor.arguments)
         return_type = ::Roupe::TypeChecker::Types.substitute(declared.return_type, mapping)
-        inner = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze)
+        inner = ::Roupe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: object, state: state, post: nil, result: nil, type_context: type_context, narrowed: {}.freeze, called: true)
         # The program has the method, so a call of it is not of the specifications only, whatever its formula reads
         ghost_reads = @ghost_reads
         @defining << key
@@ -5097,7 +5125,7 @@ module Roupe
               observed = observer?(method) ? accessor(definition.self_type, name) : nil
               if node && type_context && observed
                 observation = ::Roupe::TypeChecker::Bound.new(term: observed.read(state, object), type: observed.type)
-                scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}.freeze)
+                scope = ::Roupe::TypeChecker::SpecScope.new(variables: {}.freeze, receiver: receiver, state: state, post: nil, result: observation, type_context: type_context, narrowed: {}.freeze, called: true)
                 node.contract.each do |clause|
                   if clause.is_a?(::Roupe::AST::EnsuresNode)
                     count = @diagnostics.size

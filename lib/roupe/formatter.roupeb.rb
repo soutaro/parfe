@@ -1543,7 +1543,7 @@ module Roupe
       when ::Roupe::AST::Spec::Comprehension
         binder = node.binder
         concat(
-          "[".freeze, spec_doc(node.body, ::Roupe::Formatter::SPEC_SUM), " | ".freeze, binder.name.to_s, " ∈ ".freeze,
+          "[".freeze, spec_doc(node.body, ::Roupe::Formatter::SPEC_SUM), " | ".freeze, binder_name_doc(binder), " ∈ ".freeze,
           spec_doc(binder.domain, ::Roupe::Formatter::SPEC_SUM), "]".freeze
         )
       when ::Roupe::AST::Spec::Data
@@ -1575,11 +1575,19 @@ module Roupe
       end
     end
 
-    # `x ∈ s, i ∈ 0...xs.size` of `∀`, `∃`, and `Σ`
+    # `x`, and `x :: Integer` of a binder with its type
+    private def binder_name_doc(binder)
+
+
+      ty = binder.type
+      ty ? concat(binder.name.to_s, " :: ".freeze, type_doc(ty, false)) : text(binder.name.to_s)
+    end
+
+    # `x ∈ s, i :: Integer ∈ 0...xs.size` of `∀`, `∃`, and `Σ`
     private def binders_doc(binders); binders.freeze
 
 
-      join(binders.map { |binder| concat(binder.name.to_s, " ∈ ".freeze, spec_domain_doc(binder.domain)) }, ", ".freeze)
+      join(binders.map { |binder| concat(binder_name_doc(binder), " ∈ ".freeze, spec_domain_doc(binder.domain)) }, ", ".freeze)
     end
 
     # `0...xs.size` or a set
