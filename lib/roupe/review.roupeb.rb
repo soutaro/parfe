@@ -1,17 +1,8 @@
 # shareable_constant_value: literal
 
 module Roupe
-  # What a person reads to review a project, which `roupe review` prints: the specifications; what their proofs trust,
-  # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
-  # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
-  # methods and the loops with `decreases trusted`, whose end is not proved; the public methods of the specifications
-  # that say nothing of what they return or change; and the code without a specification, at the top of the files.
-  class Review
-
-
-
-
-    # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
+  module Review
+    # A line of what the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
     # nothing, and the clauses of its contract, as they are written
     ::Roupe::Review::Trusted = ::Data.define(:origin, :name, :clauses); class ::Roupe::Review::Trusted; def initialize(origin:, name:, clauses:) = super(origin: origin.freeze, name: name.freeze, clauses: clauses.freeze)
@@ -19,8 +10,205 @@ module Roupe
 
     PRELUDE = "prelude".freeze
 
-    # The statements at the top of a file that are not code
-    def self.declaration?(node)
+    def self.report(specifications, implementations, called, loops); specifications.freeze; implementations.freeze; called.freeze; loops.freeze
+      files = specifications + implementations
+      ::Roupe::Review::Report.new(
+        specifications: specifications,
+        trusted: trusted_rows(files, files.size, :trusted),
+        redefined: trusted_rows(files, files.size, :redefine),
+        decreasing: trusted_rows(files, files.size, :decreases),
+        loops: placed(loops, files),
+        called: called,
+        thin: thin_methods(specifications),
+        unspecified: files_with_code(implementations)
+      )
+    end
+
+    # --- The methods that the proofs trust
+
+    # The methods of the first `count` files that the proofs trust for the reason
+    private_class_method def self.trusted_rows(programs, count, reason); programs.freeze
+
+
+
+      if count == 0
+        return ::Array.new()
+      end
+      rows = trusted_rows(programs, count - 1, reason)
+
+      program = programs.fetch(count - 1)
+      rows + rows_in(program.statements, program.statements.body.size, nil, reason)
+    end
+
+    # Those of the first `count` statements, which are in `namespace`
+    private_class_method def self.rows_in(statements, count, namespace, reason)
+
+
+
+      if count == 0
+        return ::Array.new()
+      end
+      rows = rows_in(statements, count - 1, namespace, reason)
+
+      rows + rows_of(statements.body.fetch(count - 1), namespace, reason)
+    end
+
+    # Those of the statement
+    private_class_method def self.rows_of(node, namespace, reason)
+
+
+      case node
+      when ::Roupe::AST::DefNode
+        rows = ::Array.new()
+        if trusts?(node, reason)
+          rows << ::Roupe::Review::Declared.new(namespace: namespace, node: node)
+        end
+        rows
+      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode
+        rows_in(node.body, node.body.body.size, ::Roupe::Review::Namespace.new(outer: namespace, name: node.name), reason)
+      else
+        ::Array.new()
+      end
+    end
+
+    private_class_method def self.trusts?(method, reason)
+
+      case reason
+      when :trusted then method.trusted
+      when :redefine then method.modifier == :redefine
+      else ends_trusted?(method.contract)
+      end
+    end
+
+    # One of the clauses is `decreases trusted`
+    private_class_method def self.ends_trusted?(clauses); clauses.freeze
+
+      index = 0
+      while index < clauses.size
+
+
+
+        clause = clauses.fetch(index)
+        if clause.is_a?(::Roupe::AST::DecreasesNode)
+          if clause.trusted
+            return true
+          end
+        end
+        index += 1
+      end
+      false
+    end
+
+    # --- The loops
+
+    # The loops, each with the method of the files whose body has it
+    private_class_method def self.placed(loops, programs); loops.freeze; programs.freeze
+
+      rows = ::Array.new()
+      index = 0
+      while index < loops.size
+
+
+
+
+        location = loops.fetch(index)
+        rows << ::Roupe::Review::Loop.new(location: location, place: place_of(location, programs))
+        index += 1
+      end
+      rows
+    end
+
+    # The method whose body has the loop, or nil of one in the code outside the methods
+    private_class_method def self.place_of(location, programs); programs.freeze
+      program = programs.find { |candidate| candidate.location.source.name == location.source.name }
+      unless program
+        return nil
+      end
+      declared_methods(program.statements, nil).find { |method| contains?(method.node.location, location) }
+    end
+
+    private_class_method def self.contains?(outer, inner)
+      outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
+    end
+
+    # The methods that the statements declare, with their classes
+    private_class_method def self.declared_methods(statements, namespace)
+
+      found = ::Array.new()
+      statements.body.each do |statement|
+        case statement
+        when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode
+          found.concat(declared_methods(statement.body, ::Roupe::Review::Namespace.new(outer: namespace, name: statement.name)))
+        when ::Roupe::AST::DefNode
+          found << ::Roupe::Review::Declared.new(namespace: namespace, node: statement)
+        end
+      end
+      found
+    end
+
+    # --- The thin specifications
+
+    # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
+    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
+    private_class_method def self.thin_methods(specifications); specifications.freeze
+      specifications.flat_map do |program|
+        declared_methods(program.statements, nil).select { |method| method.node.visibility == :public && thin?(method.node) }
+      end
+    end
+
+    private_class_method def self.thin?(node)
+      if node.formula
+        return false
+      end
+      return_type = node.return_type
+      if node.pure && (return_type.nil? || return_type.location.text == "void".freeze)
+        return false
+      end
+      node.contract.none? do |clause|
+        clause.is_a?(::Roupe::AST::EnsuresNode) && clause.location.text.match?(/\bresult\b|′/)
+      end
+    end
+
+    # --- The code without a specification
+
+    # The files with code at the top, which no specification says anything of
+    private_class_method def self.files_with_code(programs); programs.freeze
+
+      found = ::Array.new()
+      index = 0
+      while index < programs.size
+
+
+
+
+        program = programs.fetch(index)
+        if code?(program.statements.body)
+          found << program
+        end
+        index += 1
+      end
+      found
+    end
+
+    private_class_method def self.code?(statements); statements.freeze
+
+      found = false
+      index = 0
+      while index < statements.size
+
+
+
+
+        unless declaration?(statements.fetch(index))
+          found = true
+        end
+        index += 1
+      end
+      found
+    end
+
+    private_class_method def self.declaration?(node)
+
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ImportNode,
         ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode, ::Roupe::AST::ExternNode then true
@@ -28,34 +216,68 @@ module Roupe
       end
     end
 
-    # `checked` is what the type checker gives for the files of `loaded`
-    def initialize(project, loaded, checked)
-      @project = project
-      @loaded = loaded
-      @checked = checked
-    end
+    # --- The lines
 
-    # The lines of the review
-    def lines
-      report = (["Specifications (read these):".freeze].freeze).dup
-      report.concat(listed(specifications.map { |unit| [unit.name].freeze }))
-      report << "".freeze
-      report << "Trusted, used by the proofs:".freeze
-      rows = trusted_methods.flat_map do |method|
+    def self.lines(project, report)
+      lines = (["Specifications (read these):".freeze].freeze).dup
+      lines.concat(listed(report.specifications.map { |program| [origin(project, program.location.source.name)].freeze }))
+      lines << "".freeze
+      lines << "Trusted, used by the proofs:".freeze
+      rows = trusted_rows_of(project, report).flat_map do |method|
         method.clauses.each_with_index.map { |clause, index| index == 0 ? [method.origin, method.name, clause].freeze : ["".freeze, "".freeze, clause].freeze }
       end
-      report.concat(listed(rows))
-      report << "".freeze
-      report << "Thin specifications:".freeze
-      report.concat(listed(thin_methods))
-      report << "".freeze
-      report << "Without a specification:".freeze
-      report.concat(listed(unspecified))
-      report
+      lines.concat(listed(rows))
+      lines << "".freeze
+      lines << "Thin specifications:".freeze
+      thin = report.thin.map do |method|
+        file = origin(project, method.node.location.source.name)
+        ["#{file}:#{method.node.name_location.start_line}", method_name(names(method.namespace), method.node)].freeze
+      end
+      lines.concat(listed(thin))
+      lines << "".freeze
+      lines << "Without a specification:".freeze
+      lines.concat(listed(report.unspecified.map { |program| [origin(project, program.location.source.name), "top-level code".freeze].freeze }))
+      lines
+    end
+
+    # The `trusted` methods of the files, the `redefine` methods: a class with one is not a subtype of its superclass,
+    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
+    # and the loops with `decreases trusted`; and the methods of `extern` that the proofs called, those of the prelude
+    # after the others
+    private_class_method def self.trusted_rows_of(project, report)
+      declared = ::Array.new()
+      declared.concat(trusted_lines(project, report.trusted, "trusted pure, which is not checked".freeze))
+      declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked".freeze))
+      declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved".freeze))
+      report.loops.each do |row|
+        file = origin(project, row.location.source.name)
+        place = row.place
+        declared << ::Roupe::Review::Trusted.new(
+          origin: "#{file}:#{row.location.start_line}",
+          name: place ? method_name(names(place.namespace), place.node) : "code outside the methods".freeze.dup,
+          clauses: ["a loop with decreases trusted, whose end is not proved".freeze].freeze
+        )
+      end
+      called = report.called.map do |method|
+        ::Roupe::Review::Trusted.new(
+          origin: origin(project, method.node.location.source.name), name: method_name(method.owner, method.node),
+          clauses: [signature(method.node).freeze].freeze + method.node.contract.map { |clause| one_line(clause.location.text).freeze }
+        )
+      end
+      declared + called.sort_by { |method| [method.origin == ::Roupe::Review::PRELUDE ? 1 : 0, method.origin, method.name].freeze }
+    end
+
+    # The methods, with what is trusted of each
+    private_class_method def self.trusted_lines(project, methods, clause); methods.freeze; clause.freeze
+      methods.map do |method|
+        ::Roupe::Review::Trusted.new(
+          origin: origin(project, method.node.location.source.name), name: method_name(names(method.namespace), method.node), clauses: [clause].freeze
+        )
+      end
     end
 
     # The rows in columns, or `(none)`
-    private def listed(rows)
+    private_class_method def self.listed(rows)
       if rows.empty?
         return ["  (none)".freeze.dup].freeze.dup
       end
@@ -72,96 +294,24 @@ module Roupe
       end
     end
 
-    private def specifications
-      @loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::SPECIFICATION) }
+    # `prelude`, or the path of the file as the project shows it
+    private_class_method def self.origin(project, path)
+      path == ::Roupe::Project::CORE ? (::Roupe::Review::PRELUDE).freeze : (project.relative(path)).freeze
     end
 
-    private def implementations
-      @loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::IMPLEMENTATION) }
-    end
+    # The names of the namespace, from the top
+    private_class_method def self.names(namespace)
 
-    # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, the `redefine`
-    # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
-    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; and the
-    # methods and the loops with `decreases trusted`, of the files where it is written
-    private def trusted_methods
-      called = @checked.trusted.filter_map do |method|
-        node = method.node
-        if node
-          ::Roupe::Review::Trusted.new(
-            origin: origin(node.location.source.name), name: method_name(method.owner, node),
-            clauses: [signature(node).freeze].freeze + node.contract.map { |clause| one_line(clause.location.text).freeze }
-          )
-        end
+      if namespace.nil?
+        return ::Array.new()
       end
-      declared = ::Array.new()
-      specified = specifications
-      specified.each do |unit|
-        methods = declared_methods(unit.program.statements, [].freeze, false)
-        methods.each do |pair|
-          path, node = pair
-          if node.trusted
-            declared << ::Roupe::Review::Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked".freeze].freeze)
-          end
-        end
-      end
-      units = specified + implementations
-      units.each do |unit|
-        methods = declared_methods(unit.program.statements, [].freeze, false)
-        methods.each do |pair|
-          path, node = pair
-          if node.modifier == :redefine
-            declared << ::Roupe::Review::Trusted.new(
-              origin: unit.name, name: method_name(path, node),
-              clauses: ["redefine, which the methods that the class inherits call unchecked".freeze].freeze
-            )
-          end
-        end
-      end
-      units.each do |unit|
-        methods = declared_methods(unit.program.statements, [].freeze, false)
-        methods.each do |pair|
-          path, node = pair
-          if node.contract.any? { |clause| clause.is_a?(::Roupe::AST::DecreasesNode) && clause.trusted }
-            declared << ::Roupe::Review::Trusted.new(origin: unit.name, name: method_name(path, node), clauses: ["decreases trusted, whose end is not proved".freeze].freeze)
-          end
-        end
-      end
-      @checked.loops.each do |location|
-        file = origin(location.source.name)
-        declared << ::Roupe::Review::Trusted.new(
-          origin: "#{file}:#{location.start_line}", name: loop_place(file, location),
-          clauses: ["a loop with decreases trusted, whose end is not proved".freeze].freeze
-        )
-      end
-      declared + called.sort_by { |method| [method.origin == ::Roupe::Review::PRELUDE ? 1 : 0, method.origin, method.name].freeze }
-    end
-
-    # The method whose body has the loop, or the code outside the methods
-    private def loop_place(file, location)
-      unit = @loaded.units.find { |candidate| candidate.name == file }
-      unless unit
-        return "code outside the methods".freeze
-      end
-      methods = declared_methods(unit.program.statements, [].freeze, false)
-      found = methods.find { |_path, method_node| contains?(method_node.location, location) }
-      unless found
-        return "code outside the methods".freeze
-      end
-      path, node = found
-      (method_name(path, node).freeze).freeze
-    end
-
-    private def contains?(outer, inner)
-      outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
-    end
-
-    private def origin(path)
-      path == ::Roupe::Project::CORE ? (::Roupe::Review::PRELUDE).freeze : (@project.relative(path)).freeze
+      path = names(namespace.outer)
+      path << namespace.name
+      path
     end
 
     # `Array#last(count)`, `Email.parse(text)`
-    private def method_name(path, node)
+    private_class_method def self.method_name(path, node)
       parameters = node.parameters
       names = ::Array.new()
       if parameters
@@ -181,7 +331,7 @@ module Roupe
     end
 
     # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
-    private def signature(node)
+    private_class_method def self.signature(node)
       return_type = node.return_type
       words = ::Array.new()
       if node.pure
@@ -193,62 +343,8 @@ module Roupe
       words.empty? ? "def".freeze.dup : words.join(" ".freeze)
     end
 
-    private def one_line(text)
+    private_class_method def self.one_line(text)
       text.split.join(" ".freeze)
-    end
-
-    # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
-    # program, unless `extern` is true.
-    private def declared_methods(statements, namespace, external); namespace.freeze
-
-      found = ::Array.new()
-      statements.body.each do |statement|
-        case statement
-        when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode
-          found.concat(declared_methods(statement.body, (namespace + [statement.name].freeze).freeze, external))
-        when ::Roupe::AST::ExternNode
-          if external
-            found.concat(declared_methods(statement.statements, namespace, external))
-          end
-        when ::Roupe::AST::DefNode
-          found << [namespace, statement].freeze
-        end
-      end
-      found
-    end
-
-    # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
-    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
-    private def thin_methods
-      specifications.flat_map do |unit|
-        declared_methods(unit.program.statements, [].freeze, false).filter_map do |pair|
-          path, node = pair
-          if node.visibility == :public && thin?(node)
-            ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)].freeze
-          end
-        end
-      end
-    end
-
-    private def thin?(node)
-      if node.formula
-        return false
-      end
-      return_type = node.return_type
-      if node.pure && (return_type.nil? || return_type.location.text == "void".freeze)
-        return false
-      end
-      node.contract.none? do |clause|
-        clause.is_a?(::Roupe::AST::EnsuresNode) && clause.location.text.match?(/\bresult\b|′/)
-      end
-    end
-
-    # The files with code at the top, which no specification says anything of
-    private def unspecified
-      implementations.filter_map do |unit|
-        code = unit.program.statements.body.any? { |statement| !::Roupe::Review.declaration?(statement) }
-        code ? [unit.name, "top-level code".freeze].freeze : nil
-      end
     end
   end
 end
