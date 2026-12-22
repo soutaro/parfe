@@ -18832,6 +18832,45 @@ class TypeCheckerTest < Minitest::Test
 
   # The formulas of a contract are read for its calls with the types of the calls, where the type that is written with
   # a binder is not of the call: they are proved there all the same
+  def test_refinements_of_other_types_than_classes
+    assert_errors(
+      [
+        "25:16: `false` may not be `{ on :: bool where on }`, when false = false",
+        "26:26: `n` may not be `{ x :: Integer | nil where x ≠ nil }`, when n = nil"
+      ],
+      <<~'ROUPE'
+        class Box⟨T⟩
+          let @item :: T where @item ≠ nil
+
+          def initialize(x :: T where x ≠ nil) → void
+            @item = x
+          end
+
+          pure def item → T
+            ensures result ≠ nil
+            @item
+          end
+
+          pure def put(x :: T where x ≠ nil) → void
+          end
+
+          pure def give(x :: T, on :: bool where on) → void
+            requires x ≠ nil
+            put(x)
+          end
+        end
+
+        class Probe
+          def calls(box :: Box⟨Integer?⟩, n :: Integer?) → void
+            box.give(1, true)
+            box.give(1, false)
+            new Box⟨Integer?⟩(n)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_types_of_binders_at_calls
     assert_errors(
       [
