@@ -23887,6 +23887,44 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Ruby has the method that is written last, so a class has a method and an attribute of one name in no order
+  def test_attributes_and_methods_of_one_name
+    assert_errors(
+      [
+        "2:14: `count` is already defined by a `def` at test.roupe:7:11",
+        "21:16: `size` is already defined by a `def` at test.roupe:18:11",
+        "21:16: `size=` is already defined by a `def` at test.roupe:22:6"
+      ],
+      <<~ROUPE
+        class Counter
+          attr_reader :count
+          let @count :: Integer
+          def initialize → void
+            @count = 5
+          end
+          pure def count → Integer
+            ensures result = 1
+            1
+          end
+        end
+
+        class Box
+          var @size :: Integer
+          def initialize → void
+            @size = 5
+          end
+          pure def size → Integer
+            1
+          end
+          attr_accessor :size
+          def size=(value :: Integer) → Integer
+            value
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_attributes_that_override
     errors = check(<<~'ROUPE')
       class Base

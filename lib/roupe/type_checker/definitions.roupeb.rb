@@ -1209,6 +1209,10 @@ module Roupe
         if declared && node && node.body.nil? && declared.overloads != attribute.overloads
           error("`#{attribute.name}` is `#{node.location.text}` in the specification, and `#{argument.location.text}` is not of this type", argument.location)
         end
+        # Ruby has the one that is written last, and the callers would read the other
+        if node && node.body
+          error("`#{attribute.name}` is already defined by a `def` at #{node.name_location}", argument.location)
+        end
       end
 
       private def method_with_type(name, owner, singleton, visibility, method_type); owner.freeze
