@@ -145,6 +145,10 @@ module Roupe
     ::Roupe::TypeChecker::Invariant = ::Data.define(:node, :type_context); class ::Roupe::TypeChecker::Invariant
     end
 
+    # A declaration of `extern`, at `location`, that adds to the class or the module that the one at `first` declares
+    ::Roupe::TypeChecker::Added = ::Data.define(:first, :location); class ::Roupe::TypeChecker::Added
+    end
+
     # A field of a `data`, as it is declared, with its default value, a literal, and whether `new` takes it as an
     # optional keyword
     ::Roupe::TypeChecker::FieldDefinition = ::Data.define(:name, :type, :visibility, :default, :optional); class ::Roupe::TypeChecker::FieldDefinition; def initialize(name:, type:, visibility:, default: nil, optional: false) = super(name: name, type: type, visibility: visibility, default: default, optional: optional)
@@ -477,9 +481,13 @@ module Roupe
           when ::Roupe::AST::ImportNode
             current = with_import(statement, current)
           when ::Roupe::AST::ClassNode
-            declare_class(namespace + [statement.name].freeze, :class, statement.visibility, statement.type_parameters, statement.body, current)
+            name = (namespace + [statement.name].freeze).freeze
+            parameters = added_to(name, statement.name_location, statement.body) ? ([].freeze) : statement.type_parameters
+            declare_class(name, :class, statement.visibility, parameters, statement.body, current)
           when ::Roupe::AST::ModuleNode
-            declare_class(namespace + [statement.name].freeze, :module, statement.visibility, statement.type_parameters, statement.body, current)
+            name = (namespace + [statement.name].freeze).freeze
+            parameters = added_to(name, statement.name_location, statement.body) ? ([].freeze) : statement.type_parameters
+            declare_class(name, :module, statement.visibility, parameters, statement.body, current)
           when ::Roupe::AST::DataNode
             declare_class(namespace + [statement.name].freeze, :data, statement.visibility, statement.type_parameters, statement.body, current)
           when ::Roupe::AST::InterfaceNode
@@ -592,11 +600,11 @@ module Roupe
           when ::Roupe::AST::ClassNode
             define_class(statement, current)
           when ::Roupe::AST::ModuleNode
-            define_namespace(statement.name, statement.type_parameters, statement.body, current)
+            define_module(statement, current)
           when ::Roupe::AST::DataNode
             define_data(statement, current)
           when ::Roupe::AST::InterfaceNode
-            define_namespace(statement.name, statement.type_parameters, statement.body, current)
+            define_namespace(statement.name, statement.type_parameters, statement.body, current, nil)
           when ::Roupe::AST::ExternNode
             define(statement.statements, current)
           when ::Roupe::AST::ConstantWriteNode
@@ -611,7 +619,9 @@ module Roupe
 
         name = (scopes.fetch(0).namespace + [node.name].freeze).freeze
         definition = @classes.fetch(name)
-        superclass = node.superclass
+        first = added_to(name, node.name_location, node.body)
+        # The superclass of a class of `extern` is written where it is declared first, which the environment reports
+        superclass = first ? nil : node.superclass
         if superclass
           # The type parameters of the class are seen in the superclass, but not the names in the class
           context = ::Roupe::TypeChecker::TypeContext.new(scopes: scopes, variables: definition.type_parameters.map { |parameter| parameter.name })
@@ -626,15 +636,56 @@ module Roupe
             error("the superclass must be a class: `#{resolved}`", superclass.location)
           end
         end
-        define_namespace(node.name, node.type_parameters, node.body, scopes)
+        define_namespace(node.name, node.type_parameters, node.body, scopes, first ? ::Roupe::TypeChecker::Added.new(first: first, location: node.name_location) : nil)
       end
 
-      private def define_namespace(name, parameters, body, scopes); scopes.freeze
+      private def define_module(node, scopes); scopes.freeze
+
+        name = (scopes.fetch(0).namespace + [node.name].freeze).freeze
+        first = added_to(name, node.name_location, node.body)
+        define_namespace(node.name, node.type_parameters, node.body, scopes, first ? ::Roupe::TypeChecker::Added.new(first: first, location: node.name_location) : nil)
+      end
+
+      # Where the class or the module of `extern` at the path is declared first, with its members, when the declaration
+      # at the location, of the body, is another one with members, which adds its methods to it
+      private def added_to(name, location, body); name.freeze
+        declaration = @environment.declaration(name)
+        unless declaration && declaration.extern && declaration.definition && declaration.location != location
+          return nil
+        end
+        body.body.any? { |statement| !::Roupe::Environment.nested?(statement) } ? declaration.location : nil
+      end
+
+      private def define_namespace(name, parameters, body, scopes, added); scopes.freeze
 
         path = (scopes.fetch(0).namespace + [name].freeze).freeze
         inner = inner_scopes(path, scopes)
-        define_bounds(path, parameters, inner)
-        define_members(path, body, inner)
+        if added
+          check_added_parameters(path, parameters, added)
+        else
+          define_bounds(path, parameters, inner)
+        end
+        define_members(path, body, inner, added)
+      end
+
+      # A declaration of `extern` that adds to a class writes the type parameters of the class as its first declaration
+      # has them, whose bounds are written there
+      private def check_added_parameters(name, parameters, added); name.freeze
+        declared = @classes.fetch(name).type_parameters
+        same = declared.size == parameters.size
+        index = 0
+        while same && index < parameters.size
+
+          parameter = parameters.fetch(index)
+          known = declared.fetch(index)
+          same = parameter.name == known.name && parameter.variance == known.variance && parameter.upper_bound.nil?
+          index += 1
+        end
+        unless same
+          names = declared.map { |parameter| parameter.variance ? "#{parameter.variance} #{parameter.name}" : parameter.name.to_s }
+          expected = names.empty? ? "without type parameters".freeze : "as `#{name.join("::".freeze)}⟨#{names.join(", ".freeze)}⟩`"
+          error("`#{name.join("::".freeze)}` is declared #{expected} at #{added.first}, and what adds to it writes the same", added.location)
+        end
       end
 
       # The bounds of the type parameters, which can refer to any name
@@ -741,17 +792,23 @@ module Roupe
         with_type = constructor.with(parameters: with_parameters, return_type: ::Roupe::TypeChecker::Types::SelfType.new())
         definition = @classes.fetch(name).with_defined(method_with_type(:initialize, name, false, :public, constructor))
         @classes[name] = definition.with(fields: definition.fields + fields).with_defined(method_with_type(:with, name, false, :public, with_type))
-        define_members(name, node.body, inner)
+        define_members(name, node.body, inner, nil)
       end
 
       # The methods, the instance variables, and the other members in the body of a class or a module
-      private def define_members(name, body, scopes); name.freeze; scopes.freeze
+      private def define_members(name, body, scopes, added); name.freeze; scopes.freeze
 
         current = scopes
         variables = @classes.fetch(name).type_parameters.map { |parameter| parameter.name }.freeze
         attributes = ::Array.new()
+        # The class as the declarations before this one make it
+        before = @classes.fetch(name)
         body.body.each do |statement|
           context = ::Roupe::TypeChecker::TypeContext.new(scopes: current, variables: variables)
+          if added && !addition?(statement)
+            error("`#{name.join("::".freeze)}` is declared at #{added.first}, and an `extern` adds only methods to it", statement.location)
+            next
+          end
           case statement
           when ::Roupe::AST::ImportNode
             current = with_import(statement, current)
@@ -759,6 +816,14 @@ module Roupe
             # A method of an implementation is declared in its specification, where its types are read
             link = @linkage.links[::Roupe::Linker::Names.path_of(name, statement)]
             if link && link.linked.equal?(statement)
+              next
+            end
+            declared = added ? (statement.singleton ? before.singleton_methods : before.methods)[statement.name] : nil
+            if declared
+              # What the class says of a method is where the class is declared, and not in what adds to it
+              declared_node = declared.node
+              place = declared_node ? " at #{declared_node.name_location}" : "".freeze
+              error("`#{name.join("::".freeze)}#{statement.singleton ? ".".freeze : "#".freeze}#{statement.name}` is already declared#{place}", statement.name_location)
               next
             end
             method = method_definition(statement, name, context)
@@ -841,14 +906,21 @@ module Roupe
             end
           when ::Roupe::AST::ClassNode
             define_class(statement, current)
-          when ::Roupe::AST::ModuleNode, ::Roupe::AST::InterfaceNode
-            define_namespace(statement.name, statement.type_parameters, statement.body, current)
+          when ::Roupe::AST::ModuleNode
+            define_module(statement, current)
+          when ::Roupe::AST::InterfaceNode
+            define_namespace(statement.name, statement.type_parameters, statement.body, current, nil)
           when ::Roupe::AST::DataNode
             define_data(statement, current)
           end
         end
         # The attributes are typed by the instance variables, which can be declared after them
         attributes.each { |call| define_attributes(name, call) }
+      end
+
+      # What a declaration of `extern` adds to a class that another one declares: methods, and what a body nests
+      private def addition?(statement)
+        statement.is_a?(::Roupe::AST::DefNode) || statement.is_a?(::Roupe::AST::ConstantDeclarationNode) || ::Roupe::Environment.nested?(statement)
       end
 
       # The differences, which read the ancestors of the classes, are checked once the classes are known, with the names

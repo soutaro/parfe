@@ -226,8 +226,46 @@ module Roupe
       end
       loader = ::File.join(@project.output, ::Roupe::Builder::LOADER).freeze
       ::FileUtils.mkdir_p(@project.output)
-      ::File.write(loader, loader_source(features.uniq.sort, order.map { |index| units.fetch(index).output }))
+      required = (features + adding_features(loaded.programs, environment)).uniq.sort
+      ::File.write(loader, loader_source(required, order.map { |index| units.fetch(index).output }))
       ::Roupe::Builder::Result.new(files: files + [loader].freeze, diagnostics: [].freeze)
+    end
+
+    # The features of the `extern` declarations that add methods to a class or a module of another feature, or of the
+    # core: a call of a method names no constant, so the loader requires them whatever the files name
+    private def adding_features(programs, environment); programs.freeze
+      found = ::Array.new()
+      programs.each { |program| collect_adding(program.statements, [].freeze, nil, environment, found) }
+      found
+    end
+
+    private def collect_adding(statements, namespace, feature, environment, found); namespace.freeze; feature.freeze
+
+
+      statements.body.each do |statement|
+        case statement
+        when ::Roupe::AST::ExternNode
+          collect_adding(statement.statements, namespace, statement.feature, environment, found)
+        when ::Roupe::AST::ClassNode
+          path = (namespace + [statement.name].freeze).freeze
+          if feature && adds?(path, statement.body, feature, environment)
+            found << feature
+          end
+          collect_adding(statement.body, path, feature, environment, found)
+        when ::Roupe::AST::ModuleNode
+          path = (namespace + [statement.name].freeze).freeze
+          if feature && adds?(path, statement.body, feature, environment)
+            found << feature
+          end
+          collect_adding(statement.body, path, feature, environment, found)
+        end
+      end
+    end
+
+    # Whether the body has members of the class or the module at the path, which is declared with another feature
+    private def adds?(path, body, feature, environment); path.freeze; feature.freeze
+      declaration = environment.declaration(path)
+      !declaration.nil? && declaration.feature != feature && body.body.any? { |member| !::Roupe::Environment.nested?(member) }
     end
 
     private def files(directory, suffix)
