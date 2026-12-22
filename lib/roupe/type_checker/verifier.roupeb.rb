@@ -57,7 +57,8 @@ module Roupe
     # method of `extern`, which call it, and it is nil elsewhere.
     #
     # A formula is read where it is written, which reports its errors, and again for the calls of what it is of, where
-    # `called` is true: the types of its values there can be others, as `Integer` for a type parameter, and `view T`.
+    # `called` is true: the types of its values there can be others, as `Integer` for a type parameter, and `view T`,
+    # so the errors of types are of the first reading only.
     ::Roupe::TypeChecker::SpecScope = ::Data.define(:variables, :receiver, :state, :post, :result, :type_context, :narrowed, :refined, :blocks, :called); class ::Roupe::TypeChecker::SpecScope; def initialize(variables:, receiver: nil, state:, post: nil, result: nil, type_context:, narrowed:, refined: nil, blocks: nil, called: false) = super(variables: variables.freeze, receiver: receiver, state: state, post: post, result: result, type_context: type_context, narrowed: narrowed.freeze, refined: refined, blocks: blocks.freeze, called: called)
 
 
@@ -464,6 +465,18 @@ module Roupe
           return declared
         end
         ::Roupe::TypeChecker::Types.union(members(declared).map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :view ? member.with(ownership: :frozen) : member })
+      end
+
+      # The type that a formula reads a parameter of the type `declared` as, of the value that it is given, or nil where
+      # the value is not of the type. Where a contract is read for a call, its types are not those that are written, as
+      # `Integer` for a type parameter, and `view T` in an object that is only read: the types are checked where the
+      # contract is written, and the parameter is read as a value of the type that is given.
+      private def given_type(bound, declared, scope)
+
+        if given?(bound, declared)
+          return read_type(bound.type, declared)
+        end
+        scope.called ? bound.type : nil
       end
 
       # What the error of a value that is not given says after the types, where the type of the value is the one that
@@ -2413,11 +2426,12 @@ module Roupe
             return nil
           end
           declared = @definitions.resolve(parameter.type, context)
-          unless given?(bound, declared)
+          given = given_type(bound, declared, scope)
+          unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter.name}` of `#{name}` is `#{declared}`#{unproved_note(bound, declared)}", argument.location)
             return nil
           end
-          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, declared))
+          variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: given)
         end
         # The rules of a least predicate or function are many terms, which a call that is the argument of a call would
         # write in each place of the parameter
@@ -2459,11 +2473,17 @@ module Roupe
           term ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(term, true_value, false_value), type: declared) : nil
         else
           bound = value(body, scope, ::Roupe::Shared::Table.new())
-          if bound && !@subtyping.subtype?(bound.type, declared)
-            error("`#{node.name}` is `#{declared}`, and its term is `#{bound.type}`", body.location)
-            bound = nil
+          unless bound
+            return nil
           end
-          bound ? bound.with(type: declared) : nil
+          if @subtyping.subtype?(bound.type, declared)
+            return bound.with(type: declared)
+          end
+          if called
+            return bound
+          end
+          error("`#{node.name}` is `#{declared}`, and its term is `#{bound.type}`", body.location)
+          nil
         end
       end
 
@@ -4194,11 +4214,12 @@ module Roupe
             return nil
           end
           expected = ::Roupe::TypeChecker::Types.substitute(declared.parameters.requireds.fetch(index), mapping)
-          unless given?(bound, expected)
+          given = given_type(bound, expected, scope)
+          unless given
             error("`#{argument.location.text}` is `#{bound.type}`, and `#{parameter}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end
-          variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, expected))
+          variables[parameter] = ::Roupe::TypeChecker::Bound.new(term: bound.term, type: given)
         end
         formula_value(defined, object, variables, scope.state, node.location)
       end
@@ -4231,12 +4252,9 @@ module Roupe
             condition = formula(term, inner, ::Roupe::Shared::Table.new())
             condition ? ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.condition(condition, true_value, false_value), type: return_type) : nil
           else
+            # `check_method_formula` reports a formula of another type
             bound = value(term, inner, ::Roupe::Shared::Table.new())
-            if bound && !@subtyping.subtype?(bound.type, formula_type(return_type))
-              error("`#{name}` returns `#{return_type}`, and its formula is `#{bound.type}`#{sequence_hint(return_type)}", term.location)
-              bound = nil
-            end
-            bound ? bound.with(type: formula_type(return_type)) : nil
+            bound && @subtyping.subtype?(bound.type, formula_type(return_type)) ? bound.with(type: formula_type(return_type)) : bound
           end
         @defining.pop
         @ghost_reads = ghost_reads
@@ -4296,7 +4314,7 @@ module Roupe
           bound = parameter.upper_bound
           argument = created.arguments.fetch(index)
           expected = bound ? ::Roupe::TypeChecker::Types.substitute(bound, mapping) : nil
-          if expected && !@subtyping.subtype?(argument, expected)
+          if expected && !scope.called && !@subtyping.subtype?(argument, expected)
             error("the type parameter `#{parameter.name}` of `#{name}` is `#{argument}`, which is not `#{expected}`", written.location)
             return nil
           end
@@ -4326,7 +4344,7 @@ module Roupe
             return nil
           end
           expected = ::Roupe::TypeChecker::Types.substitute(field.type, mapping)
-          unless given?(bound, expected)
+          unless scope.called || given?(bound, expected)
             error("`#{argument.location.text}` is `#{bound.type}`, and the field `#{field.name}` of `#{name}` is `#{expected}`#{unproved_note(bound, expected)}", argument.location)
             return nil
           end

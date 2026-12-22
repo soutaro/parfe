@@ -278,16 +278,6 @@ module Roupe
         subject
       end
 
-      # The base of a refinement after a change of its parts, which is of classes
-      pure def self.base(subject :: ty) → ClassInstance | Union
-        case subject
-        when ClassInstance, Union
-          subject
-        else
-          raise "#{subject} is not the base of a refinement"
-        end
-      end
-
       # The type of the keys of the map of the specifications that has the entries of a `Hash` whose keys are of the
       # type, where the hash finds them by their contents, which do not change: `seq⟨T⟩` of a frozen array of integers
       # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
@@ -348,7 +338,7 @@ module Roupe
         when Record
           subject.with(fields: subject.fields.map { |field| field.with(type: substitute(field.type, mapping)) })
         when Refinement
-          subject.with(base: base(substitute(subject.base, mapping)))
+          subject.with(base: substitute(subject.base, mapping))
         when Function
           let binding = subject.self_type
           subject.with(
@@ -372,7 +362,7 @@ module Roupe
         when Union
           union(subject.types.map { |member| viewed(member) })
         when Refinement
-          subject.with(base: base(viewed(subject.base)))
+          subject.with(base: viewed(subject.base))
         else
           subject
         end
@@ -390,7 +380,7 @@ module Roupe
         when Union
           union(subject.types.map { |member| freezing(member) })
         when Refinement
-          subject.with(base: base(freezing(subject.base)))
+          subject.with(base: freezing(subject.base))
         else
           subject
         end
@@ -414,7 +404,7 @@ module Roupe
         when Record
           subject.with(fields: subject.fields.map { |field| field.with(type: adapt(field.type, from, to)) })
         when Refinement
-          subject.with(base: base(adapt(subject.base, from, to)))
+          subject.with(base: adapt(subject.base, from, to))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
@@ -449,7 +439,7 @@ module Roupe
         when Record
           subject.with(fields: subject.fields.map { |field| field.with(type: read(field.type)) })
         when Refinement
-          subject.with(base: base(read(subject.base)))
+          subject.with(base: read(subject.base))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| read(parameter) },
@@ -487,7 +477,7 @@ module Roupe
         when Record
           subject.with(fields: subject.fields.map { |field| field.with(type: substitute_read(field.type, mapping, kept)) })
         when Refinement
-          subject.with(base: base(substitute_read(subject.base, mapping, kept)))
+          subject.with(base: substitute_read(subject.base, mapping, kept))
         when Function
           let binding = subject.self_type
           subject.with(
@@ -520,7 +510,7 @@ module Roupe
         when Tuple
           subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
         when Refinement
-          subject.with(base: base(bind_self(subject.base, receiver, instance_type)))
+          subject.with(base: bind_self(subject.base, receiver, instance_type))
         when Function
           subject.with(
             parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },

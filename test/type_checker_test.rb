@@ -79,9 +79,9 @@ class TypeCheckerTest < Minitest::Test
       "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
       "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
+      "27:12: `@missing` is not declared in the class",
       "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
       "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
-      "27:12: `@missing` is not declared in the class",
       "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
       "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
     ]
@@ -17278,8 +17278,8 @@ class TypeCheckerTest < Minitest::Test
     assert_equal(
       [
         "46:4: cannot prove `some = 0`",
-        "8:23: `nothing` is not a parameter or a variable",
         "10:18: `nope` is not a parameter or a variable",
+        "8:23: `nothing` is not a parameter or a variable",
         "12:40: `missing` is not a parameter or a variable",
         "13:32: `most` is not a parameter or a variable",
         "24:21: `other` is not a parameter or a variable",
@@ -18832,6 +18832,159 @@ class TypeCheckerTest < Minitest::Test
 
   # The formulas of a contract are read for its calls with the types of the calls, where the type that is written with
   # a binder is not of the call: they are proved there all the same
+  # The types of a contract are checked where it is written. Where it is read for a call, the values have others, as
+  # `Integer` for a type parameter and `view T` in an object that is only read, and it is proved all the same.
+  def test_preconditions_with_values_of_other_types_at_calls
+    assert_errors(
+      [
+        "55:8: the precondition `items.size > 0 ⇒ Cell⟨T⟩(items[0]) = Cell⟨T⟩(items[0]) ∧ n > 0` of `put` does not hold, when items.size = 1, items[0] = 3, n = 0",
+        "57:8: the precondition `Cell⟨T⟩(items[0]) = Cell⟨T⟩(x)` of `begin_with` does not hold, when items[0] = 3, x = 4",
+        "65:10: the precondition `counters.size > 0 ⇒ amount(counters[0]) = 1 ∧ n > 0` of `put` does not hold, when counters.size = 1, amount(counters[0]) = 1, n = 0"
+      ],
+      <<~'ROUPE'
+        data Cell⟨T⟩(value :: T)
+        end
+
+        class Counter
+          let @count :: Integer
+          attr_reader :count
+
+          def initialize(count :: Integer) → void
+            @count = count
+          end
+        end
+
+        measure amount(counter :: own Counter) → Integer ≜ counter.count
+
+        class Group
+          let @counters :: own Array⟨own Counter⟩
+          model counters :: seq⟨own Counter⟩
+          model counters = @counters
+
+          def initialize → void
+            @counters = new Array⟨own Counter⟩()
+          end
+
+          pure def put(n :: Integer) → void
+            requires counters.size > 0 ⇒ amount(counters[0]) = 1 ∧ n > 0
+          end
+        end
+
+        class Box⟨T⟩
+          var @items :: frozen Array⟨T⟩
+          model items :: seq⟨T⟩
+          model items = @items
+
+          def initialize(given :: frozen Array⟨T⟩) → void
+            ensures items′ = given.elements
+            @items = given
+          end
+
+          pure def put(n :: Integer) → void
+            requires items.size > 0 ⇒ Cell⟨T⟩(items[0]) = Cell⟨T⟩(items[0]) ∧ n > 0
+          end
+
+          pure def begin_with(x :: T) → void
+            requires items.size > 0
+            requires Cell⟨T⟩(items[0]) = Cell⟨T⟩(x)
+          end
+        end
+
+        class Probe
+          def generic(box :: Box⟨Integer⟩) → void
+            requires box.items.size > 0
+            requires box.items[0] = 3
+            box.put(1)
+            box.begin_with(3)
+            box.put(0)
+            assert box.items[0] = 3
+            box.begin_with(4)
+          end
+
+          # The counters of the group are only read here
+          def views(group :: Group) → void
+            requires group.counters.size > 0
+            requires group.counters[0].count = 1
+            group.put(1)
+            group.put(0)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # A product of two parameters of a method without a body is read where a call gives a literal for one. A call that
+  # does not is an error, as the precondition is not proved there.
+  def test_preconditions_that_are_not_linear_at_calls
+    errors = check(<<~'ROUPE')
+      extern class Sheet
+        pure def area(a :: Integer, b :: Integer) → Integer
+          requires a * b > 0
+      end
+
+      interface Shape
+        abstract pure def scaled(a :: Integer, b :: Integer) → Integer
+          requires a / b > 0
+      end
+
+      class Probe
+        def calls(sheet :: Sheet, shape :: Shape, n :: Integer, m :: Integer) → void
+          requires n > 5
+          sheet.area(2, n)
+          sheet.area(n, m)
+          shape.scaled(n, 2)
+          shape.scaled(n, m)
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "15:10: the precondition `a * b > 0` of `area` does not hold: `a * b` is not linear: one side of `*` must be an integer literal",
+        "17:10: the precondition `a / b > 0` of `scaled` does not hold: `a / b` divides by what is not a positive integer literal"
+      ],
+      errors
+    )
+  end
+
+  def test_refinements_of_other_types_than_classes
+    assert_errors(
+      [
+        "25:16: `false` may not be `{ on :: bool where on }`, when false = false",
+        "26:26: `n` may not be `{ x :: Integer | nil where x ≠ nil }`, when n = nil"
+      ],
+      <<~'ROUPE'
+        class Box⟨T⟩
+          let @item :: T where @item ≠ nil
+
+          def initialize(x :: T where x ≠ nil) → void
+            @item = x
+          end
+
+          pure def item → T
+            ensures result ≠ nil
+            @item
+          end
+
+          pure def put(x :: T where x ≠ nil) → void
+          end
+
+          pure def give(x :: T, on :: bool where on) → void
+            requires x ≠ nil
+            put(x)
+          end
+        end
+
+        class Probe
+          def calls(box :: Box⟨Integer?⟩, n :: Integer?) → void
+            box.give(1, true)
+            box.give(1, false)
+            new Box⟨Integer?⟩(n)
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_types_of_binders_at_calls
     assert_errors(
       [
