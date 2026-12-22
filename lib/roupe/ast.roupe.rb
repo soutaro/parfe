@@ -385,16 +385,6 @@ module Roupe
     ::Roupe::AST::RescueModifierNode = ::Data.define(:expression, :rescue_expression, :location); class ::Roupe::AST::RescueModifierNode
     end
 
-    # `dynamic { ... }` and `dynamic do ... end`. The locations of the braces or `do` and `end` are `opening_location`
-    # and `closing_location`.
-    ::Roupe::AST::DynamicNode = ::Data.define(:statements, :opening_location, :closing_location, :location); class ::Roupe::AST::DynamicNode
-
-
-
-
-
-    end
-
     # `ractor [n, xs] { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
     # `LocalVariableReadNode`s, and `body` is a `BeginNode` when a `do` block has `rescue`.
     ::Roupe::AST::RactorNode = ::Data.define(:variables, :list_location, :body, :opening_location, :closing_location, :location); class ::Roupe::AST::RactorNode; def initialize(variables:, list_location:, body:, opening_location:, closing_location:, location:) = super(variables: variables.freeze, list_location: list_location, body: body, opening_location: opening_location, closing_location: closing_location, location: location)
@@ -446,20 +436,6 @@ module Roupe
 
 
 
-    end
-
-    # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
-    # and `constraints` are the `TypeConstraintNode`s after `where`.
-    ::Roupe::AST::ExtensionNode = ::Data.define(:type, :constraints, :body, :location); class ::Roupe::AST::ExtensionNode; def initialize(type:, constraints:, body:, location:) = super(type: type, constraints: constraints.freeze, body: body, location: location)
-
-
-
-
-
-    end
-
-    # `T < Comparable⟨T⟩` after `where` of `extension`
-    ::Roupe::AST::TypeConstraintNode = ::Data.define(:name, :upper_bound, :location); class ::Roupe::AST::TypeConstraintNode
     end
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`

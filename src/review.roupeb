@@ -22,7 +22,7 @@ module Roupe
     # The statements at the top of a file that are not code
     pure def self.declaration?(node :: AST::node) → bool
       case node
-      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode, AST::ImportNode,
+      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ImportNode,
         AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode then true
       else false
       end

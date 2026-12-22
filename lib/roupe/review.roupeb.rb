@@ -22,7 +22,7 @@ module Roupe
     # The statements at the top of a file that are not code
     def self.declaration?(node)
       case node
-      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ExtensionNode, ::Roupe::AST::ImportNode,
+      when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ImportNode,
         ::Roupe::AST::TypeAliasNode, ::Roupe::AST::MeasureNode, ::Roupe::AST::LemmaNode, ::Roupe::AST::ExternNode then true
       else false
       end

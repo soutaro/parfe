@@ -28,8 +28,8 @@ module Roupe
       | IndexTargetNode | OperatorWriteNode | CallNode | BlockNode | BlockArgumentNode | SplatNode | SuperNode
       | YieldNode | NewNode | AnnotationNode | AndNode | OrNode | ParenthesesNode | IfNode | ElseNode | UnlessNode
       | CaseNode | WhenNode | WhileNode | UntilNode | BreakNode | NextNode | ReturnNode | BeginNode | EnsureNode
-      | RescueNode | RescueModifierNode | DynamicNode | RactorNode | ClassNode | ModuleNode | InterfaceNode
-      | ExtensionNode | TypeConstraintNode | DataNode | DataFieldNode | TypeAliasNode | TypeParameterNode | DefNode
+      | RescueNode | RescueModifierNode | RactorNode | ClassNode | ModuleNode | InterfaceNode
+      | DataNode | DataFieldNode | TypeAliasNode | TypeParameterNode | DefNode
       | ParametersNode | RequiredParameterNode | OptionalParameterNode | RestParameterNode
       | RequiredKeywordParameterNode | OptionalKeywordParameterNode | KeywordRestParameterNode | BlockParameterNode
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
@@ -385,16 +385,6 @@ module Roupe
     data RescueModifierNode(expression :: node, rescue_expression :: node, location :: Location)
     end
 
-    # `dynamic { ... }` and `dynamic do ... end`. The locations of the braces or `do` and `end` are `opening_location`
-    # and `closing_location`.
-    data DynamicNode(
-      statements :: StatementsNode,
-      opening_location :: Location,
-      closing_location :: Location,
-      location :: Location
-    )
-    end
-
     # `ractor [n, xs] { ... }`, whose body runs in another Ractor with copies of the variables. `variables` are
     # `LocalVariableReadNode`s, and `body` is a `BeginNode` when a `do` block has `rescue`.
     data RactorNode(
@@ -446,20 +436,6 @@ module Roupe
       body :: StatementsNode,
       location :: Location
     )
-    end
-
-    # `extension Array⟨T⟩ ... end`, `extension Array⟨T⟩ where T < Comparable⟨T⟩ ... end`. `type` is a `Types::Name`,
-    # and `constraints` are the `TypeConstraintNode`s after `where`.
-    data ExtensionNode(
-      type :: Types::Name,
-      constraints :: frozen Array⟨TypeConstraintNode⟩,
-      body :: StatementsNode,
-      location :: Location
-    )
-    end
-
-    # `T < Comparable⟨T⟩` after `where` of `extension`
-    data TypeConstraintNode(name :: Symbol, upper_bound :: Types::node, location :: Location)
     end
 
     # `data Point(x :: Integer, y :: Integer) ... end`. `fields_location` is of `( )`, and `new_visibility` is `:private`

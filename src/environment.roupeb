@@ -20,7 +20,7 @@ module Roupe
     def self.nested?(node)
       case node
       when ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
-        ::Roupe::AST::ExtensionNode, ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ConstantWriteNode,
+        ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ConstantWriteNode,
         ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode then true
       else false
       end

@@ -102,7 +102,7 @@ module Roupe
     # The statements in a body that nest declarations, and are not members
     measure nesting(node :: AST::node) → bool ≜
       node is AST::ClassNode ∨ node is AST::ModuleNode ∨ node is AST::DataNode ∨ node is AST::InterfaceNode ∨
-        node is AST::ExtensionNode ∨ node is AST::TypeAliasNode ∨ node is AST::ConstantWriteNode ∨
+        node is AST::TypeAliasNode ∨ node is AST::ConstantWriteNode ∨
         node is AST::ImportNode ∨ node is AST::ExternNode
 
     pure def self.nested?(node :: AST::node) → bool

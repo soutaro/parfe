@@ -578,8 +578,6 @@ module Roupe
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
             check_field_defaults(statement.name, current_context)
             class_body(statement.name, statement.body, current_context)
-          when AST::ExtensionNode
-            extension_body(statement, current_context)
           when AST::DefNode
             if current_context.class_name
               check_signature(statement, current_context)
@@ -1090,16 +1088,6 @@ module Roupe
         let variables = definition ? definition.type_parameters.map { |parameter| parameter.name }.freeze : ([] :: frozen Array⟨Symbol⟩)
         let inner = body_context(path, new Types::ClassSingleton(name: path), @definitions.inner_scopes(path, context.scopes), variables)
         body(statements, Locals.empty(@values), inner)
-      end
-
-      private def extension_body(node :: AST::ExtensionNode, context :: Context) → void
-        let path = @definitions.environment.resolve(node.type.path, node.type.absolute, context.scopes)
-        if path
-          let definition = @definitions.class_definition(path)
-          let variables = definition ? definition.type_parameters.map { |parameter| parameter.name }.freeze : ([] :: frozen Array⟨Symbol⟩)
-          let inner = body_context(path, new Types::ClassSingleton(name: path), @definitions.inner_scopes(path, context.scopes), variables)
-          body(node.body, Locals.empty(@values), inner)
-        end
       end
 
       private def method_body(node :: AST::DefNode, context :: Context) → void
@@ -1949,12 +1937,9 @@ module Roupe
           let typed = synthesize(node.expression, locals, context)
           let rescued = synthesize(node.rescue_expression, locals, context)
           new Typed(type: Types.union([typed.type, rescued.type]), locals: typed.locals.join(rescued.locals))
-        when AST::DynamicNode
-          # The code in `dynamic` is not checked, and its value is `unknown`
-          new Typed(type: unknown_type, locals: locals)
         when AST::RactorNode
           ractor_node(node, locals, context, nil)
-        when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode,
+        when AST::DefNode, AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode,
           AST::TypeAliasNode, AST::ImportNode, AST::ExternNode, AST::MixNode, AST::ImplementsNode,
           AST::InstanceVariableDeclarationNode, AST::SelfTypeNode, AST::ConstantDeclarationNode
           # The definitions read the declarations of the bodies of the files, the modules, and the classes only, so
@@ -1992,7 +1977,6 @@ module Roupe
             when AST::ModuleNode then "a module"
             when AST::DataNode then "a `data`"
             when AST::InterfaceNode then "an interface"
-            when AST::ExtensionNode then "an extension"
             when AST::TypeAliasNode then "a type alias"
             else "a constant"
             end

@@ -5693,6 +5693,27 @@ class TypeCheckerTest < Minitest::Test
   # `check!` runs when the program runs, where the models are not
   # Ruby runs a `def` and a `class` in code where the code runs, so one there would put a method that no proof
   # checks in the place of one of its class: `Box#work` would return the -1 of the `step` of `replace`
+  # No code is left unchecked: `dynamic { ... }`, whose code was not checked, is a call of a method
+  def test_no_dynamic
+    assert_errors(
+      ["10:4: `dynamic` is not a method of `Account`"],
+      <<~ROUPE
+      class Account
+        var @balance :: Integer where @balance ≥ 0
+
+        def initialize → void
+          @balance = 0
+        end
+
+        def touch → void
+          modifies @balance
+          dynamic { @balance = -5 }
+        end
+      end
+      ROUPE
+    )
+  end
+
   def test_declarations_in_code
     assert_errors(
       [
@@ -5767,8 +5788,7 @@ class TypeCheckerTest < Minitest::Test
         "15:4: `implements` is written in the body of a class, not in code",
         "16:4: an instance variable is declared in the body of a class, not in code",
         "17:4: `import` is written at the top of a file, or in the body of a module or a class, not in code",
-        "18:4: an extension is declared at the top of a file, or in the body of a module or a class, not in code",
-        "20:4: `extern` is written at the top of a file, or in the body of a module or a class, not in code"
+        "18:4: `extern` is written at the top of a file, or in the body of a module or a class, not in code"
       ],
       <<~ROUPE
       module Helpers
@@ -5788,8 +5808,6 @@ class TypeCheckerTest < Minitest::Test
           implements _Each⟨Integer⟩
           var @extra :: Integer
           import Helpers::Other
-          extension Array⟨T⟩
-          end
           extern class Outside
           end
           Helpers.twice(1)

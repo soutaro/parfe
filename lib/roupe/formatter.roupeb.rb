@@ -84,7 +84,7 @@ module Roupe
       when ::Roupe::AST::HashNode, ::Roupe::AST::IfNode, ::Roupe::AST::UnlessNode, ::Roupe::AST::WhileNode,
         ::Roupe::AST::UntilNode, ::Roupe::AST::CaseNode, ::Roupe::AST::BeginNode, ::Roupe::AST::SuperNode,
         ::Roupe::AST::ParenthesesNode, ::Roupe::AST::DefNode, ::Roupe::AST::ReturnNode, ::Roupe::AST::BreakNode,
-        ::Roupe::AST::NextNode, ::Roupe::AST::MultiWriteNode, ::Roupe::AST::DynamicNode then true
+        ::Roupe::AST::NextNode, ::Roupe::AST::MultiWriteNode then true
       else false
       end
     end
@@ -814,8 +814,6 @@ module Roupe
       when ::Roupe::AST::RescueModifierNode
         doc = concat(expression(node.expression, ::Roupe::Formatter::ANNOTATION), " rescue ".freeze, condition(node.rescue_expression))
         parenthesize(doc, ::Roupe::Formatter::RESCUE, min)
-      when ::Roupe::AST::DynamicNode
-        concat("dynamic".freeze, block_body_doc(node.statements, node.location, false, concat))
       when ::Roupe::AST::RactorNode
         variables = node.variables.map { |variable| variable.name.to_s }.join(", ".freeze)
         concat("ractor [".freeze, variables, "]".freeze, block_body_doc(node.body, node.location, true, concat))
@@ -1333,15 +1331,6 @@ module Roupe
       when ::Roupe::AST::InterfaceNode
         header = concat(visibility_doc(node.visibility), "interface ".freeze, node.name.to_s, type_parameters_doc(node.type_parameters))
         declaration_body(header, node.body, node)
-      when ::Roupe::AST::ExtensionNode
-        constraints =
-          if node.constraints.empty?
-            text("".freeze)
-          else
-            constraint_docs = node.constraints.map { |parameter| concat(parameter.name.to_s, " < ".freeze, type_doc(parameter.upper_bound, false)) }
-            concat(" where ".freeze, join(constraint_docs, ", ".freeze))
-          end
-        declaration_body(concat("extension ".freeze, type_doc(node.type, false), constraints), node.body, node)
       when ::Roupe::AST::DataNode
         data_doc(node)
       when ::Roupe::AST::TypeAliasNode

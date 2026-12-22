@@ -1730,12 +1730,10 @@ module Roupe
         parse_data(start, :public)
       when :type
         parse_type_alias(start, :public)
-      when :extension then parse_extension
       when :import then parse_import
       when :implements then parse_implements
       when :mix then parse_mix
       when :extern then parse_extern
-      when :dynamic then parse_dynamic
       when :ractor then parse_ractor
       when :let, :var
         raise syntax_error("`#{token.value}` must start a statement", token)
@@ -2539,31 +2537,6 @@ module Roupe
       ::Roupe::AST::NewNode.new(type: ty, arguments: arguments, block: block, location: location_from(start))
     end
 
-    # `dynamic { ... }`
-    private def parse_dynamic
-
-
-
-
-      start = peek.location.start_pos
-      advance
-      opening = peek
-      closing_type =
-        case opening.type
-        when :"{" then :"}"
-        when :do then :end
-        else raise expected("`{`".freeze)
-        end
-      advance
-      do_forbidden = forbid_do_block(false)
-      statements = parse_statements([closing_type].freeze)
-      @no_do_block = do_forbidden
-      closing = expect(closing_type)
-      ::Roupe::AST::DynamicNode.new(
-        statements: statements, opening_location: opening.location, closing_location: closing.location, location: location_from(start)
-      )
-    end
-
     # `ractor [n, xs] { ... }`, whose body sees the variables that it lists, as `ractor [] { ... }` sees none
     private def parse_ractor
 
@@ -3111,39 +3084,6 @@ module Roupe
         body: body,
         location: location_from(start)
       )
-    end
-
-    # `extension Array⟨T⟩ where T < Comparable⟨T⟩`
-    private def parse_extension
-
-
-
-
-      start = peek.location.start_pos
-      advance(:type)
-      ty = parse_type_name
-      constraints = ::Array.new()
-      if accept(:where, :type)
-        _remaining_before_loop = remaining
-        while true
-
-
-          constraint_start = peek.location.start_pos
-          name = expect(:constant, :type)
-          unless peek.type == :"⟨" && peek.value == "<".freeze
-            raise expected("`<`".freeze)
-          end
-          advance(:type)
-          bound = parse_type
-          constraints << ::Roupe::AST::TypeConstraintNode.new(name: name.value.to_sym, upper_bound: bound, location: location_from(constraint_start))
-          unless accept(:",", :type)
-            break
-          end
-        end
-      end
-      switch_mode(:expr_beg)
-      body = parse_declaration_body
-      ::Roupe::AST::ExtensionNode.new(type: ty, constraints: constraints, body: body, location: location_from(start))
     end
 
     # The default value of a field of a `data` is a literal: the specification, which has no code, writes it, and the

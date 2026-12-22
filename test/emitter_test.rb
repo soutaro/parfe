@@ -662,34 +662,18 @@ class EmitterTest < Minitest::Test
     ROUPE
   end
 
-  def test_mix_and_extension
+  def test_mix
     assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
       class Item
         include ::Comparable
         include ::Enumerable
         prepend ::Logging
       end
-      class ::Item
-        def size
-          0
-        end
-      end
-
-
-
     RUBY
       class Item
         mix Comparable
         mix append: Enumerable⟨Integer⟩
         mix prepend: Logging
-      end
-      extension Item
-        def size → Integer
-          0
-        end
-      end
-      extension Item where T < Comparable⟨T⟩
-        implements Each⟨Item⟩
       end
     ROUPE
       module Logging
@@ -697,10 +681,6 @@ class EmitterTest < Minitest::Test
         end
       end
     OTHER
-  end
-
-  def test_dynamic
-    assert_emit("x = begin obj.send(:foo)  end\ny = begin\n  1\nend\nz = begin end\n", "let x = dynamic { obj.send(:foo) }\nlet y = dynamic do\n  1\nend\nlet z = dynamic {}\n")
   end
 
   # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with the

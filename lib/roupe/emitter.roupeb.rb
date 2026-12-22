@@ -4,7 +4,7 @@ module Roupe
   # Writes the Ruby program of a Roupe file.
   #
   # The output is the source with edits on the locations of the nodes. The types, `let` and `var`, the contracts, and
-  # the declarations only for the type checker are erased, `new`, `data`, `mix`, `dynamic`, and `check!` are rewritten,
+  # the declarations only for the type checker are erased, `new`, `data`, `mix`, and `check!` are rewritten,
   # and constants are written by their absolute paths. An edit keeps the line breaks of what it replaces, so each line of the output is the line
   # of the source with the same number, and the backtraces point at the source.
   class Emitter
@@ -216,8 +216,6 @@ module Roupe
         namespace(node.name, node.body, context)
       when ::Roupe::AST::DataNode
         data_definition(node, context)
-      when ::Roupe::AST::ExtensionNode
-        extension(node, context)
       when ::Roupe::AST::MixNode
         # The module is needed when the file is loaded, but not its methods
         path = resolve_type(node.type, context.with(load_time: false))
@@ -225,8 +223,6 @@ module Roupe
           @ancestors << [context.scopes.fetch(0).namespace, path].freeze
           replace(node.location.start_pos, node.location.end_pos, "#{node.kind == :prepend ? "prepend".freeze : "include".freeze} #{absolute(path)}")
         end
-      when ::Roupe::AST::DynamicNode
-        dynamic(node, context)
       when ::Roupe::AST::RactorNode
         ractor_node(node, context)
       when ::Roupe::AST::StatementsNode
@@ -720,24 +716,6 @@ module Roupe
       body(node.body, inner_context(path, context))
     end
 
-    # An extension with methods reopens the class, and one without them is erased
-    private def extension(node, context)
-      unless node.body.body.any? { |statement| statement.is_a?(::Roupe::AST::DefNode) }
-        erase_lines(node.location.start_pos, node.location.end_pos)
-        return
-      end
-      path = resolve_type(node.type, context)
-      unless path
-        return
-      end
-      declaration = @environment.declaration(path)
-      keyword = declaration && declaration.kind == :module ? "module".freeze : "class".freeze
-      header_end = node.constraints.empty? ? node.type.location.end_pos : node.constraints.fetch(-1).location.end_pos
-      replace(node.location.start_pos, header_end, "#{keyword} #{absolute(path)}")
-      @namespaces << path
-      body(node.body, inner_context(path, context))
-    end
-
     # `assert` is erased, unless it is the last statement, whose value is the value of the statements
     private def statements(node, context)
       last = node.body.size - 1
@@ -885,16 +863,6 @@ module Roupe
       end
       output << (@content.byteslice(position, node.location.end_pos - position) || "".freeze)
       output.gsub(/\s*\n\s*/, " ".freeze)
-    end
-
-    # `dynamic { ... }` is `begin ... end`
-    private def dynamic(node, context)
-      replace(node.location.start_pos, node.opening_location.end_pos, "begin".freeze)
-      closing = node.closing_location
-      if closing.text == "}".freeze
-        replace(closing.start_pos, closing.end_pos, " end".freeze)
-      end
-      visit(node.statements, context)
     end
 
     # `ractor [n, xs] { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
