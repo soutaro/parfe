@@ -75,9 +75,9 @@ module Roupe
     ].freeze
 
     ROUPE_KEYWORDS = [
-      "let".freeze, "var".freeze, "new".freeze, "interface".freeze, "extension".freeze, "implements".freeze, "data".freeze, "type".freeze, "import".freeze, "as".freeze, "extern".freeze,
+      "let".freeze, "var".freeze, "new".freeze, "interface".freeze, "implements".freeze, "data".freeze, "type".freeze, "import".freeze, "as".freeze, "extern".freeze,
       "mix".freeze, "overridable".freeze, "abstract".freeze, "override".freeze, "redefine".freeze, "final".freeze, "pure".freeze, "escaping".freeze, "private".freeze,
-      "protected".freeze, "dynamic".freeze, "ractor".freeze, "bool".freeze, "void".freeze, "unknown".freeze, "instance".freeze, "own".freeze, "view".freeze, "fresh".freeze, "unique".freeze,
+      "protected".freeze, "ractor".freeze, "bool".freeze, "void".freeze, "unknown".freeze, "instance".freeze, "own".freeze, "view".freeze, "fresh".freeze, "unique".freeze,
       "frozen".freeze, "trusted".freeze,
       # Contracts and refinements
       "requires".freeze, "ensures".freeze, "modifies".freeze, "raises".freeze, "decreases".freeze, "diverges".freeze, "invariant".freeze, "constraint".freeze, "where".freeze, "result".freeze, "model".freeze,

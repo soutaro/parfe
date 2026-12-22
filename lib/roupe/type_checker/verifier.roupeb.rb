@@ -4743,6 +4743,22 @@ module Roupe
         definition ? definition.kind == :data && !definition.invariants.empty? : false
       end
 
+      # The field is of a value of a `data` that a formula writes with its fields, as `Box(x).value`
+      private def written_field?(application)
+        object = application.is_a?(::Roupe::TypeChecker::SMT::Apply) ? application.arguments[0] : nil
+        object.is_a?(::Roupe::TypeChecker::SMT::Apply) && object.function.start_with?("data.".freeze)
+      end
+
+      # What the value of such a field is written with, as `x` of `Box(x).value`
+      private def written_with(application, family)
+        object = application.is_a?(::Roupe::TypeChecker::SMT::Apply) ? application.arguments[0] : nil
+        unless object.is_a?(::Roupe::TypeChecker::SMT::Apply) && object.function.start_with?("data.".freeze)
+          return nil
+        end
+        index = data_fields(data_path(object.function).freeze).index { |field| field.family == family }
+        index ? object.arguments[index] : nil
+      end
+
       # The names of the values in the assertions, the applications in them, and the facts of their types
       private def query_types(expanded); expanded.freeze
 
@@ -4761,9 +4777,19 @@ module Roupe
           declared = @values.type_of(name)
           declared ? type_fact(::Roupe::TypeChecker::SMT.named(name), declared, false) : nil
         end
+        # A field of a value of a `data` that a formula writes with its fields is what it is written with, which is of
+        # the type of the field where the formula writes the value only, as `x` of `x is Integer ⇒ Box(x).value = x`: it
+        # is of the type where what it is written with is, which says nothing new, and with which Z3 finds the values
+        # of a counterexample sooner
         applications.uniq.freeze.each do |application|
           version = application.is_a?(::Roupe::TypeChecker::SMT::Apply) ? @values.version(application.function) : nil
-          if version
+          if version && written_field?(application)
+            argument = written_with(application, version.family)
+            if argument
+              given = type_fact(argument, version.type, false)
+              type_facts << ::Roupe::TypeChecker::SMT.implication(given, type_fact(application, version.type, false))
+            end
+          elsif version
             type_facts << type_fact(application, version.type, false)
           end
         end

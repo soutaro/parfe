@@ -1,17 +1,8 @@
 # shareable_constant_value: literal
 
 module Roupe
-  # What a person reads to review a project, which `roupe review` prints: the specifications; what their proofs trust,
-  # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
-  # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
-  # methods and the loops with `decreases trusted`, whose end is not proved; the public methods of the specifications
-  # that say nothing of what they return or change; and the code without a specification, at the top of the files.
-  class Review
-    let @project :: Project
-    let @loaded :: Builder::Loaded
-    let @checked :: TypeChecker::Checked
-
-    # A method that the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
+  module Review
+    # A line of what the proofs trust: where it is declared, as `prelude` or the path of the file, its name, as
     # `Array#last(count)`, and what is trusted of it, in lines: what it returns, with `pure` of one that changes
     # nothing, and the clauses of its contract, as they are written
     data Trusted(origin :: frozen String, name :: frozen String, clauses :: frozen Array⟨frozen String⟩)
@@ -19,43 +10,274 @@ module Roupe
 
     PRELUDE = "prelude" :: frozen String
 
-    # The statements at the top of a file that are not code
-    pure def self.declaration?(node :: AST::node) → bool
+    def self.report(specifications, implementations, called, loops)
+      let files = specifications + implementations
+      new Report(
+        specifications: specifications,
+        trusted: trusted_rows(files, files.size, :trusted),
+        redefined: trusted_rows(files, files.size, :redefine),
+        decreasing: trusted_rows(files, files.size, :decreases),
+        loops: placed(loops, files),
+        called: called,
+        thin: thin_methods(specifications),
+        unspecified: files_with_code(implementations)
+      )
+    end
+
+    # --- The methods that the proofs trust
+
+    # The methods of the first `count` files that the proofs trust for the reason
+    private pure def self.trusted_rows(programs :: frozen Array⟨AST::ProgramNode⟩, count :: Integer, reason :: reason) → fresh Array⟨Declared⟩
+      requires 0 ≤ count ≤ programs.size
+      ensures result.elements = trusted_by(programs.elements.first(count), reason)
+      decreases count
+      if count == 0
+        return new Array⟨Declared⟩()
+      end
+      let rows = trusted_rows(programs, count - 1, reason)
+      assert programs.elements.first(count) = programs.elements.first(count - 1) + [programs.elements[count - 1]]
+      let program = programs.fetch(count - 1)
+      rows + rows_in(program.statements, program.statements.body.size, nil, reason)
+    end
+
+    # Those of the first `count` statements, which are in `namespace`
+    private pure def self.rows_in(statements :: AST::StatementsNode, count :: Integer, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
+      requires 0 ≤ count ≤ statements.body.size
+      ensures result.elements = trusted_in(statements.body.elements.first(count), namespace, reason)
+      decreases statements, count
+      if count == 0
+        return new Array⟨Declared⟩()
+      end
+      let rows = rows_in(statements, count - 1, namespace, reason)
+      assert statements.body.elements.first(count) = statements.body.elements.first(count - 1) + [statements.body.elements[count - 1]]
+      rows + rows_of(statements.body.fetch(count - 1), namespace, reason)
+    end
+
+    # Those of the statement
+    private pure def self.rows_of(node :: AST::node, namespace :: Namespace?, reason :: reason) → fresh Array⟨Declared⟩
+      ensures result.elements = trusted_of(node, namespace, reason)
+      decreases node, 0
       case node
-      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ExtensionNode, AST::ImportNode,
+      when AST::DefNode
+        let rows = new Array⟨Declared⟩()
+        if trusts?(node, reason)
+          rows << new Declared(namespace: namespace, node: node)
+        end
+        rows
+      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
+        rows_in(node.body, node.body.body.size, new Namespace(outer: namespace, name: node.name), reason)
+      else
+        new Array⟨Declared⟩()
+      end
+    end
+
+    private pure def self.trusts?(method :: AST::DefNode, reason :: reason) → bool
+      ensures result ⇔ trusts(method, reason)
+      case reason
+      when :trusted then method.trusted
+      when :redefine then method.modifier == :redefine
+      else ends_trusted?(method.contract)
+      end
+    end
+
+    # One of the clauses is `decreases trusted`
+    private pure def self.ends_trusted?(clauses :: frozen Array⟨AST::clause⟩) → bool
+      ensures result ⇔ ∃ clause ∈ clauses.elements. trusted_end(clause)
+      var index = 0
+      while index < clauses.size
+        invariant 0 ≤ index ≤ clauses.size
+        invariant ∀ i ∈ 0...index. ¬trusted_end(clauses.elements[i])
+        decreases clauses.size - index
+        let clause = clauses.fetch(index)
+        if clause.is_a?(AST::DecreasesNode)
+          if clause.trusted
+            return true
+          end
+        end
+        index += 1
+      end
+      false
+    end
+
+    # --- The loops
+
+    # The loops, each with the method of the files whose body has it
+    private pure def self.placed(loops :: frozen Array⟨Location⟩, programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Loop⟩
+      ensures [row.location | row ∈ result.elements] = loops.elements
+      let rows = new Array⟨Loop⟩()
+      var index = 0
+      while index < loops.size
+        invariant 0 ≤ index ≤ loops.size
+        invariant [row.location | row ∈ rows.elements] = loops.elements.first(index)
+        decreases loops.size - index
+        assert loops.elements.first(index + 1) = loops.elements.first(index) + [loops.elements[index]]
+        let location = loops.fetch(index)
+        rows << new Loop(location: location, place: place_of(location, programs))
+        index += 1
+      end
+      rows
+    end
+
+    # The method whose body has the loop, or nil of one in the code outside the methods
+    private pure def self.place_of(location :: Location, programs :: frozen Array⟨AST::ProgramNode⟩) → Declared?
+      let program = programs.find { |candidate| candidate.location.source.name == location.source.name }
+      unless program
+        return nil
+      end
+      declared_methods(program.statements, nil).find { |method| contains?(method.node.location, location) }
+    end
+
+    private pure def self.contains?(outer :: Location, inner :: Location) → bool
+      outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
+    end
+
+    # The methods that the statements declare, with their classes
+    private pure def self.declared_methods(statements :: AST::StatementsNode, namespace :: Namespace?) → fresh Array⟨Declared⟩
+      decreases statements
+      let found = new Array⟨Declared⟩()
+      statements.body.each do |statement|
+        case statement
+        when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
+          found.concat(declared_methods(statement.body, new Namespace(outer: namespace, name: statement.name)))
+        when AST::DefNode
+          found << new Declared(namespace: namespace, node: statement)
+        end
+      end
+      found
+    end
+
+    # --- The thin specifications
+
+    # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
+    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
+    private pure def self.thin_methods(specifications :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨Declared⟩
+      specifications.flat_map do |program|
+        declared_methods(program.statements, nil).select { |method| method.node.visibility == :public && thin?(method.node) }
+      end
+    end
+
+    private pure def self.thin?(node :: AST::DefNode) → bool
+      if node.formula
+        return false
+      end
+      let return_type = node.return_type
+      if node.pure && (return_type.nil? || return_type.location.text == "void")
+        return false
+      end
+      node.contract.none? do |clause|
+        clause.is_a?(AST::EnsuresNode) && clause.location.text.match?(/\bresult\b|′/)
+      end
+    end
+
+    # --- The code without a specification
+
+    # The files with code at the top, which no specification says anything of
+    private pure def self.files_with_code(programs :: frozen Array⟨AST::ProgramNode⟩) → fresh Array⟨AST::ProgramNode⟩
+      ensures result.elements = with_code(programs.elements)
+      let found = new Array⟨AST::ProgramNode⟩()
+      var index = 0
+      while index < programs.size
+        invariant 0 ≤ index ≤ programs.size
+        invariant found.elements = with_code(programs.elements.first(index))
+        decreases programs.size - index
+        assert programs.elements.first(index + 1) = programs.elements.first(index) + [programs.elements[index]]
+        let program = programs.fetch(index)
+        if code?(program.statements.body)
+          found << program
+        end
+        index += 1
+      end
+      found
+    end
+
+    private pure def self.code?(statements :: frozen Array⟨AST::node⟩) → bool
+      ensures result ⇔ has_code(statements.elements)
+      var found = false
+      var index = 0
+      while index < statements.size
+        invariant 0 ≤ index ≤ statements.size
+        invariant found ⇔ has_code(statements.elements.first(index))
+        decreases statements.size - index
+        assert statements.elements.first(index + 1) = statements.elements.first(index) + [statements.elements[index]]
+        unless declaration?(statements.fetch(index))
+          found = true
+        end
+        index += 1
+      end
+      found
+    end
+
+    private pure def self.declaration?(node :: AST::node) → bool
+      ensures result ⇔ declaration(node)
+      case node
+      when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode, AST::ImportNode,
         AST::TypeAliasNode, AST::MeasureNode, AST::LemmaNode, AST::ExternNode then true
       else false
       end
     end
 
-    # `checked` is what the type checker gives for the files of `loaded`
-    def initialize(project :: Project, loaded :: Builder::Loaded, checked :: TypeChecker::Checked) → void
-      @project = project
-      @loaded = loaded
-      @checked = checked
-    end
+    # --- The lines
 
-    # The lines of the review
-    pure def lines → fresh Array⟨view String⟩
-      let report = (["Specifications (read these):"] :: frozen Array⟨view String⟩).dup
-      report.concat(listed(specifications.map { |unit| [unit.name] }))
-      report << ""
-      report << "Trusted, used by the proofs:"
-      let rows = trusted_methods.flat_map do |method|
+    def self.lines(project, report)
+      let lines = (["Specifications (read these):"] :: frozen Array⟨view String⟩).dup
+      lines.concat(listed(report.specifications.map { |program| [origin(project, program.location.source.name)] }))
+      lines << ""
+      lines << "Trusted, used by the proofs:"
+      let rows = trusted_rows_of(project, report).flat_map do |method|
         method.clauses.each_with_index.map { |clause, index| index == 0 ? [method.origin, method.name, clause] : ["", "", clause] }
       end
-      report.concat(listed(rows))
-      report << ""
-      report << "Thin specifications:"
-      report.concat(listed(thin_methods))
-      report << ""
-      report << "Without a specification:"
-      report.concat(listed(unspecified))
-      report
+      lines.concat(listed(rows))
+      lines << ""
+      lines << "Thin specifications:"
+      let thin = report.thin.map do |method|
+        let file = origin(project, method.node.location.source.name)
+        ["#{file}:#{method.node.name_location.start_line}", method_name(names(method.namespace), method.node)]
+      end
+      lines.concat(listed(thin))
+      lines << ""
+      lines << "Without a specification:"
+      lines.concat(listed(report.unspecified.map { |program| [origin(project, program.location.source.name), "top-level code"] }))
+      lines
+    end
+
+    # The `trusted` methods of the files, the `redefine` methods: a class with one is not a subtype of its superclass,
+    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
+    # and the loops with `decreases trusted`; and the methods of `extern` that the proofs called, those of the prelude
+    # after the others
+    private pure def self.trusted_rows_of(project :: Project, report :: Report) → fresh Array⟨Trusted⟩
+      let declared = new Array⟨Trusted⟩()
+      declared.concat(trusted_lines(project, report.trusted, "trusted pure, which is not checked"))
+      declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked"))
+      declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved"))
+      report.loops.each do |row|
+        let file = origin(project, row.location.source.name)
+        let place = row.place
+        declared << new Trusted(
+          origin: "#{file}:#{row.location.start_line}",
+          name: place ? method_name(names(place.namespace), place.node) : "code outside the methods".dup,
+          clauses: ["a loop with decreases trusted, whose end is not proved"]
+        )
+      end
+      let called = report.called.map do |method|
+        new Trusted(
+          origin: origin(project, method.node.location.source.name), name: method_name(method.owner, method.node),
+          clauses: [signature(method.node).freeze] + method.node.contract.map { |clause| one_line(clause.location.text).freeze }
+        )
+      end
+      declared + called.sort_by { |method| [method.origin == PRELUDE ? 1 : 0, method.origin, method.name] }
+    end
+
+    # The methods, with what is trusted of each
+    private pure def self.trusted_lines(project :: Project, methods :: frozen Array⟨Declared⟩, clause :: frozen String) → fresh Array⟨Trusted⟩
+      methods.map do |method|
+        new Trusted(
+          origin: origin(project, method.node.location.source.name), name: method_name(names(method.namespace), method.node), clauses: [clause]
+        )
+      end
     end
 
     # The rows in columns, or `(none)`
-    private pure def listed(rows :: view Array⟨frozen Array⟨view String⟩⟩) → fresh Array⟨String⟩
+    private pure def self.listed(rows :: view Array⟨frozen Array⟨view String⟩⟩) → fresh Array⟨String⟩
       if rows.empty?
         return ["  (none)".dup].dup
       end
@@ -72,96 +294,24 @@ module Roupe
       end
     end
 
-    private pure def specifications → fresh Array⟨Builder::Unit⟩
-      @loaded.units.select { |unit| unit.name.end_with?(Builder::SPECIFICATION) }
+    # `prelude`, or the path of the file as the project shows it
+    private pure def self.origin(project :: Project, path :: view String) → frozen String
+      path == Project::CORE ? PRELUDE : project.relative(path)
     end
 
-    private pure def implementations → fresh Array⟨Builder::Unit⟩
-      @loaded.units.select { |unit| unit.name.end_with?(Builder::IMPLEMENTATION) }
-    end
-
-    # The methods of `extern` that the proofs called, the `trusted` methods of the specifications, the `redefine`
-    # methods of the specifications and of the internal classes: a class with one is not a subtype of its superclass,
-    # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; and the
-    # methods and the loops with `decreases trusted`, of the files where it is written
-    private pure def trusted_methods → fresh Array⟨Trusted⟩
-      let called = @checked.trusted.filter_map do |method|
-        let node = method.node
-        if node
-          new Trusted(
-            origin: origin(node.location.source.name), name: method_name(method.owner, node),
-            clauses: [signature(node).freeze] + node.contract.map { |clause| one_line(clause.location.text).freeze }
-          )
-        end
+    # The names of the namespace, from the top
+    private pure def self.names(namespace :: Namespace?) → fresh Array⟨Symbol⟩
+      decreases namespace
+      if namespace.nil?
+        return new Array⟨Symbol⟩()
       end
-      let declared = new Array⟨Trusted⟩()
-      let specified = specifications
-      specified.each do |unit|
-        let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
-        methods.each do |pair|
-          let path, node = pair
-          if node.trusted
-            declared << new Trusted(origin: unit.name, name: method_name(path, node), clauses: ["trusted pure, which is not checked"])
-          end
-        end
-      end
-      let units = specified + implementations
-      units.each do |unit|
-        let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
-        methods.each do |pair|
-          let path, node = pair
-          if node.modifier == :redefine
-            declared << new Trusted(
-              origin: unit.name, name: method_name(path, node),
-              clauses: ["redefine, which the methods that the class inherits call unchecked"]
-            )
-          end
-        end
-      end
-      units.each do |unit|
-        let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
-        methods.each do |pair|
-          let path, node = pair
-          if node.contract.any? { |clause| clause.is_a?(AST::DecreasesNode) && clause.trusted }
-            declared << new Trusted(origin: unit.name, name: method_name(path, node), clauses: ["decreases trusted, whose end is not proved"])
-          end
-        end
-      end
-      @checked.loops.each do |location|
-        let file = origin(location.source.name)
-        declared << new Trusted(
-          origin: "#{file}:#{location.start_line}", name: loop_place(file, location),
-          clauses: ["a loop with decreases trusted, whose end is not proved"]
-        )
-      end
-      declared + called.sort_by { |method| [method.origin == PRELUDE ? 1 : 0, method.origin, method.name] }
-    end
-
-    # The method whose body has the loop, or the code outside the methods
-    private pure def loop_place(file :: view String, location :: Location) → frozen String
-      let unit = @loaded.units.find { |candidate| candidate.name == file }
-      unless unit
-        return "code outside the methods"
-      end
-      let methods = declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false)
-      let found = methods.find { |_path, method_node| contains?(method_node.location, location) }
-      unless found
-        return "code outside the methods"
-      end
-      let path, node = found
-      method_name(path, node).freeze
-    end
-
-    private pure def contains?(outer :: Location, inner :: Location) → bool
-      outer.start_pos <= inner.start_pos && inner.end_pos <= outer.end_pos
-    end
-
-    private pure def origin(path :: view String) → frozen String
-      path == Project::CORE ? PRELUDE : @project.relative(path)
+      let path = names(namespace.outer)
+      path << namespace.name
+      path
     end
 
     # `Array#last(count)`, `Email.parse(text)`
-    private pure def method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
+    private pure def self.method_name(path :: view Array⟨Symbol⟩, node :: AST::DefNode) → fresh String
       let parameters = node.parameters
       let names = new Array⟨view String⟩()
       if parameters
@@ -181,7 +331,7 @@ module Roupe
     end
 
     # What the declaration says before its contract: `pure → fresh Array⟨T⟩`
-    private pure def signature(node :: AST::DefNode) → fresh String
+    private pure def self.signature(node :: AST::DefNode) → fresh String
       let return_type = node.return_type
       let words = new Array⟨view String⟩()
       if node.pure
@@ -193,62 +343,8 @@ module Roupe
       words.empty? ? "def".dup : words.join(" ")
     end
 
-    private pure def one_line(text :: view String) → fresh String
+    private pure def self.one_line(text :: view String) → fresh String
       text.split.join(" ")
-    end
-
-    # The methods that the statements declare, with the paths of their classes. Those of `extern` are not of the
-    # program, unless `extern` is true.
-    private pure def declared_methods(statements :: AST::StatementsNode, namespace :: frozen Array⟨Symbol⟩, external :: bool) → fresh Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩
-      decreases statements
-      let found = new Array⟨[frozen Array⟨Symbol⟩, AST::DefNode]⟩()
-      statements.body.each do |statement|
-        case statement
-        when AST::ClassNode, AST::ModuleNode, AST::DataNode, AST::InterfaceNode
-          found.concat(declared_methods(statement.body, (namespace + [statement.name]).freeze, external))
-        when AST::ExternNode
-          if external
-            found.concat(declared_methods(statement.statements, namespace, external))
-          end
-        when AST::DefNode
-          found << [namespace, statement]
-        end
-      end
-      found
-    end
-
-    # The public methods of the specifications that say nothing: without a formula, and without an `ensures` that reads
-    # `result` or a state after the method, `x′`. A `pure` method that returns nothing has nothing to say.
-    private pure def thin_methods → fresh Array⟨frozen Array⟨String⟩⟩
-      specifications.flat_map do |unit|
-        declared_methods(unit.program.statements, [] :: frozen Array⟨Symbol⟩, false).filter_map do |pair|
-          let path, node = pair
-          if node.visibility == :public && thin?(node)
-            ["#{unit.name}:#{node.name_location.start_line}", method_name(path, node)]
-          end
-        end
-      end
-    end
-
-    private pure def thin?(node :: AST::DefNode) → bool
-      if node.formula
-        return false
-      end
-      let return_type = node.return_type
-      if node.pure && (return_type.nil? || return_type.location.text == "void")
-        return false
-      end
-      node.contract.none? do |clause|
-        clause.is_a?(AST::EnsuresNode) && clause.location.text.match?(/\bresult\b|′/)
-      end
-    end
-
-    # The files with code at the top, which no specification says anything of
-    private pure def unspecified → fresh Array⟨frozen Array⟨frozen String⟩⟩
-      implementations.filter_map do |unit|
-        let code = unit.program.statements.body.any? { |statement| !Review.declaration?(statement) }
-        code ? [unit.name, "top-level code"] : nil
-      end
     end
   end
 end

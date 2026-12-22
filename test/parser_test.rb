@@ -476,7 +476,7 @@ class ParserTest < Minitest::Test
     )
   end
 
-  def test_interface_and_extension
+  def test_interface
     assert_equal(
       [:InterfaceNode, {
         name: :Each,
@@ -489,14 +489,6 @@ class ParserTest < Minitest::Test
         }]] }]
       }],
       statement("interface Each⟨T⟩\n  abstract def each(&blk :: λ(T) → void) → void\nend")
-    )
-    assert_equal(
-      [:ExtensionNode, {
-        type: named(:Array, arguments: [named(:T)]),
-        constraints: [[:TypeConstraintNode, { name: :T, upper_bound: named(:Comparable, arguments: [named(:T)]) }]],
-        body: [:StatementsNode, { body: [[:ImplementsNode, { type: named(:Sortable, arguments: [named(:T)]) }]] }]
-      }],
-      statement("extension Array⟨T⟩ where T < Comparable⟨T⟩\n  implements Sortable⟨T⟩\nend")
     )
   end
 
@@ -591,7 +583,7 @@ class ParserTest < Minitest::Test
     )
   end
 
-  def test_new_and_dynamic
+  def test_new
     assert_equal(
       [:NewNode, { type: named(:Point), arguments: [[:KeywordHashNode, { elements: [
         [:AssocNode, { key: [:SymbolNode, { value: :x }], value: int(1) }]
@@ -600,10 +592,14 @@ class ParserTest < Minitest::Test
     )
     assert_equal [:NewNode, { type: named(:Hash, arguments: [named(:String), named(:Integer)]) }], statement("new Hash<String, Integer>")
     assert_equal call(:raise, arguments: [[:NewNode, { type: named(:Error), arguments: [[:StringNode, { value: "x" }]] }]]), statement('raise new Error("x")')
-    assert_equal(
-      [:DynamicNode, { statements: [:StatementsNode, { body: [call(:send, receiver: call(:obj), arguments: [[:SymbolNode, { value: :foo }]])] }] }],
-      statement("dynamic { obj.send(:foo) }")
-    )
+  end
+
+  # `dynamic` and `extension` are names, and not syntax: the code of `dynamic { ... }` was not checked, and the methods
+  # of `extension` were of no specification
+  def test_dynamic_and_extension_are_names
+    assert_equal :CallNode, statement("dynamic { obj.send(:foo) }")[0]
+    assert_equal :CallNode, statement("extension(item)")[0]
+    assert_syntax_error("unexpected `end`", "extension Item\n  def size → Integer\n    0\n  end\nend\n")
   end
 
   # The body of `ractor` sees the variables that it lists
@@ -717,9 +713,6 @@ class ParserTest < Minitest::Test
     assert_equal "⟨T⟩", parse("data Box⟨T⟩(value :: T)\n  private new\nend\n").program.statements.body[0].type_parameters_location.text
     assert_equal "private new", parse("data Box⟨T⟩(value :: T)\n  private new\nend\n").program.statements.body[0].new_visibility_location.text
     assert_nil parse("class Box\nend\n").program.statements.body[0].type_parameters_location
-
-    node = parse("dynamic do\n  x\nend\n").program.statements.body[0]
-    assert_equal ["do", "end"], [node.opening_location.text, node.closing_location.text]
   end
 
   def test_multiline_type_alias

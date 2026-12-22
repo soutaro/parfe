@@ -75,9 +75,9 @@ module Roupe
     ] :: frozen Array⟨frozen String⟩
 
     ROUPE_KEYWORDS = [
-      "let", "var", "new", "interface", "extension", "implements", "data", "type", "import", "as", "extern",
+      "let", "var", "new", "interface", "implements", "data", "type", "import", "as", "extern",
       "mix", "overridable", "abstract", "override", "redefine", "final", "pure", "escaping", "private",
-      "protected", "dynamic", "ractor", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
+      "protected", "ractor", "bool", "void", "unknown", "instance", "own", "view", "fresh", "unique",
       "frozen", "trusted",
       # Contracts and refinements
       "requires", "ensures", "modifies", "raises", "decreases", "diverges", "invariant", "constraint", "where", "result", "model",

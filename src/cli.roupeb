@@ -186,7 +186,16 @@ module Roupe
         @stdout.puts "Not proved: #{diagnostics.size} #{diagnostics.size == 1 ? "error" : "errors"}"
         @stdout.puts ""
       end
-      new ::Roupe::Review(project, loaded, checked).lines.each { |line| @stdout.puts line }
+      let specifications = loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::SPECIFICATION) }.map { |unit| unit.program }
+      let implementations = loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::IMPLEMENTATION) }.map { |unit| unit.program }
+      let called = checked.trusted.filter_map do |method|
+        let node = method.node
+        if node
+          new ::Roupe::Review::Called(owner: method.owner, node: node)
+        end
+      end
+      let report = ::Roupe::Review.report(specifications, implementations, called, checked.loops)
+      ::Roupe::Review.lines(project, report).each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
     rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error
       @stderr.puts error.message

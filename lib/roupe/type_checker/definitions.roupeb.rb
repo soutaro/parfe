@@ -580,7 +580,7 @@ module Roupe
 
       # --- The second pass: the members
 
-      # The statements make smaller ones, as in the first pass: a class, a data, and an extension the bodies of their
+      # The statements make smaller ones, as in the first pass: a class and a data the bodies of their
       # members, which make the namespace of their members, which make the members
       def define(statements, scopes); scopes.freeze
 
@@ -597,8 +597,6 @@ module Roupe
             define_data(statement, current)
           when ::Roupe::AST::InterfaceNode
             define_namespace(statement.name, statement.type_parameters, statement.body, current)
-          when ::Roupe::AST::ExtensionNode
-            define_extension(statement, current)
           when ::Roupe::AST::ExternNode
             define(statement.statements, current)
           when ::Roupe::AST::ConstantWriteNode
@@ -746,18 +744,6 @@ module Roupe
         define_members(name, node.body, inner)
       end
 
-      private def define_extension(node, scopes); scopes.freeze
-
-        names = node.type.path
-        path = @environment.resolve(names, node.type.absolute, scopes)
-        unless path && @classes.key?(path)
-          error("cannot find `#{names.join("::".freeze)}`", node.type.location)
-          return
-        end
-        name = path.freeze
-        define_members(name, node.body, inner_scopes(name, scopes))
-      end
-
       # The methods, the instance variables, and the other members in the body of a class or a module
       private def define_members(name, body, scopes); name.freeze; scopes.freeze
 
@@ -859,8 +845,6 @@ module Roupe
             define_namespace(statement.name, statement.type_parameters, statement.body, current)
           when ::Roupe::AST::DataNode
             define_data(statement, current)
-          when ::Roupe::AST::ExtensionNode
-            define_extension(statement, current)
           end
         end
         # The attributes are typed by the instance variables, which can be declared after them

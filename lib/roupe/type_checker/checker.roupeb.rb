@@ -578,8 +578,6 @@ module Roupe
             statement.fields.each { |field| check_refinements(field.type, current_context, parameters, true, true) }
             check_field_defaults(statement.name, current_context)
             class_body(statement.name, statement.body, current_context)
-          when ::Roupe::AST::ExtensionNode
-            extension_body(statement, current_context)
           when ::Roupe::AST::DefNode
             if current_context.class_name
               check_signature(statement, current_context)
@@ -1090,16 +1088,6 @@ module Roupe
         variables = definition ? definition.type_parameters.map { |parameter| parameter.name }.freeze : ([].freeze)
         inner = body_context(path, ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
         body(statements, ::Roupe::TypeChecker::Locals.empty(@values), inner)
-      end
-
-      private def extension_body(node, context)
-        path = @definitions.environment.resolve(node.type.path, node.type.absolute, context.scopes)
-        if path
-          definition = @definitions.class_definition(path)
-          variables = definition ? definition.type_parameters.map { |parameter| parameter.name }.freeze : ([].freeze)
-          inner = body_context(path, ::Roupe::TypeChecker::Types::ClassSingleton.new(name: path), @definitions.inner_scopes(path, context.scopes), variables)
-          body(node.body, ::Roupe::TypeChecker::Locals.empty(@values), inner)
-        end
       end
 
       private def method_body(node, context)
@@ -1949,12 +1937,9 @@ module Roupe
           typed = synthesize(node.expression, locals, context)
           rescued = synthesize(node.rescue_expression, locals, context)
           ::Roupe::TypeChecker::Typed.new(type: ::Roupe::TypeChecker::Types.union([typed.type, rescued.type].freeze), locals: typed.locals.join(rescued.locals))
-        when ::Roupe::AST::DynamicNode
-          # The code in `dynamic` is not checked, and its value is `unknown`
-          ::Roupe::TypeChecker::Typed.new(type: unknown_type, locals: locals)
         when ::Roupe::AST::RactorNode
           ractor_node(node, locals, context, nil)
-        when ::Roupe::AST::DefNode, ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode, ::Roupe::AST::ExtensionNode,
+        when ::Roupe::AST::DefNode, ::Roupe::AST::ClassNode, ::Roupe::AST::ModuleNode, ::Roupe::AST::DataNode, ::Roupe::AST::InterfaceNode,
           ::Roupe::AST::TypeAliasNode, ::Roupe::AST::ImportNode, ::Roupe::AST::ExternNode, ::Roupe::AST::MixNode, ::Roupe::AST::ImplementsNode,
           ::Roupe::AST::InstanceVariableDeclarationNode, ::Roupe::AST::SelfTypeNode, ::Roupe::AST::ConstantDeclarationNode
           # The definitions read the declarations of the bodies of the files, the modules, and the classes only, so
@@ -1992,7 +1977,6 @@ module Roupe
             when ::Roupe::AST::ModuleNode then "a module".freeze
             when ::Roupe::AST::DataNode then "a `data`".freeze
             when ::Roupe::AST::InterfaceNode then "an interface".freeze
-            when ::Roupe::AST::ExtensionNode then "an extension".freeze
             when ::Roupe::AST::TypeAliasNode then "a type alias".freeze
             else "a constant".freeze
             end

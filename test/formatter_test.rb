@@ -153,7 +153,6 @@ class FormatterTest < Minitest::Test
     assert_format "z = [1, 2].map { |x| x }.sum\n", "z = [1, 2].map do |x|\n  x\nend.sum"
     assert_formatted "xs.each {}\n"
     assert_formatted "f = ->(x :: Integer) { x + 1 }\n"
-    assert_formatted "dynamic { obj.send(:foo) }\n"
     assert_formatted "r = ractor [n, xs] { n + xs.size }\n"
     assert_format "r = ractor [] { 1 }\n", "r = ractor [ ] do 1 end"
     assert_format "r = ractor [n, xs] { 1 }\n", "r = ractor [\n  n,\n  xs\n] { 1 }"
@@ -411,12 +410,6 @@ class FormatterTest < Minitest::Test
     assert_formatted(<<~ROUPE)
       interface Each⟨T⟩
         abstract def each(&blk :: λ(T) → void) → void
-      end
-    ROUPE
-
-    assert_formatted(<<~ROUPE)
-      extension Array⟨T⟩ where T < Comparable⟨T⟩
-        implements Sortable⟨T⟩
       end
     ROUPE
 
