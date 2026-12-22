@@ -159,6 +159,9 @@ module Roupe
       # The most texts of a query that are compared, each with each
       COMPARED_TEXTS = 20
 
+      # The functions that give the value of an integer, a text, a sequence, a map, or a set of the specifications
+      CONTENTS = ["v.int".freeze, "v.text".freeze, "v.seq".freeze, "v.map".freeze, "v.set".freeze].freeze
+
       # What an error says after its message, before the values of a counterexample
       VALUES_MARK = ", when ".freeze
 
@@ -1016,8 +1019,20 @@ module Roupe
         end
       end
 
+      # The types of the values that both narrow, each of which is of one or of the other
+      private def either_type(left, right); left.freeze; right.freeze
+        either = ::Hash.new()
+        left.each do |name, subject|
+          other = right[name]
+          if other
+            either[name] = ::Roupe::TypeChecker::Types.union([subject, other].freeze)
+          end
+        end
+        either
+      end
+
       # The scope where the condition is true, or false, with the types that it narrows: `x ≠ nil` and `x is C`, with
-      # `∧`, `∨`, and `¬`
+      # `∧`, `∨`, and `¬`: `x is C ∨ x is D` narrows `x` to `C | D`
       private def narrow(node, truthy, scope, labels)
 
 
@@ -1049,6 +1064,12 @@ module Roupe
         when ::Roupe::AST::Spec::Binary
           if (node.operator == :"∧" && truthy) || (node.operator == :"∨" && !truthy)
             return narrow(node.right, truthy, narrow(node.left, truthy, scope, labels), labels)
+          end
+          if node.operator == :"∨" || node.operator == :"∧"
+            # One of the two is so, and the right one is read where the left one is not
+            left = narrow(node.left, truthy, scope, labels)
+            right = narrow(node.right, truthy, narrow(node.left, !truthy, scope, labels), labels)
+            return scope.with(narrowed: either_type(left.narrowed, right.narrowed))
           end
           if (node.operator == :"∈") == truthy && (node.operator == :"∈" || node.operator == :"∉")
             # The value of a key of a map is not nil
@@ -2464,7 +2485,12 @@ module Roupe
           parameters << parameter_name
           variables[parameter.name] = ::Roupe::TypeChecker::Bound.new(term: ::Roupe::TypeChecker::SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
+        # The quantifiers of the term are numbered from the first, so that a call in a quantifier, which is of one that is
+        # numbered after it, is of the same function as the others
+        binding = @binding
+        @binding = 0
         found = measure_term(definition, variables, state)
+        @binding = binding
         unless found
           return nil
         end
@@ -4312,13 +4338,13 @@ module Roupe
       # terms in `labels`.
       def prove(facts, goal, labels = ::Roupe::Shared::Table.new())
 
-        query(facts + [::Roupe::TypeChecker::SMT.negation(goal)].freeze, labels.values.uniq)
+        query(facts, ::Roupe::TypeChecker::SMT.negation(goal), labels.values.uniq)
       end
 
       # Whether the fact can hold with the facts: it can unless Z3 shows that it cannot
       def possible?(facts, fact)
 
-        query(facts + [fact].freeze, [].freeze).status != :unsat
+        query(facts, fact, [].freeze).status != :unsat
       end
 
       # What a formula reads where a method began of an object that is not known to have been there then, or to be
@@ -4426,8 +4452,10 @@ module Roupe
       # A query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written for the
       # terms that it has, and the fields of the objects expanded: the assertions, the terms asked whose values are shown,
       # `wanted`, the terms that are written for them, `shown`, and the functions of the sums. `whole` is whether a query
-      # of more rounds is the same.
-      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums, :whole); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(assertions:, wanted:, shown:, sums:, whole:) = super(assertions: assertions.freeze, wanted: wanted.freeze, shown: shown.freeze, sums: sums.freeze, whole: whole)
+      # of more rounds is the same, and `left` whether the calls of the facts are left without what the measures are of
+      # them.
+      ::Roupe::TypeChecker::Verifier::Prepared = ::Data.define(:assertions, :wanted, :shown, :sums, :whole, :left); class ::Roupe::TypeChecker::Verifier::Prepared; def initialize(assertions:, wanted:, shown:, sums:, whole:, left:) = super(assertions: assertions.freeze, wanted: wanted.freeze, shown: shown.freeze, sums: sums.freeze, whole: whole, left: left)
+
 
 
 
@@ -4472,22 +4500,36 @@ module Roupe
 
       end
 
-      # Whether the assertions can hold, with the values of the terms asked where they can. The quantifiers and the
-      # measures are written for the terms of the query first, and not for those that this writes: most proofs need no
-      # more, and all the rounds can write ten times as many assertions. Where Z3 does not find soon that the first ones
-      # cannot hold, which says that all of them cannot, it is asked again with all the rounds.
-      private def query(given, asked)
+      # Whether the facts and the goal, which is negated in a proof, can hold, with the values of the terms asked where
+      # they can. The quantifiers and the measures are written for the terms of the query first, and not for those that
+      # this writes, and the measures of the calls of the goal only: most proofs need no more, as those of a loop, whose
+      # invariant is one of the facts, and all the rounds can write ten times as many assertions. Where Z3 does not find
+      # soon that the first ones cannot hold, which says that all of them cannot, it is asked again with those of the
+      # calls of the facts, and then with all the rounds.
+      private def query(facts, goal, asked)
 
+        given = (facts + [goal].freeze).freeze
         count = @values.count
-        shallow = prepared_query(given, asked, true)
-        if shallow.whole
-          return answered(shallow)
+        first = prepared_query(given, asked, goal, true)
+        if first.whole
+          return answered(first)
         end
-        if @solver.refutes?(written_query(shallow).commands)
+        if refuted?(first)
           return ::Roupe::TypeChecker::SMT::Answer.new(status: :unsat, values: {}.freeze, message: nil)
         end
         @values.forget_after(count)
-        answered(prepared_query(given, asked, false))
+        if first.left
+          if refuted?(prepared_query(given, asked, nil, true))
+            return ::Roupe::TypeChecker::SMT::Answer.new(status: :unsat, values: {}.freeze, message: nil)
+          end
+          @values.forget_after(count)
+        end
+        answered(prepared_query(given, asked, nil, false))
+      end
+
+      private def refuted?(prepared)
+
+        @solver.refutes?(written_query(prepared).commands)
       end
 
       # What Z3 answers for the query
@@ -4544,8 +4586,8 @@ module Roupe
 
       # The query with the quantifiers, the sums, the measures that call themselves, and the comprehensions written, and
       # the fields of the objects expanded. The quantifiers and the measures are written once, where it is `shallow`,
-      # and not for what this writes.
-      private def prepared_query(given, asked, shallow)
+      # and not for what this writes, and the measures of the calls of the `goal` only, where there is one.
+      private def prepared_query(given, asked, goal, shallow)
 
         wanted = asked.dup.freeze
         # The quantifiers are written for the indexes of the query, and their elements are of the types of the ones
@@ -4556,7 +4598,7 @@ module Roupe
         sums = ::Roupe::TypeChecker::Sums.new()
         # The measures that call themselves are functions, with what they are of the calls of the query, except those
         # of a group whose calls are proved to end
-        recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Roupe::TypeChecker::Recursions::ROUNDS)
+        recursion = @recursions.expand(given + quantified_refinements(given), @ending, shallow ? 1 : ::Roupe::TypeChecker::Recursions::ROUNDS, goal)
         stated = recursion.assertions
         # The comprehensions are functions of their sequences, with what they are of the sequences of the query, which
         # is written with quantifiers
@@ -4564,9 +4606,11 @@ module Roupe
         described.elements.each { |element, element_type| @elements[element] = element_type }
         # What a quantifier writes for an element has what the measures that call themselves are of its calls too
         unfolding = ::Roupe::TypeChecker::Recursions::Unfolding.new(recursions: @recursions, ending: @ending.dup, defined: recursion.defined)
-        assertions = sums.expand(quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), unfolding))
+        quantified = quantifiers.expand(stated + described.facts + same_sequences(@maps.equalities(stated)), recursion.left ? nil : unfolding)
+        joins = ::Roupe::TypeChecker::Joins.new()
+        assertions = sums.expand(quantified + joins.facts(quantified))
         shown = wanted.map { |term| sums.replace(term) }.freeze
-        (recursion.origins + described.origins + quantifiers.origins + sums.origins).each do |written, original|
+        (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           element_type = @elements[original]
           if element_type
             @elements[written] = element_type
@@ -4604,7 +4648,7 @@ module Roupe
         # changes no answer, as its observers can be any values that they say
         expanded = expanded_assertions + observer_facts(observed_states(expanded_assertions))
         expanded += data_facts(expanded)
-        ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?)
+        ::Roupe::TypeChecker::Verifier::Prepared.new(assertions: expanded, wanted: wanted, shown: shown, sums: sums.functions, whole: recursion.whole && quantifiers.whole?, left: recursion.left)
       end
 
       # The facts of the refinements with quantifiers or sums of the types of the values that the assertions name, which
@@ -4941,7 +4985,8 @@ module Roupe
         counter + 1
       end
 
-      # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`
+      # The term with `(|is C| x)` of the classes as the number of the class of `x` in the interval of `C`, and with the
+      # equalities of the contents of two values that have them.
       # `written` has the terms that are written so, by the terms, which are in many places of a query, and a term without
       # them is itself
       private def numbered_classes(subject, intervals, written)
@@ -4961,12 +5006,71 @@ module Roupe
           if interval && value
             first, last = interval
             number = ::Roupe::TypeChecker::SMT.apply("class.of".freeze, [value].freeze)
-            ::Roupe::TypeChecker::SMT.apply("and".freeze, [::Roupe::TypeChecker::SMT.apply("<=".freeze, [::Roupe::TypeChecker::SMT.number(first), number].freeze), ::Roupe::TypeChecker::SMT.apply("<=".freeze, [number, ::Roupe::TypeChecker::SMT.number(last)].freeze)].freeze)
+            within(number, first, last)
+          elsif subject.function == "or".freeze
+            joined_classes(subject.arguments, arguments, intervals) || (same_terms?(arguments, subject.arguments) ? subject : ::Roupe::TypeChecker::SMT.apply("or".freeze, arguments))
+          elsif subject.function == "=".freeze
+            contents_equality(arguments) || (same_terms?(arguments, subject.arguments) ? subject : ::Roupe::TypeChecker::SMT.apply("=".freeze, arguments))
           elsif same_terms?(arguments, subject.arguments)
             subject
           else
             ::Roupe::TypeChecker::SMT.apply(subject.function, arguments)
           end
+      end
+
+      # `(= s t)` of `(= (v.seq s) (v.seq t))`, and of the other values that have one content, or nil. The two say the
+      # same, as `(seq.of (v.seq s))` is `s`, but Z3 compares the sequences of the first soon, and not those of the second.
+      private def contents_equality(sides)
+        left = sides[0]
+        right = sides[1]
+        unless left.is_a?(::Roupe::TypeChecker::SMT::Apply) && right.is_a?(::Roupe::TypeChecker::SMT::Apply) && left.function == right.function && ::Roupe::TypeChecker::Verifier::CONTENTS.include?(left.function)
+          return nil
+        end
+        ::Roupe::TypeChecker::SMT.equality(left.arguments.fetch(0), right.arguments.fetch(0))
+      end
+
+      private def within(number, first, last)
+        ::Roupe::TypeChecker::SMT.apply("and".freeze, [::Roupe::TypeChecker::SMT.apply("<=".freeze, [::Roupe::TypeChecker::SMT.number(first), number].freeze), ::Roupe::TypeChecker::SMT.apply("<=".freeze, [number, ::Roupe::TypeChecker::SMT.number(last)].freeze)].freeze)
+      end
+
+      # The alternatives `terms`, which are written as `numbered`, with the classes of a value whose intervals follow one
+      # another in one interval, as those of a union of the classes of a module, or nil where no two of them do
+      private def joined_classes(terms, numbered, intervals); terms.freeze
+        ranges = ::Hash.new()
+        alternatives = ::Array.new()
+        terms.each_with_index do |term, index|
+          written = numbered.fetch(index)
+          interval = term.is_a?(::Roupe::TypeChecker::SMT::Apply) && term.function.start_with?("is ".freeze) ? intervals[term.function.delete_prefix("is ".freeze)] : nil
+          bound = interval && written.is_a?(::Roupe::TypeChecker::SMT::Apply) ? written.arguments[0] : nil
+          number = bound.is_a?(::Roupe::TypeChecker::SMT::Apply) ? bound.arguments[1] : nil
+          if interval && number
+            ranges[number] = ((ranges[number] || ([].freeze)) + [interval].freeze).freeze
+          else
+            alternatives << written
+          end
+        end
+        ranges.each do |number, found|
+          start = nil
+          ending = 0
+          found.sort.each do |first, last|
+            begun = start
+            if begun.nil?
+              start = first
+              ending = last
+            elsif first <= ending + 1
+              ending = last > ending ? last : ending
+            else
+              alternatives << within(number, begun, ending)
+              start = first
+              ending = last
+            end
+          end
+          begun = start
+          if begun
+            alternatives << within(number, begun, ending)
+          end
+        end
+        alternatives.size < terms.size ? ::Roupe::TypeChecker::SMT.disjunction(alternatives) : nil
       end
 
       # Whether the terms are the objects of the others

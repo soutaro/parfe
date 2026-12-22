@@ -350,7 +350,7 @@ extern
   # A map of the specifications: a value that does not change, as a sequence. `{k => v}` maps `k` to `v`, `{}` has no
   # keys, `m[k]` is the value of `k`, or nil where `m` has no `k`, `k ∈ m` that it has, and `m + {k => v}` has `v` for
   # `k`. A map has no nil values: `m + {k => nil}` does not have `k`.
-  class map⟨K, out V⟩
+  class map⟨out K, out V⟩
   end
   # A set of the specifications: a value that does not change, as a sequence. `{a, b}` is one, `∅` has no members,
   # `x ∈ s` that `s` has `x`, `s ∪ t`, `s ∩ t`, and `s - t` have the members of both, of each, and of `s` that `t` does
@@ -681,7 +681,10 @@ extern
     def clear → self
       ensures size′ = 0
       ensures entries′ = {}
+    # A key of `entries` is one of the result, without which `entries` does not have it: the keys that are frozen arrays
+    # of symbols are compared by their elements, which `found = key` would not say
     pure def keys → fresh Array⟨K⟩
+      ensures ∀ key ∈ entries. ∃ found ∈ result.elements. key ∉ entries + {found => nil}
     pure def values → fresh Array⟨V⟩
       ensures ∀ value ∈ result.elements. value ≠ nil ⇒ ∃ key ∈ entries. entries[key] = value
       ensures ∀ key ∈ entries. entries[key] ∈ result.elements

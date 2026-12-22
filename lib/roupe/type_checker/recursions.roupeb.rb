@@ -70,9 +70,11 @@ module Roupe
 
       # The assertions with what the functions are of their calls, and the elements `(seq.nth s i)` that were written
       # for the ones of the terms, as pairs of the two terms in SMT-LIB: the new one and the one it is written for.
-      # `defined` has the calls whose terms are written, by their texts, and `whole` is whether no call is left without
-      # its term because of the rounds.
-      ::Roupe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined, :whole); class ::Roupe::TypeChecker::Recursions::Expanded; def initialize(assertions:, origins:, defined:, whole:) = super(assertions: assertions.freeze, origins: origins.freeze, defined: defined.freeze, whole: whole)
+      # `defined` has the calls whose terms are written, by their texts, `whole` is whether no call is left without its
+      # term because of the rounds, and `left` is whether the assertions have calls that the goal does not have, which
+      # are left without their terms.
+      ::Roupe::TypeChecker::Recursions::Expanded = ::Data.define(:assertions, :origins, :defined, :whole, :left); class ::Roupe::TypeChecker::Recursions::Expanded; def initialize(assertions:, origins:, defined:, whole:, left:) = super(assertions: assertions.freeze, origins: origins.freeze, defined: defined.freeze, whole: whole, left: left)
+
 
 
 
@@ -140,12 +142,13 @@ module Roupe
 
       # What the functions are of the calls of the assertions, and of the calls of what this writes, `rounds` times,
       # and of the calls whose numbers of `decreases` are known and smaller until they end, except the functions of
-      # `ending`
-      def expand(assertions, ending, rounds = ::Roupe::TypeChecker::Recursions::ROUNDS)
+      # `ending`. Where there is a `goal`, one of the assertions, the calls are those of it only.
+      def expand(assertions, ending, rounds = ::Roupe::TypeChecker::Recursions::ROUNDS, goal = nil)
         origins = ::Array.new()
         written = ::Array.new()
         written.concat(assertions)
-        pending = (assertions.map { |assertion| ::Roupe::TypeChecker::Recursions::Pending.new(term: assertion, numbers: nil) }.freeze).freeze
+        subjects = ((goal ? [goal].freeze : assertions.dup.freeze)).freeze
+        pending = (subjects.map { |subject| ::Roupe::TypeChecker::Recursions::Pending.new(term: subject, numbers: nil) }.freeze).freeze
         defined = ::Hash.new()
         round = 0
         whole = true
@@ -183,7 +186,8 @@ module Roupe
           pending = unfolded.dup.freeze
           round += 1
         end
-        ::Roupe::TypeChecker::Recursions::Expanded.new(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole)
+        left = !goal.nil? && assertions.any? { |assertion| calls_of(assertion).any? { |call| !defined.key?(call.to_s) && !ending.include?(call.function) } }
+        ::Roupe::TypeChecker::Recursions::Expanded.new(assertions: written + taller(written), origins: origins.dup, defined: defined.dup, whole: whole && !left, left: left)
       end
 
       # What the functions are of the calls of the term that are not in `defined` yet, except the functions of

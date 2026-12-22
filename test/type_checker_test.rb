@@ -5827,8 +5827,8 @@ class TypeCheckerTest < Minitest::Test
   def test_sequence
     assert_errors(
       [
-        "14:4: cannot prove `[a, b] = [b, a]`, when a = 3, b = 5",
-        "15:4: cannot prove `[a, b][2] = a`, when a = 3, b = 3"
+        "14:4: cannot prove `[a, b] = [b, a]`, when a = 5, b = 3",
+        "15:4: cannot prove `[a, b][2] = a`, when a = 5, b = 3"
       ],
       <<~ROUPE
         class Box
@@ -10658,7 +10658,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures
     assert_errors(
       [
-        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 1, n = 9726, total = 2, sum_to(i) = 1",
+        "44:6: the loop invariant `0 ≤ i ≤ n ∧ total = sum_to(i)` does not hold at the end of the loop, when i = 2334, n = 9212, total = 9512, sum_to(i) = 9511",
         "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
         "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
@@ -10741,7 +10741,7 @@ class TypeCheckerTest < Minitest::Test
   # What a measure of sequences is of the sequences written with parts, by its term of the parts
   def test_recursive_measures_of_sequences
     assert_errors(
-      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 11494, total(entries) = 0"],
+      ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 9132, total(entries) = 0"],
       <<~ROUPE
         data Entry(amount :: Integer, memo :: String)
         end
@@ -10769,7 +10769,7 @@ class TypeCheckerTest < Minitest::Test
   # each call, as the rest of the term is
   def test_recursive_measures_with_quantifiers_of_ranges
     assert_errors(
-      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 11650, s[1] = 0"],
+      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 12330, s[1] = 0"],
       <<~ROUPE
         # The elements of `s` from `i` are each at most those after it
         measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
@@ -11330,7 +11330,7 @@ class TypeCheckerTest < Minitest::Test
         "81:7: a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`",
         "85:7: `Leaf` has 1 field: `value`",
         "100:24: `rest` is not a parameter or a variable",
-        "111:4: `decreases s.size` of `not_smaller` does not decrease at `by not_smaller(s)`, when s.size = 1, last = 3"
+        "111:4: `decreases s.size` of `not_smaller` does not decrease at `by not_smaller(s)`, when s.size = 1, last = 5"
       ],
       <<~ROUPE
         data Leaf(value :: Integer)
@@ -13859,8 +13859,8 @@ class TypeCheckerTest < Minitest::Test
   def test_induction_on_derivations
     assert_errors(
       [
-        "54:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = 5853, even(n) = true",
-        "59:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = 8365, even(n) = false",
+        "54:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = -20537, even(n) = true",
+        "59:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = -32285, even(n) = false",
         "60:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
         "68:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
         "78:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
@@ -18430,14 +18430,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: the postcondition `result.elements = [entry.amount + 1 | entry ∈ entries]` of `wrong` does not hold",
-        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 15",
+        "59:4: the postcondition `amounts′ = [entry.amount] + amounts` of `wrong_add` does not hold, when entry.amount = 17",
         "123:4: cannot prove `[x + 1 | x ∈ s] = [x + 2 | x ∈ s]`",
         "124:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s] + [5]`",
         "125:4: cannot prove `[x + 1 | x ∈ [1, 2]] = [3, 2]`",
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 11",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 14",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
@@ -19159,6 +19159,143 @@ class TypeCheckerTest < Minitest::Test
   end
 
   # A hash finds a frozen array of integers and symbols by its elements, so its entries are a map of the sequences
+  def test_alternatives_that_narrow_types
+    assert_errors(
+      ["9:101: `items` of `Row | Leaf` is not a reader, a field of `data`, or a method with a formula"],
+      <<~ROUPE
+        data Leaf(name :: Symbol)
+        end
+        data Row(name :: Symbol, items :: frozen Array⟨Integer⟩)
+        end
+        data Column(name :: Symbol, items :: frozen Array⟨Integer⟩)
+        end
+
+        measure items(node :: Leaf | Row | Column) → Integer ≜ if node is Row ∨ node is Column then node.items.size else 0
+        measure wrong(node :: Leaf | Row | Column) → Integer ≜ if node is Row ∨ node is Leaf then node.items.size else 0
+        measure others(node :: Leaf | Row | Column) → Integer ≜ if ¬(node is Row ∨ node is Column) then 0 else node.items.size
+
+        class Counter
+          def self.count(node :: Leaf | Row | Column) → Integer
+            ensures result = items(node) ∧ result = others(node)
+            case node
+            when Row, Column
+              node.items.size
+            else
+              0
+            end
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_quantifiers_of_least_predicates_in_quantifiers
+    # What a rule of `lists` says in a quantifier is the same in and out of the quantifiers of the invariant
+    assert_errors(
+      ["33:4: the postcondition `∀ i ∈ 0...rows.size. lists(result.elements[i], rows.elements[i])` of `wrong` does not hold, when rows.size = 1"],
+      <<~ROUPE
+        data Row(items :: frozen Array⟨Integer⟩)
+        end
+
+        least predicate lists(row :: Row, source :: Row)
+          | row.items.size = source.items.size ∧ (∀ i ∈ 0...row.items.size. row.items.elements[i] = source.items.elements[i]) ⟹ lists(row, source)
+
+        class Rows
+          pure def self.copy(row :: Row) → Row
+            ensures lists(result, row)
+            row
+          end
+
+          def self.copies(rows :: frozen Array⟨Row⟩) → fresh Array⟨Row⟩
+            ensures result.size = rows.size
+            ensures ∀ i ∈ 0...rows.size. lists(result.elements[i], rows.elements[i])
+            let found = new Array⟨Row⟩()
+            var index = 0
+            while index < rows.size
+              invariant 0 ≤ index ≤ rows.size ∧ found.size = index
+              invariant ∀ i ∈ 0...index. lists(found.elements[i], rows.elements[i])
+              decreases rows.size - index
+              found << copy(rows.fetch(index))
+              index += 1
+            end
+            found
+          end
+
+          def self.wrong(rows :: frozen Array⟨Row⟩) → fresh Array⟨Row⟩
+            requires rows.size = 1
+            ensures ∀ i ∈ 0...rows.size. lists(result.elements[i], rows.elements[i])
+            let found = new Array⟨Row⟩()
+            found << new Row(items: [1, 2, 3])
+            found
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_maps_without_entries_of_least_functions
+    assert_errors(
+      ["13:4: the postcondition `result.entries = places(names.elements)` of `wrong` does not hold"],
+      <<~ROUPE
+        least function places(names :: seq⟨Symbol⟩) → map⟨Symbol, Integer⟩ | nil
+          | places([]) = {}
+          | places(names + [name]) = places(names) + {name => names.size}
+
+        class Places
+          def self.none → fresh Hash⟨Symbol, Integer⟩
+            ensures result.entries = places([])
+            new Hash⟨Symbol, Integer⟩()
+          end
+
+          def self.wrong(names :: frozen Array⟨Symbol⟩) → fresh Hash⟨Symbol, Integer⟩
+            ensures result.entries = places(names.elements)
+            new Hash⟨Symbol, Integer⟩()
+          end
+        end
+      ROUPE
+    )
+  end
+
+  def test_keys_of_hashes
+    assert_errors(
+      [
+        "21:4: the postcondition `∀ name ∈ depths.entries. ∃ found ∈ result.elements. found = name` of `wrong` does not hold",
+        "27:4: the postcondition `result ⇒ [:A] ∉ depths.entries` of `wrong_path` does not hold, when result = true"
+      ],
+      <<~ROUPE
+        class Depths
+          pure def self.names(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
+            ensures ∀ name ∈ depths.entries. ∃ found ∈ result.elements. found = name
+            depths.keys
+          end
+
+          # A frozen array of symbols is a key by its elements
+          pure def self.paths(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+            ensures ∀ path ∈ depths.entries. ∃ found ∈ result.elements. found.elements = path
+            depths.keys
+          end
+
+          pure def self.none(depths :: view Hash⟨Symbol, Integer⟩) → bool
+            ensures result ⇒ :top ∉ depths.entries
+            let names = depths.keys
+            names.empty?
+          end
+
+          pure def self.wrong(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
+            ensures ∀ name ∈ depths.entries. ∃ found ∈ result.elements. found = name
+            new Array⟨Symbol⟩()
+          end
+
+          pure def self.wrong_path(depths :: view Hash⟨frozen Array⟨Symbol⟩, Integer⟩) → bool
+            ensures result ⇒ [:A] ∉ depths.entries
+            let paths = depths.keys
+            !paths.empty?
+          end
+        end
+      ROUPE
+    )
+  end
+
   def test_map_models_of_arrays
     errors = check(<<~ROUPE)
       class Registry
