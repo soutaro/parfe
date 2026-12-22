@@ -65,7 +65,9 @@ extern
     final pure def !=(other :: unknown) → bool
       calls == of self
     final pure def ! → bool
+    # Two values of a `data` with the same fields are one value of the proofs, and can be two objects
     pure def equal?(other :: unknown) → bool
+      ensures result ⇒ self = other
   end
   class Object < BasicObject
     mix Kernel

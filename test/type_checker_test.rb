@@ -6315,6 +6315,35 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Two that are the same object are one value, and two values of a `data` that are equal can be two objects
+  def test_equality_of_objects
+    assert_errors(
+      [
+        "16:4: the postcondition `result ⇔ a = b` of `same` does not hold, when result = false"
+      ],
+      <<~ROUPE
+        data Point(x :: Integer)
+        end
+
+        class Points
+          def self.read(a :: Point, b :: Point) → Integer
+            ensures result = 1 ⇒ a = b
+            if a.equal?(b)
+              1
+            else
+              0
+            end
+          end
+
+          def self.same(a :: Point, b :: Point) → bool
+            ensures result ⇔ a = b
+            a.equal?(b)
+          end
+        end
+      ROUPE
+    )
+  end
+
   # `check!` runs `=` as `==` of Ruby
   def test_check_of_equality
     assert_errors(

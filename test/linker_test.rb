@@ -684,6 +684,65 @@ class LinkerTest < Minitest::Test
     )
   end
 
+  # An attribute proves nothing, so it does not define a method whose specification says more than its type
+  def test_attributes_of_methods_with_contracts
+    specification = <<~ROUPE
+      class Counter
+        def initialize → void
+        pure def count → Integer
+          ensures result = 1
+        pure def total → Integer ≜ 1
+        protected def hidden → Integer
+        pure def limit=(value :: Integer) → Integer
+        def level → Integer
+        def level=(value :: Integer) → Integer
+      end
+    ROUPE
+    implementation = <<~ROUPE
+      class Counter
+        let @count :: Integer
+        let @total :: Integer
+        let @hidden :: Integer
+        var @limit :: Integer
+        var @level :: Integer
+        attr_reader :count, :total, :hidden
+        attr_writer :limit
+        attr_accessor :level
+        def initialize
+          @count = 5
+          @total = 5
+          @hidden = 5
+          @limit = 5
+          @level = 5
+        end
+      end
+    ROUPE
+    assert_equal(
+      [
+        "src/counter.roupeb:7:14: `Counter#count` has a contract in the specification, which `attr_reader` does not prove: write the method with `def`",
+        "src/counter.roupeb:7:22: `Counter#total` has a contract in the specification, which `attr_reader` does not prove: write the method with `def`",
+        "src/counter.roupeb:7:30: `Counter#hidden` is `protected` in the specification, and `attr_reader` makes it public: write the method with `def`",
+        "src/counter.roupeb:8:14: `Counter#limit=` is `pure` in the specification, and the method of `attr_writer` changes its object"
+      ],
+      check({ "counter.roupe" => specification, "counter.roupeb" => implementation })
+    )
+  end
+
+  # Ruby has the method that is written last, so a class has a method and an attribute of one name in no order
+  def test_attributes_of_implemented_methods
+    specification = "class Point\n  def initialize → void\n  def x → Integer\nend\n"
+    reader = "  attr_reader :x\n"
+    method = "  def x\n    1\n  end\n"
+    implementation = "class Point\n  let @x :: Integer\n  def initialize\n    @x = 5\n  end\nMEMBERS\nend\n"
+    files = ->(members) { { "point.roupe" => specification, "point.roupeb" => implementation.sub("MEMBERS\n", members) } }
+    assert_equal [], check(files.(reader))
+    assert_equal [], check(files.(method))
+    assert_equal ["src/point.roupeb:9:14: `Point#x` is already implemented"], check(files.(method + reader))
+    assert_equal ["src/point.roupeb:7:6: `Point#x` is already implemented"], check(files.(reader + method))
+    assert_equal ["src/point.roupeb:7:14: `Point#x` is already implemented"], check(files.(reader + reader))
+    assert_equal ["src/point.roupeb:9:6: `Point#x` is already implemented"], check(files.(method + method))
+  end
+
   # A class of an implementation alone is internal: the implementations use it, and the specifications do not see it
   def test_internal_class
     helper = <<~ROUPE

@@ -508,12 +508,13 @@ module Roupe
             end
           when ::Roupe::AST::LemmaNode
             # The lemma of a specification is the one with the proof of the implementation, which is not declared again
-            unless @linkage.linked?(statement)
-              name = (namespace + [statement.name].freeze).freeze
+            name = (namespace + [statement.name].freeze).freeze
+            link = @linkage.links[name]
+            unless link && link.linked.equal?(statement)
               if @measures.key?(name) || @lemmas.key?(name)
                 error("`#{name.join("::".freeze)}` is already declared", statement.name_location)
               else
-                implementation = @linkage.implementation(statement)
+                implementation = link ? link.linked : nil
                 node = implementation.is_a?(::Roupe::AST::LemmaNode) ? implementation : statement
                 @lemmas[name] = ::Roupe::TypeChecker::LemmaDefinition.new(name: name, node: node, scopes: current)
               end
@@ -770,14 +771,15 @@ module Roupe
             current = with_import(statement, current)
           when ::Roupe::AST::DefNode
             # A method of an implementation is declared in its specification, where its types are read
-            if @linkage.linked?(statement)
+            link = @linkage.links[::Roupe::Linker::Names.path_of(name, statement)]
+            if link && link.linked.equal?(statement)
               next
             end
             method = method_definition(statement, name, context)
             if statement.modifier == :redefine
               @classes[name] = @classes.fetch(name).with(redefines: true)
             end
-            implementation = @linkage.implementation(statement)
+            implementation = link ? link.linked : nil
             if implementation.is_a?(::Roupe::AST::DefNode)
               @classes[name] = @classes.fetch(name).with_method(method.with(node: implementation), implementation)
             else
