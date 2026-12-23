@@ -188,13 +188,7 @@ module Roupe
       end
       specifications = loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::SPECIFICATION) }.map { |unit| unit.program }
       implementations = loaded.units.select { |unit| unit.name.end_with?(::Roupe::Builder::IMPLEMENTATION) }.map { |unit| unit.program }
-      called = checked.trusted.filter_map do |method|
-        node = method.node
-        if node
-          ::Roupe::Review::Called.new(owner: method.owner, node: node)
-        end
-      end
-      report = ::Roupe::Review.report(specifications, implementations, called, checked.loops)
+      report = ::Roupe::Review.report(specifications, implementations, checked.trusted, checked.loops)
       ::Roupe::Review.lines(project, report).each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::Exception, ::Roupe::Project::Error => error

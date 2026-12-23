@@ -1,0 +1,51 @@
+module Meter
+  class Client
+    let @token  :: frozen String
+    let @socket :: own TCPSocket
+
+    model token = @token
+    model socket = @socket
+
+    def self.connect(host, port, token)
+      let socket = new TCPSocket(host, port)
+      socket.write("LOGIN #{token}\n")
+      let reply = socket.gets
+      raise new EOFError("the server closed the connection") if reply.nil?
+      raise new Refused(reply.chomp) unless reply == "OK\n"
+      new Client(socket, token)
+    end
+
+    def initialize(connection, token)
+      @token = token
+      @socket = connection
+    end
+
+    def submit(value)
+      @socket.write("PUT #{value}\n")
+      let reply = @socket.gets
+      raise new EOFError("the server closed the connection") if reply.nil?
+      raise new Refused(reply.chomp) unless reply == "OK\n"
+    end
+
+    def submit_all(values)
+      submit_from(values, 0)
+    end
+
+    # Submits the values from the index on
+    private def submit_from(values :: view Array⟨Integer⟩, i :: Integer) → void
+      requires 0 ≤ i
+      modifies socket
+      raises   Refused, IOError, SystemCallError ensures socket.history ⊑ socket.history′
+      ensures  socket.history′ = socket.history + submitted(values.elements, i)
+      decreases values.size - i
+      if i < values.size
+        submit(values.fetch(i))
+        submit_from(values, i + 1)
+      end
+    end
+
+    def close
+      @socket.close
+    end
+  end
+end

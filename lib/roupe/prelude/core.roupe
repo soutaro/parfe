@@ -237,8 +237,10 @@ extern
     # An empty string, whose bytes are of `encoding`, or UTF-8 where it is nil, with room for `capacity` bytes
     def initialize(capacity: 0 :: Integer, encoding: nil :: Encoding?) → void
       ensures text′ = ""
-    # Calls `==` of an object that is not a string and has `to_str`, with the string
+    # Two strings that are `==` have the same characters, and two with the same characters can be of encodings that Ruby
+    # does not compare. Calls `==` of an object that is not a string and has `to_str`, with the string.
     pure def ==(other :: unknown) → bool
+      ensures result ∧ other is String ⇒ text = other.text
       calls == of other with to_str
     pure def +(other :: view String) → fresh String
       ensures result.text = text + other.text

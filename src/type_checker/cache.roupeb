@@ -2,13 +2,6 @@
 
 module Roupe
   module TypeChecker
-    # The tasks that were proved, which a later check does not prove again: a directory with a file for each, named by
-    # its key, the digest of all that its check read, with what the check keeps of what it found. So a file says that
-    # Z3 proved the task of its key, in any run, of any project, and nothing is kept of a task with an error. The files
-    # are not protected: whoever writes one has a check take its task as proved.
-    #
-    # A proof that no check has read for `DAYS` days is removed. The errors of the files are not reported: a cache that
-    # cannot be read has nothing, and one that cannot be written keeps nothing.
     class Cache
       let @directory :: frozen String
 
@@ -18,12 +11,11 @@ module Roupe
       # The seconds of a day
       DAY = 86_400 :: Integer
 
-      def initialize(directory :: view String) → void
+      def initialize(directory)
         @directory = directory.dup.freeze
       end
 
-      # What is kept of the task of the key, which is read now, or nil of a task that is not kept
-      def read(key :: view String) → fresh String | nil
+      def read(key)
         let path = path(key)
         begin
           let content = File.read(path, encoding: "UTF-8")
@@ -39,8 +31,7 @@ module Roupe
         content
       end
 
-      # The task of the key is proved, and `content` is kept of it. The file is whole when it has its name.
-      def store(key :: view String, content :: view String) → void
+      def store(key, content)
         let path = path(key)
         let partial = "#{path}.#{Process.pid}"
         FileUtils.mkdir_p(File.dirname(path))
@@ -50,8 +41,7 @@ module Roupe
         nil
       end
 
-      # Removes the proofs that no check has read for `DAYS` days before `now`, once a day
-      def prune(now :: Time) → void
+      def prune(now)
         let stamp = File.join(@directory, "pruned")
         if File.file?(stamp) && File.mtime(stamp) > now - DAY
           return

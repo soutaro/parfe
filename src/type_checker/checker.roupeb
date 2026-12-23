@@ -930,7 +930,9 @@ module Roupe
           else
             misplaced_variables(@definitions.expand(subject), position, variances, expanded + [subject], depth - 1)
           end
-        when Types::Union, Types::Tuple
+        when Types::Union
+          subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }
+        when Types::Tuple
           subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }
         when Types::Record
           subject.fields.flat_map { |field| misplaced_variables(field.type, position, variances, expanded, depth - 1) }
@@ -3952,7 +3954,7 @@ module Roupe
       # `variable` is the local variable that the receiver is, whose object is frozen from then on.
       private pure def freeze_call(receiver :: AST::node, receiver_type :: Types::ty, receiver_value :: SMT::term?, called :: Typed, location :: Location, variable :: Symbol?) → Typed?
         let classes = members(receiver_type)
-        unless !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && @verifier.observed?(member.name) }
+        unless !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && @verifier.freezable?(member.name) }
           return nil
         end
         if classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen }
@@ -5084,7 +5086,7 @@ module Roupe
         var changed = false
         let ty = Types.union(members(typed.type).map do |member|
           let accepting = member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : ([] :: frozen Array⟨Types::ty⟩)
-          if member.is_a?(Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(Types::ClassInstance) && target.ownership == :freezing }
+          if member.is_a?(Types::ClassInstance) && (member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(Types::ClassInstance) && target.ownership == :freezing })
             changed = true
             member.with(ownership: :frozen)
           else
@@ -5099,7 +5101,7 @@ module Roupe
       # that the caller reads.
       private pure def frozen_state(locals :: Locals, ty :: Types::ty, value :: SMT::term?) → Locals
         let classes = members(ty)
-        unless value && !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen && @verifier.observed?(member.name) }
+        unless value && !classes.empty? && classes.all? { |member| member.is_a?(Types::ClassInstance) && member.ownership == :frozen && @verifier.freezable?(member.name) }
           return locals
         end
         var current = locals
@@ -7470,7 +7472,7 @@ module Roupe
           end
         # The class of the receiver, also of a refinement, with its ownership
         let receiver_classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-        let only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
+        let only_class = receiver_classes.map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: nil) : member }.uniq.size == 1 ? receiver_classes[0] : nil
         let object_type = only_class.is_a?(Types::ClassInstance) ? only_class : new Types::ClassInstance(name: method.owner, arguments: [])
         let bound = new Bound(term: object, type: object_type)
         let parameters = parameter_bounds(method, arguments, before, values)
@@ -7483,8 +7485,9 @@ module Roupe
         end
         let pre = entry
         let changes = footprint(method, bound, parameters, pre)
-        # The methods of `extern` on `self` do not change its instance variables. Those of a superclass change the
-        # instance variables of the superclass, and keep the invariants of that class only.
+        # The methods of `extern` on `self` do not change its instance variables, but its state, of a class that inherits
+        # one of `extern` that has one. Those of a superclass change the instance variables of the superclass, and keep
+        # the invariants of that class only.
         let other_class = on_self && method.owner != context.class_name && extern_method?(method)
         let inherited = on_self && method.owner != context.class_name
         var owned = members(receiver_type).any? { |member| member.is_a?(Types::ClassInstance) && (member.ownership == :own || member.ownership == :view || member.ownership == :frozen) }
@@ -7499,16 +7502,14 @@ module Roupe
         if whole && frame && !owned && !frame.node.pure
           check_whole_covered(frame, current, object, method, location)
         end
-        unless other_class
-          changes.each do |family, changed|
-            # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
-            # `pure` method, which changes only what it creates, has the errors of its calls
-            if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.pure
-              check_covered(frame, current, family, changed, method, location)
-            end
-            let found = @values.family(family)
-            current = current.update(family, changed, found ? found.type : unknown_type)
+        changes.each do |family, changed|
+          # The representation of `self` changes with `self`, a view, which is reported, is not changed, and a
+          # `pure` method, which changes only what it creates, has the errors of its calls
+          if frame && !(owned && changed == object) && !(whole && changed == object) && !parts.include?(changed) && !frame.node.pure
+            check_covered(frame, current, family, changed, method, location)
           end
+          let found = @values.family(family)
+          current = current.update(family, changed, found ? found.type : unknown_type)
         end
         # The objects in the `modifies` of the method as wholes change with what they own, as the receiver does below
         let wholes = other_class ? ([] :: frozen Array⟨Bound⟩) : changed_objects(method, bound, parameters, pre).reject { |changed| whole && changed.term == object }.freeze
@@ -7694,9 +7695,10 @@ module Roupe
         end
         method.overloads.fetch(0).raises.each do |exception|
           if exception.is_a?(Types::ClassInstance) && checked?(exception) && conditional.none? { |raised, _| raised == exception }
-            exceptional_exit(exception, current, location, context)
+            let raising = exact ? raise_postconditions(method, receiver, parameters, pre, current, exception) : current
+            exceptional_exit(exception, raising, location, context)
             if exact
-              raise_state(exception, raise_postconditions(method, receiver, parameters, pre, current, exception), location, context)
+              raise_state(exception, raising, location, context)
             end
           end
         end
@@ -8831,13 +8833,36 @@ module Roupe
             end
           end
         end
-        # A method of an observed class that is not `pure` changes the state of its receiver
-        if @verifier.observed?(method.owner) && !node.pure
-          changes << [@verifier.state_family(method.owner), receiver.term]
-          return changes
+        unless node.pure
+          changed_states(method.owner, receiver.type).each { |family| changes << [family, receiver.term] }
         end
         modifies_targets(node).each { |written| changes.concat(target_changes(written, method, receiver, parameters, locals)) }
         changes
+      end
+
+      # The states of an object of the type that a method of `owner`, a class of `extern`, that is not `pure` changes: the
+      # contracts of the class do not say what the method does to the models of the classes that inherit it, as
+      # `IO#puts` to one of a class of sockets, which an `IO` can be. The methods of `Kernel`, as `puts`, are called on
+      # any object, and do not change it.
+      private pure def changed_states(owner :: view Array⟨Symbol⟩, subject :: Types::ty) → fresh Array⟨frozen String⟩
+        let families = new Array⟨frozen String⟩()
+        let declaration = @definitions.environment.declaration(owner)
+        unless declaration && declaration.extern && owner != [:Kernel]
+          return families
+        end
+        if @verifier.observed?(owner)
+          families << @verifier.state_family(owner)
+        end
+        members(subject).each do |member|
+          if member.is_a?(Types::ClassInstance)
+            field_classes(member.name).each do |related|
+              if @verifier.observed?(related) && @definitions.supertype_names(related).include?(owner)
+                families << @verifier.state_family(related)
+              end
+            end
+          end
+        end
+        families.uniq
       end
 
       # What the `modifies` of the method names
@@ -9026,6 +9051,13 @@ module Roupe
             error("`#{method.name}` modifies `#{name}`: add `modifies #{name}` to `#{frame.method.name}`", location)
           else
             # An instance variable of a class that inherits the class of the method
+            error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
+          end
+          return
+        end
+        if state && self_value && object == SMT.named(self_value)
+          # The state of an object of a class that inherits one of `extern`, as `class Stack < Array⟨Integer⟩`
+          unless frame.initializer
             error("`#{method.name}` modifies `self`: add `modifies self` to `#{frame.method.name}`", location)
           end
           return

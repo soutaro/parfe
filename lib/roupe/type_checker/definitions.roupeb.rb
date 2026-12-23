@@ -133,10 +133,6 @@ module Roupe
     ::Roupe::TypeChecker::Split = ::Data.define(:type, :message, :cycle); class ::Roupe::TypeChecker::Split; def initialize(type:, message: nil, cycle:) = super(type: type, message: message.freeze, cycle: cycle)
     end
 
-    # Where a type is written: the namespaces for the names, and the type parameters
-    ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(scopes:, variables:) = super(scopes: scopes.freeze, variables: variables.freeze)
-    end
-
     # A constraint of a class, with the context of the types and the measures of its formula
     ::Roupe::TypeChecker::Constraint = ::Data.define(:node, :type_context); class ::Roupe::TypeChecker::Constraint
     end
@@ -357,6 +353,15 @@ module Roupe
       # The type of the constant at the absolute path
       def constant(path)
         @constants[path]
+      end
+
+      # The classes of `extern` that have models: their objects have states, which the models read
+      def observed_classes
+        modeled = @classes.values.select do |definition|
+          declaration = definition.models.empty? ? nil : @environment.declaration(definition.name)
+          declaration ? declaration.extern : false
+        end
+        (modeled.map { |definition| definition.name }).freeze
       end
 
       # The others see the classes as views

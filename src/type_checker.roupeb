@@ -3,41 +3,14 @@
 module Roupe
   # Checks the types of Roupe programs
   module TypeChecker
-    # What the check of the files gives: the errors, and the methods of `extern` that the bodies of the methods call,
-    # whose types and contracts the proofs take as they are declared. `loops` are the locations of the loops with
-    # `decreases trusted`, which are taken to end, by their files and their places. `tasks` is the number of the method
-    # bodies, the lemmas, and the measures, and `known` the number of those that the cache had as proved, which were not
-    # checked.
-    data Checked(
-      diagnostics :: frozen Array⟨Diagnostic⟩,
-      trusted :: frozen Array⟨MethodDefinition⟩,
-      loops :: frozen Array⟨Location⟩,
-      tasks :: Integer,
-      known :: Integer
-    )
-    end
-
     # The directory of the files of the checker, which a digest is of
     LIBRARY = File.dirname(__dir__ || ".").freeze :: frozen String
 
-    # Checks the files in `sources`, with the declarations of `programs`, which are the `extern` declarations and all
-    # the files, the specifications before the implementations. `linkage` has the methods of the implementations for
-    # their declarations in the specifications. Returns the errors. The method bodies, the lemmas, and the measures
-    # are checked in `jobs` Ractors at the same time, or one after another with one: the errors are the same. The
-    # syntax trees do not change, and the Ractors read them where they are.
-    #
-    # With `cache`, a `Cache`, a task that it has as proved is not checked, and a task that is checked with no error is
-    # kept in it as proved, with the calls of the methods of the program in its body, which tell the methods that call
-    # each other.
-    def self.check(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage = new Linker::Linkage() :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: Cache?) → frozen Array⟨Diagnostic⟩
-      diverges
+    def self.check(environment, programs, sources, linkage = new Linker::Linkage, jobs: 1, cache: nil)
       run(environment, programs, sources, linkage, jobs: jobs, cache: cache).diagnostics
     end
 
-    # Checks the files as `check` does, and returns what the proofs trusted with the errors. With a cache, the methods
-    # that the bodies of the tasks that it has call, and their loops, are not among them.
-    def self.run(environment :: Environment, programs :: view Array⟨AST::ProgramNode⟩, sources :: view Array⟨AST::ProgramNode⟩, linkage :: Linker::Linkage, jobs: 1 :: Integer, cache: nil :: Cache?) → Checked
-      diverges
+    def self.run(environment, programs, sources, linkage, jobs: 1, cache: nil)
       let definitions = Definitions.build(environment, programs, linkage)
       let solver = new SMT::Solver()
       let checker = new Checker(definitions, solver)
@@ -77,7 +50,7 @@ module Roupe
 
     # What is found of the tasks of the numbers `indexes`, in their order: they are checked in `jobs` Ractors at the
     # same time, or by `solver` one after another
-    def self.checked(declared :: Definitions, tasks :: view Array⟨Task⟩, indexes :: view Array⟨Integer⟩, jobs :: Integer, solver :: SMT::Solver) → fresh Array⟨Outcome⟩
+    private def self.checked(declared :: Definitions, tasks :: view Array⟨Task⟩, indexes :: view Array⟨Integer⟩, jobs :: Integer, solver :: SMT::Solver) → fresh Array⟨Outcome⟩
       diverges
       let pending = indexes.map { |index| tasks.fetch(index) }.freeze
       let count = jobs < pending.size ? jobs : pending.size
@@ -95,7 +68,7 @@ module Roupe
     # checker, with the Ruby that runs it and the Z3 that it runs, the declarations, and the task, with its code. The
     # tasks of a key are proved or not together, so the cache has the proof of one for another, of another run. It is
     # nil when Z3 does not run, or when the files of the checker cannot be read.
-    def self.task_keys(declared :: Definitions, tasks :: view Array⟨Task⟩) → fresh Array⟨String⟩ | nil
+    private def self.task_keys(declared :: Definitions, tasks :: view Array⟨Task⟩) → fresh Array⟨String⟩ | nil
       let solver = SMT::Solver.version
       let library = library_digest
       unless solver && library
@@ -118,7 +91,7 @@ module Roupe
 
     # The digest of the files of the checker, with the declarations of the core, by their names, or nil when they
     # cannot be read
-    def self.library_digest → fresh String | nil
+    private def self.library_digest → fresh String | nil
       let digest = new Digest::SHA256()
       begin
         Dir.glob(File.join("**", "*"), base: LIBRARY).sort.each do |name|
@@ -137,7 +110,7 @@ module Roupe
     # What the cache keeps of a task that is checked with no error, which is all that is found of it but the errors
     # of its calls: the methods and the calls that its check read, the methods by their classes and their names, and
     # whether each call has errors. It is nil of a task with an error, which is not kept.
-    def self.kept(outcome :: Outcome, declared :: Definitions) → fresh String | nil
+    private def self.kept(outcome :: Outcome, declared :: Definitions) → fresh String | nil
       unless outcome.declared.empty? && outcome.reported.empty? && outcome.unavailable.nil?
         return nil
       end
@@ -162,7 +135,7 @@ module Roupe
     # What is found of a task that the cache has as proved, from what `kept` wrote of it: no error, and its calls,
     # without the errors of those that have them, which are nil. It is nil when the cache has nothing of the task, or
     # another text.
-    def self.restored(text :: view String | nil, declared :: Definitions) → Outcome?
+    private def self.restored(text :: view String | nil, declared :: Definitions) → Outcome?
       unless text
         return nil
       end
@@ -180,7 +153,7 @@ module Roupe
     end
 
     # What is found of a task of which `kept` wrote the methods and the calls, or nil of other values
-    def self.restored_calls(names :: unknown, sites :: unknown, declared :: Definitions) → Outcome?
+    private def self.restored_calls(names :: unknown, sites :: unknown, declared :: Definitions) → Outcome?
       case names
       when Array
         case sites
@@ -200,7 +173,7 @@ module Roupe
     end
 
     # The call that `kept` wrote as `site`, by the numbers of its methods and whether it has errors, or nil
-    def self.restored_site(site :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodCalls::Site?
+    private def self.restored_site(site :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodCalls::Site?
       case site
       when Array
         unless site.size == 3
@@ -219,7 +192,7 @@ module Roupe
     end
 
     # The method of the number, or nil of another value
-    def self.method_at(number :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodDefinition?
+    private def self.method_at(number :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodDefinition?
       case number
       when Integer
         number >= 0 ? methods[number] : nil
@@ -229,7 +202,7 @@ module Roupe
     end
 
     # The method that `kept` wrote as `name`, the names of its owner, its name, and whether it is of the class, or nil
-    def self.named_method(declared :: Definitions, name :: unknown) → MethodDefinition?
+    private def self.named_method(declared :: Definitions, name :: unknown) → MethodDefinition?
       case name
       when Array
         unless name.size == 3
@@ -253,7 +226,7 @@ module Roupe
     end
 
     # The names of the owner of a method that `kept` wrote, or nil
-    def self.owner_names(owner :: unknown) → fresh Array⟨Symbol⟩ | nil
+    private def self.owner_names(owner :: unknown) → fresh Array⟨Symbol⟩ | nil
       case owner
       when Array
         let names = owner.filter_map do |part|
@@ -271,7 +244,7 @@ module Roupe
     end
 
     # The method of the name that the class or the module of the path declares, or nil
-    def self.declared_method(declared :: Definitions, owner :: view Array⟨Symbol⟩, name :: Symbol, singleton :: bool) → MethodDefinition?
+    private def self.declared_method(declared :: Definitions, owner :: view Array⟨Symbol⟩, name :: Symbol, singleton :: bool) → MethodDefinition?
       let definition = declared.class_definition(owner)
       unless definition
         return nil
@@ -281,7 +254,7 @@ module Roupe
 
     # The numbers of the tasks that are checked for the errors of their calls, which are not read: the cache has their
     # outcomes, without those errors, and the calls are of methods that call each other, of which they are reported
-    def self.unread(outcomes :: frozen Array⟨Outcome⟩) → fresh Array⟨Integer⟩
+    private def self.unread(outcomes :: frozen Array⟨Outcome⟩) → fresh Array⟨Integer⟩
       let calls = new MethodCalls()
       outcomes.each { |outcome| calls.read(outcome.calls) }
       # The groups whose calls `Checker#check_terminations` reports: of the calls that do not go through a method that
@@ -309,17 +282,17 @@ module Roupe
     end
 
     # What is found of the code around the tasks, with what is found of each task where the files have the task
-    def self.merged(around :: Outcome, tasks :: view Array⟨Task⟩, outcomes :: view Array⟨Outcome⟩) → Checked
+    private def self.merged(around :: Outcome, tasks :: view Array⟨Task⟩, outcomes :: view Array⟨Outcome⟩) → Checked
       let declared = spliced(around.declared, tasks.map { |task| task.declared }, outcomes.map { |outcome| outcome.declared })
       let reported = spliced(around.reported, tasks.map { |task| task.reported }, outcomes.map { |outcome| outcome.reported })
       let called = spliced(around.trusted, tasks.map { |task| task.trusted }, outcomes.map { |outcome| outcome.trusted })
       # A method is trusted once, where it is called first: the methods are found by the keys of their declarations
       # (`AST.key`). One without a declaration is not written in a file.
-      let trusted_methods = new Hash⟨[frozen String, Integer], MethodDefinition⟩()
+      let trusted_methods = new Hash⟨[frozen String, Integer], Review::Called⟩()
       called.each do |method|
         let node = method.node
         if node
-          trusted_methods[AST.key(node)] = method
+          trusted_methods[AST.key(node)] = new Review::Called(owner: method.owner, node: node)
         end
       end
       # Z3 did not run: one error says so, after the others
@@ -346,7 +319,7 @@ module Roupe
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
     # elements of `around` that are before the tasks, which do not decrease
-    def self.spliced⟨T⟩(around :: view Array⟨T⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨T⟩⟩) → fresh Array⟨T⟩
+    private def self.spliced⟨T⟩(around :: view Array⟨T⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨T⟩⟩) → fresh Array⟨T⟩
       let merged = new Array⟨T⟩()
       var taken = 0
       places.each_with_index do |place, index|

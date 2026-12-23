@@ -132,6 +132,8 @@ module Roupe
       DEPTH = 1000
 
       let @definitions :: Definitions
+      # The classes of `extern` whose objects have states
+      let @observed :: frozen Array⟨frozen Array⟨Symbol⟩⟩
       let @subtyping :: Subtyping
       let @values :: Values
       let @solver :: SMT::Solver
@@ -170,8 +172,8 @@ module Roupe
       # What an error says after its message, before the values of a counterexample
       VALUES_MARK = ", when " :: frozen String
 
-      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      OBSERVED = [[:Array], [:Hash], [:String], [:Set]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
+      # The classes of the core whose frozen objects keep their states
+      FREEZABLE = [[:Array], [:Hash], [:String], [:Set]] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
 
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union", "set.inter", "set.minus", "set.subset", "map.keys", "map.without"] :: frozen Array⟨frozen String⟩
@@ -182,6 +184,7 @@ module Roupe
         @values = values
         @solver = solver
         @diagnostics = diagnostics
+        @observed = definitions.observed_classes
         # The error of the first proof that Z3 did not run for
         @unavailable = nil
         @checked = new Hash()
@@ -544,15 +547,21 @@ module Roupe
               end
             end
           end
-          OBSERVED.each { |path| state_family(path) }
+          @observed.each { |path| state_family(path) }
           @changing = true
         end
         @values.mutable_families
       end
 
-      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
+      # Whether the class is one of `extern` whose objects have states, which their methods that are not `pure` change
       pure def observed?(path :: view Array⟨Symbol⟩) → bool
-        OBSERVED.include?(path)
+        @observed.include?(path)
+      end
+
+      # Whether the state of an object of the class does not change once it is frozen. What the model of another class of
+      # `extern` says can change then, as what is written to a frozen `IO`.
+      pure def freezable?(path :: view Array⟨Symbol⟩) → bool
+        FREEZABLE.include?(path)
       end
 
       # The field of the states of the objects of the class
@@ -564,7 +573,7 @@ module Roupe
 
       # The class whose states the field has
       pure def state_class(family :: view String) → view Array⟨Symbol⟩ | nil
-        [[:Array], [:Hash], [:String]].find { |path| family == "#{path.join("::")}#" }
+        @observed.find { |path| family == "#{path.join("::")}#" }
       end
 
       # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or

@@ -24,35 +24,31 @@ module Roupe
         (groups[definition.name]).freeze
       end
 
-      # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
-      # names of their lemmas
+      # The lemmas that call each other, of a lemma that calls itself or of more than one lemma, by the names of their
+      # lemmas
       private def groups_of_lemmas
         definitions = @definitions.lemma_definitions
         numbers = ::Hash.new()
         (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
-        edges = ::Array.new()
-        definitions.each do |definition|
+        calls = ::Set.new()
+        (0...definitions.size).each do |caller|
+          definition = definitions.fetch(caller)
           found = ::Array.new()
           body = definition.node.body
           if body.is_a?(::Array)
             body.each { |statement| collect(statement, definition, found) }
           end
-          callees = ::Array.new()
           found.each do |callee|
             number = numbers[callee.name]
-            if number && !callees.include?(number)
-              callees << number
+            if number
+              calls << ::Roupe::CallGroups::Call.new(caller: caller, callee: number)
             end
           end
-          edges << callees.freeze
         end
         groups = ::Hash.new()
-        ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
-          first = component.fetch(0)
-          if component.size > 1 || edges.fetch(first).include?(first)
-            ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
-            ordered.each { |member| groups[member.name] = ordered }
-          end
+        ::Roupe::TypeChecker::MeasureCalls.recursive_groups(definitions.size, calls.dup).each do |group|
+          ordered = group.map { |number| definitions.fetch(number) }.freeze
+          ordered.each { |member| groups[member.name] = ordered }
         end
         # The variable is read in a block, so it is not new there
         groups.dup
