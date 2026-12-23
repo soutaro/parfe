@@ -444,12 +444,14 @@ class ExamplesTest < Minitest::Test
   def first_error_of_changed_example(name, file, change)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
     ::Dir.mktmpdir do |dir|
-      ::FileUtils.cp_r(project.source, dir)
+      directories = [project.spec, project.body]
+      ::FileUtils.cp_r(directories, dir)
       path = ::File.join(dir, file)
       source = ::File.read(path)
       assert_equal 1, source.scan(change.from).size, change.name
       ::File.write(path, source.sub(change.from) { change.to })
-      changed = project.with(root: dir, source: ::File.join(dir, ::File.basename(project.source)))
+      spec, body = directories.map { |directory| ::File.join(dir, ::File.basename(directory)) }
+      changed = project.with(root: dir, spec: spec, body: body)
       loaded = ::Parfe::Builder.new(changed).load
       assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
       diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)

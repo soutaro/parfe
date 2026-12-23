@@ -4,7 +4,7 @@ LZ77 with optimal parsing, the example `example/lz77` of [rust-djinn](https://gi
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/lz77.parfe` | a reviewer and the checker | `Literal`, `Copy`, `copied`, `decoded`, `parse`, the lemmas `parsed` and `fewest` of it, and the contracts of `compress` and `decompress` |
+| `spec/lz77.parfe` | a reviewer and the checker | `Literal`, `Copy`, `copied`, `decoded`, `parse`, the lemmas `parsed` and `fewest` of it, and the contracts of `compress` and `decompress` |
 | `src/lz77.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
 | `src/main.parfeb` | the checker only | the program, which compresses a text, and prints the tokens and the text that they decode to |
 

@@ -1,6 +1,6 @@
 # Shop
 
-A cart that is open until it is ordered, which shows what the type checker proves now. `src/shop/cart.parfe` is the specification of the cart, which a reviewer reads, and `src/shop/cart.parfeb` its implementation, which the type checker proves against it:
+A cart that is open until it is ordered, which shows what the type checker proves now. `spec/shop/cart.parfe` is the specification of the cart, which a reviewer reads, and `src/shop/cart.parfeb` its implementation, which the type checker proves against it:
 
 - `data` types and the union `item`, which `case` covers.
 - The refinement type `cents`, a price that is not negative, which `new` proves for each item.

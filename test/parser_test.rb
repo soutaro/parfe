@@ -1587,7 +1587,7 @@ end"
     assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
   end
 
-  # The files of the compiler, in src/, are Parfe, which `rake compile` compiles to lib/parfe
+  # The implementations of the compiler, in src/, are Parfe, which `rake compile` compiles to lib/parfe
   def test_files_of_the_checker
     library = ::File.expand_path("../src", __dir__)
     names = ::Dir.glob("**/*.parfeb", base: library).sort

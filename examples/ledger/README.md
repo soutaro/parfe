@@ -4,8 +4,8 @@ An account that keeps its entries, with a specification that a reviewer reads in
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/ledger/entry.parfe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
-| `src/ledger/account.parfe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
+| `spec/ledger/entry.parfe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
+| `spec/ledger/account.parfe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
 | `src/ledger/account.parfeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, and the bodies |
 | `src/main.parfeb` | the checker only | the program: top-level code has no specification |
 
