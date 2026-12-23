@@ -1,3 +1,6 @@
 # Parfe itself: the compiler and the type checker, written in Parfe, compiled to lib/parfe by `bundle exec rake compile`
-source: src
-output: lib/parfe
+spec:
+  source: spec
+body:
+  source: src
+  output: lib/parfe

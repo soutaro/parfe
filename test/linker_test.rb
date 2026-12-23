@@ -5,9 +5,9 @@ class LinkerTest < Minitest::Test
   # The errors of the project of `files`, of the build and then of the type checker
   def check(files)
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
       files.each do |path, content|
-        full_path = ::File.join(dir, "src", path)
+        full_path = ::File.join(dir, path.end_with?(".parfe") ? "spec" : "src", path)
         ::FileUtils.mkdir_p(::File.dirname(full_path))
         ::File.write(full_path, content)
       end
@@ -102,17 +102,17 @@ class LinkerTest < Minitest::Test
   def test_models
     specification = SPECIFICATION.sub("ensures result = funds", "ensures result = @balance")
     assert_equal(
-      ["src/account.parfe:8:21: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
+      ["spec/account.parfe:8:21: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
       check(files(specification: specification))
     )
     specification = SPECIFICATION.sub("modifies funds", "modifies @balance")
     assert_equal(
-      ["src/account.parfe:12:13: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
+      ["spec/account.parfe:12:13: a specification does not read `@balance`, which is of the implementation: declare a `model`"],
       check(files(specification: specification))
     )
     implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "")
     assert_equal(
-      ["src/account.parfe:2:8: the model `funds` of `Account` has no instance variable: write `model funds = @funds` in the implementation"],
+      ["spec/account.parfe:2:8: the model `funds` of `Account` has no instance variable: write `model funds = @funds` in the implementation"],
       check(files(implementation: implementation))
     )
     implementation = IMPLEMENTATION.sub("  model funds = @balance\n", "  model funds = @balance\n  model count :: Integer\n")
@@ -160,7 +160,7 @@ class LinkerTest < Minitest::Test
 
     specification = SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
     assert_equal(
-      ["src/account.parfe:13:24: `after` is internal to the implementation, and a specification cannot name it"],
+      ["spec/account.parfe:13:24: `after` is internal to the implementation, and a specification cannot name it"],
       check(files(specification: specification, implementation: measure + IMPLEMENTATION, main: ""))
     )
     implementation = measure + IMPLEMENTATION.sub("    add(amount)\n", "    add(amount)\n    assert @balance = after(0, @balance)\n")
@@ -300,7 +300,7 @@ class LinkerTest < Minitest::Test
       check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("sum = 3", "sum = 4") })
     )
     assert_equal(
-      ["src/log.parfe:13:34: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:13:34: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("ensures result = total(lines)", "ensures result = (Σ line ∈ @lines. line)"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
   end
@@ -357,11 +357,11 @@ class LinkerTest < Minitest::Test
       check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("[2, 4]", "[2, 5]") })
     )
     assert_equal(
-      ["src/log.parfe:10:73: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:10:73: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("line ∈ lines]", "line ∈ @lines]"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
     assert_equal(
-      ["src/log.parfe:10:60: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:10:60: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("[line * 2 |", "[line * @lines.size |"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
   end
@@ -547,20 +547,20 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files)
     assert_equal(
       [
-        "src/wide.parfe:2:11: `self.width` overrides `Reader.width`: write `override`",
+        "spec/wide.parfe:2:11: `self.width` overrides `Reader.width`: write `override`",
         "src/wide.parfeb:2:11: `self.width` overrides `Reader.width`: write `override`"
       ],
       check(files.merge({ "wide.parfe" => wide.sub("  override def self.width", "  def self.width") }))
     )
     assert_equal(
       [
-        "src/wide.parfe:2:20: `self.width` is not compatible with `Reader.width`: it does not ensure `result ≥ count`, which the parent does",
+        "spec/wide.parfe:2:20: `self.width` is not compatible with `Reader.width`: it does not ensure `result ≥ count`, which the parent does",
         "src/wide.parfeb:2:11: `self.width` is not compatible with `Reader.width`: it does not ensure `result ≥ count`, which the parent does"
       ],
       check(files.merge({ "wide.parfe" => wide.sub("ensures  result > count", "ensures  result ≥ 0") })).map { |error| error.sub(/, when .*\z/, "") }
     )
     assert_equal(
-      ["src/reader.parfe:2:20: `self.width` is a method of the class, which is not `abstract`"],
+      ["spec/reader.parfe:2:20: `self.width` is a method of the class, which is not `abstract`"],
       check(
         files.merge(
           {
@@ -575,24 +575,24 @@ class LinkerTest < Minitest::Test
   def test_code_in_a_specification
     specification = SPECIFICATION.sub("    ensures result = funds\n", "    funds\n  end\n")
     assert_equal(
-      ["src/account.parfe:8:4: a specification has no code: write it in the implementation, the `.parfeb` file"],
+      ["spec/account.parfe:8:4: a specification has no code: write it in the implementation, the `.parfeb` file"],
       check(files(specification: specification))
     )
     specification = SPECIFICATION.sub("  invariant", "  var @balance :: Integer\n  invariant")
     assert_equal(
-      ["src/account.parfe:3:2: an instance variable is declared in the implementation, the `.parfeb` file"],
+      ["spec/account.parfe:3:2: an instance variable is declared in the implementation, the `.parfeb` file"],
       check(files(specification: specification))
     )
     specification = SPECIFICATION.sub("  pure def balance", "  private def balance")
     assert_equal(
-      ["src/account.parfe:7:2: a private method is declared in the implementation, the `.parfeb` file"],
+      ["spec/account.parfe:7:2: a private method is declared in the implementation, the `.parfeb` file"],
       check(files(specification: specification))
     )
   end
 
   def test_method_without_implementation
     implementation = IMPLEMENTATION.sub("  def balance\n    @balance\n  end\n", "")
-    assert_equal ["src/account.parfe:7:11: `Account#balance` has no implementation"], check(files(implementation: implementation, main: ""))
+    assert_equal ["spec/account.parfe:7:11: `Account#balance` has no implementation"], check(files(implementation: implementation, main: ""))
   end
 
   def test_public_method_without_specification
@@ -757,7 +757,7 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation).merge("doubler.parfeb" => helper))
     specification = SPECIFICATION.sub("pure def balance → Integer", "pure def balance → Integer | Doubler")
     assert_equal(
-      ["src/account.parfe:7:33: `Doubler` is internal to the implementation, and a specification cannot name it"],
+      ["spec/account.parfe:7:33: `Doubler` is internal to the implementation, and a specification cannot name it"],
       check(files(specification: specification).merge("doubler.parfeb" => helper))
     )
   end
@@ -790,15 +790,15 @@ class LinkerTest < Minitest::Test
     assert_equal [], check({ "box.parfe" => specification, "box.parfeb" => implementation })
     shadowing = implementation.sub("  type large = { n :: Integer where n ≤ 100 }\n", "  type small = Integer\n  type large = Integer\n")
     assert_equal(
-      ["src/box.parfe:4:14: `Box::small` is internal to the implementation, and a specification cannot name it"],
+      ["spec/box.parfe:4:14: `Box::small` is internal to the implementation, and a specification cannot name it"],
       check({ "box.parfe" => specification, "box.parfeb" => shadowing })
     )
     # So does the type of the variable of `∀`
     quantified = specification.sub("  def get → small\n", "  def get → small\n    ensures ∀ x :: large ∈ [result]. x ≤ 10\n")
     assert_equal(
       [
-        "src/box.parfe:5:21: `Box::large` is internal to the implementation, and a specification cannot name it",
-        "src/box.parfe:5:21: `x` is `Box::large`, and the elements of `[result]` are `small`"
+        "spec/box.parfe:5:21: `Box::large` is internal to the implementation, and a specification cannot name it",
+        "spec/box.parfe:5:21: `x` is `Box::large`, and the elements of `[result]` are `small`"
       ],
       check({ "box.parfe" => quantified, "box.parfeb" => implementation })
     )
@@ -930,14 +930,14 @@ class LinkerTest < Minitest::Test
       check({ "log.parfe" => specification, "log.parfeb" => implementation.sub("def sum\n", "def sum → Integer ≜ @sum\n"), "main.parfeb" => main })
     )
     assert_equal(
-      ["src/log.parfe:9:31: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:9:31: a specification does not read `@sum`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("≜ total(lines)", "≜ @sum"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
     # A method with a formula of the implementation is internal
     cached = implementation.sub("  def sum\n", "  private pure def cached → Integer ≜ @sum\n    @sum\n  end\n\n  def sum\n    ensures result = cached\n")
     assert_equal [], check({ "log.parfe" => specification, "log.parfeb" => cached, "main.parfeb" => main })
     assert_equal(
-      ["src/log.parfe:9:31: `cached` is internal to the implementation, and a specification cannot name it"],
+      ["spec/log.parfe:9:31: `cached` is internal to the implementation, and a specification cannot name it"],
       check({ "log.parfe" => specification.sub("≜ total(lines)", "≜ cached"), "log.parfeb" => cached, "main.parfeb" => "" })
     )
   end
@@ -1006,11 +1006,11 @@ class LinkerTest < Minitest::Test
     )
     # A value of a specification is written with what the specification reads, and is of a `data` that it declares
     assert_equal(
-      ["src/ledger.parfe:12:53: a specification does not read `@count`, which is of the implementation: declare a `model`"],
+      ["spec/ledger.parfe:12:53: a specification does not read `@count`, which is of the implementation: declare a `model`"],
       check({ "ledger.parfe" => specification.sub("amount, memo)]", "@count, memo)]"), "ledger.parfeb" => implementation, "main.parfeb" => main })
     )
     assert_equal(
-      ["src/ledger.parfe:16:13: `Note` is internal to the implementation, and a specification cannot name it"],
+      ["spec/ledger.parfe:16:13: `Note` is internal to the implementation, and a specification cannot name it"],
       check({
         "ledger.parfe" => specification.sub("ensures  result = entries[entries.size - 1]", "ensures  Note(:read).text = :read"),
         "ledger.parfeb" => implementation, "main.parfeb" => ""
@@ -1098,7 +1098,7 @@ class LinkerTest < Minitest::Test
       })
     )
     assert_equal(
-      ["src/account.parfe:17:37: a specification does not read `@funds`, which is of the implementation: declare a `model`"],
+      ["spec/account.parfe:17:37: a specification does not read `@funds`, which is of the implementation: declare a `model`"],
       check({ "account.parfe" => specification.sub("when amount > balance", "when amount > @funds"), "account.parfeb" => implementation, "main.parfeb" => main })
     )
   end
@@ -1281,7 +1281,7 @@ class LinkerTest < Minitest::Test
       end
     PARFE
     assert_equal(
-      ["src/bag.parfe:7:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
+      ["spec/bag.parfe:7:4: `calls` is written of the methods of `extern`, whose bodies are not read"],
       check({ "bag.parfe" => specification, "bag.parfeb" => implementation })
     )
     assert_equal(
@@ -1360,7 +1360,7 @@ class LinkerTest < Minitest::Test
     )
     # A constraint of a specification reads the models
     assert_equal(
-      ["src/journal.parfe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/journal.parfe:4:13: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({
         "journal.parfe" => specification.sub("constraint lines ⊑ lines′", "constraint @lines.elements ⊑ lines′"), "journal.parfeb" => implementation, "main.parfeb" => ""
       })
@@ -1462,7 +1462,7 @@ class LinkerTest < Minitest::Test
       end
     )
     assert_equal(
-      ["src/window.parfe:22:36: `offset` is not `limit`, the value of the refinement, which is all that its formula reads"],
+      ["spec/window.parfe:22:36: `offset` is not `limit`, the value of the refinement, which is all that its formula reads"],
       check({ "window.parfe" => specification.sub("where limit > 0", "where limit > offset"), "window.parfeb" => implementation, "main.parfeb" => "" })
     )
     # The implementation writes the names of the parameters only
@@ -1603,7 +1603,7 @@ class LinkerTest < Minitest::Test
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub("assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)", "assert n > 0")))
     )
     assert_equal(
-      ["src/sums.parfe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"],
+      ["spec/sums.parfe:6:6: the proof of `sum_to_nonnegative` does not show `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"],
       check(lemma_files.call(LEMMA_SPECIFICATION, LEMMA_IMPLEMENTATION.sub(/\Alemma.*?^end\n/m, "")))
     )
     assert_equal(
@@ -1621,7 +1621,7 @@ class LinkerTest < Minitest::Test
     implementation = internal + LEMMA_IMPLEMENTATION.sub("    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n", "    assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n    assert sum_to(n) > 0 by positive(n) if n > 0\n")
     assert_equal [], check(lemma_files.call(LEMMA_SPECIFICATION, implementation))
     assert_equal(
-      ["src/sums.parfe:9:2: a specification has no code: write it in the implementation, the `.parfeb` file"],
+      ["spec/sums.parfe:9:2: a specification has no code: write it in the implementation, the `.parfeb` file"],
       check(lemma_files.call(LEMMA_SPECIFICATION.sub("  ensures sum_to(n) ≥ 0\n", "  ensures sum_to(n) ≥ 0\n  assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)\n"), LEMMA_IMPLEMENTATION))
     )
   end

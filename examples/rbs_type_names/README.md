@@ -4,7 +4,7 @@ How RBS resolves a type name, `RBS::Resolver::TypeNameResolver#resolve` of ruby/
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/rbs/type_name_resolver.parfe` | a reviewer and the checker | `TypeName`, `Context`, `Alias`, `Resolution`, the rules `found`, `placed`, and `means`, `resolved`, the lemma `unchanged`, the contracts of `resolve`, `resolve_namespace`, and `resolve_with_dependencies`, and the rules that `depends_only` is written with |
+| `spec/rbs/type_name_resolver.parfe` | a reviewer and the checker | `TypeName`, `Context`, `Alias`, `Resolution`, the rules `found`, `placed`, and `means`, `resolved`, the lemma `unchanged`, the contracts of `resolve`, `resolve_namespace`, and `resolve_with_dependencies`, and the rules that `depends_only` is written with |
 | `src/rbs/type_name_resolver.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
 | `src/main.parfeb` | the checker only | the program, which resolves eight names, and prints the names that two resolutions look up |
 

@@ -11,10 +11,19 @@ module Parfe
         raise ::Parfe::Project::Error.new("#{path}: expected the settings")
       end
       root = ::File.dirname(::File.expand_path(path))
-      source = ::Parfe::Project::Settings.string(settings["source".freeze])
-      output = ::Parfe::Project::Settings.string(settings["output".freeze])
-      unless source && output
-        raise ::Parfe::Project::Error.new("#{path}: `source` and `output` are the names of directories")
+      spec_settings = ::Parfe::Project::Settings.table(settings["spec".freeze])
+      body_settings = ::Parfe::Project::Settings.table(settings["body".freeze])
+      unless spec_settings && body_settings
+        raise ::Parfe::Project::Error.new("#{path}: expected the settings of `spec` and `body`")
+      end
+      spec = ::Parfe::Project::Settings.string(spec_settings["source".freeze])
+      unless spec
+        raise ::Parfe::Project::Error.new("#{path}: `source` of `spec` is the name of a directory")
+      end
+      body = ::Parfe::Project::Settings.string(body_settings["source".freeze])
+      output = ::Parfe::Project::Settings.string(body_settings["output".freeze])
+      unless body && output
+        raise ::Parfe::Project::Error.new("#{path}: `source` and `output` of `body` are the names of directories")
       end
       extern_directories = ::Parfe::Project::Settings.strings(settings.key?("extern".freeze) ? settings["extern".freeze] : ([].freeze))
       unless extern_directories
@@ -22,7 +31,8 @@ module Parfe
       end
       ::Parfe::Project.new(
         root: root,
-        source: ::File.expand_path(source, root),
+        spec: ::File.expand_path(spec, root),
+        body: ::File.expand_path(body, root),
         output: ::File.expand_path(output, root),
         extern: extern_directories.map { |directory| ::File.expand_path(directory, root) }
       )

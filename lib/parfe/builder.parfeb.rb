@@ -146,8 +146,11 @@ module Parfe
       environment = ::Parfe::Environment.new()
       programs = ::Array.new()
       externs = ([::Parfe::Project::CORE].freeze) + @project.extern.flat_map { |directory| files(directory, ::Parfe::Builder::SPECIFICATION) }
-      specification_files = files(@project.source, ::Parfe::Builder::SPECIFICATION)
-      implementation_files = files(@project.source, ::Parfe::Builder::IMPLEMENTATION)
+      specification_files = files(@project.spec, ::Parfe::Builder::SPECIFICATION)
+      implementation_files = files(@project.body, ::Parfe::Builder::IMPLEMENTATION)
+      misplaced(specification_files, implementation_files).each do |path|
+        diagnostics << misplacement(path)
+      end
       texts = (
         externs.map { |path| read(path, true) } + specification_files.map { |path| read(path, true) } +
           implementation_files.map { |path| read(path, false) }
@@ -170,11 +173,11 @@ module Parfe
           elsif text.specification
             environment.add(program)
             specifications << program
-            units << unit(text.path, program)
+            units << unit(text.path, @project.spec, program)
           else
             environment.add_implementation(program)
             implementations << program
-            units << unit(text.path, program)
+            units << unit(text.path, @project.body, program)
           end
         end
       end
@@ -188,8 +191,28 @@ module Parfe
       )
     end
 
-    private def unit(path, program)
-      output = path.delete_prefix(@project.source + "/".freeze) + ".rb".freeze
+    # The files in the directories of the project that are in the directory of the other kind, which are not read: the
+    # implementations in that of the specifications, and the specifications in that of the implementations
+    private def misplaced(specifications, implementations)
+      found = files(@project.spec, ::Parfe::Builder::IMPLEMENTATION) - implementations
+      found.concat(files(@project.body, ::Parfe::Builder::SPECIFICATION) - specifications)
+      found
+    end
+
+    # The error of a file in the directory of the other kind
+    private def misplacement(path)
+      source = ::Parfe::Source.from_string("".freeze, name: @project.relative(path))
+      message =
+        if path.end_with?(::Parfe::Builder::IMPLEMENTATION)
+          "an implementation is written in `#{@project.relative(@project.body)}`, the `source` of `body` in `parfe.yml`"
+        else
+          "a specification is written in `#{@project.relative(@project.spec)}`, the `source` of `spec` in `parfe.yml`"
+        end
+      ::Parfe::Diagnostic.new(message: message, location: ::Parfe::Location.new(source: source, start_pos: 0, end_pos: 0))
+    end
+
+    private def unit(path, directory, program)
+      output = path.delete_prefix(directory + "/".freeze) + ".rb".freeze
       ::Parfe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
     end
 

@@ -38,7 +38,7 @@ jobs:
         env:
           TASK: ${{ matrix.task }}
 
-  # lib/parfe is what the compiler of lib/ writes of src/: compiling again changes nothing
+  # lib/parfe is what the compiler of lib/ writes of spec/ and src/: compiling again changes nothing
   compile:
     runs-on: ubuntu-latest
     steps:
