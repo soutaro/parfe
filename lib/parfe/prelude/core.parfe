@@ -4,16 +4,20 @@
 # The methods are added as programs need them.
 extern
   module Kernel
-    # `loader.rb` makes a write of these methods to the standard output or the standard error that fails stop the
-    # program, so they raise nothing
+    # These methods raise where a write to the standard output or the standard error fails, as to a pipe whose reader is
+    # gone, as the methods of `IO` do. `warn` does where `$stderr` is not the one that Ruby starts with, as in a Ractor.
     private def puts(*objects :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of objects.elements
+      raises IOError, SystemCallError
     private def print(*objects :: Array⟨unknown⟩) → nil
       calls to_s of objects.elements
+      raises IOError, SystemCallError
     private def p(*objects :: Array⟨unknown⟩) → unknown
       calls inspect of objects.elements
+      raises IOError, SystemCallError
     private def warn(*messages :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of messages.elements
+      raises IOError, SystemCallError
     private pure def format(format :: view String, *arguments :: Array⟨unknown⟩) → String
       calls to_s, inspect of arguments.elements
     # Ends only by `break` or an exception, so it may not end
@@ -897,8 +901,7 @@ extern
     # `err`, gives the block the output of the command, and closes it after the block, with what the block gives
     def self.popen⟨T⟩(command :: view Array⟨view String⟩, err: :: view String, &blk :: λ(IO) → T) → T
       raises SystemCallError
-    # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
-    # methods of `Kernel` write through the streams of `loader.rb`, which stop the program
+    # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails
     def puts(*objects :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of objects.elements
       raises IOError, SystemCallError
