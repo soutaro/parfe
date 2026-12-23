@@ -930,7 +930,9 @@ module Roupe
           else
             (misplaced_variables(@definitions.expand(subject), position, variances, expanded + [subject].freeze, depth - 1)).freeze
           end
-        when ::Roupe::TypeChecker::Types::Union, ::Roupe::TypeChecker::Types::Tuple
+        when ::Roupe::TypeChecker::Types::Union
+          (subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }).freeze
+        when ::Roupe::TypeChecker::Types::Tuple
           (subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }).freeze
         when ::Roupe::TypeChecker::Types::Record
           (subject.fields.flat_map { |field| misplaced_variables(field.type, position, variances, expanded, depth - 1) }).freeze
@@ -5084,7 +5086,7 @@ module Roupe
         changed = false
         ty = ::Roupe::TypeChecker::Types.union(members(typed.type).map do |member|
           accepting = member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : ([].freeze)
-          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && target.ownership == :freezing }
+          if member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && (member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(::Roupe::TypeChecker::Types::ClassInstance) && target.ownership == :freezing })
             changed = true
             member.with(ownership: :frozen)
           else
@@ -7470,7 +7472,7 @@ module Roupe
           end
         # The class of the receiver, also of a refinement, with its ownership
         receiver_classes = members(receiver_type).select { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) }
-        only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
+        only_class = receiver_classes.map { |member| member.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? member.with(ownership: nil) : member }.uniq.size == 1 ? receiver_classes[0] : nil
         object_type = only_class.is_a?(::Roupe::TypeChecker::Types::ClassInstance) ? only_class : ::Roupe::TypeChecker::Types::ClassInstance.new(name: method.owner, arguments: [].freeze)
         bound = ::Roupe::TypeChecker::Bound.new(term: object, type: object_type)
         parameters = parameter_bounds(method, arguments, before, values)

@@ -133,10 +133,6 @@ module Roupe
     ::Roupe::TypeChecker::Split = ::Data.define(:type, :message, :cycle); class ::Roupe::TypeChecker::Split; def initialize(type:, message: nil, cycle:) = super(type: type, message: message.freeze, cycle: cycle)
     end
 
-    # Where a type is written: the namespaces for the names, and the type parameters
-    ::Roupe::TypeChecker::TypeContext = ::Data.define(:scopes, :variables); class ::Roupe::TypeChecker::TypeContext; def initialize(scopes:, variables:) = super(scopes: scopes.freeze, variables: variables.freeze)
-    end
-
     # A constraint of a class, with the context of the types and the measures of its formula
     ::Roupe::TypeChecker::Constraint = ::Data.define(:node, :type_context); class ::Roupe::TypeChecker::Constraint
     end
