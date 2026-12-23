@@ -24,35 +24,31 @@ module Roupe
         groups[definition.name]
       end
 
-      # The strongly connected components of the calls of a lemma that calls itself or of more than one lemma, by the
-      # names of their lemmas
+      # The lemmas that call each other, of a lemma that calls itself or of more than one lemma, by the names of their
+      # lemmas
       private def groups_of_lemmas → fresh Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨LemmaDefinition⟩⟩
         let definitions = @definitions.lemma_definitions
         let numbers = new Hash⟨frozen Array⟨Symbol⟩, Integer⟩()
         (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
-        let edges = new Array⟨frozen Array⟨Integer⟩⟩()
-        definitions.each do |definition|
+        let calls = new Set⟨CallGroups::Call⟩()
+        (0...definitions.size).each do |caller|
+          let definition = definitions.fetch(caller)
           let found = new Array⟨LemmaDefinition⟩()
           let body = definition.node.body
           if body.is_a?(Array)
             body.each { |statement| collect(statement, definition, found) }
           end
-          let callees = new Array⟨Integer⟩()
           found.each do |callee|
             let number = numbers[callee.name]
-            if number && !callees.include?(number)
-              callees << number
+            if number
+              calls << new CallGroups::Call(caller: caller, callee: number)
             end
           end
-          edges << callees.freeze
         end
         let groups = new Hash⟨frozen Array⟨Symbol⟩, frozen Array⟨LemmaDefinition⟩⟩()
-        MeasureCalls::Tarjan.components(edges).each do |component|
-          let first = component.fetch(0)
-          if component.size > 1 || edges.fetch(first).include?(first)
-            let ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
-            ordered.each { |member| groups[member.name] = ordered }
-          end
+        MeasureCalls.recursive_groups(definitions.size, calls.dup).each do |group|
+          let ordered = group.map { |number| definitions.fetch(number) }.freeze
+          ordered.each { |member| groups[member.name] = ordered }
         end
         # The variable is read in a block, so it is not new there
         groups.dup

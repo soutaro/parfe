@@ -1,0 +1,41 @@
+# shareable_constant_value: literal
+
+module Roupe
+  # The groups of the methods, the measures, or the lemmas of a program that call each other. They are numbered from
+  # 0, and each has a rank: those of a cycle of calls have one rank, and the ranks of the calls between two of one
+  # rank are told, so that a call of a cycle is known by the ranks of its caller and its callee.
+  module CallGroups
+    # `caller` calls `callee`
+    data Call(caller :: Integer, callee :: Integer)
+    end
+
+    # The rank of each, and the ranks that a call between two of one rank has
+    data Groups(ranks :: frozen Array⟨Integer⟩, recursive :: frozen Set⟨Integer⟩)
+    end
+
+    # The callers and the callees have ranks, and the rank of a callee is not above that of its caller
+    measure descending(calls :: set⟨Call⟩, ranks :: seq⟨Integer⟩) → bool ≜
+      ∀ c ∈ calls. 0 ≤ c.caller < ranks.size ∧ 0 ≤ c.callee < ranks.size ∧ ranks[c.callee] ≤ ranks[c.caller]
+
+    # `recursive` has the rank of each call between two of one rank
+    measure marked(calls :: set⟨Call⟩, ranks :: seq⟨Integer⟩, recursive :: set⟨Integer⟩) → bool ≜
+      ∀ c ∈ calls. ranks[c.caller] = ranks[c.callee] ⇒ ranks[c.caller] ∈ recursive
+
+    # Each of `path` calls the next, and the last calls the first
+    measure cycle(calls :: set⟨Call⟩, path :: seq⟨Integer⟩) → bool ≜
+      path.size ≥ 1 ∧
+        (∀ i ∈ 0...path.size - 1. Call(path[i], path[i + 1]) ∈ calls) ∧
+        Call(path[path.size - 1], path[0]) ∈ calls
+
+    # Those of a cycle have one rank, which `recursive` has
+    lemma together(calls :: set⟨Call⟩, ranks :: seq⟨Integer⟩, recursive :: set⟨Integer⟩, path :: seq⟨Integer⟩, i :: Integer)
+      requires descending(calls, ranks) ∧ marked(calls, ranks, recursive) ∧ cycle(calls, path) ∧ 0 ≤ i < path.size
+      ensures  ranks[path[i]] = ranks[path[0]] ∧ ranks[path[i]] ∈ recursive
+
+    # The ranks of those below `count`, which the calls are of, with the ranks of the calls between two of one rank
+    def self.of(count :: Integer where count ≥ 0, calls :: frozen Set⟨Call⟩) → Groups
+      ensures result.ranks.size = count
+      ensures descending(calls.elements, result.ranks.elements)
+      ensures marked(calls.elements, result.ranks.elements, result.recursive.elements)
+  end
+end

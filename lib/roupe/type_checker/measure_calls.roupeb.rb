@@ -66,31 +66,44 @@ module Roupe
         found.dup
       end
 
-      # The groups, by the names of their measures: the strongly connected components of the calls, by Tarjan's
-      # algorithm, of a measure that calls itself or of more than one measure
+      # The groups, by the names of their measures: the measures that call each other, of a measure that calls itself or
+      # of more than one measure
       private def groups_of_measures
         definitions = @definitions.measure_definitions
         numbers = ::Hash.new()
         (0...definitions.size).each { |number| numbers[definitions.fetch(number).name] = number }
-        edges = ::Array.new()
-        definitions.each do |definition|
+        calls = ::Set.new()
+        (0...definitions.size).each do |caller|
           found = ::Array.new()
-          walk_terms(definition, found)
-          callees = ::Array.new()
+          walk_terms(definitions.fetch(caller), found)
           found.each do |site|
-            number = numbers[site.callee.name]
-            if number && !callees.include?(number)
-              callees << number
+            callee = numbers[site.callee.name]
+            if callee
+              calls << ::Roupe::CallGroups::Call.new(caller: caller, callee: callee)
             end
           end
-          edges << callees.freeze
         end
         groups = ::Hash.new()
-        ::Roupe::TypeChecker::MeasureCalls::Tarjan.components(edges).each do |component|
-          first = component.fetch(0)
-          if component.size > 1 || edges.fetch(first).include?(first)
-            ordered = component.sort.map { |number| definitions.fetch(number) }.freeze
-            ordered.each { |member| groups[member.name] = ordered }
+        ::Roupe::TypeChecker::MeasureCalls.recursive_groups(definitions.size, calls.dup).each do |group|
+          ordered = group.map { |number| definitions.fetch(number) }.freeze
+          ordered.each { |member| groups[member.name] = ordered }
+        end
+        # The variable is read in a block, so it is not new there
+        groups.dup
+      end
+
+      # The numbers below `count` that call each other, by the calls of `CallGroups`, of a number that calls itself or
+      # of more than one number: each group in the order of the numbers, and the groups in the order of their first
+      # numbers
+      def self.recursive_groups(count, calls); calls.freeze
+        found = ::Roupe::CallGroups.of(count, calls)
+        seen = ::Hash.new()
+        groups = ::Array.new()
+        (0...count).each do |number|
+          rank = found.ranks.fetch(number)
+          if found.recursive.include?(rank) && !seen.key?(rank)
+            seen[rank] = true
+            groups << (number...count).to_a.select { |other| found.ranks.fetch(other) == rank }.freeze
           end
         end
         # The variable is read in a block, so it is not new there
@@ -279,88 +292,6 @@ module Roupe
           end
         when ::Roupe::AST::Spec::Data
           node.arguments.each { |argument| walk(argument, definition, bound, conditions, lets, quantified, found) }
-        end
-      end
-
-      # Tarjan's algorithm for the strongly connected components of a graph, whose vertices are the integers below the
-      # size of `edges`, and whose edges from a vertex are the vertices of its element
-      class Tarjan
-
-
-
-
-
-
-
-        # The components, each after those that its vertices reach, with the vertices of each in the order they are left
-        def self.components(edges); edges.freeze
-          state = ::Roupe::TypeChecker::MeasureCalls::Tarjan.new(edges)
-          vertex = 0
-          while vertex < edges.size
-
-            state.visit(vertex, edges.size)
-            vertex += 1
-          end
-          state.components
-        end
-
-        def initialize(edges); edges.freeze
-          @edges = (edges).freeze
-          @index = ::Hash.new()
-          @low = ::Hash.new()
-          @stack = ::Array.new()
-          @on_stack = ::Hash.new()
-          @components = ::Array.new()
-        end
-
-        def components
-          @components.dup
-        end
-
-        # Visits the vertex and those that it reaches. `fuel` is the number of the vertices that are not on the path
-        # of the visits to it: each visit on the path is of a vertex that was not visited, so it is more than 0 where a
-        # visit is of a vertex that was not visited.
-        def visit(vertex, fuel)
-
-          if @index.key?(vertex)
-            return
-          end
-          @index[vertex] = @index.size
-          @low[vertex] = @index.fetch(vertex)
-          @stack << vertex
-          @on_stack[vertex] = true
-          @edges.fetch(vertex).each do |callee|
-            if !@index.key?(callee)
-              if fuel < 1
-                raise "a path of the visits is longer than the vertices".freeze
-              end
-              visit(callee, fuel - 1)
-              low = @low.fetch(callee)
-              if low < @low.fetch(vertex)
-                @low[vertex] = low
-              end
-            elsif @on_stack[callee]
-              index = @index.fetch(callee)
-              if index < @low.fetch(vertex)
-                @low[vertex] = index
-              end
-            end
-          end
-          if @low.fetch(vertex) == @index.fetch(vertex)
-            component = ::Array.new()
-            open = true
-            while open
-
-              member = @stack.pop
-              if member.nil?
-                raise "the vertex is not on the stack".freeze
-              end
-              @on_stack[member] = false
-              component << member
-              open = member != vertex
-            end
-            @components << component.freeze
-          end
         end
       end
     end
