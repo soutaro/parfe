@@ -11,15 +11,23 @@ module Parfe
   #
   # The files are compiled without type checking, which `parfe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
+  #
+  # Where the settings name a directory for them, the RBS of the specifications is written too, `shop/cart.rbs` of
+  # `shop/cart.parfe`. A type that cannot be found stops the build then.
   class Builder
     let @project :: Project
 
-    # A Parfe file of the project. `name` is relative to the project, and `output` to the output directory.
-    data Unit(name :: frozen String, output :: frozen String, program :: AST::ProgramNode)
+    # A Parfe file of the project, with the locations of its comments. `name` is relative to the project, and `output` to
+    # the output directory.
+    data Unit(name :: frozen String, output :: frozen String, program :: AST::ProgramNode, comments :: frozen Array⟨Location⟩)
     end
 
-    # The paths of the files written, and the errors
-    data Result(files :: frozen Array⟨frozen String⟩, diagnostics :: frozen Array⟨Diagnostic⟩)
+    # The paths of the Ruby files and of the RBS files written, and the errors
+    data Result(
+      files :: frozen Array⟨frozen String⟩,
+      signatures = [] :: frozen Array⟨frozen String⟩,
+      diagnostics :: frozen Array⟨Diagnostic⟩
+    )
     end
 
     LOADER = "loader.rb" :: frozen String
@@ -50,8 +58,8 @@ module Parfe
     data Text(path :: frozen String, name :: frozen String, content :: frozen String, specification :: bool)
     end
 
-    # The syntax tree of a file, or the error of its syntax
-    data Parsed(program :: AST::ProgramNode?, diagnostic :: Diagnostic?)
+    # The syntax tree of a file with the locations of its comments, or the error of its syntax
+    data Parsed(program :: AST::ProgramNode?, comments = [] :: frozen Array⟨Location⟩, diagnostic :: Diagnostic?)
     end
 
     def load → Loaded
@@ -88,11 +96,11 @@ module Parfe
           elsif text.specification
             environment.add(program)
             specifications << program
-            units << unit(text.path, @project.spec, program)
+            units << unit(text.path, @project.spec, program, outcome.comments)
           else
             environment.add_implementation(program)
             implementations << program
-            units << unit(text.path, @project.body, program)
+            units << unit(text.path, @project.body, program, outcome.comments)
           end
         end
       end
@@ -126,9 +134,9 @@ module Parfe
       new ::Parfe::Diagnostic(message: message, location: new ::Parfe::Location(source: source, start_pos: 0, end_pos: 0))
     end
 
-    private pure def unit(path :: view String, directory :: view String, program :: AST::ProgramNode) → Unit
+    private pure def unit(path :: view String, directory :: view String, program :: AST::ProgramNode, comments :: frozen Array⟨Location⟩) → Unit
       let output = path.delete_prefix(directory + "/") + ".rb"
-      new ::Parfe::Builder::Unit(name: @project.relative(path), output: output, program: program)
+      new ::Parfe::Builder::Unit(name: @project.relative(path), output: output, program: program, comments: comments)
     end
 
     def build → Result
@@ -146,6 +154,9 @@ module Parfe
       let results = units.map { |unit| ::Parfe::Emitter.emit(environment, unit.program, freezing) }
       results.each { |compiled| diagnostics.concat(compiled.diagnostics) }
       let order = load_order(units, results, environment, diagnostics)
+      let directory = @project.signatures
+      # The errors of the names above are errors of the types of the RBS too, which are reported once
+      let signatures = directory && diagnostics.empty? ? signatures(loaded, diagnostics) : new Array⟨Signature⟩()
       unless diagnostics.empty?
         return new ::Parfe::Builder::Result(files: [], diagnostics: diagnostics.dup)
       end
@@ -166,7 +177,36 @@ module Parfe
       ::FileUtils.mkdir_p(@project.output)
       let required = (features + adding_features(loaded.programs, environment)).uniq.sort
       ::File.write(loader, loader_source(required, order.map { |index| units.fetch(index).output }))
-      new ::Parfe::Builder::Result(files: files + [loader], diagnostics: [])
+      let written = signatures.map do |signature|
+        let path = ::File.join(directory || "", signature.output).freeze
+        ::FileUtils.mkdir_p(::File.dirname(path))
+        ::File.write(path, signature.rbs)
+        path
+      end
+      new ::Parfe::Builder::Result(files: files + [loader], signatures: written, diagnostics: [])
+    end
+
+    # The RBS of a specification, whose `output` is relative to the directory of the RBS files
+    data Signature(output :: frozen String, rbs :: frozen String)
+    end
+
+    # The RBS of the specifications, with the errors of their types in `diagnostics`
+    private def signatures(loaded :: Loaded, diagnostics :: Array⟨Diagnostic⟩) → fresh Array⟨Signature⟩
+      modifies diagnostics
+      let specifications = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::SPECIFICATION) }
+      # The programs are the declarations of `extern`, and then the files of the project
+      let externs = loaded.programs.take(loaded.programs.size - loaded.sources.size)
+      let definitions = ::Parfe::Signatures.definitions(loaded.environment, externs, specifications.map { |unit| unit.program })
+      let errors = definitions.diagnostics.to_a
+      unless errors.empty?
+        diagnostics.concat(errors)
+        return new Array⟨Signature⟩()
+      end
+      specifications.map do |unit|
+        let signature = ::Parfe::Signatures.write(unit.program, unit.comments, definitions)
+        diagnostics.concat(signature.diagnostics)
+        new ::Parfe::Builder::Signature(output: unit.output.delete_suffix(::Parfe::Builder::SPECIFICATION + ".rb") + ".rbs", rbs: signature.rbs)
+      end
     end
 
     # The features of the `extern` declarations that add methods to a class or a module of another feature, or of the
@@ -248,7 +288,8 @@ module Parfe
     # The syntax tree of the file, or the error of its syntax
     pure def self.parse(text :: Text) → Parsed
       let source = ::Parfe::Source.from_string(text.content, name: text.name)
-      new ::Parfe::Builder::Parsed(program: ::Parfe::Parser.parse(source, specification: text.specification).program, diagnostic: nil)
+      let parsed = ::Parfe::Parser.parse(source, specification: text.specification)
+      new ::Parfe::Builder::Parsed(program: parsed.program, comments: parsed.comments, diagnostic: nil)
     rescue ::Parfe::SyntaxError => error
       new ::Parfe::Builder::Parsed(program: nil, diagnostic: new ::Parfe::Diagnostic(message: error.message.dup, location: error.location))
     end

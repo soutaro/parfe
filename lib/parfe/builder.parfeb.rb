@@ -11,15 +11,23 @@ module Parfe
   #
   # The files are compiled without type checking, which `parfe check` does. Syntax errors, constants that cannot be
   # found, and files that need each other when they are loaded stop the build.
+  #
+  # Where the settings name a directory for them, the RBS of the specifications is written too, `shop/cart.rbs` of
+  # `shop/cart.parfe`. A type that cannot be found stops the build then.
   class Builder
 
 
-    # A Parfe file of the project. `name` is relative to the project, and `output` to the output directory.
-    ::Parfe::Builder::Unit = ::Data.define(:name, :output, :program); class ::Parfe::Builder::Unit; def initialize(name:, output:, program:) = super(name: name.freeze, output: output.freeze, program: program)
+    # A Parfe file of the project, with the locations of its comments. `name` is relative to the project, and `output` to
+    # the output directory.
+    ::Parfe::Builder::Unit = ::Data.define(:name, :output, :program, :comments); class ::Parfe::Builder::Unit; def initialize(name:, output:, program:, comments:) = super(name: name.freeze, output: output.freeze, program: program, comments: comments.freeze)
     end
 
-    # The paths of the files written, and the errors
-    ::Parfe::Builder::Result = ::Data.define(:files, :diagnostics); class ::Parfe::Builder::Result; def initialize(files:, diagnostics:) = super(files: files.freeze, diagnostics: diagnostics.freeze)
+    # The paths of the Ruby files and of the RBS files written, and the errors
+    ::Parfe::Builder::Result = ::Data.define(:files, :signatures, :diagnostics); class ::Parfe::Builder::Result; def initialize(files:, signatures: [].freeze, diagnostics:) = super(files: files.freeze, signatures: signatures.freeze, diagnostics: diagnostics.freeze)
+
+
+
+
     end
 
     LOADER = "loader.rb".freeze
@@ -50,8 +58,8 @@ module Parfe
     ::Parfe::Builder::Text = ::Data.define(:path, :name, :content, :specification); class ::Parfe::Builder::Text; def initialize(path:, name:, content:, specification:) = super(path: path.freeze, name: name.freeze, content: content.freeze, specification: specification)
     end
 
-    # The syntax tree of a file, or the error of its syntax
-    ::Parfe::Builder::Parsed = ::Data.define(:program, :diagnostic); class ::Parfe::Builder::Parsed; def initialize(program: nil, diagnostic: nil) = super(program: program, diagnostic: diagnostic)
+    # The syntax tree of a file with the locations of its comments, or the error of its syntax
+    ::Parfe::Builder::Parsed = ::Data.define(:program, :comments, :diagnostic); class ::Parfe::Builder::Parsed; def initialize(program: nil, comments: [].freeze, diagnostic: nil) = super(program: program, comments: comments.freeze, diagnostic: diagnostic)
     end
 
     def load
@@ -88,11 +96,11 @@ module Parfe
           elsif text.specification
             environment.add(program)
             specifications << program
-            units << unit(text.path, @project.spec, program)
+            units << unit(text.path, @project.spec, program, outcome.comments)
           else
             environment.add_implementation(program)
             implementations << program
-            units << unit(text.path, @project.body, program)
+            units << unit(text.path, @project.body, program, outcome.comments)
           end
         end
       end
@@ -126,9 +134,9 @@ module Parfe
       ::Parfe::Diagnostic.new(message: message, location: ::Parfe::Location.new(source: source, start_pos: 0, end_pos: 0))
     end
 
-    private def unit(path, directory, program)
+    private def unit(path, directory, program, comments); comments.freeze
       output = path.delete_prefix(directory + "/".freeze) + ".rb".freeze
-      ::Parfe::Builder::Unit.new(name: @project.relative(path), output: output, program: program)
+      ::Parfe::Builder::Unit.new(name: @project.relative(path), output: output, program: program, comments: comments)
     end
 
     def build
@@ -146,6 +154,9 @@ module Parfe
       results = units.map { |unit| ::Parfe::Emitter.emit(environment, unit.program, freezing) }
       results.each { |compiled| diagnostics.concat(compiled.diagnostics) }
       order = load_order(units, results, environment, diagnostics)
+      directory = @project.signatures
+      # The errors of the names above are errors of the types of the RBS too, which are reported once
+      signatures = directory && diagnostics.empty? ? signatures(loaded, diagnostics) : ::Array.new()
       unless diagnostics.empty?
         return ::Parfe::Builder::Result.new(files: [].freeze, diagnostics: diagnostics.dup)
       end
@@ -166,7 +177,36 @@ module Parfe
       ::FileUtils.mkdir_p(@project.output)
       required = (features + adding_features(loaded.programs, environment)).uniq.sort
       ::File.write(loader, loader_source(required, order.map { |index| units.fetch(index).output }))
-      ::Parfe::Builder::Result.new(files: files + [loader].freeze, diagnostics: [].freeze)
+      written = signatures.map do |signature|
+        path = ::File.join(directory || "".freeze, signature.output).freeze
+        ::FileUtils.mkdir_p(::File.dirname(path))
+        ::File.write(path, signature.rbs)
+        path
+      end
+      ::Parfe::Builder::Result.new(files: files + [loader].freeze, signatures: written, diagnostics: [].freeze)
+    end
+
+    # The RBS of a specification, whose `output` is relative to the directory of the RBS files
+    ::Parfe::Builder::Signature = ::Data.define(:output, :rbs); class ::Parfe::Builder::Signature; def initialize(output:, rbs:) = super(output: output.freeze, rbs: rbs.freeze)
+    end
+
+    # The RBS of the specifications, with the errors of their types in `diagnostics`
+    private def signatures(loaded, diagnostics)
+
+      specifications = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::SPECIFICATION) }
+      # The programs are the declarations of `extern`, and then the files of the project
+      externs = loaded.programs.take(loaded.programs.size - loaded.sources.size)
+      definitions = ::Parfe::Signatures.definitions(loaded.environment, externs, specifications.map { |unit| unit.program })
+      errors = definitions.diagnostics.to_a
+      unless errors.empty?
+        diagnostics.concat(errors)
+        return ::Array.new()
+      end
+      specifications.map do |unit|
+        signature = ::Parfe::Signatures.write(unit.program, unit.comments, definitions)
+        diagnostics.concat(signature.diagnostics)
+        ::Parfe::Builder::Signature.new(output: unit.output.delete_suffix(::Parfe::Builder::SPECIFICATION + ".rb".freeze) + ".rbs".freeze, rbs: signature.rbs)
+      end
     end
 
     # The features of the `extern` declarations that add methods to a class or a module of another feature, or of the
@@ -248,7 +288,8 @@ module Parfe
     # The syntax tree of the file, or the error of its syntax
     def self.parse(text)
       source = ::Parfe::Source.from_string(text.content, name: text.name)
-      ::Parfe::Builder::Parsed.new(program: ::Parfe::Parser.parse(source, specification: text.specification).program, diagnostic: nil)
+      parsed = ::Parfe::Parser.parse(source, specification: text.specification)
+      ::Parfe::Builder::Parsed.new(program: parsed.program, comments: parsed.comments, diagnostic: nil)
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::Parfe::SyntaxError => error
       ::Parfe::Builder::Parsed.new(program: nil, diagnostic: ::Parfe::Diagnostic.new(message: error.message.dup, location: error.location))
     end

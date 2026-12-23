@@ -28,6 +28,19 @@ bundle exec rake test     # run the tests
 bundle exec exe/parfe     # run the CLI
 ```
 
+`parfe build` compiles the files that `parfe.yml` names into Ruby, and writes the RBS of the specifications where it has the `output` of `spec`:
+
+```yaml
+spec:
+  source: spec          # the specifications (.parfe)
+  output: sig/shop      # their RBS
+body:
+  source: src           # the implementations (.parfeb)
+  output: lib/shop      # the Ruby of both
+```
+
+The RBS has the types without what RBS cannot say: the contracts, the refinements, the exceptions, and the ownership. `unknown` is `top`, a `protected` method is `private`, and an interface `Named` is `_Named`. The classes of `extern` are not in it.
+
 `parfe check` keeps what it has proved in `~/.cache/parfe` (or in `parfe` of `XDG_CACHE_HOME`), and does not prove again a method body, a lemma, or a measure that an earlier check proved with the same declarations, the same checker, and the same Z3. `parfe check --no-cache` proves everything, as `parfe review` always does.
 
 ## License
