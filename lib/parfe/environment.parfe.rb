@@ -142,7 +142,7 @@ module Parfe
 
 
     # Whether the class at the absolute path is marked `unchecked`, as `unchecked class FrozenError < RuntimeError`: its
-    # exceptions are not checked, and stop the program. The mark is of the class, and not of those that inherit it.
+    # exceptions are not checked, and no `rescue` takes them. The mark is of the class, and not of those that inherit it.
 
 
     # The classes of `StandardError` where the mark changes from their superclasses: those marked `unchecked` whose

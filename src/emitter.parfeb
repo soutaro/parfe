@@ -65,8 +65,8 @@ module Parfe
     end
 
 
-    # What stops the program where `$!` is raised, with its status where it is `exit`. A write that fails here raises
-    # nothing, as a `rescue` clause of a caller would take what it raises, and the program would go on.
+    # What stops the program where `$!` leaves the body of `ractor`, with its status where it is `exit`. A write that
+    # fails here raises nothing, as it would end the Ractor only, and the program would go on.
     STOP = "($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)" :: frozen String
 
     # The Ruby operators of the logical and arithmetic operators of specifications
@@ -233,7 +233,7 @@ module Parfe
         visit(node.predicate, context)
         visit(node.statements, context)
       when ::Parfe::AST::BeginNode
-        stop_unchecked(node)
+        pass_unchecked(node)
         node.to_h.each_value { |value| visit(value, context) }
       when ::Parfe::AST::AssertNode
         # Where a statement is needed, as in `assert x if c`
@@ -257,28 +257,20 @@ module Parfe
       end
     end
 
-    # An exception that is not checked, or that is not a `StandardError`, stops the program where a `rescue` or an
-    # `ensure` clause would take it: they would see the objects that the body left midway. A clause before the first
-    # `rescue` takes it, so that `rescue StandardError` takes the checked exceptions only, and an `ensure` clause runs
-    # where the body ends, jumps out, or raises a checked exception. The nearest of the ancestors of the class of the
-    # exception where the mark changes, `unchecked` or not, says whether it is checked, as `Psych::Exception` of
-    # `RuntimeError`. The code reads a class of the program or of a library only where it is defined: a file does not
-    # know whether the program has loaded the files and the libraries that define it.
-    private def stop_unchecked(node :: AST::BeginNode) → void
-      let unchecked = @boundaries.unchecked
-      let checked = @boundaries.checked
-      let stop = ::Parfe::Emitter::STOP
-      let marked = (unchecked + checked).map { |path| boundary_class(path) }.join(", ")
-      let stopping = "!$!.is_a?(::StandardError) || [#{unchecked.map { |path| boundary_class(path) }.join(", ")}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
+    # An exception that is not checked, or that is not a `StandardError`, passes the `rescue` clauses: Parfe guarantees
+    # nothing after it, and `rescue StandardError` takes the checked exceptions only. A clause before the first
+    # one takes it and raises it again, with its backtrace. An `ensure` clause runs for it, as in Ruby. The nearest of
+    # the ancestors of the class of the exception where the mark changes, `unchecked` or not, says whether it is
+    # checked, as `Psych::Exception` of `RuntimeError`. The code reads a class of the program or of a library only where
+    # it is defined: a file does not know whether the program has loaded the files and the libraries that define it.
+    private def pass_unchecked(node :: AST::BeginNode) → void
       let first = node.rescue_clauses.first
       if first
+        let unchecked = @boundaries.unchecked.map { |path| boundary_class(path) }.join(", ")
+        let marked = (@boundaries.unchecked + @boundaries.checked).map { |path| boundary_class(path) }.join(", ")
+        let passing = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
         let start = first.location.start_pos
-        replace(start, start + "rescue".bytesize, "rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue")
-      end
-      let ensure_clause = node.ensure_clause
-      if ensure_clause
-        let start = ensure_clause.location.start_pos
-        replace(start, start + "ensure".bytesize, "ensure (#{stop}) if $! && (#{stopping});")
+        replace(start, start + "rescue".bytesize, "rescue *((#{passing}) ? [::Exception] : []); ::Kernel.raise; rescue")
       end
     end
 
@@ -867,8 +859,8 @@ module Parfe
     end
 
     # `ractor [n, xs] { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
-    # An exception that leaves the body, which is not checked, stops the program, as it does in this Ractor, and not the
-    # other Ractor only.
+    # An exception that leaves the body, which is not checked, stops the program, and not that Ractor only, as another
+    # Ractor can wait for its messages, which do not come.
     private def ractor_node(node :: AST::RactorNode, context :: Context) → void
       let list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(")

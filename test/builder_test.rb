@@ -492,28 +492,24 @@ class BuilderTest < Minitest::Test
     end
   end
 
-  # An exception that is not checked stops the program where what `puts` wrote before it does not reach the standard
-  # output: a caller does not rescue what the write raises
-  def test_exceptions_stop_the_program_where_the_output_fails
+  # An exception that leaves the body of `ractor` stops the program where what `puts` wrote before it does not reach the
+  # standard output: what the write raises does not end the Ractor only
+  def test_ractors_stop_the_program_where_the_output_fails
     files = {
       "parfe.yml" => CONFIG,
       "src/main.parfeb" => <<~PARFE
-        class Reader
-          def self.read(xs :: Array⟨Integer⟩) → Integer
-            begin
-              puts "reading"
-              xs.fetch(5)
-            rescue IOError, SystemCallError
-              0
-            end
+        let read = ractor [] {
+          begin
+            puts "reading"
+            [1].fetch(5)
+          rescue IOError, SystemCallError
+            0
           end
-        end
-
+        }
         begin
-          let read = Reader.read([1].dup)
-          warn read
-        rescue SystemCallError
-          warn "rescued"
+          warn read.value
+        rescue IOError, SystemCallError
+          nil
         end
       PARFE
     }
@@ -523,7 +519,7 @@ class BuilderTest < Minitest::Test
       output, status = run_with_reader_gone(project, :out, sync: false)
       assert_equal 1, status.exitstatus, output
       assert_includes output, "(IndexError)"
-      refute_includes output, "rescued"
+      refute_includes output, "Ractor::RemoteError"
     end
   end
 

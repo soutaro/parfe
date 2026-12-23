@@ -1177,9 +1177,9 @@ module Parfe
 
       # The exceptions of `StandardError` but those of the classes marked `unchecked`, as the classes of the core that a
       # caller causes, which the core raises where no contract says. The mark is of the class, and not of those that
-      # inherit it: `Psych::SyntaxError` of `YAML.safe_load`, a `RuntimeError`, is checked. One that is not checked, and
-      # an exception that is not a `StandardError`, stops the program: no `rescue` takes it, and the `ensure` clauses
-      # do not run.
+      # inherit it: `Psych::SyntaxError` of `YAML.safe_load`, a `RuntimeError`, is checked. No `rescue` takes
+      # one that is not checked, or an exception that is not a `StandardError`, and Parfe says nothing of the program
+      # after it, as of the `ensure` clauses that it runs.
       private def checked?(exception)
         subtype?(exception, class_type(:StandardError)) && !(exception.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @definitions.environment.unchecked?(exception.name))
       end
@@ -1188,12 +1188,12 @@ module Parfe
       private def check_unchecked_mark(node, context)
         path = context.scopes.fetch(0).namespace + [node.name].freeze
         if node.unchecked && !@definitions.environment.standard_error?(path)
-          error("`unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program".freeze, node.name_location)
+          error("`unchecked` marks a class of `StandardError`: the other exceptions are not checked".freeze, node.name_location)
         end
       end
 
-      # A method declares the exceptions that its callers can rescue, which are the checked ones: one of a class marked
-      # `unchecked` stops the program
+      # A method declares the exceptions that its callers can rescue, which are the checked ones: no
+      # `rescue` takes one of a class marked `unchecked`
       private def check_raised_classes(method)
         node = method.node
         unless node
@@ -1204,7 +1204,7 @@ module Parfe
         declared.each_with_index do |type_node, index|
           exception = declared_raises[index]
           if exception.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && subtype?(exception, class_type(:StandardError)) && !checked?(exception)
-            error("`#{exception}` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue", type_node.location)
+            error("`#{exception}` is not checked: `raises` declares the checked exceptions, which a caller can rescue", type_node.location)
           end
         end
       end
@@ -1935,7 +1935,7 @@ module Parfe
         when ::Parfe::AST::BeginNode
           begin_node(node, locals, context, nil)
         when ::Parfe::AST::RescueModifierNode
-          error("`rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`".freeze, node.location)
+          error("`rescue` of an expression takes the exceptions that are not checked too: use `begin` and `rescue`".freeze, node.location)
           typed = synthesize(node.expression, locals, context)
           rescued = synthesize(node.rescue_expression, locals, context)
           ::Parfe::TypeChecker::Typed.new(type: ::Parfe::TypeChecker::Types.union([typed.type, rescued.type].freeze), locals: typed.locals.join(rescued.locals))
@@ -3543,12 +3543,12 @@ module Parfe
         end
       end
 
-      # A `rescue` clause takes the checked exceptions only: one that is not checked stops the program, so the code
-      # after it does not see the objects that a method left midway. `rescue StandardError` and `rescue Exception` take
+      # A `rescue` clause takes the checked exceptions only: one that is not checked passes it, so the code after
+      # it does not see the objects that a method left midway. `rescue StandardError` and `rescue Exception` take
       # the checked ones.
       private def check_rescued(exception, location)
         unless checked?(exception) || subtype?(class_type(:StandardError), exception)
-          error("`#{exception}` is not checked, and stops the program: `rescue` takes the checked exceptions", location)
+          error("`#{exception}` is not checked: `rescue` takes the checked exceptions", location)
         end
       end
 
