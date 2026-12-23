@@ -1,0 +1,39 @@
+module Meter
+  # Submits the values of a meter to a server
+  class Client
+    model token  :: frozen String
+    model socket :: TCPSocket
+
+    invariant  accepted(login(token)) ⊑ socket.history   # nothing is sent before the server accepts the token
+    constraint socket.history ⊑ socket.history′          # what is sent is not taken back
+
+    # Logs in to the server
+    def self.connect(host :: view String, port :: Integer, token :: frozen String) → fresh Client
+      raises  Refused, IOError, SystemCallError
+      ensures result.socket.history′ = accepted(login(token))
+
+    def initialize(connection :: unique TCPSocket, token :: frozen String) → void
+      requires accepted(login(token)) ⊑ connection.history
+      ensures  token′ = token
+      ensures  socket.history′ = connection.history
+
+    # Returns once the server has accepted the value. Where it raises `Refused`, the server has answered something
+    # else to it, and where it raises another exception, it is not known whether the server has the value.
+    def submit(value :: Integer) → void
+      modifies socket
+      raises   Refused ensures socket.history + [Event(:sent, put(value))] ⊑ socket.history′
+      raises   IOError, SystemCallError
+      ensures  socket.history′ = socket.history + accepted(put(value))
+
+    # Submits the values in their order, until the server refuses one
+    def submit_all(values :: view Array⟨Integer⟩) → void
+      modifies socket
+      raises   Refused, IOError, SystemCallError
+      ensures  socket.history′ = socket.history + submitted(values.elements, 0)
+
+    def close → void
+      modifies socket
+      raises   IOError, SystemCallError
+      ensures  socket.history′ = socket.history
+  end
+end

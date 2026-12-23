@@ -132,6 +132,8 @@ module Roupe
       DEPTH = 1000
 
 
+      # The classes of `extern` whose objects have states
+
 
 
 
@@ -170,8 +172,8 @@ module Roupe
       # What an error says after its message, before the values of a counterexample
       VALUES_MARK = ", when ".freeze
 
-      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
-      OBSERVED = [[:Array].freeze, [:Hash].freeze, [:String].freeze, [:Set].freeze].freeze
+      # The classes of the core whose frozen objects keep their states
+      FREEZABLE = [[:Array].freeze, [:Hash].freeze, [:String].freeze, [:Set].freeze].freeze
 
       # The functions of the sets and of the maps, which a query defines with the arrays
       SET_FUNCTIONS = ["set.union".freeze, "set.inter".freeze, "set.minus".freeze, "set.subset".freeze, "map.keys".freeze, "map.without".freeze].freeze
@@ -182,6 +184,7 @@ module Roupe
         @values = values
         @solver = solver
         @diagnostics = diagnostics
+        @observed = (definitions.observed_classes).freeze
         # The error of the first proof that Z3 did not run for
         @unavailable = nil
         @checked = ::Hash.new()
@@ -544,15 +547,21 @@ module Roupe
               end
             end
           end
-          ::Roupe::TypeChecker::Verifier::OBSERVED.each { |path| state_family(path) }
+          @observed.each { |path| state_family(path) }
           @changing = true
         end
         @values.mutable_families
       end
 
-      # The classes of `extern` whose objects have states, which their methods that are not `pure` change
+      # Whether the class is one of `extern` whose objects have states, which their methods that are not `pure` change
       def observed?(path)
-        ::Roupe::TypeChecker::Verifier::OBSERVED.include?(path)
+        @observed.include?(path)
+      end
+
+      # Whether the state of an object of the class does not change once it is frozen. What the model of another class of
+      # `extern` says can change then, as what is written to a frozen `IO`.
+      def freezable?(path)
+        ::Roupe::TypeChecker::Verifier::FREEZABLE.include?(path)
       end
 
       # The field of the states of the objects of the class
@@ -564,7 +573,7 @@ module Roupe
 
       # The class whose states the field has
       def state_class(family)
-        [[:Array].freeze, [:Hash].freeze, [:String].freeze].freeze.find { |path| family == "#{path.join("::".freeze)}#" }
+        @observed.find { |path| family == "#{path.join("::".freeze)}#" }
       end
 
       # A method of an observed class that reads its state: `pure`, without parameters and a block, and of an integer or
