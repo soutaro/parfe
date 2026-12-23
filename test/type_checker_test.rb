@@ -1383,14 +1383,14 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # An exception that is not checked stops the program: `rescue` takes the checked ones only
+  # `rescue` takes the checked exceptions only
   def test_exceptions_that_stop_the_program
     assert_errors(
       [
-        "14:11: `IndexError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "16:20: `KeyError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "18:11: `SystemExit` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "45:4: `rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`",
+        "14:11: `IndexError` is not checked: `rescue` takes the checked exceptions",
+        "16:20: `KeyError` is not checked: `rescue` takes the checked exceptions",
+        "18:11: `SystemExit` is not checked: `rescue` takes the checked exceptions",
+        "45:4: `rescue` of an expression takes the exceptions that are not checked too: use `begin` and `rescue`",
         # A conversion that does not raise gives nil
         "50:10: expected `Integer`, but `Integer | nil`"
       ],
@@ -1463,14 +1463,14 @@ class TypeCheckerTest < Minitest::Test
   def test_exceptions_that_the_core_raises_where_no_contract_says
     assert_errors(
       [
-        "5:11: `EncodingError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "15:11: `RuntimeError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:11: `RegexpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:24: `NameError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:35: `LocalJumpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:51: `NoMatchingPatternError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:75: `FiberError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "23:87: `ThreadError` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "5:11: `EncodingError` is not checked: `rescue` takes the checked exceptions",
+        "15:11: `RuntimeError` is not checked: `rescue` takes the checked exceptions",
+        "23:11: `RegexpError` is not checked: `rescue` takes the checked exceptions",
+        "23:24: `NameError` is not checked: `rescue` takes the checked exceptions",
+        "23:35: `LocalJumpError` is not checked: `rescue` takes the checked exceptions",
+        "23:51: `NoMatchingPatternError` is not checked: `rescue` takes the checked exceptions",
+        "23:75: `FiberError` is not checked: `rescue` takes the checked exceptions",
+        "23:87: `ThreadError` is not checked: `rescue` takes the checked exceptions",
         "50:6: `SystemCallError` can be raised: add `raises SystemCallError` to `kept`",
         "57:4: `SystemCallError` can be raised: add `raises SystemCallError` to `undeclared`",
         "57:4: `IOError` can be raised: add `raises IOError` to `undeclared`"
@@ -1541,21 +1541,21 @@ class TypeCheckerTest < Minitest::Test
 
   # A class of exceptions is checked unless it is marked `unchecked`, and the mark is of the class, not of those that
   # inherit it: a class of the program or of a library that inherits `RuntimeError` is checked, as `Psych::Exception`
-  # of `YAML.safe_load`, and one of the program marked `unchecked` stops the program, as the classes of the core that
+  # of `YAML.safe_load`, and one of the program marked `unchecked` is not checked, as the classes of the core that
   # a caller causes do. `raises` and `rescue` name the checked classes, and a value of a class that is not checked can
   # be one of a class that inherits it and is, which `raise` raises.
   def test_unchecked_classes
     assert_errors(
       [
-        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program",
+        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked",
         "23:4: `ConfigError` can be raised: add `raises ConfigError` to `config`",
-        "37:11: `Bug` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "37:11: `Bug` is not checked: `rescue` takes the checked exceptions",
         "42:4: `ConfigError` can be raised: add `raises ConfigError` to `relay`",
         "42:4: `Psych::Exception` can be raised: add `raises Psych::Exception` to `relay`",
         "42:4: `Strict` can be raised: add `raises Strict` to `relay`",
-        "27:11: `RuntimeError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
-        "27:25: `Bug` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
-        "27:30: `KeyError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue"
+        "27:11: `RuntimeError` is not checked: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:25: `Bug` is not checked: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:30: `KeyError` is not checked: `raises` declares the checked exceptions, which a caller can rescue"
       ],
       <<~PARFE
       unchecked class Halt < Exception
@@ -16236,7 +16236,7 @@ class TypeCheckerTest < Minitest::Test
         "99:6: cannot prove `counter.count = 1`",
         "109:6: cannot prove `false`",
         "121:6: cannot prove `counter.count = 1`",
-        "131:11: `Invalid` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "131:11: `Invalid` is not checked: `rescue` takes the checked exceptions",
         "132:6: cannot prove `counter.count = 1`",
         "145:6: cannot prove `counter.count = 1`",
         "155:6: cannot prove `false`"

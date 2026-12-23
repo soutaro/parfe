@@ -435,7 +435,7 @@ extern
       ensures size = 0 ⇒ result = nil
     pure def last(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.last(count)
-    # It raises `IndexError`, which stops the program, of an index out of the array
+    # It raises `IndexError`, which no `rescue` takes, of an index out of the array
     pure def fetch(index :: Integer) → T
       ensures -size ≤ index < size
       ensures 0 ≤ index < size ⇒ result = elements[index]
@@ -1010,7 +1010,7 @@ extern
   # The classes of the exceptions of the core are all declared here, and one that is not, as a class of a later Ruby, is
   # as the nearest of its ancestors that is. The exceptions that a caller causes, which the core raises where no
   # contract says, as `IndexError` of `fetch` and `RuntimeError` of a hash that changes while `each` runs, are not
-  # checked, and stop the program: each class of them is marked `unchecked`, as the mark is not of the classes that
+  # checked, and no `rescue` takes them: each class of them is marked `unchecked`, as the mark is not of the classes that
   # inherit it. `IOError` and `SystemCallError` are checked, and the methods that raise them declare them.
   class StandardError < Exception
   end
@@ -1373,7 +1373,7 @@ extern
   class Ractor
     # A port, `new Ractor::Port⟨T⟩()`, takes messages of `T`, which are copies of the objects that are not shareable,
     # as the variables that `ractor` lists are. The Ractor that creates it receives them: `receive` waits for one, and
-    # so `diverges`, and raises `Ractor::Error`, which stops the program, in another Ractor. A message to a port whose
+    # so `diverges`, and raises `Ractor::Error`, which is not checked, in another Ractor. A message to a port whose
     # Ractor has ended raises `Ractor::ClosedError`. Neither changes what the proofs read, so they are `pure`, and the
     # body of `ractor` sends messages to a port that it lists.
     class Port⟨T⟩
