@@ -1718,7 +1718,9 @@ module Parfe
           current = typed.locals
           typed.type
         end
-        new Typed(type: new Types::Tuple(types: types), locals: current)
+        # A value of the type of the tuple, which is not nil where the place takes nil
+        let ty = new Types::Tuple(types: types)
+        new Typed(type: ty, locals: current, value: SMT.named(@values.fresh("tuple", ty)))
       end
 
       # The type of an element of a literal without an expected type: an object of the representation is only read

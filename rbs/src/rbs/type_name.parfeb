@@ -1,0 +1,69 @@
+module RBS
+  class TypeName
+    def self.[](namespace, name)
+      new TypeName(namespace: namespace, name: name, kind: kind_of(name))
+    end
+
+    private pure def self.kind_of(name :: Symbol) → name_kind
+      if name.match?(/\A[a-z]/)
+        :alias
+      elsif name.match?(/\A_/)
+        :interface
+      else
+        :class
+      end
+    end
+
+    def self.parse(string)
+      let names = string.delete_prefix("::").split("::").map(&:to_sym)
+      let name = names.last || raise("A type name has a name")
+      TypeName[Namespace[names.take(names.size - 1), string.start_with?("::")], name]
+    end
+
+    def class?
+      kind == :class
+    end
+
+    def interface?
+      kind == :interface
+    end
+
+    def alias?
+      kind == :alias
+    end
+
+    def absolute?
+      namespace.absolute
+    end
+
+    def absolute!
+      new TypeName(namespace: namespace.absolute!, name: name, kind: kind)
+    end
+
+    def relative!
+      new TypeName(namespace: namespace.relative!, name: name, kind: kind)
+    end
+
+    def to_namespace
+      namespace.append(name)
+    end
+
+    def with_prefix(outer)
+      return self if absolute?
+      new TypeName(namespace: outer + namespace, name: name, kind: kind)
+    end
+
+    def +(other)
+      return other if other.absolute?
+      new TypeName(namespace: to_namespace + other.namespace, name: other.name, kind: other.kind)
+    end
+
+    def split
+      namespace.path + [name]
+    end
+
+    def to_s
+      "#{namespace}#{name}"
+    end
+  end
+end

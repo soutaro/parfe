@@ -2569,8 +2569,8 @@ module Parfe
       end
 
       # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
-      # in the queries, and nil where `check_decreases` reports an error of them: of a group whose measures do not have
-      # as many of them, and of terms that call a measure of the group
+      # in the queries, and nil where one of them is not an integer, and where `check_decreases` reports an error of
+      # them: of a group whose measures do not have as many of them, and of terms that call a measure of the group
       private def recursive_decreases(definition :: MeasureDefinition, variables :: view Hash⟨Symbol, Bound⟩, state :: Locals) → fresh Array⟨SMT::term⟩ | nil
         modifies self
         let decreasing = definition.node.decreases
@@ -2582,7 +2582,8 @@ module Parfe
           return nil
         end
         let context = new TypeContext(scopes: definition.scopes, variables: [])
-        decreases_numbers(definition, new SpecScope(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}, called: true))
+        let terms = decreases_terms(decreasing.terms, new SpecScope(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}, called: true), "a measure")
+        terms && terms.all? { |ordered| ordered.kind == :integer } ? terms.map { |ordered| ordered.term } : nil
       end
 
       # Whether `decreases` of a measure has as many terms as the other one
@@ -2590,9 +2591,9 @@ module Parfe
         clause ? clause.terms.size == other.terms.size : false
       end
 
-      # That the terms of `decreases` of the measure, which are integers, decrease at each call of a measure of its
-      # group in its term, in their order: a term is not negative and decreases, after the terms before it that are
-      # the same. The measures of a group have as many terms.
+      # That the terms of `decreases` of the measure, which `Ordered` orders, decrease at each call of a measure of its
+      # group in its term, in their order: a term decreases, after the terms before it that are the same. The measures
+      # of a group have as many terms.
       private def check_decreases(definition :: MeasureDefinition, group :: frozen Array⟨MeasureDefinition⟩, variables :: view Hash⟨Symbol, Bound⟩) → void
         modifies self
         let node = definition.node
@@ -2600,7 +2601,7 @@ module Parfe
         unless decreasing
           let others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
           let through = others.empty? ? "" : " through #{others.join(", ")}"
-          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
           return
         end
         if group.any? { |member| !member.node.decreases.nil? && !same_count?(member.node.decreases, decreasing) }
@@ -2618,7 +2619,7 @@ module Parfe
         let state = Locals.empty(@values)
         let context = new TypeContext(scopes: definition.scopes, variables: [])
         let scope = new SpecScope(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {})
-        let caller = decreases_numbers(definition, scope)
+        let caller = decreases_terms(decreasing.terms, scope, "a measure")
         unless caller
           return
         end
@@ -2630,7 +2631,7 @@ module Parfe
       end
 
       # That `decreases` decreases at the call of the site
-      private def check_site(definition :: MeasureDefinition, site :: MeasureCalls::Site, scope :: SpecScope, caller :: view Array⟨SMT::term⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩) → void
+      private def check_site(definition :: MeasureDefinition, site :: MeasureCalls::Site, scope :: SpecScope, caller :: view Array⟨Ordered⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩) → void
         modifies self
         let callee = site.callee
         let text = site.node.location.text
@@ -2643,22 +2644,26 @@ module Parfe
           return
         end
         var current = scope
-        let scopes = [scope].dup
-        site.lets.each do |let_binding|
-          let bound = value(let_binding.value, current, new Shared::Table⟨frozen String, SMT::term⟩())
-          unless bound
-            return
-          end
-          current = current.with(variables: current.variables.merge({ let_binding.name => bound }))
-          scopes << current
-        end
         let facts = new Array⟨SMT::term⟩()
-        site.conditions.each do |condition|
-          let term = formula(condition.formula, scopes.fetch(condition.lets), new Shared::Table⟨frozen String, SMT::term⟩())
-          unless term
-            return
+        # A condition is of the scope with the `let`s before it, and narrows what is written after it, as the term does
+        (0..site.lets.size).each do |count|
+          let let_binding = count > 0 ? site.lets.fetch(count - 1) : nil
+          if let_binding
+            let bound = value(let_binding.value, current, new Shared::Table⟨frozen String, SMT::term⟩())
+            unless bound
+              return
+            end
+            current = current.with(variables: current.variables.merge({ let_binding.name => bound }))
           end
-          facts << (condition.holds ? term : SMT.negation(term))
+          site.conditions.each do |condition|
+            next unless condition.lets == count
+            let term = formula(condition.formula, current, new Shared::Table⟨frozen String, SMT::term⟩())
+            unless term
+              return
+            end
+            facts << (condition.holds ? term : SMT.negation(term))
+            current = narrow(condition.formula, condition.holds, current, new Shared::Table⟨frozen String, SMT::term⟩())
+          end
         end
         let site_node = site.node
         let arguments = site_node.is_a?(AST::Spec::Call) ? site_node.arguments : ([] :: frozen Array⟨AST::Spec::node⟩)
@@ -2675,12 +2680,18 @@ module Parfe
           variables[parameter.name] = new Bound(term: bound.term, type: @definitions.resolve(parameter.type, context))
         end
         let called_scope = new SpecScope(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}, called: true)
-        let called = integer_terms(callee_decreases.terms, called_scope, "a measure")
+        let called = decreases_terms(callee_decreases.terms, called_scope, "a measure")
         let own_decreases = definition.node.decreases
         unless called && own_decreases
           return
         end
         let terms = own_decreases.terms.map { |term| term.location.text }.join(", ")
+        let goal = decreasing(called, caller)
+        unless goal
+          let other = callee_decreases.terms.map { |term| term.location.text }.join(", ")
+          error("`decreases #{terms}` of `#{definition.node.name}` and `decreases #{other}` of `#{callee.node.name}` have terms of different kinds, at the call `#{text}`", site.node.location)
+          return
+        end
         let message = "`decreases #{terms}` of `#{definition.node.name}` does not decrease at the call `#{text}`"
         # What a call of the group is, which is what the measure is where the calls end, is not known here: the calls
         # before this one, in its conditions and its arguments, are of the values that they are of, which are of the
@@ -2688,51 +2699,14 @@ module Parfe
         let group = @measure_calls.group(definition)
         let functions = group ? recursive_functions(group, scope.state) : nil
         @ending = functions ? functions.values : []
-        let proved = prove(facts, smaller(called, caller), labels)
+        let proved = prove(facts, goal, labels)
         @ending = []
         report(proved, message, site.node.location, labels)
       end
 
-      # The numbers of the terms of `decreases` of the measure, or nil where it has none or they have an error
-      private def decreases_numbers(definition :: MeasureDefinition, scope :: SpecScope) → fresh Array⟨SMT::term⟩?
-        modifies self
-        let clause = definition.node.decreases
-        clause ? integer_terms(clause.terms, scope, "a measure") : nil
-      end
-
-      # The numbers of the terms of `decreases` of a measure, a lemma, or a method, which are integers. `labels` takes
-      # the texts of the values that they read.
-      def integer_terms(terms :: frozen Array⟨AST::Spec::node⟩, scope :: SpecScope, kind :: view String, labels = new Shared::Table⟨frozen String, SMT::term⟩() :: Shared::Table⟨frozen String, SMT::term⟩) → fresh Array⟨SMT::term⟩?
-        modifies self
-        let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
-        let numbers = new Array⟨SMT::term⟩()
-        terms.each do |term|
-          let bound = value(term, scope, labels)
-          unless bound
-            return nil
-          end
-          unless @subtyping.subtype?(bound.type, integer)
-            error("`decreases` of #{kind} takes integers, and `#{term.location.text}` is `#{bound.type}`", term.location)
-            return nil
-          end
-          numbers << SMT.number_of(bound.term)
-        end
-        numbers
-      end
-
-      # That the numbers of `decreases` of a call are smaller than those where it is made: one of them is smaller and
-      # the one of the caller is not negative, after those that are the same
-      pure def smaller(called :: view Array⟨SMT::term⟩, caller :: view Array⟨SMT::term⟩) → SMT::term
-        let alternatives = (0...caller.size).map do |index|
-          let same = (0...index).map { |before| SMT.equality(called.fetch(before), caller.fetch(before)) }
-          SMT.conjunction(same + [SMT.apply("<=", [SMT.number(0), caller.fetch(index)]), SMT.apply("<", [called.fetch(index), caller.fetch(index)])])
-        end
-        SMT.disjunction(alternatives)
-      end
-
-      # --- Terms of `decreases` of methods
+      # --- Terms of `decreases`
       #
-      # A term of `decreases` of a method is an integer, which is smaller where it is smaller and is not negative where
+      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is smaller and is not negative where
       # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
       # value of a `data` or a frozen array of them, which is smaller where it is the value of a field of it, or an
       # element of a frozen array, as a value of a `data` is made after the values of its fields, and an array is
@@ -2745,8 +2719,8 @@ module Parfe
       data Ordered(kind :: :data | :integer | :set, term :: SMT::term)
       end
 
-      # The terms of `decreases` of a method, or nil after reporting an error. `labels` takes the texts of the values
-      # that they read.
+      # The terms of `decreases` of the `kind`, as "a method", or nil after reporting an error. `labels` takes the texts
+      # of the values that they read.
       def decreases_terms(terms :: frozen Array⟨AST::Spec::node⟩, scope :: SpecScope, kind :: view String, labels = new Shared::Table⟨frozen String, SMT::term⟩() :: Shared::Table⟨frozen String, SMT::term⟩) → fresh Array⟨Ordered⟩ | nil
         modifies self
         let integer = new Types::ClassInstance(name: [:Integer], arguments: [])
@@ -3465,12 +3439,12 @@ module Parfe
       # in a proof, where a call of a lemma that calls it, directly or through others, is the hypothesis of an
       # induction, whose `decreases` decreases.
 
-      # A lemma whose proof is being checked, with the names of the lemmas of its group and the numbers of its
+      # A lemma whose proof is being checked, with the names of the lemmas of its group and the terms of its
       # `decreases`, of which the calls of the group are smaller, or the `Derivation` of its `decreases`
       data Proving(
         definition :: LemmaDefinition,
         group :: frozen Array⟨frozen Array⟨Symbol⟩⟩,
-        numbers :: frozen Array⟨SMT::term⟩ | nil,
+        terms :: frozen Array⟨Ordered⟩ | nil,
         derivation = nil :: Derivation?
       )
       end
@@ -3493,14 +3467,14 @@ module Parfe
       end
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
-      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
+      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the terms of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
       data Stated(
         definition :: LemmaDefinition,
         refined :: frozen Array⟨[AST::Spec::node, Types::ty, SMT::term]⟩,
         requires :: frozen Array⟨[AST::RequiresNode, SMT::term]⟩,
         ensures :: frozen Array⟨SMT::term⟩,
-        numbers :: frozen Array⟨SMT::term⟩ | nil,
+        terms :: frozen Array⟨Ordered⟩ | nil,
         derivation = nil :: Derivation?
       )
       end
@@ -3576,7 +3550,7 @@ module Parfe
         end
       end
 
-      # The lemma as its proof is checked, with the numbers of its `decreases` where it calls itself, or the derivation
+      # The lemma as its proof is checked, with the terms of its `decreases` where it calls itself, or the derivation
       # that the facts, its preconditions, show
       private def lemma_proving(definition :: LemmaDefinition, scope :: SpecScope, facts :: view Array⟨SMT::term⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩, group :: frozen Array⟨frozen Array⟨Symbol⟩⟩ | nil) → Proving?
         modifies self
@@ -3595,18 +3569,18 @@ module Parfe
         unless decreasing
           let others = group.reject { |member| member == definition.name }.map { |member| "`#{member.fetch(-1)}`" }
           let through = others.empty? ? "" : " through #{others.join(", ")}"
-          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
-          return new Proving(definition: definition, group: group, numbers: nil)
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
+          return new Proving(definition: definition, group: group, terms: nil)
         end
         let least_predicate = derivation_predicate(decreasing, definition)
         unless least_predicate
-          let numbers = integer_terms(decreasing.terms, scope, "a lemma")
-          return new Proving(definition: definition, group: group, numbers: numbers)
+          let terms = decreases_terms(decreasing.terms, scope, "a lemma")
+          return new Proving(definition: definition, group: group, terms: terms)
         end
         let call = decreasing.terms.fetch(0)
         unless @measure_calls.group(least_predicate)
-          error("`#{least_predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers", call.location)
-          return new Proving(definition: definition, group: group, numbers: nil)
+          error("`#{least_predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers, sets, or values of `data`", call.location)
+          return new Proving(definition: definition, group: group, terms: nil)
         end
         let arguments = derivation_arguments(least_predicate, call, scope, labels)
         let function = least_function?(least_predicate)
@@ -3616,13 +3590,13 @@ module Parfe
           holds = function ? bound && SMT.negation(SMT.equality(bound.term, nil_value)) : formula(call, scope, labels)
         end
         unless holds
-          return new Proving(definition: definition, group: group, numbers: nil)
+          return new Proving(definition: definition, group: group, terms: nil)
         end
         let text = call.location.text.gsub(/\s+/, " ")
         let shown = function ? "that `#{text}` has a value" : "`#{text}`"
         report(prove(facts, holds, labels), "the preconditions of `#{node.name}` do not show #{shown}, whose derivation `decreases` is", call.location, labels)
         let height = SMT.number_of(fresh("height", new Types::ClassInstance(name: [:Integer], arguments: [])))
-        new Proving(definition: definition, group: group, numbers: nil, derivation: new Derivation(predicate: least_predicate, arguments: arguments, height: height))
+        new Proving(definition: definition, group: group, terms: nil, derivation: new Derivation(predicate: least_predicate, arguments: arguments, height: height))
       end
 
       # The least predicate of `decreases means(n, t)` of a lemma, whose derivations the lemma is proved by induction
@@ -3977,13 +3951,15 @@ module Parfe
         if proving && proving.group.include?(stated.definition.name) && (proving.derivation || stated.derivation)
           smaller_derivation(proving, stated, call, location, facts, scope, labels)
         elsif proving && proving.group.include?(stated.definition.name)
-          let caller = proving.numbers
-          let called = stated.numbers
-          if caller && called && caller.size == called.size
+          let caller = proving.terms
+          let called = stated.terms
+          let goal = caller && called ? decreasing(called, caller) : nil
+          if goal
             let message = "`decreases #{decreases_text(proving.definition)}` of `#{proving.definition.node.name}` does not decrease at `by #{call.location.text}`"
-            report(prove(facts, smaller(called, caller), labels), message, location, labels)
+            report(prove(facts, goal, labels), message, location, labels)
           elsif caller && called
-            error("the lemmas that call each other have as many terms in `decreases`", location)
+            let differ = caller.size == called.size ? "terms of the same kinds" : "as many terms"
+            error("the lemmas that call each other have #{differ} in `decreases`", location)
           end
         end
         stated.ensures
@@ -4058,7 +4034,7 @@ module Parfe
         let called = new SpecScope(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}, called: true)
         let preconditions = new Array⟨[AST::RequiresNode, SMT::term]⟩()
         let postconditions = new Array⟨SMT::term⟩()
-        var numbers = nil :: frozen Array⟨SMT::term⟩ | nil
+        var terms = nil :: frozen Array⟨Ordered⟩ | nil
         var derivation = nil :: Derivation?
         node.contract.each do |clause|
           case clause
@@ -4080,13 +4056,13 @@ module Parfe
               if derived && derivation.nil?
                 derivation = new Derivation(predicate: least_predicate, arguments: derived, height: nil)
               end
-            elsif numbers.nil?
-              let found = integer_terms(clause.terms, called, "a lemma")
-              numbers = found ? found.freeze : nil
+            elsif terms.nil?
+              let found = decreases_terms(clause.terms, called, "a lemma")
+              terms = found ? found.freeze : nil
             end
           end
         end
-        new Stated(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, numbers: numbers, derivation: derivation)
+        new Stated(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, terms: terms, derivation: derivation)
       end
 
       # --- Methods with formulas

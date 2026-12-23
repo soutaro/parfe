@@ -2569,8 +2569,8 @@ module Parfe
       end
 
       # The numbers of the terms of `decreases` of a measure of a group in the state, with the names of its parameters
-      # in the queries, and nil where `check_decreases` reports an error of them: of a group whose measures do not have
-      # as many of them, and of terms that call a measure of the group
+      # in the queries, and nil where one of them is not an integer, and where `check_decreases` reports an error of
+      # them: of a group whose measures do not have as many of them, and of terms that call a measure of the group
       private def recursive_decreases(definition, variables, state)
 
         decreasing = definition.node.decreases
@@ -2582,7 +2582,8 @@ module Parfe
           return nil
         end
         context = ::Parfe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze)
-        decreases_numbers(definition, ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true))
+        terms = decreases_terms(decreasing.terms, ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true), "a measure".freeze)
+        terms && terms.all? { |ordered| ordered.kind == :integer } ? terms.map { |ordered| ordered.term } : nil
       end
 
       # Whether `decreases` of a measure has as many terms as the other one
@@ -2590,9 +2591,9 @@ module Parfe
         clause ? clause.terms.size == other.terms.size : false
       end
 
-      # That the terms of `decreases` of the measure, which are integers, decrease at each call of a measure of its
-      # group in its term, in their order: a term is not negative and decreases, after the terms before it that are
-      # the same. The measures of a group have as many terms.
+      # That the terms of `decreases` of the measure, which `Ordered` orders, decrease at each call of a measure of its
+      # group in its term, in their order: a term decreases, after the terms before it that are the same. The measures
+      # of a group have as many terms.
       private def check_decreases(definition, group, variables); group.freeze
 
         node = definition.node
@@ -2600,7 +2601,7 @@ module Parfe
         unless decreasing
           others = group.reject { |member| member.name == definition.name }.map { |member| "`#{member.node.name}`" }
           through = others.empty? ? "".freeze : " through #{others.join(", ".freeze)}"
-          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
           return
         end
         if group.any? { |member| !member.node.decreases.nil? && !same_count?(member.node.decreases, decreasing) }
@@ -2618,7 +2619,7 @@ module Parfe
         state = ::Parfe::TypeChecker::Locals.empty(@values)
         context = ::Parfe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze)
         scope = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: state, post: nil, result: nil, type_context: context, narrowed: {}.freeze)
-        caller = decreases_numbers(definition, scope)
+        caller = decreases_terms(decreasing.terms, scope, "a measure".freeze)
         unless caller
           return
         end
@@ -2643,22 +2644,26 @@ module Parfe
           return
         end
         current = scope
-        scopes = [scope].freeze.dup
-        site.lets.each do |let_binding|
-          bound = value(let_binding.value, current, ::Parfe::Shared::Table.new())
-          unless bound
-            return
-          end
-          current = current.with(variables: current.variables.merge({ let_binding.name => bound }.freeze))
-          scopes << current
-        end
         facts = ::Array.new()
-        site.conditions.each do |condition|
-          term = formula(condition.formula, scopes.fetch(condition.lets), ::Parfe::Shared::Table.new())
-          unless term
-            return
+        # A condition is of the scope with the `let`s before it, and narrows what is written after it, as the term does
+        (0..site.lets.size).each do |count|
+          let_binding = count > 0 ? site.lets.fetch(count - 1) : nil
+          if let_binding
+            bound = value(let_binding.value, current, ::Parfe::Shared::Table.new())
+            unless bound
+              return
+            end
+            current = current.with(variables: current.variables.merge({ let_binding.name => bound }.freeze))
           end
-          facts << (condition.holds ? term : ::Parfe::TypeChecker::SMT.negation(term))
+          site.conditions.each do |condition|
+            next unless condition.lets == count
+            term = formula(condition.formula, current, ::Parfe::Shared::Table.new())
+            unless term
+              return
+            end
+            facts << (condition.holds ? term : ::Parfe::TypeChecker::SMT.negation(term))
+            current = narrow(condition.formula, condition.holds, current, ::Parfe::Shared::Table.new())
+          end
         end
         site_node = site.node
         arguments = site_node.is_a?(::Parfe::AST::Spec::Call) ? site_node.arguments : ([].freeze)
@@ -2675,12 +2680,18 @@ module Parfe
           variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: bound.term, type: @definitions.resolve(parameter.type, context))
         end
         called_scope = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true)
-        called = integer_terms(callee_decreases.terms, called_scope, "a measure".freeze)
+        called = decreases_terms(callee_decreases.terms, called_scope, "a measure".freeze)
         own_decreases = definition.node.decreases
         unless called && own_decreases
           return
         end
         terms = own_decreases.terms.map { |term| term.location.text }.join(", ".freeze)
+        goal = decreasing(called, caller)
+        unless goal
+          other = callee_decreases.terms.map { |term| term.location.text }.join(", ".freeze)
+          error("`decreases #{terms}` of `#{definition.node.name}` and `decreases #{other}` of `#{callee.node.name}` have terms of different kinds, at the call `#{text}`", site.node.location)
+          return
+        end
         message = "`decreases #{terms}` of `#{definition.node.name}` does not decrease at the call `#{text}`"
         # What a call of the group is, which is what the measure is where the calls end, is not known here: the calls
         # before this one, in its conditions and its arguments, are of the values that they are of, which are of the
@@ -2688,51 +2699,14 @@ module Parfe
         group = @measure_calls.group(definition)
         functions = group ? recursive_functions(group, scope.state) : nil
         @ending = (functions ? functions.values : [].freeze).freeze
-        proved = prove(facts, smaller(called, caller), labels)
+        proved = prove(facts, goal, labels)
         @ending = [].freeze
         report(proved, message, site.node.location, labels)
       end
 
-      # The numbers of the terms of `decreases` of the measure, or nil where it has none or they have an error
-      private def decreases_numbers(definition, scope)
-
-        clause = definition.node.decreases
-        clause ? integer_terms(clause.terms, scope, "a measure".freeze) : nil
-      end
-
-      # The numbers of the terms of `decreases` of a measure, a lemma, or a method, which are integers. `labels` takes
-      # the texts of the values that they read.
-      def integer_terms(terms, scope, kind, labels = ::Parfe::Shared::Table.new()); terms.freeze
-
-        integer = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
-        numbers = ::Array.new()
-        terms.each do |term|
-          bound = value(term, scope, labels)
-          unless bound
-            return nil
-          end
-          unless @subtyping.subtype?(bound.type, integer)
-            error("`decreases` of #{kind} takes integers, and `#{term.location.text}` is `#{bound.type}`", term.location)
-            return nil
-          end
-          numbers << ::Parfe::TypeChecker::SMT.number_of(bound.term)
-        end
-        numbers
-      end
-
-      # That the numbers of `decreases` of a call are smaller than those where it is made: one of them is smaller and
-      # the one of the caller is not negative, after those that are the same
-      def smaller(called, caller)
-        alternatives = (0...caller.size).map do |index|
-          same = (0...index).map { |before| ::Parfe::TypeChecker::SMT.equality(called.fetch(before), caller.fetch(before)) }
-          ::Parfe::TypeChecker::SMT.conjunction(same + [::Parfe::TypeChecker::SMT.apply("<=".freeze, [::Parfe::TypeChecker::SMT.number(0), caller.fetch(index)].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [called.fetch(index), caller.fetch(index)].freeze)].freeze)
-        end
-        ::Parfe::TypeChecker::SMT.disjunction(alternatives)
-      end
-
-      # --- Terms of `decreases` of methods
+      # --- Terms of `decreases`
       #
-      # A term of `decreases` of a method is an integer, which is smaller where it is smaller and is not negative where
+      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is smaller and is not negative where
       # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
       # value of a `data` or a frozen array of them, which is smaller where it is the value of a field of it, or an
       # element of a frozen array, as a value of a `data` is made after the values of its fields, and an array is
@@ -2745,8 +2719,8 @@ module Parfe
       ::Parfe::TypeChecker::Verifier::Ordered = ::Data.define(:kind, :term); class ::Parfe::TypeChecker::Verifier::Ordered
       end
 
-      # The terms of `decreases` of a method, or nil after reporting an error. `labels` takes the texts of the values
-      # that they read.
+      # The terms of `decreases` of the `kind`, as "a method", or nil after reporting an error. `labels` takes the texts
+      # of the values that they read.
       def decreases_terms(terms, scope, kind, labels = ::Parfe::Shared::Table.new()); terms.freeze
 
         integer = ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)
@@ -3465,9 +3439,9 @@ module Parfe
       # in a proof, where a call of a lemma that calls it, directly or through others, is the hypothesis of an
       # induction, whose `decreases` decreases.
 
-      # A lemma whose proof is being checked, with the names of the lemmas of its group and the numbers of its
+      # A lemma whose proof is being checked, with the names of the lemmas of its group and the terms of its
       # `decreases`, of which the calls of the group are smaller, or the `Derivation` of its `decreases`
-      ::Parfe::TypeChecker::Verifier::Proving = ::Data.define(:definition, :group, :numbers, :derivation); class ::Parfe::TypeChecker::Verifier::Proving; def initialize(definition:, group:, numbers: nil, derivation: nil) = super(definition: definition, group: group.freeze, numbers: numbers.freeze, derivation: derivation)
+      ::Parfe::TypeChecker::Verifier::Proving = ::Data.define(:definition, :group, :terms, :derivation); class ::Parfe::TypeChecker::Verifier::Proving; def initialize(definition:, group:, terms: nil, derivation: nil) = super(definition: definition, group: group.freeze, terms: terms.freeze, derivation: derivation)
 
 
 
@@ -3493,9 +3467,9 @@ module Parfe
       end
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
-      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the numbers of
+      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the terms of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
-      ::Parfe::TypeChecker::Verifier::Stated = ::Data.define(:definition, :refined, :requires, :ensures, :numbers, :derivation); class ::Parfe::TypeChecker::Verifier::Stated; def initialize(definition:, refined:, requires:, ensures:, numbers: nil, derivation: nil) = super(definition: definition, refined: refined.freeze, requires: requires.freeze, ensures: ensures.freeze, numbers: numbers.freeze, derivation: derivation)
+      ::Parfe::TypeChecker::Verifier::Stated = ::Data.define(:definition, :refined, :requires, :ensures, :terms, :derivation); class ::Parfe::TypeChecker::Verifier::Stated; def initialize(definition:, refined:, requires:, ensures:, terms: nil, derivation: nil) = super(definition: definition, refined: refined.freeze, requires: requires.freeze, ensures: ensures.freeze, terms: terms.freeze, derivation: derivation)
 
 
 
@@ -3576,7 +3550,7 @@ module Parfe
         end
       end
 
-      # The lemma as its proof is checked, with the numbers of its `decreases` where it calls itself, or the derivation
+      # The lemma as its proof is checked, with the terms of its `decreases` where it calls itself, or the derivation
       # that the facts, its preconditions, show
       private def lemma_proving(definition, scope, facts, labels, group); group.freeze
 
@@ -3595,18 +3569,18 @@ module Parfe
         unless decreasing
           others = group.reject { |member| member == definition.name }.map { |member| "`#{member.fetch(-1)}`" }
           through = others.empty? ? "".freeze : " through #{others.join(", ".freeze)}"
-          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers that its calls make smaller", node.name_location)
-          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, numbers: nil)
+          error("`#{node.name}` calls itself#{through}: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller", node.name_location)
+          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, terms: nil)
         end
         least_predicate = derivation_predicate(decreasing, definition)
         unless least_predicate
-          numbers = integer_terms(decreasing.terms, scope, "a lemma".freeze)
-          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, numbers: numbers)
+          terms = decreases_terms(decreasing.terms, scope, "a lemma".freeze)
+          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, terms: terms)
         end
         call = decreasing.terms.fetch(0)
         unless @measure_calls.group(least_predicate)
-          error("`#{least_predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers", call.location)
-          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, numbers: nil)
+          error("`#{least_predicate.node.name}` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers, sets, or values of `data`", call.location)
+          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, terms: nil)
         end
         arguments = derivation_arguments(least_predicate, call, scope, labels)
         function = least_function?(least_predicate)
@@ -3616,13 +3590,13 @@ module Parfe
           holds = function ? bound && ::Parfe::TypeChecker::SMT.negation(::Parfe::TypeChecker::SMT.equality(bound.term, nil_value)) : formula(call, scope, labels)
         end
         unless holds
-          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, numbers: nil)
+          return ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, terms: nil)
         end
         text = call.location.text.gsub(/\s+/, " ".freeze)
         shown = function ? "that `#{text}` has a value" : "`#{text}`"
         report(prove(facts, holds, labels), "the preconditions of `#{node.name}` do not show #{shown}, whose derivation `decreases` is", call.location, labels)
         height = ::Parfe::TypeChecker::SMT.number_of(fresh("height".freeze, ::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Integer].freeze, arguments: [].freeze)))
-        ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, numbers: nil, derivation: ::Parfe::TypeChecker::Verifier::Derivation.new(predicate: least_predicate, arguments: arguments, height: height))
+        ::Parfe::TypeChecker::Verifier::Proving.new(definition: definition, group: group, terms: nil, derivation: ::Parfe::TypeChecker::Verifier::Derivation.new(predicate: least_predicate, arguments: arguments, height: height))
       end
 
       # The least predicate of `decreases means(n, t)` of a lemma, whose derivations the lemma is proved by induction
@@ -3977,13 +3951,15 @@ module Parfe
         if proving && proving.group.include?(stated.definition.name) && (proving.derivation || stated.derivation)
           smaller_derivation(proving, stated, call, location, facts, scope, labels)
         elsif proving && proving.group.include?(stated.definition.name)
-          caller = proving.numbers
-          called = stated.numbers
-          if caller && called && caller.size == called.size
+          caller = proving.terms
+          called = stated.terms
+          goal = caller && called ? decreasing(called, caller) : nil
+          if goal
             message = "`decreases #{decreases_text(proving.definition)}` of `#{proving.definition.node.name}` does not decrease at `by #{call.location.text}`"
-            report(prove(facts, smaller(called, caller), labels), message, location, labels)
+            report(prove(facts, goal, labels), message, location, labels)
           elsif caller && called
-            error("the lemmas that call each other have as many terms in `decreases`".freeze, location)
+            differ = caller.size == called.size ? "terms of the same kinds".freeze : "as many terms".freeze
+            error("the lemmas that call each other have #{differ} in `decreases`", location)
           end
         end
         stated.ensures
@@ -4058,7 +4034,7 @@ module Parfe
         called = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true)
         preconditions = ::Array.new()
         postconditions = ::Array.new()
-        numbers = (nil).freeze
+        terms = (nil).freeze
         derivation = nil
         node.contract.each do |clause|
           case clause
@@ -4080,13 +4056,13 @@ module Parfe
               if derived && derivation.nil?
                 derivation = ::Parfe::TypeChecker::Verifier::Derivation.new(predicate: least_predicate, arguments: derived, height: nil)
               end
-            elsif numbers.nil?
-              found = integer_terms(clause.terms, called, "a lemma".freeze)
-              numbers = found ? found.freeze : nil
+            elsif terms.nil?
+              found = decreases_terms(clause.terms, called, "a lemma".freeze)
+              terms = found ? found.freeze : nil
             end
           end
         end
-        ::Parfe::TypeChecker::Verifier::Stated.new(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, numbers: numbers, derivation: derivation)
+        ::Parfe::TypeChecker::Verifier::Stated.new(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, terms: terms, derivation: derivation)
       end
 
       # --- Methods with formulas

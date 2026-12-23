@@ -1718,7 +1718,9 @@ module Parfe
           current = typed.locals
           typed.type
         end
-        ::Parfe::TypeChecker::Typed.new(type: ::Parfe::TypeChecker::Types::Tuple.new(types: types), locals: current)
+        # A value of the type of the tuple, which is not nil where the place takes nil
+        ty = ::Parfe::TypeChecker::Types::Tuple.new(types: types)
+        ::Parfe::TypeChecker::Typed.new(type: ty, locals: current, value: ::Parfe::TypeChecker::SMT.named(@values.fresh("tuple".freeze, ty)))
       end
 
       # The type of an element of a literal without an expected type: an object of the representation is only read

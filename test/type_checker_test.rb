@@ -3881,6 +3881,28 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A tuple is not nil, where a method returns nil too
+  def test_tuples_are_not_nil
+    assert_errors(
+      ["11:4: the postcondition `result = nil` of `wrong` does not hold"],
+      <<~PARFE
+        class Halves
+          pure def split(n :: Integer) → [Integer, Integer] | nil
+            ensures result = nil ⇔ n < 0
+            return nil if n < 0
+            let half = n / 2
+            [half, n - half]
+          end
+
+          pure def wrong(n :: Integer) → [Integer, Integer] | nil
+            ensures result = nil
+            [n, n]
+          end
+        end
+      PARFE
+    )
+  end
+
   # A tuple and a record, which the Ruby freezes as literals, take only `pure` methods, and are given as a frozen array
   # and a frozen hash
   def test_tuples_and_records_are_frozen
@@ -5673,7 +5695,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "4:43: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
         "5:46: `symbol` is `Symbol`, and its term is `Integer`",
-        "6:10: `again` calls itself: write `decreases` with the integers that its calls make smaller",
+        "6:10: `again` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "7:46: `@x` is not declared in the class",
         "14:13: `twice` takes 1 argument",
         "15:19: `:a` is `:a`, and `x` of `twice` is `Integer`",
@@ -11125,8 +11147,8 @@ class TypeCheckerTest < Minitest::Test
   def test_measures_that_call_each_other
     assert_errors(
       [
-        "1:8: `even` calls itself through `odd`: write `decreases` with the integers that its calls make smaller",
-        "3:8: `odd` calls itself through `even`: write `decreases` with the integers that its calls make smaller"
+        "1:8: `even` calls itself through `odd`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "3:8: `odd` calls itself through `even`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ],
       <<~PARFE
         measure even(n :: Integer) → Integer ≜ odd(n)
@@ -11316,7 +11338,7 @@ class TypeCheckerTest < Minitest::Test
         "1:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
         "4:64: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
         "8:2: `same` does not call itself, and has no `decreases`",
-        "11:12: `decreases` of a measure takes integers, and `:a` is `:a`",
+        "11:12: `decreases` of a measure takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`",
         "13:64: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "17:2: the measures that call each other have as many terms in `decreases`",
         "20:2: the measures that call each other have as many terms in `decreases`",
@@ -11932,19 +11954,110 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # A measure and a lemma can walk the values of a `data`, of which those of the fields are smaller, as a method does
+  def test_measures_and_lemmas_that_decrease_values_of_data
+    assert_errors(
+      [
+        "41:4: `decreases t` of `swapped` does not decrease at the call `swapped(Pair(t.right, t.left))`",
+        "45:35: `decreases t` of `tall` and `decreases n` of `wide` have terms of different kinds, at the call `wide(t.left, 0)`",
+        "49:25: `decreases n` of `wide` and `decreases t` of `tall` have terms of different kinds, at the call `tall(t)`",
+        "55:2: `decreases t` of `itself` does not decrease at `by itself(t)`",
+        "61:2: the lemmas that call each other have terms of the same kinds in `decreases`",
+        "67:2: the lemmas that call each other have terms of the same kinds in `decreases`",
+        "73:2: `decreases s` of `grows` does not decrease at `by grows(s ∪ {1})`"
+      ],
+      <<~PARFE
+        type tree = Leaf | Pair
+
+        data Leaf(value :: Integer)
+        end
+
+        data Pair(left :: tree, right :: tree)
+        end
+
+        measure leaves(t :: tree) → seq⟨Integer⟩ ≜ if t is Pair then leaves(t.left) + leaves(t.right) else if t is Leaf then [t.value] else []
+          decreases t
+
+        measure sum(t :: tree) → Integer ≜ if t is Pair then sum(t.left) + sum(t.right) else if t is Leaf then t.value else 0
+          decreases t
+
+        lemma summed(t :: tree)
+          ensures   sum(t) = Σ x ∈ leaves(t). x
+          decreases t
+          if t is Pair
+            assert sum(t.left) = Σ x ∈ leaves(t.left). x by summed(t.left)
+            assert sum(t.right) = Σ x ∈ leaves(t.right). x by summed(t.right)
+            show sum(t) = Σ x ∈ leaves(t). x
+          else
+            show sum(t) = Σ x ∈ leaves(t). x
+          end
+        end
+
+        lemma taken(s :: set⟨Integer⟩, x :: Integer)
+          requires x ∈ s
+          ensures  s - {x} ≠ s
+          decreases s
+          if x + 1 ∈ s
+            assert (s - {x}) - {x + 1} ≠ s - {x} by taken(s - {x}, x + 1)
+            show s - {x} ≠ s
+          else
+            show s - {x} ≠ s
+          end
+        end
+
+        measure swapped(t :: tree) → Integer ≜
+          if t is Pair then
+            swapped(Pair(t.right, t.left)) else 0
+          decreases t
+
+        measure tall(t :: tree) → Integer ≜
+          if t is Pair then tall(t.left) + wide(t.left, 0) else 0
+          decreases t
+
+        measure wide(t :: tree, n :: Integer) → Integer ≜
+          if n ≤ 0 then 0 else tall(t)
+          decreases n
+
+        lemma itself(t :: tree)
+          ensures   sum(t) = 0
+          decreases t
+          show sum(t) = 0 by itself(t)
+        end
+
+        lemma of_tree(t :: tree, n :: Integer)
+          ensures   n = n
+          decreases t
+          show n = n by of_number(t, n)
+        end
+
+        lemma of_number(t :: tree, n :: Integer)
+          ensures   n = n
+          decreases n
+          show n = n by of_tree(t, n)
+        end
+
+        lemma grows(s :: set⟨Integer⟩)
+          ensures   s = s
+          decreases s
+          show s = s by grows(s ∪ {1})
+        end
+      PARFE
+    )
+  end
+
   # A lemma that calls itself, directly or through others, is proved by induction: `decreases` of each call is smaller
   def test_decreases_of_lemmas
     assert_errors(
       [
         "28:2: `none` does not call itself, and has no `decreases`",
-        "31:6: `again` calls itself: write `decreases` with the integers that its calls make smaller",
+        "31:6: `again` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "38:2: `decreases n` of `same` does not decrease at `by same(n)`, when n = 0",
         "44:4: `decreases n` of `negative` does not decrease at `by negative(n - 1)`, when n = -1",
         "60:2: the lemmas that call each other have as many terms in `decreases`",
         "65:2: the lemmas that call each other have as many terms in `decreases`",
         "70:2: a lemma has one `decreases`",
         "71:2: `decreases n` of `twice` does not decrease at `by twice(n - 1)`, when n = -1",
-        "75:12: `decreases` of a lemma takes integers, and `:a` is `:a`"
+        "75:12: `decreases` of a lemma takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`"
       ],
       <<~PARFE
         measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
@@ -14350,7 +14463,7 @@ class TypeCheckerTest < Minitest::Test
         "60:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
         "68:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
         "78:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
-        "114:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers"
+        "114:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers, sets, or values of `data`"
       ],
       <<~PARFE
         least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
