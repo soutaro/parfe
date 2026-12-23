@@ -1,0 +1,6 @@
+# The port of the rbs gem, whose files take the place of those of the gem
+spec:
+  source: spec
+body:
+  source: src
+  output: build

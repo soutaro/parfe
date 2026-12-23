@@ -1,0 +1,118 @@
+module RBS
+  class Namespace
+    lemma same(a, b)
+      decreases a
+      let outer = a.outer
+      let around = b.outer
+      if outer ≠ nil ∧ around ≠ nil
+        assert names(a) = names(outer) + [a.last] ∧ names(b) = names(around) + [b.last]
+        assert outer = around by same(outer, around)
+        show a = Namespace(outer, a.last, a.absolute) = Namespace(around, b.last, b.absolute) = b
+      else
+        show a = Namespace(nil, nil, a.absolute) = b
+      end
+    end
+
+    def self.[](path, absolute)
+      var namespace = new Namespace(outer: nil, last: nil, absolute: absolute)
+      var index = 0
+      while index < path.size
+        invariant 0 ≤ index ≤ path.size
+        invariant names(namespace) = path.elements.first(index) ∧ namespace.absolute = absolute
+        decreases path.size - index
+        namespace = namespace.append(path.fetch(index))
+        index += 1
+      end
+      namespace
+    end
+
+    def self.empty
+      new Namespace(outer: nil, last: nil, absolute: false)
+    end
+
+    def self.root
+      new Namespace(outer: nil, last: nil, absolute: true)
+    end
+
+    def self.parse(string)
+      if string.start_with?("::")
+        Namespace[string.split("::").drop(1).map(&:to_sym), true]
+      else
+        Namespace[string.split("::").map(&:to_sym), false]
+      end
+    end
+
+    def path
+      decreases self
+      let outer = self.outer
+      let last = self.last
+      return [] :: frozen Array⟨Symbol⟩ if outer == nil || last == nil
+      outer.path + [last]
+    end
+
+    def empty?
+      last == nil
+    end
+
+    def absolute?
+      absolute
+    end
+
+    def relative?
+      !absolute
+    end
+
+    def +(other)
+      decreases other
+      return other if other.absolute
+      let outer = other.outer
+      let last = other.last
+      return self if outer == nil || last == nil
+      (self + outer).append(last)
+    end
+
+    def append(component)
+      new Namespace(outer: self, last: component, absolute: absolute)
+    end
+
+    def parent
+      outer || raise("Parent with empty namespace")
+    end
+
+    def absolute!
+      Namespace[path, true]
+    end
+
+    def relative!
+      Namespace[path, false]
+    end
+
+    def split
+      let outer = self.outer
+      let last = self.last
+      return nil if outer == nil || last == nil
+      [outer, last]
+    end
+
+    def to_type_name
+      let outer = self.outer
+      let last = self.last
+      raise "The empty namespace has no type name" if outer == nil || last == nil
+      TypeName[outer, last]
+    end
+
+    def to_s
+      let prefix = absolute ? "::" : ""
+      return "#{prefix}" if empty?
+      "#{prefix}#{path.join("::")}::"
+    end
+
+    def ascend(&blk)
+      decreases self
+      yield self
+      let outer = self.outer
+      outer.ascend { |namespace| yield namespace } if outer
+      self
+    end
+  end
+end

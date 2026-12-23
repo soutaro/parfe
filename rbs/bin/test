@@ -1,0 +1,54 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs the tests of the rbs gem, of a checkout of ruby/rbs with its extension in `lib`, with the files of the gem and
+# then with those of the port in their place, and fails where the two do not give the same results:
+#
+#     ruby rbs/bin/test /path/to/ruby/rbs
+#
+# A test that fails with the files of the gem, as one that needs a gem that is not installed, is to fail in the same way
+# with those of the port.
+
+require "etc"
+require "open3"
+require "rbconfig"
+
+PORT = File.expand_path("../lib", __dir__)
+checkout = ARGV.fetch(0) { abort "usage: #{$PROGRAM_NAME} CHECKOUT_OF_RUBY_RBS" }
+abort "build the port first: parfe build rbs/parfe.yml" unless File.exist?(File.expand_path("../build/loader.rb", __dir__))
+
+Dir.chdir(checkout)
+# `test/stdlib` tests the signatures of the core, and not the gem
+files = Dir.glob("test/**/*_test.rb").reject { |file| file.start_with?("test/stdlib/") }.sort
+
+# The numbers of the tests and the names of those that fail, of each file, which runs in a process of its own
+run = lambda do |options|
+  queue = Queue.new(files).close
+  results = {}
+  Array.new(Etc.nprocessors) do
+    Thread.new do
+      while (file = queue.pop)
+        output, = Open3.capture2e(RbConfig.ruby, "-W0", *options, "-Ilib", "-Itest", file)
+        count = output[/^(\d+) tests, /, 1]
+        results[file] = [count ? count.to_i : output, output.scan(/^(?:Failure|Error): .*$/).sort]
+      end
+    end
+  end.each(&:join)
+  results
+end
+
+# The results are the same too where the files of the port are not those that the tests load
+where = 'require "rbs"; print RBS::Namespace.instance_method(:append).source_location.first'
+loaded, = Open3.capture2e(RbConfig.ruby, "-I#{PORT}", "-Ilib", "-e", where)
+abort "the port is not loaded: #{loaded}" unless loaded.start_with?(File.expand_path("../build", __dir__))
+
+gem = run.call([])
+port = run.call(["-I#{PORT}"])
+puts "#{gem.sum { |_, (count, _)| count.is_a?(Integer) ? count : 0 }} tests in #{files.size} files, #{gem.sum { |_, (_, failed)| failed.size }} fail with the files of the gem"
+different = files.reject { |file| gem[file] == port[file] }
+different.each do |file|
+  puts "#{file} is different with the port:"
+  puts "  the gem:  #{gem[file].inspect}", "  the port: #{port[file].inspect}"
+end
+puts "The port gives the same results" if different.empty?
+exit different.empty?

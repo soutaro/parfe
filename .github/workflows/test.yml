@@ -53,14 +53,40 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
-  # One check that passes when all the groups and the compile pass
+  # The tests of the rbs gem, whose results are the same with the files of the port in rbs/
+  rbs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ruby/rbs
+          ref: v4.4.0
+          path: tmp/rbs
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Build the port
+        run: bundle exec exe/parfe build rbs/parfe.yml
+      - name: Compile the extension of the gem
+        run: |
+          gem install json-schema
+          ruby extconf.rb
+          make -j4
+          cp rbs_extension.so ../../lib/
+        working-directory: tmp/rbs/ext/rbs_extension
+      - name: Run the tests of the gem
+        run: ruby rbs/bin/test tmp/rbs
+
+  # One check that passes when all the others pass
   test:
     runs-on: ubuntu-latest
-    needs: [group, compile]
+    needs: [group, compile, rbs]
     if: always()
     steps:
-      - name: All groups passed
-        run: test "$GROUP" = success && test "$COMPILE" = success
+      - name: All of them passed
+        run: test "$GROUP" = success && test "$COMPILE" = success && test "$RBS" = success
         env:
           GROUP: ${{ needs.group.result }}
           COMPILE: ${{ needs.compile.result }}
+          RBS: ${{ needs.rbs.result }}

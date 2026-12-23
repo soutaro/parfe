@@ -1,0 +1,58 @@
+module RBS
+  import Namespace::names
+
+  # The name of a class, a module, an interface, or a type alias, in a namespace. What it names is read from the first
+  # letter of the name: `Foo` is a class or a module, `_Each` an interface, and `foo` a type alias. `TypeName[]` reads
+  # it, and nothing else makes a type name.
+  data TypeName(namespace :: Namespace, name :: Symbol, kind :: name_kind)
+    pure def self.[](namespace :: Namespace, name :: Symbol) → TypeName
+      ensures result.namespace = namespace ∧ result.name = name
+
+    # A string without a name stops the program
+    pure def self.parse(string :: view String) → TypeName
+
+    pure def class? → bool ≜ kind = :class
+
+    pure def interface? → bool ≜ kind = :interface
+
+    pure def alias? → bool ≜ kind = :alias
+
+    pure def absolute? → bool ≜ namespace.absolute
+
+    pure def absolute! → TypeName
+      ensures result = TypeName(result.namespace, name, kind)
+      ensures names(result.namespace) = names(namespace) ∧ result.absolute?
+
+    pure def relative! → TypeName
+      ensures result = TypeName(result.namespace, name, kind)
+      ensures names(result.namespace) = names(namespace) ∧ ¬result.absolute?
+
+    # The namespace of what the class or the module has
+    pure def to_namespace → Namespace
+      ensures result = Namespace(namespace, name, namespace.absolute)
+
+    # The name in the namespace `outer`, or itself where it is absolute
+    pure def with_prefix(outer :: Namespace) → TypeName
+      ensures result = TypeName(result.namespace, name, kind)
+      ensures absolute? ⇒ result = self
+      ensures ¬absolute? ⇒
+        names(result.namespace) = names(outer) + names(namespace) ∧
+          result.absolute? = outer.absolute
+
+    # The other name in the class or the module, or itself where it is absolute
+    pure def +(other :: TypeName) → TypeName
+      ensures result = TypeName(result.namespace, other.name, other.kind)
+      ensures other.absolute? ⇒ result = other
+      ensures ¬other.absolute? ⇒
+        names(result.namespace) = names(namespace) + [name] + names(other.namespace) ∧
+          result.absolute? = absolute?
+
+    # The names of the namespace, and the name
+    pure def split → fresh Array⟨Symbol⟩
+      ensures result.elements = names(namespace) + [name]
+
+    override pure def to_s → fresh String
+  end
+
+  type name_kind = :class | :interface | :alias
+end
