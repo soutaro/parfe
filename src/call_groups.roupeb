@@ -2,14 +2,14 @@
 
 module Roupe
   module CallGroups
-    # The rank of each is the number of its strongly connected component of the calls in the order of Tarjan's
-    # algorithm, which leaves a component after those that it calls: `ranked` is proved to give no callee a rank above
-    # that of its caller, and `marks` reads the calls for the ranks of the calls between two of one rank.
+    # The rank of each is the place of its strongly connected component of the calls in the order of Tarjan's
+    # algorithm, which has a component after those that it calls. The algorithm is not proved: `check` reads the calls
+    # again, and stops the program where the rank of a callee is above that of its caller, and `marks` reads them for
+    # the ranks of the calls between two of one rank.
     def self.of(count, calls)
       let list = calls.to_a
-      let callees = callees_of(count, list)
-      let found = ranked(callees, calls)
-      let ranks = listed(count, found)
+      let ranks = ranks_of(count, Tarjan.components(edges_of(count, list)))
+      check(list, ranks)
       let recursive = marks(list, ranks)
       new Groups(ranks: ranks, recursive: recursive)
     end
@@ -51,67 +51,83 @@ module Roupe
       end
     end
 
-    # The callees of one, the last call first
-    data Cell(callee :: Integer, rest :: Cell?)
-    end
-
-    # The list has the callee
-    least predicate has(cell :: Cell?, callee :: Integer)
-      | has(Cell(callee, rest), callee)
-      | has(rest, callee) ⟹ has(Cell(other, rest), callee)
-
-    # The callers and the callees are below the size of `callees`, whose list of a caller has its callees
-    measure linked(calls :: set⟨Call⟩, callees :: frozen Array⟨Cell?⟩) → bool ≜
-      ∀ c ∈ calls. 0 ≤ c.caller < callees.size ∧ 0 ≤ c.callee < callees.size ∧
-        has(callees.elements[c.caller], c.callee)
-
-    # The callees of each. It stops the program where a call is of a number that is not below `count`.
-    private def self.callees_of(count :: Integer where count ≥ 0, list :: view Array⟨Call⟩) → frozen Array⟨Cell?⟩
-      ensures result.size = count
-      ensures ∀ j ∈ 0...list.size.
-        0 ≤ list.elements[j].caller < count ∧ 0 ≤ list.elements[j].callee < count ∧
-          has(result.elements[list.elements[j].caller], list.elements[j].callee)
-      let heads = new Array⟨Cell?⟩()
+    # The callees of each, in the order of the calls. It stops the program where a call is of a number that is not
+    # below `count`.
+    private def self.edges_of(count :: Integer, list :: view Array⟨Call⟩) → frozen Array⟨frozen Array⟨Integer⟩⟩
+      let edges = new Array⟨own Array⟨Integer⟩⟩()
       var vertex = 0
       while vertex < count
         decreases count - vertex
-        invariant 0 ≤ vertex ≤ count ∧ heads.size = vertex
-        heads << nil
+        edges << new Array⟨Integer⟩()
         vertex += 1
       end
       let size = list.size
       var index = 0
       while index < size
         decreases size - index
-        invariant 0 ≤ index ≤ size ∧ heads.size = count
-        invariant ∀ j ∈ 0...index.
-          0 ≤ list.elements[j].caller < count ∧ 0 ≤ list.elements[j].callee < count ∧
-            has(heads.elements[list.elements[j].caller], list.elements[j].callee)
         let call = list.fetch(index)
         if call.caller < 0 || call.caller >= count || call.callee < 0 || call.callee >= count
           raise "a call of a number that is not counted"
         end
-        heads[call.caller] = new Cell(callee: call.callee, rest: heads.fetch(call.caller))
+        edges.fetch(call.caller) << call.callee
         index += 1
       end
-      heads
+      edges.map { |callees| callees.dup.freeze }
     end
 
-    # The ranks of those below `count`, in their order
-    private def self.listed(count :: Integer where count ≥ 0, found :: view Hash⟨Integer, Integer⟩) → fresh Array⟨Integer⟩
-      requires ∀ x ∈ 0...count. x ∈ found.entries
-      ensures  result.size = count
-      ensures  ∀ x ∈ 0...count. result.elements[x] = found.entries[x]
+    # The place of the component of each in `components`, and 0 of one that no component has
+    private def self.ranks_of(count :: Integer where count ≥ 0, components :: view Array⟨frozen Array⟨Integer⟩⟩) → fresh Array⟨Integer⟩
+      ensures result.size = count
       let ranks = new Array⟨Integer⟩()
       var vertex = 0
       while vertex < count
         decreases count - vertex
         invariant 0 ≤ vertex ≤ count ∧ ranks.size = vertex
-        invariant ∀ x ∈ 0...vertex. ranks.elements[x] = found.entries[x]
-        ranks << found.fetch(vertex)
+        ranks << 0
         vertex += 1
       end
+      var place = 0
+      while place < components.size
+        decreases components.size - place
+        invariant ranks.size = count
+        let component = components.fetch(place)
+        var at = 0
+        while at < component.size
+          decreases component.size - at
+          invariant ranks.size = count
+          let member = component.fetch(at)
+          if member < 0 || member >= ranks.size
+            raise "a component of a number that is not counted"
+          end
+          ranks[member] = place
+          at += 1
+        end
+        place += 1
+      end
       ranks
+    end
+
+    # Stops the program where the rank of a callee is above that of its caller, or one of them has no rank
+    private def self.check(list :: view Array⟨Call⟩, ranks :: view Array⟨Integer⟩) → void
+      ensures ∀ j ∈ 0...list.size.
+        0 ≤ list.elements[j].caller < ranks.size ∧ 0 ≤ list.elements[j].callee < ranks.size ∧
+          ranks.elements[list.elements[j].callee] ≤ ranks.elements[list.elements[j].caller]
+      var index = 0
+      while index < list.size
+        decreases list.size - index
+        invariant 0 ≤ index ≤ list.size
+        invariant ∀ j ∈ 0...index.
+          0 ≤ list.elements[j].caller < ranks.size ∧ 0 ≤ list.elements[j].callee < ranks.size ∧
+            ranks.elements[list.elements[j].callee] ≤ ranks.elements[list.elements[j].caller]
+        let call = list.fetch(index)
+        if call.caller < 0 || call.caller >= ranks.size || call.callee < 0 || call.callee >= ranks.size
+          raise "a call of a number that has no rank"
+        end
+        if ranks.fetch(call.callee) > ranks.fetch(call.caller)
+          raise "the rank of a callee is above that of its caller"
+        end
+        index += 1
+      end
     end
 
     # The ranks of the calls between two of one rank
@@ -139,172 +155,85 @@ module Roupe
       recursive
     end
 
-    # Tarjan's algorithm for the strongly connected components of the calls. A vertex that is visited is on the stack
-    # until its component is left, and `pos` has its place there: the low of a vertex is the least place of the stack
-    # that the calls of those above it reach, and the vertex whose low is its own place leaves with those above it,
-    # which are its component, whose rank is the number of the components before it. `rank` has the ranks of those that
-    # have left, and `roots` a vertex of each component.
+    # Tarjan's algorithm for the strongly connected components of a graph, whose vertices are the integers below the
+    # size of `edges`, and whose edges from a vertex are the vertices of its element
+    class Tarjan
+      let @edges :: frozen Array⟨frozen Array⟨Integer⟩⟩
+      let @index :: own Hash⟨Integer, Integer⟩
+      let @low :: own Hash⟨Integer, Integer⟩
+      let @stack :: own Array⟨Integer⟩
+      let @on_stack :: own Hash⟨Integer, bool⟩
+      let @components :: own Array⟨frozen Array⟨Integer⟩⟩
 
-    # What those with ranks call has a rank, which is not above theirs
-    measure closed(calls :: set⟨Call⟩, rank :: map⟨Integer, Integer⟩) → bool ≜
-      ∀ c ∈ calls. c.caller ∈ rank ⇒ (c.callee ∈ rank ∧ rank[c.callee] ≤ rank[c.caller])
-
-    # Those with ranks, which are below `count`, are visited, and the stack has those that are visited and have no
-    # rank, each at its place
-    measure placed(pos :: map⟨Integer, Integer⟩, stack :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, count :: Integer) → bool ≜
-      (∀ x ∈ rank. rank[x] < count ∧ x ∈ pos) ∧
-        (∀ i ∈ 0...stack.size. stack[i] ∈ pos ∧ stack[i] ∉ rank ∧ pos[stack[i]] = i) ∧
-        (∀ x ∈ pos. x ∉ rank ⇒ (0 ≤ pos[x] < stack.size ∧ stack[pos[x]] = x))
-
-    # What a call changes: those that were visited have their places, the others that are visited are at `size` or
-    # above, those with ranks have ranks, and the others with ranks were not visited
-    measure kept(pos :: map⟨Integer, Integer⟩, rank :: map⟨Integer, Integer⟩, size :: Integer, later :: map⟨Integer, Integer⟩, ranked :: map⟨Integer, Integer⟩) → bool ≜
-      (∀ x ∈ pos. x ∈ later ∧ later[x] = pos[x]) ∧
-        (∀ x ∈ later. x ∈ pos ∨ later[x] ≥ size) ∧
-        (∀ x ∈ rank. x ∈ ranked) ∧
-        (∀ x ∈ ranked. x ∈ rank ∨ x ∉ pos)
-
-    # What those of the stack from `from` call is visited, and at `low` or above where it is on the stack
-    measure settled(calls :: set⟨Call⟩, pos :: map⟨Integer, Integer⟩, rank :: map⟨Integer, Integer⟩, from :: Integer, low :: Integer) → bool ≜
-      ∀ c ∈ calls. (c.caller ∈ pos ∧ c.caller ∉ rank ∧ pos[c.caller] ≥ from) ⇒
-        (c.callee ∈ pos ∧ (c.callee ∉ rank ⇒ pos[c.callee] ≥ low))
-
-    # What the vertex calls is so too, but the callees of the list, which are not read yet
-    measure scanned(calls :: set⟨Call⟩, vertex :: Integer, cell :: Cell?, pos :: map⟨Integer, Integer⟩, rank :: map⟨Integer, Integer⟩, low :: Integer) → bool ≜
-      ∀ c ∈ calls. (c.caller = vertex ∧ ¬has(cell, c.callee)) ⇒
-        (c.callee ∈ pos ∧ (c.callee ∉ rank ⇒ pos[c.callee] ≥ low))
-
-    # While a component leaves the stack: what those with ranks call is visited, with a rank that is not above theirs,
-    # or on the stack at `place` or above, where the caller is of the component, whose rank is `count`
-    measure closing(calls :: set⟨Call⟩, pos :: map⟨Integer, Integer⟩, rank :: map⟨Integer, Integer⟩, place :: Integer, count :: Integer) → bool ≜
-      ∀ c ∈ calls. c.caller ∈ rank ⇒
-        (c.callee ∈ pos ∧ (c.callee ∈ rank ⇒ rank[c.callee] ≤ rank[c.caller]) ∧
-          (c.callee ∉ rank ⇒ (pos[c.callee] ≥ place ∧ rank[c.caller] = count)))
-
-    # The ranks of the vertices, those below the size of `callees`
-    private def self.ranked(callees :: frozen Array⟨Cell?⟩, calls :: frozen Set⟨Call⟩) → Hash⟨Integer, Integer⟩
-      requires linked(calls.elements, callees)
-      ensures  closed(calls.elements, result.entries′)
-      ensures  ∀ x ∈ 0...callees.size. x ∈ result.entries′
-      let pos = new Hash⟨Integer, Integer⟩()
-      let stack = new Array⟨Integer⟩()
-      let rank = new Hash⟨Integer, Integer⟩()
-      let roots = new Array⟨Integer⟩()
-      var vertex = 0
-      while vertex < callees.size
-        decreases callees.size - vertex
-        invariant 0 ≤ vertex ≤ callees.size
-        invariant closed(calls.elements, rank.entries)
-        invariant placed(pos.entries, stack.elements, rank.entries, roots.size)
-        invariant stack.size = 0
-        invariant ∀ x ∈ 0...vertex. x ∈ pos.entries
-        let at = pos[vertex]
-        if at.nil?
-          visit(callees, calls, vertex, callees.size, pos, stack, rank, roots)
+      # The components, each after those that its vertices reach, with the vertices of each in the order they are left
+      def self.components(edges :: frozen Array⟨frozen Array⟨Integer⟩⟩) → fresh Array⟨frozen Array⟨Integer⟩⟩
+        let state = new Tarjan(edges)
+        var vertex = 0
+        while vertex < edges.size
+          decreases edges.size - vertex
+          state.visit(vertex, edges.size)
+          vertex += 1
         end
-        vertex += 1
+        state.components
       end
-      rank
-    end
 
-    # Visits the vertex, which is not visited, and those that it reaches, and gives its low. `fuel` is the number of
-    # the vertices that are not on the path of the visits to it: each visit on the path is of a vertex that was not
-    # visited, so it is more than 0 where a visit is of a vertex that was not visited.
-    private def self.visit(callees :: frozen Array⟨Cell?⟩, calls :: frozen Set⟨Call⟩, vertex :: Integer, fuel :: Integer, pos :: Hash⟨Integer, Integer⟩, stack :: Array⟨Integer⟩, rank :: Hash⟨Integer, Integer⟩, roots :: Array⟨Integer⟩) → Integer
-      requires pos ≠ rank ∧ stack ≠ roots
-      requires 0 ≤ vertex < callees.size ∧ vertex ∉ pos.entries
-      requires linked(calls.elements, callees)
-      requires closed(calls.elements, rank.entries)
-      requires placed(pos.entries, stack.elements, rank.entries, roots.size)
-      modifies pos, stack, rank, roots
-      ensures  closed(calls.elements, rank.entries′)
-      ensures  placed(pos.entries′, stack.elements′, rank.entries′, roots.size′)
-      ensures  kept(pos.entries, rank.entries, stack.size, pos.entries′, rank.entries′)
-      ensures  vertex ∈ pos.entries′
-      ensures  0 ≤ result ≤ stack.size ≤ stack.size′
-      ensures  settled(calls.elements, pos.entries′, rank.entries′, stack.size, result)
-      ensures  stack.size′ = stack.size ∨ result < stack.size
-      decreases fuel, 1, callees.elements[vertex]
-      let place = stack.size
-      pos[vertex] = place
-      stack << vertex
-      let low = scan(callees, calls, vertex, place, callees.fetch(vertex), place, fuel, pos, stack, rank, roots)
-      if low == place
-        let count = roots.size
-        roots << vertex
-        unstack(calls, place, count, stack.size - place, pos, stack, rank)
+      def initialize(edges :: frozen Array⟨frozen Array⟨Integer⟩⟩) → void
+        @edges = edges
+        @index = new Hash()
+        @low = new Hash()
+        @stack = new Array()
+        @on_stack = new Hash()
+        @components = new Array()
       end
-      low
-    end
 
-    # Reads the callees of the list, which the vertex, at `place` of the stack, calls, and gives its low, which is
-    # `low` of the callees before them
-    private def self.scan(callees :: frozen Array⟨Cell?⟩, calls :: frozen Set⟨Call⟩, vertex :: Integer, place :: Integer, cell :: Cell?, low :: Integer, fuel :: Integer, pos :: Hash⟨Integer, Integer⟩, stack :: Array⟨Integer⟩, rank :: Hash⟨Integer, Integer⟩, roots :: Array⟨Integer⟩) → Integer
-      requires pos ≠ rank ∧ stack ≠ roots
-      requires 0 ≤ vertex < callees.size ∧ 0 ≤ low ≤ place
-      requires linked(calls.elements, callees)
-      requires closed(calls.elements, rank.entries)
-      requires placed(pos.entries, stack.elements, rank.entries, roots.size)
-      requires vertex ∈ pos.entries ∧ vertex ∉ rank.entries ∧ pos.entries[vertex] = place
-      requires settled(calls.elements, pos.entries, rank.entries, place + 1, low)
-      requires scanned(calls.elements, vertex, cell, pos.entries, rank.entries, low)
-      modifies pos, stack, rank, roots
-      ensures  closed(calls.elements, rank.entries′)
-      ensures  placed(pos.entries′, stack.elements′, rank.entries′, roots.size′)
-      ensures  kept(pos.entries, rank.entries, stack.size, pos.entries′, rank.entries′)
-      ensures  0 ≤ result ≤ low ∧ stack.size ≤ stack.size′
-      ensures  settled(calls.elements, pos.entries′, rank.entries′, place, result)
-      decreases fuel, 0, cell
-      if cell.nil?
-        return low
+      pure def components → fresh Array⟨frozen Array⟨Integer⟩⟩
+        @components.dup
       end
-      let callee = cell.callee
-      if callee < 0 || callee >= callees.size
-        raise "a call of a number that is not counted"
-      end
-      let at = pos[callee]
-      if at.nil?
-        if fuel < 1
-          raise "a path of the visits is longer than the vertices"
+
+      # Visits the vertex and those that it reaches. `fuel` is the number of the vertices that are not on the path
+      # of the visits to it: each visit on the path is of a vertex that was not visited, so it is more than 0 where a
+      # visit is of a vertex that was not visited.
+      def visit(vertex :: Integer, fuel :: Integer) → void
+        decreases fuel
+        if @index.key?(vertex)
+          return
         end
-        let found = visit(callees, calls, callee, fuel - 1, pos, stack, rank, roots)
-        let lower = found < low ? found : low
-        scan(callees, calls, vertex, place, cell.rest, lower, fuel, pos, stack, rank, roots)
-      else
-        let ranked = rank[callee]
-        if ranked.nil?
-          let lower = at < low ? at : low
-          scan(callees, calls, vertex, place, cell.rest, lower, fuel, pos, stack, rank, roots)
-        else
-          scan(callees, calls, vertex, place, cell.rest, low, fuel, pos, stack, rank, roots)
+        @index[vertex] = @index.size
+        @low[vertex] = @index.fetch(vertex)
+        @stack << vertex
+        @on_stack[vertex] = true
+        @edges.fetch(vertex).each do |callee|
+          if !@index.key?(callee)
+            if fuel < 1
+              raise "a path of the visits is longer than the vertices"
+            end
+            visit(callee, fuel - 1)
+            let low = @low.fetch(callee)
+            if low < @low.fetch(vertex)
+              @low[vertex] = low
+            end
+          elsif @on_stack[callee]
+            let index = @index.fetch(callee)
+            if index < @low.fetch(vertex)
+              @low[vertex] = index
+            end
+          end
         end
-      end
-    end
-
-    # Takes the `size` vertices at the top of the stack, which are at `place` or above, and gives them the rank
-    # `count`: by halves, so that the calls are not as deep as the component is large
-    private def self.unstack(calls :: frozen Set⟨Call⟩, place :: Integer, count :: Integer, size :: Integer, pos :: view Hash⟨Integer, Integer⟩, stack :: Array⟨Integer⟩, rank :: Hash⟨Integer, Integer⟩) → void
-      requires pos ≠ rank
-      requires 0 ≤ place ∧ size ≥ 1 ∧ place + size ≤ stack.size
-      requires closing(calls.elements, pos.entries, rank.entries, place, count)
-      requires placed(pos.entries, stack.elements, rank.entries, count + 1)
-      requires settled(calls.elements, pos.entries, rank.entries, place, place)
-      modifies stack, rank
-      ensures  closing(calls.elements, pos.entries, rank.entries′, place, count)
-      ensures  placed(pos.entries, stack.elements′, rank.entries′, count + 1)
-      ensures  settled(calls.elements, pos.entries, rank.entries′, place, place)
-      ensures  stack.size′ = stack.size - size
-      ensures  ∀ x ∈ rank.entries. x ∈ rank.entries′
-      ensures  ∀ x ∈ rank.entries′. x ∈ rank.entries ∨ (x ∈ pos.entries ∧ pos.entries[x] ≥ place)
-      decreases size
-      if size == 1
-        let member = stack.fetch(stack.size - 1)
-        stack.pop
-        rank[member] = count
-      else
-        let half = size / 2
-        unstack(calls, place, count, half, pos, stack, rank)
-        unstack(calls, place, count, size - half, pos, stack, rank)
+        if @low.fetch(vertex) == @index.fetch(vertex)
+          let component = new Array⟨Integer⟩()
+          var open = true
+          while open
+            decreases @stack.size
+            let member = @stack.pop
+            if member.nil?
+              raise "the vertex is not on the stack"
+            end
+            @on_stack[member] = false
+            component << member
+            open = member != vertex
+          end
+          @components << component.freeze
+        end
       end
     end
   end

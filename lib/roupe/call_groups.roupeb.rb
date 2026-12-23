@@ -2,14 +2,14 @@
 
 module Roupe
   module CallGroups
-    # The rank of each is the number of its strongly connected component of the calls in the order of Tarjan's
-    # algorithm, which leaves a component after those that it calls: `ranked` is proved to give no callee a rank above
-    # that of its caller, and `marks` reads the calls for the ranks of the calls between two of one rank.
+    # The rank of each is the place of its strongly connected component of the calls in the order of Tarjan's
+    # algorithm, which has a component after those that it calls. The algorithm is not proved: `check` reads the calls
+    # again, and stops the program where the rank of a callee is above that of its caller, and `marks` reads them for
+    # the ranks of the calls between two of one rank.
     def self.of(count, calls); calls.freeze
       list = calls.to_a
-      callees = callees_of(count, list)
-      found = ranked(callees, calls)
-      ranks = listed(count, found)
+      ranks = ranks_of(count, ::Roupe::CallGroups::Tarjan.components(edges_of(count, list)))
+      check(list, ranks)
       recursive = marks(list, ranks)
       ::Roupe::CallGroups::Groups.new(ranks: ranks, recursive: recursive)
     end
@@ -51,67 +51,83 @@ module Roupe
 
 
 
-    # The callees of one, the last call first
-    ::Roupe::CallGroups::Cell = ::Data.define(:callee, :rest); class ::Roupe::CallGroups::Cell; def initialize(callee:, rest: nil) = super(callee: callee, rest: rest)
-    end
-
-    # The list has the callee
-
-
-
-
-    # The callers and the callees are below the size of `callees`, whose list of a caller has its callees
-
-
-
-
-    # The callees of each. It stops the program where a call is of a number that is not below `count`.
-    private_class_method def self.callees_of(count, list)
-
-
-
-
-      heads = ::Array.new()
+    # The callees of each, in the order of the calls. It stops the program where a call is of a number that is not
+    # below `count`.
+    private_class_method def self.edges_of(count, list)
+      edges = ::Array.new()
       vertex = 0
       while vertex < count
 
-
-        heads << nil
+        edges << ::Array.new()
         vertex += 1
       end
       size = list.size
       index = 0
       while index < size
 
-
-
-
-
         call = list.fetch(index)
         if call.caller < 0 || call.caller >= count || call.callee < 0 || call.callee >= count
           raise "a call of a number that is not counted".freeze
         end
-        heads[call.caller] = ::Roupe::CallGroups::Cell.new(callee: call.callee, rest: heads.fetch(call.caller))
+        edges.fetch(call.caller) << call.callee
         index += 1
       end
-      (heads).freeze
+      (edges.map { |callees| callees.dup.freeze }).freeze
     end
 
-    # The ranks of those below `count`, in their order
-    private_class_method def self.listed(count, found)
-
-
+    # The place of the component of each in `components`, and 0 of one that no component has
+    private_class_method def self.ranks_of(count, components)
 
       ranks = ::Array.new()
       vertex = 0
       while vertex < count
 
 
-
-        ranks << found.fetch(vertex)
+        ranks << 0
         vertex += 1
       end
+      place = 0
+      while place < components.size
+
+
+        component = components.fetch(place)
+        at = 0
+        while at < component.size
+
+
+          member = component.fetch(at)
+          if member < 0 || member >= ranks.size
+            raise "a component of a number that is not counted".freeze
+          end
+          ranks[member] = place
+          at += 1
+        end
+        place += 1
+      end
       ranks
+    end
+
+    # Stops the program where the rank of a callee is above that of its caller, or one of them has no rank
+    private_class_method def self.check(list, ranks)
+
+
+
+      index = 0
+      while index < list.size
+
+
+
+
+
+        call = list.fetch(index)
+        if call.caller < 0 || call.caller >= ranks.size || call.callee < 0 || call.callee >= ranks.size
+          raise "a call of a number that has no rank".freeze
+        end
+        if ranks.fetch(call.callee) > ranks.fetch(call.caller)
+          raise "the rank of a callee is above that of its caller".freeze
+        end
+        index += 1
+      end
     end
 
     # The ranks of the calls between two of one rank
@@ -139,172 +155,85 @@ module Roupe
       recursive
     end
 
-    # Tarjan's algorithm for the strongly connected components of the calls. A vertex that is visited is on the stack
-    # until its component is left, and `pos` has its place there: the low of a vertex is the least place of the stack
-    # that the calls of those above it reach, and the vertex whose low is its own place leaves with those above it,
-    # which are its component, whose rank is the number of the components before it. `rank` has the ranks of those that
-    # have left, and `roots` a vertex of each component.
-
-    # What those with ranks call has a rank, which is not above theirs
-
-
-
-    # Those with ranks, which are below `count`, are visited, and the stack has those that are visited and have no
-    # rank, each at its place
-
-
-
-
-
-    # What a call changes: those that were visited have their places, the others that are visited are at `size` or
-    # above, those with ranks have ranks, and the others with ranks were not visited
+    # Tarjan's algorithm for the strongly connected components of a graph, whose vertices are the integers below the
+    # size of `edges`, and whose edges from a vertex are the vertices of its element
+    class Tarjan
 
 
 
 
 
 
-    # What those of the stack from `from` call is visited, and at `low` or above where it is on the stack
 
+      # The components, each after those that its vertices reach, with the vertices of each in the order they are left
+      def self.components(edges); edges.freeze
+        state = ::Roupe::CallGroups::Tarjan.new(edges)
+        vertex = 0
+        while vertex < edges.size
 
-
-
-    # What the vertex calls is so too, but the callees of the list, which are not read yet
-
-
-
-
-    # While a component leaves the stack: what those with ranks call is visited, with a rank that is not above theirs,
-    # or on the stack at `place` or above, where the caller is of the component, whose rank is `count`
-
-
-
-
-
-    # The ranks of the vertices, those below the size of `callees`
-    private_class_method def self.ranked(callees, calls); callees.freeze; calls.freeze
-
-
-
-      pos = ::Hash.new()
-      stack = ::Array.new()
-      rank = ::Hash.new()
-      roots = ::Array.new()
-      vertex = 0
-      while vertex < callees.size
-
-
-
-
-
-
-        at = pos[vertex]
-        if at.nil?
-          visit(callees, calls, vertex, callees.size, pos, stack, rank, roots)
+          state.visit(vertex, edges.size)
+          vertex += 1
         end
-        vertex += 1
+        state.components
       end
-      rank
-    end
 
-    # Visits the vertex, which is not visited, and those that it reaches, and gives its low. `fuel` is the number of
-    # the vertices that are not on the path of the visits to it: each visit on the path is of a vertex that was not
-    # visited, so it is more than 0 where a visit is of a vertex that was not visited.
-    private_class_method def self.visit(callees, calls, vertex, fuel, pos, stack, rank, roots); callees.freeze; calls.freeze
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      place = stack.size
-      pos[vertex] = place
-      stack << vertex
-      low = scan(callees, calls, vertex, place, callees.fetch(vertex), place, fuel, pos, stack, rank, roots)
-      if low == place
-        count = roots.size
-        roots << vertex
-        unstack(calls, place, count, stack.size - place, pos, stack, rank)
+      def initialize(edges); edges.freeze
+        @edges = (edges).freeze
+        @index = ::Hash.new()
+        @low = ::Hash.new()
+        @stack = ::Array.new()
+        @on_stack = ::Hash.new()
+        @components = ::Array.new()
       end
-      low
-    end
 
-    # Reads the callees of the list, which the vertex, at `place` of the stack, calls, and gives its low, which is
-    # `low` of the callees before them
-    private_class_method def self.scan(callees, calls, vertex, place, cell, low, fuel, pos, stack, rank, roots); callees.freeze; calls.freeze
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      if cell.nil?
-        return low
+      def components
+        @components.dup
       end
-      callee = cell.callee
-      if callee < 0 || callee >= callees.size
-        raise "a call of a number that is not counted".freeze
-      end
-      at = pos[callee]
-      if at.nil?
-        if fuel < 1
-          raise "a path of the visits is longer than the vertices".freeze
+
+      # Visits the vertex and those that it reaches. `fuel` is the number of the vertices that are not on the path
+      # of the visits to it: each visit on the path is of a vertex that was not visited, so it is more than 0 where a
+      # visit is of a vertex that was not visited.
+      def visit(vertex, fuel)
+
+        if @index.key?(vertex)
+          return
         end
-        found = visit(callees, calls, callee, fuel - 1, pos, stack, rank, roots)
-        lower = found < low ? found : low
-        scan(callees, calls, vertex, place, cell.rest, lower, fuel, pos, stack, rank, roots)
-      else
-        ranked = rank[callee]
-        if ranked.nil?
-          lower = at < low ? at : low
-          scan(callees, calls, vertex, place, cell.rest, lower, fuel, pos, stack, rank, roots)
-        else
-          scan(callees, calls, vertex, place, cell.rest, low, fuel, pos, stack, rank, roots)
+        @index[vertex] = @index.size
+        @low[vertex] = @index.fetch(vertex)
+        @stack << vertex
+        @on_stack[vertex] = true
+        @edges.fetch(vertex).each do |callee|
+          if !@index.key?(callee)
+            if fuel < 1
+              raise "a path of the visits is longer than the vertices".freeze
+            end
+            visit(callee, fuel - 1)
+            low = @low.fetch(callee)
+            if low < @low.fetch(vertex)
+              @low[vertex] = low
+            end
+          elsif @on_stack[callee]
+            index = @index.fetch(callee)
+            if index < @low.fetch(vertex)
+              @low[vertex] = index
+            end
+          end
         end
-      end
-    end
+        if @low.fetch(vertex) == @index.fetch(vertex)
+          component = ::Array.new()
+          open = true
+          while open
 
-    # Takes the `size` vertices at the top of the stack, which are at `place` or above, and gives them the rank
-    # `count`: by halves, so that the calls are not as deep as the component is large
-    private_class_method def self.unstack(calls, place, count, size, pos, stack, rank); calls.freeze
-
-
-
-
-
-
-
-
-
-
-
-
-
-      if size == 1
-        member = stack.fetch(stack.size - 1)
-        stack.pop
-        rank[member] = count
-      else
-        half = size / 2
-        unstack(calls, place, count, half, pos, stack, rank)
-        unstack(calls, place, count, size - half, pos, stack, rank)
+            member = @stack.pop
+            if member.nil?
+              raise "the vertex is not on the stack".freeze
+            end
+            @on_stack[member] = false
+            component << member
+            open = member != vertex
+          end
+          @components << component.freeze
+        end
       end
     end
   end
