@@ -6,6 +6,7 @@ module Parfe
   # ```yaml
   # spec:
   #   source: spec    # the specifications (`.parfe`)
+  #   output: sig     # the RBS files of the specifications, which are not written without it
   # body:
   #   source: src     # the implementations (`.parfeb`), which can be in the directory of the specifications
   #   output: build   # the Ruby files of both and `loader.rb`
@@ -17,7 +18,8 @@ module Parfe
     spec :: String,
     body :: String,
     output :: String,
-    extern :: frozen Array⟨String⟩
+    extern :: frozen Array⟨String⟩,
+    signatures :: String?
   )
     # Settings that are not of the shape above
     class Error < ::StandardError

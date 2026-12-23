@@ -301,13 +301,20 @@ module Parfe
 
       # `linkage` has the methods of the implementations for their declarations in the specifications
       def self.build(environment, programs, linkage = ::Parfe::Linker::Linkage.new())
+        definitions = declarations(environment, programs, linkage)
+        definitions.check_models
+        definitions.find_self_givers
+        definitions
+      end
+
+      # The definitions with what the declarations say, before the implementations are read with them: the instance
+      # variables of the models, and the classes whose methods give `self`
+      def self.declarations(environment, programs, linkage = ::Parfe::Linker::Linkage.new())
         definitions = ::Parfe::TypeChecker::Definitions.new(environment, linkage, ::Parfe::TypeChecker::Tables.empty, [].freeze, false)
         programs.each { |program| definitions.declare(program.statements, [].freeze, definitions.top_scopes) }
         definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
-        definitions.check_models
         definitions.check_differences
-        definitions.find_self_givers
         definitions
       end
 

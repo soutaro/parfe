@@ -20,6 +20,10 @@ module Parfe
       unless spec
         raise ::Parfe::Project::Error.new("#{path}: `source` of `spec` is the name of a directory")
       end
+      signatures = ::Parfe::Project::Settings.string(spec_settings["output".freeze])
+      if signatures.nil? && spec_settings.key?("output".freeze)
+        raise ::Parfe::Project::Error.new("#{path}: `output` of `spec` is the name of a directory")
+      end
       body = ::Parfe::Project::Settings.string(body_settings["source".freeze])
       output = ::Parfe::Project::Settings.string(body_settings["output".freeze])
       unless body && output
@@ -34,7 +38,8 @@ module Parfe
         spec: ::File.expand_path(spec, root),
         body: ::File.expand_path(body, root),
         output: ::File.expand_path(output, root),
-        extern: extern_directories.map { |directory| ::File.expand_path(directory, root) }
+        extern: extern_directories.map { |directory| ::File.expand_path(directory, root) },
+        signatures: signatures ? ::File.expand_path(signatures, root) : nil
       )
     end
 
