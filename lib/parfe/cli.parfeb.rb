@@ -10,7 +10,8 @@ module Parfe
       Usage: parfe <command>
 
       Commands:
-        build [CONFIG]  Compile the project of CONFIG (parfe.yml) into Ruby, without type checking
+        build [CONFIG]  Compile the project of CONFIG (parfe.yml) into Ruby, without type checking, and the
+                        specifications into RBS where CONFIG has the `output` of `spec`
         check [CONFIG]  Check the types of the project of CONFIG (parfe.yml)
         format FILE     Print the formatted source of FILE, a specification (.parfe) or an implementation (.parfeb)
         review [CONFIG] Print what a person reads to review the project of CONFIG (parfe.yml), which it checks
@@ -91,6 +92,11 @@ module Parfe
       end
       count = built.files.size
       @stdout.puts "Wrote #{count} #{count == 1 ? "file".freeze : "files".freeze} to #{project.relative(project.output)}"
+      signatures = project.signatures
+      if signatures
+        written = built.signatures.size
+        @stdout.puts "Wrote #{written} #{written == 1 ? "file".freeze : "files".freeze} to #{project.relative(signatures)}"
+      end
       0
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::SystemCallError, ::Psych::Exception, ::Parfe::Project::Error => error
       @stderr.puts error.message
