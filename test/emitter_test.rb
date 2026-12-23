@@ -683,21 +683,20 @@ class EmitterTest < Minitest::Test
     OTHER
   end
 
-  # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with the
-  # standard streams of `loader.rb` and an exception that stops the program
+  # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with an
+  # exception that stops the program
   def test_ractor
-    streams = "::Parfe::StandardStream.install($stdout, $stderr) if defined?(::Parfe::StandardStream)"
-    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+    stop = "($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     assert_emit(<<~RUBY, <<~PARFE)
       n = 1
-      r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
-      s = ::Ractor.new() do begin; #{streams}; begin;
+      r = ::Ractor.new(n) { |n| begin; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
+      s = ::Ractor.new() do begin; begin;
         Integer("2".freeze)
       ; end; rescue ::Exception; #{stop}; end end
       t = ::Ractor.new(
         n,
         s,
-      ) { |n, s| begin; #{streams}; begin; n ; end; rescue ::Exception; #{stop}; end }
+      ) { |n, s| begin; begin; n ; end; rescue ::Exception; #{stop}; end }
       p r.value + s.value + t.value
     RUBY
       let n = 1
@@ -720,7 +719,7 @@ class EmitterTest < Minitest::Test
       "::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, " \
       "::ThreadError, ::TypeError, ::ZeroDivisionError"
     marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError"
-    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+    stop = "($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
     result = emit(<<~PARFE)
       class Failure < StandardError

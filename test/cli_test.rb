@@ -332,6 +332,7 @@ class CLITest < Minitest::Test
             requires seconds ≥ 0
 
           trusted pure def log(line :: String) → void
+            raises IOError, SystemCallError
 
           protected def weight → Integer
         end
@@ -441,6 +442,7 @@ class CLITest < Minitest::Test
                                                            ensures result ⇔ self = other
           prelude               Kernel#puts(*objects)      → nil
                                                            calls to_ary, to_s of objects.elements
+                                                           raises IOError, SystemCallError
 
         Thin specifications:
           spec/shop/cart.parfe:15  Shop::Cart#clear

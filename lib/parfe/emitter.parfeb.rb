@@ -65,8 +65,9 @@ module Parfe
     end
 
 
-    # What stops the program where `$!` is raised, with its status where it is `exit`
-    STOP = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)".freeze
+    # What stops the program where `$!` is raised, with its status where it is `exit`. A write that fails here raises
+    # nothing, as a `rescue` clause of a caller would take what it raises, and the program would go on.
+    STOP = "($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)".freeze
 
     # The Ruby operators of the logical and arithmetic operators of specifications
     SPEC_OPERATORS = {
@@ -866,17 +867,15 @@ module Parfe
     end
 
     # `ractor [n, xs] { ... }` is `::Ractor.new(n, xs) { |n, xs| ... }`, whose parameters are the copies of the variables.
-    # The other Ractor has its own standard streams, which the body makes stop the program where a write fails, as
-    # `loader.rb` does, and an exception that leaves the body, which is not checked, stops the program, as it does in
-    # this Ractor, and not the other Ractor only.
+    # An exception that leaves the body, which is not checked, stops the program, as it does in this Ractor, and not the
+    # other Ractor only.
     private def ractor_node(node, context)
       list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(".freeze)
       replace(list.end_pos - 1, list.end_pos, ")".freeze)
       parameters = node.variables.empty? ? "".freeze : " |#{node.variables.map { |variable| variable.name }.join(", ".freeze)}|"
-      streams = "::Parfe::StandardStream.install($stdout, $stderr) if defined?(::Parfe::StandardStream)".freeze
       opening = node.opening_location.end_pos
-      replace(opening, opening, "#{parameters} begin; #{streams}; begin;")
+      replace(opening, opening, "#{parameters} begin; begin;")
       closing = node.closing_location.start_pos
       replace(closing, closing, "; end; rescue ::Exception; #{::Parfe::Emitter::STOP}; end ")
       visit(node.body, context)

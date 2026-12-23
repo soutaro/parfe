@@ -2,8 +2,7 @@
 
 module Parfe
   # Compiles the Parfe files of a project into Ruby files, and writes `loader.rb`, which requires the features of the
-  # `extern` declarations they use and then the files, each after the ones it needs when it is loaded. Before them, it
-  # makes a write to the standard output or the standard error that fails stop the program, as the proofs read `puts`.
+  # `extern` declarations they use and then the files, each after the ones it needs when it is loaded.
   #
   # The files are the specifications (`.parfe`), which have the declarations, and the implementations (`.parfeb`),
   # which have the code. Both are compiled: the Ruby of a specification creates its classes, and the Ruby of an
@@ -32,90 +31,6 @@ module Parfe
     end
 
     LOADER = "loader.rb".freeze
-
-    # What `loader.rb` runs first. `puts`, `print`, `p`, and `warn` write to `$stdout` and `$stderr`, which raise
-    # nothing in the proofs: where a write fails, as to a pipe whose reader is gone, the program stops, as it does on an
-    # exception that is not checked, and no `rescue` or `ensure` clause sees the objects that a method left midway.
-    # The block of a Ractor, which has streams of its own, installs them too.
-    STREAMS = <<~RUBY.freeze
-      # A write to the standard output or the standard error that fails stops the program, as the proofs read it
-      module Parfe
-        class StandardStream
-          def self.install(output, error)
-            $stdout = new(output, output, error)
-            $stderr = new(error, output, error)
-          end
-
-          def initialize(io, output, error)
-            @io = io
-            @output = output
-            @error = error
-          end
-
-          def write(*strings)
-            @io.write(*strings)
-          rescue ::IOError, ::SystemCallError => error
-            stop(error)
-          end
-
-          def puts(*objects)
-            @io.puts(*objects)
-          rescue ::IOError, ::SystemCallError => error
-            stop(error)
-          end
-
-          def print(*objects)
-            @io.print(*objects)
-          rescue ::IOError, ::SystemCallError => error
-            stop(error)
-          end
-
-          def <<(object)
-            write(object)
-            self
-          end
-
-          def flush
-            @io.flush
-            self
-          rescue ::IOError, ::SystemCallError => error
-            stop(error)
-          end
-
-          def sync
-            @io.sync
-          end
-
-          def sync=(sync)
-            @io.sync = sync
-          end
-
-          def fileno
-            @io.fileno
-          end
-
-          def tty?
-            @io.tty?
-          end
-
-          private def stop(error)
-            begin
-              @output.flush
-            rescue ::IOError, ::SystemCallError
-              nil
-            end
-            begin
-              @error.write(error.full_message)
-            rescue ::IOError, ::SystemCallError
-              nil
-            end
-            ::Kernel.exit!(1)
-          end
-        end
-      end
-
-      ::Parfe::StandardStream.install(::STDOUT, ::STDERR)
-    RUBY
 
     def initialize(project)
       @project = project
@@ -360,9 +275,9 @@ module Parfe
         begin
           (0...count).map do |number|
             taken = order.select { |index| positions.fetch(index) % count == number }.freeze
-            ::Ractor.new(texts, taken) { |texts, taken| begin; ::Parfe::StandardStream.install($stdout, $stderr) if defined?(::Parfe::StandardStream); begin; taken.map { |index| [index, ::Parfe::Builder.parse(texts.fetch(index))].freeze } ; end; rescue ::Exception; $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); end }
+            ::Ractor.new(texts, taken) { |texts, taken| begin; begin; taken.map { |index| [index, ::Parfe::Builder.parse(texts.fetch(index))].freeze } ; end; rescue ::Exception; ($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); end }
           end
-        ensure ($stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
+        ensure (($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)) if $! && (!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) }));
           ::Warning[:experimental] = experimental
         end
       found = ::Hash.new()
@@ -375,7 +290,7 @@ module Parfe
       source = ::Parfe::Source.from_string(text.content, name: text.name)
       parsed = ::Parfe::Parser.parse(source, specification: text.specification)
       ::Parfe::Builder::Parsed.new(program: parsed.program, comments: parsed.comments, diagnostic: nil)
-    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); $stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::Parfe::SyntaxError => error
+    rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1); rescue ::Parfe::SyntaxError => error
       ::Parfe::Builder::Parsed.new(program: nil, diagnostic: ::Parfe::Diagnostic.new(message: error.message.dup, location: error.location))
     end
 
@@ -473,7 +388,7 @@ module Parfe
     end
 
     private def loader_source(features, outputs)
-      lines = (["# Generated by Parfe: requires the files, each after the ones it needs when it is loaded".freeze, "".freeze, ::Parfe::Builder::STREAMS.chomp].freeze).dup
+      lines = (["# Generated by Parfe: requires the files, each after the ones it needs when it is loaded".freeze].freeze).dup
       unless features.empty?
         lines << "".freeze
         features.each { |feature| lines << "require #{feature.inspect}" }
