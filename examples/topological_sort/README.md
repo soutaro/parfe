@@ -6,7 +6,7 @@ The specification says what a result is, and not which one: a graph has many suc
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/topological_sort.parfe` | a reviewer and the checker | `Edge`, `Graph`, `Order`, and `Cycle` with their invariants, `permutation`, `forward`, `cycle`, and the contract of `sort` |
+| `spec/topological_sort.parfe` | a reviewer and the checker | `Edge`, `Graph`, `Order`, and `Cycle` with their invariants, `permutation`, `forward`, `cycle`, and the contract of `sort` |
 | `src/topological_sort.parfeb` | the checker only | the bodies, and the measures and the lemmas that the proofs use |
 | `src/main.parfeb` | the checker only | the program, which sorts clothes in an order to put them on, and prints the order, and the cycle that one more edge makes |
 

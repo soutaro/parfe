@@ -24,12 +24,63 @@ class BuilderTest < Minitest::Test
     stdout
   end
 
-  CONFIG = "source: src\noutput: build\nextern:\n  - extern\n"
+  CONFIG = "spec:\n  source: spec\nbody:\n  source: src\n  output: build\nextern:\n  - extern\n"
+
+  # The specifications and the implementations are in the directories of the settings, which can be the same, or one in
+  # the other, and a file in the directory of the other kind is an error
+  def test_directories
+    specification = "class Counter\n  def count → Integer\nend\n"
+    implementation = "class Counter\n  def count\n    1\n  end\nend\n"
+    [["spec", "src"], ["spec", "spec"], ["spec", "spec/src"], ["src/spec", "src"], [".", "src"]].each do |spec, src|
+      files = {
+        "parfe.yml" => "spec:\n  source: #{spec}\nbody:\n  source: #{src}\n  output: build\n",
+        "#{spec}/shop/counter.parfe" => specification,
+        "#{src}/shop/counter.parfeb" => implementation
+      }
+      build(files) do |project, result|
+        assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }, spec
+        assert ::File.file?(::File.join(project.output, "shop/counter.parfe.rb")), spec
+        assert ::File.file?(::File.join(project.output, "shop/counter.parfeb.rb")), spec
+        assert_equal "1\n", run_ruby(project, "puts Counter.new.count")
+      end
+    end
+  end
+
+  def test_misplaced_files
+    files = {
+      "parfe.yml" => "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n",
+      "src/shop/counter.parfe" => "class Counter\n  def count → Integer\nend\n",
+      "spec/shop/counter.parfeb" => "class Counter\n  def count\n    1\n  end\nend\n"
+    }
+    build(files) do |project, result|
+      assert_equal [
+        "spec/shop/counter.parfeb:1:0: an implementation is written in `src`, the `source` of `body` in `parfe.yml`",
+        "src/shop/counter.parfe:1:0: a specification is written in `spec`, the `source` of `spec` in `parfe.yml`"
+      ], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      refute ::File.exist?(project.output)
+    end
+  end
+
+  # Settings that are not of the shape are errors, as those with one directory for both kinds of files, which were read
+  # before
+  def test_settings_errors
+    {
+      "source: src\noutput: build\n" => "expected the settings of `spec` and `body`",
+      "spec: spec\nbody: src\n" => "expected the settings of `spec` and `body`",
+      "spec:\n  output: sig\nbody:\n  source: src\n  output: build\n" =>
+        "`source` of `spec` is the name of a directory",
+      "spec:\n  source: spec\nbody:\n  source: src\n" =>
+        "`source` and `output` of `body` are the names of directories"
+    }.each do |settings, message|
+      error = assert_raises(::Parfe::Project::Error) { build({ "parfe.yml" => settings }) }
+      assert error.message.end_with?("parfe.yml: #{message}"), error.message
+    end
+  end
 
   def test_build_and_run
     files = {
       "parfe.yml" => CONFIG,
-      "src/shop/item.parfe" => <<~PARFE,
+      "spec/shop/item.parfe" => <<~PARFE,
         module Shop
           class Item < Base
             import Tags::{Tag}
@@ -70,7 +121,7 @@ class BuilderTest < Minitest::Test
           end
         end
       PARFE
-      "src/shop/base.parfe" => <<~PARFE,
+      "spec/shop/base.parfe" => <<~PARFE,
         module Shop
           class Base
             overridable def kind → String
@@ -86,7 +137,7 @@ class BuilderTest < Minitest::Test
           end
         end
       PARFE
-      "src/shop/tags.parfe" => <<~PARFE
+      "spec/shop/tags.parfe" => <<~PARFE
         module Shop
           module Tags
             data Tag(label :: String, note :: String?)
@@ -121,7 +172,7 @@ class BuilderTest < Minitest::Test
   def test_backtrace_points_at_the_source
     files = {
       "parfe.yml" => CONFIG,
-      "src/broken.parfe" => <<~PARFE,
+      "spec/broken.parfe" => <<~PARFE,
         class Broken
           type count = Integer
 
@@ -163,7 +214,7 @@ class BuilderTest < Minitest::Test
   def test_check
     files = {
       "parfe.yml" => CONFIG,
-      "src/account.parfe" => <<~PARFE,
+      "spec/account.parfe" => <<~PARFE,
         class Account
           model funds :: Integer
           invariant funds ≥ 0
@@ -215,7 +266,7 @@ class BuilderTest < Minitest::Test
   def test_places_that_freeze
     files = {
       "parfe.yml" => CONFIG,
-      "src/index.parfe" => <<~PARFE,
+      "spec/index.parfe" => <<~PARFE,
         data Entry(name :: Symbol, tags :: frozen Array⟨Symbol⟩)
         end
 
@@ -300,7 +351,7 @@ class BuilderTest < Minitest::Test
   def test_failed_writes_to_the_standard_streams_stop_the_program
     files = {
       "parfe.yml" => CONFIG,
-      "src/owner.parfe" => <<~PARFE,
+      "spec/owner.parfe" => <<~PARFE,
         class Helper
           model level :: Integer
 
@@ -541,7 +592,7 @@ class BuilderTest < Minitest::Test
   def test_measure
     files = {
       "parfe.yml" => CONFIG,
-      "src/doubler.parfe" => <<~PARFE,
+      "spec/doubler.parfe" => <<~PARFE,
         # Twice the number
         measure twice(x :: Integer) → Integer ≜
           x + x
@@ -575,7 +626,7 @@ class BuilderTest < Minitest::Test
   def test_private_class_method
     files = {
       "parfe.yml" => CONFIG,
-      "src/counter.parfe" => <<~PARFE,
+      "spec/counter.parfe" => <<~PARFE,
         class Counter
           def self.call_helper → Integer
         end
@@ -616,7 +667,7 @@ class BuilderTest < Minitest::Test
           end
         end
       PARFE
-      "src/report.parfe" => <<~PARFE,
+      "spec/report.parfe" => <<~PARFE,
         class Report
           def self.command → String
         end
@@ -658,7 +709,7 @@ class BuilderTest < Minitest::Test
           end
         end
       PARFE
-      "src/report.parfe" => <<~PARFE,
+      "spec/report.parfe" => <<~PARFE,
         class Report
           def self.command → String
         end
@@ -713,7 +764,7 @@ class BuilderTest < Minitest::Test
           end
         end
       PARFE
-      "src/report.parfe" => <<~PARFE,
+      "spec/report.parfe" => <<~PARFE,
         class Report
           def self.command → String
         end
@@ -742,7 +793,7 @@ class BuilderTest < Minitest::Test
   def test_libraries_of_the_prelude
     files = {
       "parfe.yml" => CONFIG,
-      "src/settings.parfe" => <<~PARFE,
+      "spec/settings.parfe" => <<~PARFE,
         class Settings
           def self.first_word(text :: String) → String?
           def self.load(path :: String) → unknown
@@ -788,7 +839,7 @@ class BuilderTest < Minitest::Test
   def test_class_and_subclass_in_one_pair_of_files
     files = {
       "parfe.yml" => CONFIG,
-      "src/shapes.parfe" => "class Base\n  def size → Integer\nend\n\nclass Sub < Base\n  def extra → Integer\nend\n",
+      "spec/shapes.parfe" => "class Base\n  def size → Integer\nend\n\nclass Sub < Base\n  def extra → Integer\nend\n",
       "src/shapes.parfeb" => "class Base\n  def size\n    1\n  end\nend\n\nclass Sub\n  def extra\n    2\n  end\nend\n"
     }
     build(files) do |project, result|
@@ -802,9 +853,9 @@ class BuilderTest < Minitest::Test
   def test_bodies_that_call_the_methods_of_the_superclass
     files = {
       "parfe.yml" => CONFIG,
-      "src/a.parfe" => "class Sub < Base\n  def self.made → Integer\nend\n",
+      "spec/a.parfe" => "class Sub < Base\n  def self.made → Integer\nend\n",
       "src/a.parfeb" => "class Sub\n  MADE = make :: Integer\n\n  def self.made\n    MADE\n  end\nend\n",
-      "src/b.parfe" => "class Base\n  def self.make → Integer\nend\n",
+      "spec/b.parfe" => "class Base\n  def self.make → Integer\nend\n",
       "src/b.parfeb" => "class Base\n  def self.make\n    7\n  end\nend\n"
     }
     build(files) do |project, result|
@@ -816,12 +867,12 @@ class BuilderTest < Minitest::Test
   def test_cycle
     files = {
       "parfe.yml" => CONFIG,
-      "src/a.parfe" => "class A < B\n  X = 1 :: Integer\nend\n",
-      "src/b.parfe" => "class B\n  Y = A::X :: Integer\nend\n"
+      "spec/a.parfe" => "class A < B\n  X = 1 :: Integer\nend\n",
+      "spec/b.parfe" => "class B\n  Y = A::X :: Integer\nend\n"
     }
     build(files) do |project, result|
       assert_equal(
-        ["src/a.parfe:1:0: the files need each other when they are loaded: src/a.parfe → src/b.parfe → src/a.parfe"],
+        ["spec/a.parfe:1:0: the files need each other when they are loaded: spec/a.parfe → spec/b.parfe → spec/a.parfe"],
         result.diagnostics.map { |diagnostic| diagnostic.to_s }
       )
       refute ::File.exist?(project.output)
@@ -831,23 +882,23 @@ class BuilderTest < Minitest::Test
   def test_errors
     files = {
       "parfe.yml" => CONFIG,
-      "src/a.parfe" => "class A\n  def a → void\nend\n",
+      "spec/a.parfe" => "class A\n  def a → void\nend\n",
       "src/a.parfeb" => "class A\n  def a\n    Missing.new\n  end\nend\n",
-      "src/b.parfe" => "class A\n  def b → void\nend\n",
-      "src/c.parfe" => "class C\n  def c(\nend\n"
+      "spec/b.parfe" => "class A\n  def b → void\nend\n",
+      "spec/c.parfe" => "class C\n  def c(\nend\n"
     }
     build(files) do |project, result|
       assert_equal(
         [
-          "src/c.parfe:3:0: expected a parameter name, but found `end`", "src/b.parfe:1:6: `A` is already defined at src/a.parfe:1:6",
-          "src/b.parfe:2:6: `A#b` has no implementation"
+          "spec/c.parfe:3:0: expected a parameter name, but found `end`", "spec/b.parfe:1:6: `A` is already defined at spec/a.parfe:1:6",
+          "spec/b.parfe:2:6: `A#b` has no implementation"
         ],
         result.diagnostics.map { |diagnostic| diagnostic.to_s }
       )
     end
 
-    files.delete("src/b.parfe")
-    files.delete("src/c.parfe")
+    files.delete("spec/b.parfe")
+    files.delete("spec/c.parfe")
     build(files) do |project, result|
       assert_equal ["src/a.parfeb:3:4: cannot find `Missing`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
       refute ::File.exist?(project.output)

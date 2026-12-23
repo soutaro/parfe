@@ -1,4 +1,4 @@
-# The Ruby that `bundle exec rake compile` writes from src/
+# The Ruby that `bundle exec rake compile` writes from spec/ and src/
 /lib/parfe/**/*.rb linguist-generated=true
 # The implementations, which agents write and the proofs check: a reviewer reads the specifications (.parfe)
 *.parfeb linguist-generated=true

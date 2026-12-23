@@ -11,10 +11,19 @@ module Parfe
         raise new ::Parfe::Project::Error("#{path}: expected the settings")
       end
       let root = ::File.dirname(::File.expand_path(path))
-      let source = ::Parfe::Project::Settings.string(settings["source"])
-      let output = ::Parfe::Project::Settings.string(settings["output"])
-      unless source && output
-        raise new ::Parfe::Project::Error("#{path}: `source` and `output` are the names of directories")
+      let spec_settings = ::Parfe::Project::Settings.table(settings["spec"])
+      let body_settings = ::Parfe::Project::Settings.table(settings["body"])
+      unless spec_settings && body_settings
+        raise new ::Parfe::Project::Error("#{path}: expected the settings of `spec` and `body`")
+      end
+      let spec = ::Parfe::Project::Settings.string(spec_settings["source"])
+      unless spec
+        raise new ::Parfe::Project::Error("#{path}: `source` of `spec` is the name of a directory")
+      end
+      let body = ::Parfe::Project::Settings.string(body_settings["source"])
+      let output = ::Parfe::Project::Settings.string(body_settings["output"])
+      unless body && output
+        raise new ::Parfe::Project::Error("#{path}: `source` and `output` of `body` are the names of directories")
       end
       let extern_directories = ::Parfe::Project::Settings.strings(settings.key?("extern") ? settings["extern"] : ([] :: frozen Array⟨String⟩))
       unless extern_directories
@@ -22,7 +31,8 @@ module Parfe
       end
       new ::Parfe::Project(
         root: root,
-        source: ::File.expand_path(source, root),
+        spec: ::File.expand_path(spec, root),
+        body: ::File.expand_path(body, root),
         output: ::File.expand_path(output, root),
         extern: extern_directories.map { |directory| ::File.expand_path(directory, root) }
       )

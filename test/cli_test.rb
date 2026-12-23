@@ -80,9 +80,9 @@ class CLITest < Minitest::Test
 
   def test_build
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-      ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\nend\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "class A\n  def a → Integer\nend\n")
       ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\nend\n")
       status, stdout, _ = run_cli("build", ::File.join(dir, "parfe.yml"))
 
@@ -92,19 +92,19 @@ class CLITest < Minitest::Test
       assert_equal "class A\n  def a\n    1\n  end\nend\n", ::File.read(::File.join(dir, "build", "a.parfeb.rb"))
 
       ::File.delete(::File.join(dir, "src", "a.parfeb"))
-      ::File.write(::File.join(dir, "src", "a.parfe"), "class A < B\nend\n")
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "class A < B\nend\n")
       status, _, stderr = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
-      assert_equal "src/a.parfe:1:10: cannot find `B`\n", stderr
+      assert_equal "spec/a.parfe:1:10: cannot find `B`\n", stderr
     end
   end
 
   def test_check
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-      ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\nend\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "class A\n  def a → Integer\nend\n")
       ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\nend\n")
       status, stdout, _ = run_cli("check", ::File.join(dir, "parfe.yml"))
 
@@ -123,9 +123,9 @@ class CLITest < Minitest::Test
   # `-j N` is the number of the method bodies, the lemmas, and the measures that are checked at the same time
   def test_check_with_jobs
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-      ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\n  def c → Integer\nend\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\n  def c → Integer\nend\n")
       ::File.write(::File.join(dir, "src", "a.parfeb"), <<~PARFE)
         class A
           def a
@@ -168,9 +168,9 @@ class CLITest < Minitest::Test
 
   # The files of a project with two method bodies
   def write_cached_project(dir)
-    ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-    ::Dir.mkdir(::File.join(dir, "src"))
-    ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\nend\n")
+    ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+    ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+    ::File.write(::File.join(dir, "spec", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\nend\n")
     ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\n\n  def b\n    2\n  end\nend\n")
   end
 
@@ -269,8 +269,11 @@ class CLITest < Minitest::Test
   # class that only the implementation has, `extern` declarations, and code at the top of a file
   def write_review_project(dir)
     ::File.write(::File.join(dir, "parfe.yml"), <<~PARFE)
-      source: src
-      output: build
+      spec:
+        source: spec
+      body:
+        source: src
+        output: build
       extern:
         - extern
     PARFE
@@ -290,8 +293,8 @@ class CLITest < Minitest::Test
         end
       end
     PARFE
-    ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
-    ::File.write(::File.join(dir, "src/shop/cart.parfe"), <<~PARFE)
+    ::FileUtils.mkdir_p([::File.join(dir, "spec/shop"), ::File.join(dir, "src/shop")])
+    ::File.write(::File.join(dir, "spec/shop/cart.parfe"), <<~PARFE)
       module Shop
         class Cart
           model total :: Integer
@@ -416,26 +419,26 @@ class CLITest < Minitest::Test
       assert_equal 0, status
       assert_equal <<~TEXT, stdout
         Specifications (read these):
-          src/shop/cart.parfe
+          spec/shop/cart.parfe
 
         Trusted, used by the proofs:
-          src/shop/cart.parfe  Shop::Cart#log(line)       trusted pure, which is not checked
-          extern/clock.parfe   Clock.now                  pure → Integer
-                                                          ensures result ≥ 0
-          extern/clock.parfe   Clock.wait(seconds)        → void
-                                                          requires seconds ≥ 0
-          extern/clock.parfe   Timer#initialize(seconds)  → void
-          prelude              Integer#+(other)           pure → Integer
-                                                          ensures result = self + other
-          prelude              Integer#==(other)          pure → bool
-                                                          ensures result ⇔ self = other
-          prelude              Kernel#puts(*objects)      → nil
-                                                          calls to_ary, to_s of objects.elements
+          spec/shop/cart.parfe  Shop::Cart#log(line)       trusted pure, which is not checked
+          extern/clock.parfe    Clock.now                  pure → Integer
+                                                           ensures result ≥ 0
+          extern/clock.parfe    Clock.wait(seconds)        → void
+                                                           requires seconds ≥ 0
+          extern/clock.parfe    Timer#initialize(seconds)  → void
+          prelude               Integer#+(other)           pure → Integer
+                                                           ensures result = self + other
+          prelude               Integer#==(other)          pure → bool
+                                                           ensures result ⇔ self = other
+          prelude               Kernel#puts(*objects)      → nil
+                                                           calls to_ary, to_s of objects.elements
 
         Thin specifications:
-          src/shop/cart.parfe:15  Shop::Cart#clear
-          src/shop/cart.parfe:19  Shop::Cart#stamp
-          src/shop/cart.parfe:27  Shop::Cart#pause(seconds)
+          spec/shop/cart.parfe:15  Shop::Cart#clear
+          spec/shop/cart.parfe:19  Shop::Cart#stamp
+          spec/shop/cart.parfe:27  Shop::Cart#pause(seconds)
 
         Without a specification:
           src/main.parfeb  top-level code
@@ -471,9 +474,9 @@ class CLITest < Minitest::Test
   # it redefines, as `Base#work` calls `step`, which `Sub` makes return -1: the proofs trust it
   def test_review_of_redefine
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-      ::FileUtils.mkdir_p(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src/base.parfe"), <<~PARFE)
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec/base.parfe"), <<~PARFE)
         class Base
           def step(count :: Integer) → Integer
             ensures result ≥ 0
@@ -517,10 +520,10 @@ class CLITest < Minitest::Test
       assert_equal 0, status
       assert_equal <<~TEXT, stdout
         Specifications (read these):
-          src/base.parfe
+          spec/base.parfe
 
         Trusted, used by the proofs:
-          src/base.parfe   Sub#step(count)    redefine, which the methods that the class inherits call unchecked
+          spec/base.parfe  Sub#step(count)    redefine, which the methods that the class inherits call unchecked
           src/base.parfeb  Quiet#step(count)  redefine, which the methods that the class inherits call unchecked
 
         Thin specifications:
@@ -536,9 +539,9 @@ class CLITest < Minitest::Test
   # implementation, and of the code outside the methods
   def test_review_of_decreases_trusted
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
-      ::FileUtils.mkdir_p(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src/reader.parfe"), <<~PARFE)
+      ::File.write(::File.join(dir, "parfe.yml"), "spec:\n  source: spec\nbody:\n  source: src\n  output: build\n")
+      ::FileUtils.mkdir_p([::File.join(dir, "spec"), ::File.join(dir, "src")])
+      ::File.write(::File.join(dir, "spec/reader.parfe"), <<~PARFE)
         class Reader
           def self.read(n :: Integer) → Integer
             decreases trusted
@@ -587,17 +590,17 @@ class CLITest < Minitest::Test
       assert_equal 0, status
       assert_equal <<~TEXT, stdout.gsub(/^  prelude .*\n(?: {10,}.*\n)*/, "")
         Specifications (read these):
-          src/reader.parfe
+          spec/reader.parfe
 
         Trusted, used by the proofs:
-          src/reader.parfe     Reader.read(n)            decreases trusted, whose end is not proved
+          spec/reader.parfe    Reader.read(n)            decreases trusted, whose end is not proved
           src/reader.parfeb    Helper.walk(n)            decreases trusted, whose end is not proved
           src/main.parfeb:2    code outside the methods  a loop with decreases trusted, whose end is not proved
           src/reader.parfeb:8  Reader.skip(n)            a loop with decreases trusted, whose end is not proved
 
         Thin specifications:
-          src/reader.parfe:2  Reader.read(n)
-          src/reader.parfe:5  Reader.skip(n)
+          spec/reader.parfe:2  Reader.read(n)
+          spec/reader.parfe:5  Reader.skip(n)
 
         Without a specification:
           src/main.parfeb  top-level code

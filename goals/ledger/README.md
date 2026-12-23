@@ -1,6 +1,6 @@
 # Ledger: a goal
 
-**This goal is met.** `examples/ledger` is this program with the specification in its own files: `parfe check` has no errors there, and all 18 changes of the bodies below are rejected, the last one too, as its specification says how a line is printed. What follows is the goal as it was written, with the syntax that was open then. The files of `src/` are from before a class had a specification and an implementation in two files, so `parfe check` does not read them now.
+**This goal is met.** `examples/ledger` is this program with the specification in its own files: `parfe check` has no errors there, and all 18 changes of the bodies below are rejected, the last one too, as its specification says how a line is printed. What follows is the goal as it was written, with the syntax that was open then. The files of `spec/` are from before a class had a specification and an implementation in two files, so `parfe check` does not read them now.
 
 An account that keeps its entries, written with the contracts that a reviewer would read instead of the code. The type checker does not prove them yet: `parfe check` reports 16 errors. This directory measures how far Parfe is from "review the specification, not the implementation" on code that is about the contents of collections, which `examples/shop` does not reach.
 
@@ -57,7 +57,7 @@ Each row is one change of `account.parfe`. "Today" is `parfe check` on this exam
 
 ## The specification in layers
 
-The contracts in `src/` are flat: 29 clauses of the same weight, most of which only help the proof, as the size after `deposit` or a field of the new entry. A reviewer wants to read only what the account promises. The same specification falls into three layers.
+The contracts in `spec/` are flat: 29 clauses of the same weight, most of which only help the proof, as the size after `deposit` or a field of the new entry. A reviewer wants to read only what the account promises. The same specification falls into three layers.
 
 1. **Read**: the model of the state, the invariants and constraints of the class, and what each public method does to the model. A reviewer reads this.
 2. **Proved**: what links the representation to the model, lemmas, and the facts that follow from the model. The checker proves them, and a reviewer does not read them.
@@ -109,7 +109,7 @@ invariant @balance = signed_sum(entries)          # the cache of the balance
 lemma signed_sum(es + [e]) = signed_sum(es) + (if e.kind = :deposit then e.amount else -e.amount)
 ```
 
-The sizes, the elements before the new one, and the fields of the new one, which are 10 of the 29 clauses in `src/`, follow from `entries′ = entries + [Entry(…)]`. `@balance ≥ 0` follows from the invariants. None of these needs a reviewer: if the abstraction `model entries = @entries` were wrong, a contract of a method that reads the model, as `balance` or `recent`, would not be proved. That holds as long as every public method that returns something is specified with the model, which `statement` is only in part.
+The sizes, the elements before the new one, and the fields of the new one, which are 10 of the 29 clauses in `spec/`, follow from `entries′ = entries + [Entry(…)]`. `@balance ≥ 0` follows from the invariants. None of these needs a reviewer: if the abstraction `model entries = @entries` were wrong, a contract of a method that reads the model, as `balance` or `recent`, would not be proved. That holds as long as every public method that returns something is specified with the model, which `statement` is only in part.
 
 ### Trusted
 
@@ -117,7 +117,7 @@ The contracts of `Array#<<`, `Array#last(count)`, `select`, `max_by`, and `map` 
 
 ### What a reviewer reads
 
-| | Flat, in `src/` | In layers |
+| | Flat, in `spec/` | In layers |
 | --- | --- | --- |
 | What to read | 29 clauses and an invariant | 10 clauses, the model, a measure, and 2 bodies |
 | Changes of the bodies that are rejected | 17 of 18 | 17 of 18 |

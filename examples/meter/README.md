@@ -5,8 +5,8 @@ A client that submits the values of a meter to a server over a socket. `examples
 | File | Read by | What it has |
 | --- | --- | --- |
 | `extern/socket.parfe` | a reviewer and the checker | what the proofs trust of `TCPSocket`: the model `history`, the lines written and read, and what `write` and `gets` add to it |
-| `src/meter/protocol.parfe` | a reviewer and the checker | the lines of the protocol, `login` and `put`, and the histories `accepted` and `submitted` |
-| `src/meter/client.parfe` | a reviewer and the checker | the contracts of `Client` |
+| `spec/meter/protocol.parfe` | a reviewer and the checker | the lines of the protocol, `login` and `put`, and the histories `accepted` and `submitted` |
+| `spec/meter/client.parfe` | a reviewer and the checker | the contracts of `Client` |
 | `src/meter/client.parfeb` | the checker only | the bodies |
 | `src/meter/server.parfeb`, `src/main.parfeb` | the checker only | a server for the example, which runs in a Ractor, and the program: nothing is proved of what the server does |
 

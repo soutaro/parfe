@@ -1,2 +1,5 @@
-source: src
-output: build
+spec:
+  source: spec
+body:
+  source: src
+  output: build
