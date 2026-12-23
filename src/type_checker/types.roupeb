@@ -5,51 +5,29 @@ module Roupe
     # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are
     # absolute paths.
     module Types
-      # A type
-      type ty = ClassInstance | ClassSingleton | Interface | Alias | Union | Tuple | Record | Refinement | Function
-        | Literal | Variable | Nil | Bool | Void | Unknown | Bottom | Invalid | SelfType | InstanceType
-
-      # The ownership of a `ClassInstance`
-      type ownership = :freezing | :fresh | :frozen | :own | :unique | :view | nil
-
-      # `Array⟨Integer⟩`. `ownership` is nil for an object that may be shared, `:own` for one of the representation of
-      # `self`, `:view` for one that is only read, `:fresh` for a new one, which can become any of them, as a method
-      # that returns `fresh T` gives, `:unique` for one that nothing else changes, which is handed over and can be of
-      # the representation or shared, and `:frozen` for one that does not change. `:freezing` is the type of a place
-      # whose `frozen T` freezes what it takes, which is written `frozen` too: a parameter of a method of the program,
-      # an instance variable, the value of a method, and an annotation. It takes a new object, which is frozen there.
-      data ClassInstance(
-        name :: frozen Array⟨Symbol⟩,
-        arguments :: frozen Array⟨ty⟩,
-        ownership = nil :: ownership
-      )
-
-        override pure def to_s → fresh String
+      class ClassInstance
+        def to_s
           decreases self
           let ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
           "#{ownership_text}#{Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })}"
         end
       end
 
-      # The class itself, as the value of the constant `Array`
-      data ClassSingleton(name :: frozen Array⟨Symbol⟩)
-        override pure def to_s → fresh String
+      class ClassSingleton
+        def to_s
           "singleton(#{name.join("::")})"
         end
       end
 
-      # `Each⟨Integer⟩`
-      data Interface(name :: frozen Array⟨Symbol⟩, arguments :: frozen Array⟨ty⟩)
-        override pure def to_s → fresh String
+      class Interface
+        def to_s
           decreases self
           Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })
         end
       end
 
-      # A type alias, which is expanded where its structure matters. One named `DIFFERENCE` is `ty ∖ (Union | Bottom)`,
-      # of its two arguments, which the definitions expand once they know the classes.
-      data Alias(name :: frozen Array⟨Symbol⟩, arguments :: frozen Array⟨ty⟩)
-        override pure def to_s → fresh String
+      class Alias
+        def to_s
           decreases self
           if name == DIFFERENCE
             # The texts are written in a block of the arguments, which are smaller than the alias
@@ -64,16 +42,15 @@ module Roupe
       # The name of the aliases of differences, which no alias of a program has
       DIFFERENCE = [:"∖"].freeze :: frozen Array⟨Symbol⟩
 
-      pure def self.difference(ty :: ty, removed :: ty) → Alias
+      def self.difference(ty, removed)
         new Alias(name: DIFFERENCE, arguments: [ty, removed])
       end
 
-      pure def self.difference?(subject :: ty) → bool
+      def self.difference?(subject)
         subject.is_a?(Alias) && subject.name == DIFFERENCE
       end
 
-      # The class of the values of a literal. A string literal is frozen.
-      pure def self.literal_class(literal :: Literal) → ClassInstance
+      def self.literal_class(literal)
         let value = literal.value
         let name =
           case value
@@ -86,31 +63,27 @@ module Roupe
         new ClassInstance(name: [name], arguments: [], ownership: name == :String ? :frozen : nil)
       end
 
-      # Its members are not unions, and are different
-      data Union(types :: frozen Array⟨ty⟩)
-        override pure def to_s → fresh String
+      class Union
+        def to_s
           decreases self
           types.map { |member| member.is_a?(Function) ? "(#{member})" : member.to_s }.join(" | ")
         end
       end
 
-      data Tuple(types :: frozen Array⟨ty⟩)
-        override pure def to_s → fresh String
+      class Tuple
+        def to_s
           decreases self
           "[#{types.map { |member| member.to_s }.join(", ")}]"
         end
       end
 
-      # The fields in their order, each name once. They are an array, not a hash, so that the walks of the types
-      # read each type of a field as smaller than the record.
-      data Record(fields :: frozen Array⟨RecordField⟩)
-        override pure def to_s → fresh String
+      class Record
+        def to_s
           decreases self
           "{ #{fields.map { |field| "#{field.name}: #{field.type}" }.join(", ")} }"
         end
 
-        # The type of the field of the name
-        pure def field(name :: Symbol) → ty?
+        def field(name)
           fields.each do |field|
             if field.name == name
               return field.type
@@ -119,41 +92,24 @@ module Roupe
           nil
         end
 
-        pure def names → fresh Array⟨Symbol⟩
+        def names
           fields.map { |field| field.name }
         end
 
-        pure def types → fresh Array⟨ty⟩
+        def types
           fields.map { |field| field.type }
         end
       end
 
-      data RecordField(name :: Symbol, type :: ty)
-      end
-
-      # `{ n :: Integer where n ≥ 0 }`: the values of `base` of which the formula holds, where `name` is the value. The
-      # formula is read in `context`.
-      data Refinement(
-        base :: ty,
-        name :: Symbol,
-        formula :: AST::Spec::node,
-        context :: TypeContext
-      )
-        override pure def to_s → fresh String
+      class Refinement
+        def to_s
           decreases self
           "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ")} }"
         end
       end
 
-      # `λ(T) [self: B] → U raises E`
-      data Function(
-        parameters :: frozen Array⟨ty⟩,
-        self_type = nil :: ty?,
-        return_type :: ty,
-        raises :: frozen Array⟨ty⟩
-      )
-
-        override pure def to_s → fresh String
+      class Function
+        def to_s
           decreases self
           let binding = self_type ? " [self: #{self_type}]" : ""
           let exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
@@ -161,128 +117,156 @@ module Roupe
         end
       end
 
-      # `:paid`, `"a"`, `1`, `true`
-      data Literal(value :: Symbol | Integer | frozen String | bool)
-        override pure def to_s → view String
+      class Literal
+        def to_s
           value.inspect
         end
       end
 
-      # A type parameter. `view T`, whose `ownership` is `:view`, is a value of `T` that is only read: of `T` where an
-      # object of it is not of a class, and a view of the object where it is, as `view String` of a `frozen String`.
-      data Variable(name :: Symbol, ownership = nil :: :view | nil)
-
-        override pure def to_s → view String
+      class Variable
+        def to_s
           ownership ? "#{ownership} #{name}" : name.to_s
         end
       end
 
-      data Nil()
-        override pure def to_s → frozen String
+      class Nil
+        def to_s
           "nil"
         end
       end
 
-      data Bool()
-        override pure def to_s → frozen String
+      class Bool
+        def to_s
           "bool"
         end
       end
 
-      data Void()
-        override pure def to_s → frozen String
+      class Void
+        def to_s
           "void"
         end
       end
 
-      # The top type, whose values must be narrowed before they are used
-      data Unknown()
-        override pure def to_s → frozen String
+      class Unknown
+        def to_s
           "unknown"
         end
       end
 
-      # The type of the expressions that do not return, as `return` and `raise`
-      data Bottom()
-        override pure def to_s → frozen String
+      class Bottom
+        def to_s
           "bottom"
         end
       end
 
-      # The type of an expression with an error, which is a subtype and a supertype of every type, so that one error
-      # does not cause more
-      data Invalid()
-        override pure def to_s → frozen String
+      class Invalid
+        def to_s
           "unknown"
         end
       end
 
-      # The type of the receiver
-      data SelfType()
-        override pure def to_s → frozen String
+      class SelfType
+        def to_s
           "self"
         end
       end
 
-      # The instance of the class of the receiver
-      data InstanceType()
-        override pure def to_s → frozen String
+      class InstanceType
+        def to_s
           "instance"
         end
       end
 
-      # Written without the leading `::`, as in the source
-      pure def self.name_with_arguments(name :: view Array⟨Symbol⟩, arguments :: view Array⟨view String⟩) → fresh String
+      def self.name_with_arguments(name, arguments)
         let path = name.join("::")
         arguments.empty? ? path : "#{path}⟨#{arguments.join(", ")}⟩"
       end
 
-      # The union of the types, flattened and without duplicates. `bottom` disappears, and `unknown` absorbs the others.
-      pure def self.union(types :: view Array⟨ty⟩) → ty
-        let members = new Array⟨ty⟩()
+      def self.union(types)
+        let parts = new Array⟨member⟩()
         # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
         let large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
         let seen = new Hash⟨ty, bool⟩()
-        types.each do |each_type|
-          let flattened = each_type.is_a?(Union) ? each_type.types : [each_type]
-          flattened.each do |member|
-            unless member.is_a?(Bottom) || (large ? seen.key?(member) : members.include?(member))
-              if large
-                seen[member] = true
+        var erroneous = false
+        var absorbed = false
+        let count = types.size
+        var index = 0
+        while index < count
+          invariant 0 ≤ index ≤ count
+          invariant erroneous ⇔ ∃ i ∈ 0...index. types.elements[i] is Invalid
+          invariant absorbed ⇔ ∃ i ∈ 0...index. types.elements[i] is Unknown
+          invariant parts.size = 0 ⇔
+            ∀ i ∈ 0...index. types.elements[i] is Bottom ∨ types.elements[i] is Invalid ∨ types.elements[i] is Unknown
+          decreases count - index
+          let current = types.fetch(index)
+          case current
+          when Union
+            let inner = current.types
+            let inner_count = inner.size
+            var at = 0
+            while at < inner_count
+              invariant 0 ≤ at ≤ inner_count
+              invariant at > 0 ⇒ parts.size > 0
+              decreases inner_count - at
+              let part = inner.fetch(at)
+              unless known?(parts, seen, large, part)
+                if large
+                  seen[part] = true
+                end
+                parts << part
               end
-              members << member
+              at += 1
+            end
+          when Invalid
+            erroneous = true
+          when Unknown
+            absorbed = true
+          when Bottom
+            # `bottom` disappears
+            nil
+          else
+            unless known?(parts, seen, large, current)
+              if large
+                seen[current] = true
+              end
+              parts << current
             end
           end
+          index += 1
         end
-        if members.any? { |member| member.is_a?(Invalid) }
+        if erroneous
           return new Invalid()
         end
-        if members.any? { |member| member.is_a?(Unknown) }
+        if absorbed
           return new Unknown()
         end
-        case members.size
-        when 0
+        let size = parts.size
+        if size == 0
           new Bottom()
-        when 1
-          members.fetch(0)
+        elsif size == 1
+          parts.fetch(0)
         else
-          new Union(types: members.dup)
+          new Union(types: parts.dup)
         end
       end
 
-      # The class instance that a type of one is after a change of its parts, as a substitution
-      pure def self.instance(subject :: ty) → ClassInstance
+      # Whether the members have one that is equal to the type, which the table has where there are many
+      private pure def self.known?(parts :: view Array⟨member⟩, seen :: view Hash⟨ty, bool⟩, large :: bool, part :: member) → bool
+        ensures parts.size = 0 ⇒ ¬result
+        if parts.size == 0
+          return false
+        end
+        large ? seen.key?(part) : parts.include?(part)
+      end
+
+      def self.instance(subject)
         unless subject.is_a?(ClassInstance)
           raise "#{subject} is not of a class"
         end
         subject
       end
 
-      # The type of the keys of the map of the specifications that has the entries of a `Hash` whose keys are of the
-      # type, where the hash finds them by their contents, which do not change: `seq⟨T⟩` of a frozen array of integers
-      # and symbols, as `frozen Array⟨Symbol⟩`, whose `eql?` and `hash` are those of its elements. A key of another type
-      # is itself, or nil here.
-      pure def self.content_key(subject :: ty) → ClassInstance?
+      def self.content_key(subject)
         unless subject.is_a?(ClassInstance) && (subject.ownership == :frozen || subject.ownership == :freezing)
           return nil
         end
@@ -290,9 +274,7 @@ module Roupe
         element ? new ClassInstance(name: [:seq], arguments: [element]) : nil
       end
 
-      # The type of the elements of an array of integers and symbols, as `Array⟨Symbol⟩`, whose `==`, `eql?`, and `hash`
-      # compare the elements, which are equal where they are the same value; or nil
-      pure def self.plain_elements(subject :: ty) → ty?
+      def self.plain_elements(subject)
         unless subject.is_a?(ClassInstance) && subject.name == [:Array]
           return nil
         end
@@ -307,12 +289,11 @@ module Roupe
         plain ? element : nil
       end
 
-      pure def self.optional(subject :: ty) → ty
+      def self.optional(subject)
         union([subject, new Nil()])
       end
 
-      # Replaces the type variables
-      pure def self.substitute(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩) → ty
+      def self.substitute(subject, mapping)
         decreases subject
         if mapping.empty?
           return subject
@@ -352,9 +333,7 @@ module Roupe
         end
       end
 
-      # `view T` of the type of `T`: the objects of the classes are views, whatever they are of, as only read, and a
-      # type parameter is `view T` too. A type alias is not looked into, as `frozen` is not.
-      pure def self.viewed(subject :: ty) → ty
+      def self.viewed(subject)
         decreases subject
         case subject
         when ClassInstance, Variable
@@ -368,11 +347,7 @@ module Roupe
         end
       end
 
-      # The type with the ownership `from` replaced with `to`, as another object sees it: a parameter of the
-      # representation of the receiver takes a new object. `read` is what it sees of a result.
-      # The place of a type that is written `frozen T`, as a member of a union or the base of a refinement, which
-      # freezes what it takes. A type alias is not looked into, as Ruby freezes where `frozen` is written.
-      pure def self.freezing(subject :: ty) → ty
+      def self.freezing(subject)
         decreases subject
         case subject
         when ClassInstance
@@ -386,7 +361,7 @@ module Roupe
         end
       end
 
-      pure def self.adapt(subject :: ty, from :: :own, to :: :unique) → ty
+      def self.adapt(subject, from, to)
         decreases subject
         case subject
         when ClassInstance
@@ -415,10 +390,7 @@ module Roupe
         end
       end
 
-      # The type as one that only reads the representation sees it: an object of the representation is a view. So is
-      # a shared object with one in a type argument, as `Array⟨own T⟩`: it would take a view as an element, which
-      # the object that has it reads as one of its own.
-      pure def self.read(subject :: ty) → ty
+      def self.read(subject)
         decreases subject
         case subject
         when ClassInstance
@@ -450,10 +422,7 @@ module Roupe
         end
       end
 
-      # Replaces the type variables in the type arguments of a type that is read, where an object of the
-      # representation is in an object that does not have it: `Array⟨T⟩` of `own T` is `Array⟨view T⟩`, and an object
-      # whose type arguments change so is a view, unless it is new. `kept` are the variables whose objects are new.
-      pure def self.substitute_read(subject :: ty, mapping :: view Hash⟨Symbol, ty⟩, kept :: view Array⟨Symbol⟩) → ty
+      def self.substitute_read(subject, mapping, kept)
         decreases subject
         case subject
         when Variable
@@ -491,8 +460,7 @@ module Roupe
         end
       end
 
-      # Replaces `self` and `instance` with the types of the receiver
-      pure def self.bind_self(subject :: ty, receiver :: ty, instance_type :: ty) → ty
+      def self.bind_self(subject, receiver, instance_type)
         decreases subject
         case subject
         when SelfType
@@ -521,8 +489,7 @@ module Roupe
         end
       end
 
-      # The names of the classes, the interfaces, and the aliases in the type
-      pure def self.names(subject :: ty) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+      def self.names(subject)
         decreases subject
         case subject
         when ClassInstance
@@ -548,8 +515,7 @@ module Roupe
         end
       end
 
-      # The type variables in the type
-      pure def self.variables(subject :: ty) → fresh Array⟨Symbol⟩
+      def self.variables(subject)
         decreases subject
         case subject
         when Variable

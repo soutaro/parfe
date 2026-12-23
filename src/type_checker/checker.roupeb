@@ -930,7 +930,9 @@ module Roupe
           else
             misplaced_variables(@definitions.expand(subject), position, variances, expanded + [subject], depth - 1)
           end
-        when Types::Union, Types::Tuple
+        when Types::Union
+          subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }
+        when Types::Tuple
           subject.types.flat_map { |member| misplaced_variables(member, position, variances, expanded, depth - 1) }
         when Types::Record
           subject.fields.flat_map { |field| misplaced_variables(field.type, position, variances, expanded, depth - 1) }
@@ -5084,7 +5086,7 @@ module Roupe
         var changed = false
         let ty = Types.union(members(typed.type).map do |member|
           let accepting = member.is_a?(Types::ClassInstance) && sole?(member.ownership) ? targets.select { |target| subtype?(member, target) } : ([] :: frozen Array⟨Types::ty⟩)
-          if member.is_a?(Types::ClassInstance) && member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(Types::ClassInstance) && target.ownership == :freezing }
+          if member.is_a?(Types::ClassInstance) && (member.ownership == :freezing || !accepting.empty? && accepting.all? { |target| target.is_a?(Types::ClassInstance) && target.ownership == :freezing })
             changed = true
             member.with(ownership: :frozen)
           else
@@ -7470,7 +7472,7 @@ module Roupe
           end
         # The class of the receiver, also of a refinement, with its ownership
         let receiver_classes = members(receiver_type).select { |member| member.is_a?(Types::ClassInstance) }
-        let only_class = receiver_classes.map { |member| member.with(ownership: nil) }.uniq.size == 1 ? receiver_classes[0] : nil
+        let only_class = receiver_classes.map { |member| member.is_a?(Types::ClassInstance) ? member.with(ownership: nil) : member }.uniq.size == 1 ? receiver_classes[0] : nil
         let object_type = only_class.is_a?(Types::ClassInstance) ? only_class : new Types::ClassInstance(name: method.owner, arguments: [])
         let bound = new Bound(term: object, type: object_type)
         let parameters = parameter_bounds(method, arguments, before, values)

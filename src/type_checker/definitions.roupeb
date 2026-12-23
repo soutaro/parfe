@@ -133,10 +133,6 @@ module Roupe
     data Split(type :: Types::ty, message :: frozen String | nil, cycle :: bool)
     end
 
-    # Where a type is written: the namespaces for the names, and the type parameters
-    data TypeContext(scopes :: frozen Array⟨Environment::Scope⟩, variables :: frozen Array⟨Symbol⟩)
-    end
-
     # A constraint of a class, with the context of the types and the measures of its formula
     data Constraint(node :: AST::ConstraintNode, type_context :: TypeContext)
     end
