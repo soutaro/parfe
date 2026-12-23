@@ -4,16 +4,20 @@
 # The methods are added as programs need them.
 extern
   module Kernel
-    # `loader.rb` makes a write of these methods to the standard output or the standard error that fails stop the
-    # program, so they raise nothing
+    # These methods raise where a write to the standard output or the standard error fails, as to a pipe whose reader is
+    # gone, as the methods of `IO` do. `warn` does where `$stderr` is not the one that Ruby starts with, as in a Ractor.
     private def puts(*objects :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of objects.elements
+      raises IOError, SystemCallError
     private def print(*objects :: Array⟨unknown⟩) → nil
       calls to_s of objects.elements
+      raises IOError, SystemCallError
     private def p(*objects :: Array⟨unknown⟩) → unknown
       calls inspect of objects.elements
+      raises IOError, SystemCallError
     private def warn(*messages :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of messages.elements
+      raises IOError, SystemCallError
     private pure def format(format :: view String, *arguments :: Array⟨unknown⟩) → String
       calls to_s, inspect of arguments.elements
     # Ends only by `break` or an exception, so it may not end
@@ -431,7 +435,7 @@ extern
       ensures size = 0 ⇒ result = nil
     pure def last(count :: Integer) → fresh Array⟨T⟩
       ensures count ≥ 0 ⇒ result.elements = elements.last(count)
-    # It raises `IndexError`, which stops the program, of an index out of the array
+    # It raises `IndexError`, which no `rescue` takes, of an index out of the array
     pure def fetch(index :: Integer) → T
       ensures -size ≤ index < size
       ensures 0 ≤ index < size ⇒ result = elements[index]
@@ -897,8 +901,7 @@ extern
     # `err`, gives the block the output of the command, and closes it after the block, with what the block gives
     def self.popen⟨T⟩(command :: view Array⟨view String⟩, err: :: view String, &blk :: λ(IO) → T) → T
       raises SystemCallError
-    # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails: only the
-    # methods of `Kernel` write through the streams of `loader.rb`, which stop the program
+    # An object of `IO`, as a file, a pipe, or `STDOUT`, raises where its reader is gone or its device fails
     def puts(*objects :: Array⟨unknown⟩) → nil
       calls to_ary, to_s of objects.elements
       raises IOError, SystemCallError
@@ -1007,7 +1010,7 @@ extern
   # The classes of the exceptions of the core are all declared here, and one that is not, as a class of a later Ruby, is
   # as the nearest of its ancestors that is. The exceptions that a caller causes, which the core raises where no
   # contract says, as `IndexError` of `fetch` and `RuntimeError` of a hash that changes while `each` runs, are not
-  # checked, and stop the program: each class of them is marked `unchecked`, as the mark is not of the classes that
+  # checked, and no `rescue` takes them: each class of them is marked `unchecked`, as the mark is not of the classes that
   # inherit it. `IOError` and `SystemCallError` are checked, and the methods that raise them declare them.
   class StandardError < Exception
   end
@@ -1370,7 +1373,7 @@ extern
   class Ractor
     # A port, `new Ractor::Port⟨T⟩()`, takes messages of `T`, which are copies of the objects that are not shareable,
     # as the variables that `ractor` lists are. The Ractor that creates it receives them: `receive` waits for one, and
-    # so `diverges`, and raises `Ractor::Error`, which stops the program, in another Ractor. A message to a port whose
+    # so `diverges`, and raises `Ractor::Error`, which is not checked, in another Ractor. A message to a port whose
     # Ractor has ended raises `Ractor::ClosedError`. Neither changes what the proofs read, so they are `pure`, and the
     # body of `ractor` sends messages to a port that it lists.
     class Port⟨T⟩

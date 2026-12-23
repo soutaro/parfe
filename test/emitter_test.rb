@@ -683,21 +683,20 @@ class EmitterTest < Minitest::Test
     OTHER
   end
 
-  # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with the
-  # standard streams of `loader.rb` and an exception that stops the program
+  # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with an
+  # exception that stops the program
   def test_ractor
-    streams = "::Parfe::StandardStream.install($stdout, $stderr) if defined?(::Parfe::StandardStream)"
-    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
+    stop = "($stdout.flush rescue nil); (::Kernel.warn($!.full_message) rescue nil) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     assert_emit(<<~RUBY, <<~PARFE)
       n = 1
-      r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
-      s = ::Ractor.new() do begin; #{streams}; begin;
+      r = ::Ractor.new(n) { |n| begin; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
+      s = ::Ractor.new() do begin; begin;
         Integer("2".freeze)
       ; end; rescue ::Exception; #{stop}; end end
       t = ::Ractor.new(
         n,
         s,
-      ) { |n, s| begin; #{streams}; begin; n ; end; rescue ::Exception; #{stop}; end }
+      ) { |n, s| begin; begin; n ; end; rescue ::Exception; #{stop}; end }
       p r.value + s.value + t.value
     RUBY
       let n = 1
@@ -713,15 +712,15 @@ class EmitterTest < Minitest::Test
     PARFE
   end
 
-  # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it: the
-  # nearest of the ancestors of its class where the mark changes, `unchecked` or not, says whether it is checked
-  def test_exceptions_that_stop_the_program
+  # An exception that is not checked passes the `rescue` clauses, to the code that calls the program, and the `ensure`
+  # clauses run for it: the nearest of the ancestors of its class where the mark changes, `unchecked` or not, says
+  # whether it is checked
+  def test_exceptions_that_pass_the_rescue_clauses
     unchecked = "::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), " \
       "::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, " \
       "::ThreadError, ::TypeError, ::ZeroDivisionError"
     marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError"
-    stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
-    stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
+    passing = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
     result = emit(<<~PARFE)
       class Failure < StandardError
       end
@@ -742,7 +741,7 @@ class EmitterTest < Minitest::Test
         def count(xs :: Array⟨Integer⟩) → Integer
           xs.fetch(1)
         ensure
-          puts("not printed")
+          puts("counted")
         end
 
         def size(xs :: Array⟨Integer⟩) → Integer
@@ -765,23 +764,23 @@ class EmitterTest < Minitest::Test
           begin
             raise ::Failure.new("empty".freeze) if xs.empty?
             count(xs)
-          rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue ::StandardError
+          rescue *((#{passing}) ? [::Exception] : []); ::Kernel.raise; rescue ::StandardError
             puts("rescued".freeze)
             0
-          ensure (#{stop}) if $! && (#{stopping});
+          ensure
             puts("ensured".freeze)
           end
         end
 
         def count(xs)
           xs.fetch(1)
-        ensure (#{stop}) if $! && (#{stopping});
-          puts("not printed".freeze)
+        ensure
+          puts("counted".freeze)
         end
 
         def size(xs)
           xs.fetch(1)
-        rescue *((#{stopping}) ? [::Exception] : []); #{stop}; rescue
+        rescue *((#{passing}) ? [::Exception] : []); ::Kernel.raise; rescue
           0
         end
       end
@@ -794,16 +793,44 @@ class EmitterTest < Minitest::Test
       path = ::File.join(dir, "reader.rb")
       ::File.write(path, result.ruby)
       stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
-      assert_equal "rescued\nensured\n0\n", stdout
+      assert_equal "rescued\nensured\n0\ncounted\nensured\n", stdout
       assert_equal 1, status.exitstatus
       assert_match "(IndexError)", stderr
+
+      # The code that calls the program rescues the exception itself, with its backtrace, and goes on
+      ::File.write(path, "#{result.ruby.lines[0...-1].join}#{<<~RUBY}")
+        begin
+          reader.read([1])
+        rescue ::IndexError => error
+          puts(error.message, error.backtrace.first(2).map { |line| line[/in '.*'/] }, error.cause.inspect)
+        end
+        begin
+          reader.size([1])
+        rescue ::IndexError
+          puts("size")
+        end
+      RUBY
+      stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
+      assert_equal <<~OUTPUT, stdout
+        rescued
+        ensured
+        0
+        counted
+        ensured
+        index 1 outside of array bounds: -1...1
+        in 'Array#fetch'
+        in 'Reader#count'
+        nil
+        size
+      OUTPUT
+      assert_equal ["", 0], [stderr, status.exitstatus]
     end
   end
 
   # The core raises the exceptions that a caller causes where no contract says, and `raise "…"` and a `check!` that
-  # fails raise a `RuntimeError`: they stop the program, as `rescue` and `ensure` would see the object that `work` left
+  # fails raise a `RuntimeError`: no `rescue` takes them, as the code after it would see the object that `work` left
   # midway
-  def test_exceptions_of_the_core_stop_the_program
+  def test_exceptions_of_the_core_pass_the_rescue_clauses
     result = emit(<<~PARFE)
       class Gauge
         var @level :: Integer
@@ -855,7 +882,7 @@ class EmitterTest < Minitest::Test
         path = ::File.join(dir, "gauge.rb")
         ::File.write(path, "#{result.ruby}puts run(:#{kind})\n")
         stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, path)
-        assert_equal "", stdout
+        assert_equal "ensured\n", stdout
         assert_equal 1, status.exitstatus
         assert_includes stderr, message
       end
@@ -863,8 +890,7 @@ class EmitterTest < Minitest::Test
   end
 
   # A class of the program that inherits `RuntimeError`, one of a library, as `Psych::SyntaxError`, and one of `Errno`
-  # are checked, and `rescue` and `ensure` take them. A class marked `unchecked`, of the program or of the core, stops
-  # the program.
+  # are checked, and `rescue` takes them, and not those of a class marked `unchecked`, of the program or of the core
   def test_exceptions_marked_unchecked
     result = emit(<<~PARFE)
       unchecked class Bug < StandardError
@@ -897,9 +923,9 @@ class EmitterTest < Minitest::Test
     {
       config: ["ensured\nConfigError\n", 0, ""],
       yaml: ["ensured\nPsych::SyntaxError\n", 0, ""],
-      bug: ["", 1, "bug (Bug)"],
+      bug: ["ensured\n", 1, "bug (Bug)"],
       again: ["ensured\nErrno::EAGAIN\n", 0, ""],
-      text: ["", 1, "(Encoding::CompatibilityError)"]
+      text: ["ensured\n", 1, "(Encoding::CompatibilityError)"]
     }.each do |kind, (output, code, message)|
       ::Dir.mktmpdir do |dir|
         path = ::File.join(dir, "run.rb")

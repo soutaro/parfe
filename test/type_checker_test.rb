@@ -59,6 +59,7 @@ class TypeCheckerTest < Minitest::Test
 
         def reset → void
           modifies @count
+          raises IOError, SystemCallError
           ensures @count′ = 1
           @count = 0
           puts "reset"
@@ -75,15 +76,15 @@ class TypeCheckerTest < Minitest::Test
       end
     PARFE
     errors = [
-      "36:21: cannot find the type `Missing`",
+      "37:21: cannot find the type `Missing`",
       "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
       "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
       "27:12: `@missing` is not declared in the class",
       "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
       "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
-      "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
-      "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
+      "34:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
+      "43:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
     ]
     assert_equal errors, check(text)
     assert_equal errors, check(text, jobs: 2)
@@ -1382,16 +1383,16 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
-  # An exception that is not checked stops the program: `rescue` takes the checked ones only
+  # `rescue` takes the checked exceptions only
   def test_exceptions_that_stop_the_program
     assert_errors(
       [
-        "14:11: `IndexError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "16:20: `KeyError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "18:11: `SystemExit` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "44:4: `rescue` of an expression takes the exceptions that are not checked too, which stop the program: use `begin` and `rescue`",
+        "14:11: `IndexError` is not checked: `rescue` takes the checked exceptions",
+        "16:20: `KeyError` is not checked: `rescue` takes the checked exceptions",
+        "18:11: `SystemExit` is not checked: `rescue` takes the checked exceptions",
+        "45:4: `rescue` of an expression takes the exceptions that are not checked too: use `begin` and `rescue`",
         # A conversion that does not raise gives nil
-        "49:10: expected `Integer`, but `Integer | nil`"
+        "50:10: expected `Integer`, but `Integer | nil`"
       ],
       <<~PARFE
       class Failure < StandardError
@@ -1427,6 +1428,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def bare(text :: String) → Integer
+          raises IOError, SystemCallError
           begin
             parse(text)
           rescue
@@ -1461,17 +1463,17 @@ class TypeCheckerTest < Minitest::Test
   def test_exceptions_that_the_core_raises_where_no_contract_says
     assert_errors(
       [
-        "5:11: `EncodingError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "14:11: `RuntimeError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:11: `RegexpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:24: `NameError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:35: `LocalJumpError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:51: `NoMatchingPatternError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:75: `FiberError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "22:87: `ThreadError` is not checked, and stops the program: `rescue` takes the checked exceptions",
-        "49:6: `SystemCallError` can be raised: add `raises SystemCallError` to `kept`",
-        "56:4: `SystemCallError` can be raised: add `raises SystemCallError` to `undeclared`",
-        "56:4: `IOError` can be raised: add `raises IOError` to `undeclared`"
+        "5:11: `EncodingError` is not checked: `rescue` takes the checked exceptions",
+        "15:11: `RuntimeError` is not checked: `rescue` takes the checked exceptions",
+        "23:11: `RegexpError` is not checked: `rescue` takes the checked exceptions",
+        "23:24: `NameError` is not checked: `rescue` takes the checked exceptions",
+        "23:35: `LocalJumpError` is not checked: `rescue` takes the checked exceptions",
+        "23:51: `NoMatchingPatternError` is not checked: `rescue` takes the checked exceptions",
+        "23:75: `FiberError` is not checked: `rescue` takes the checked exceptions",
+        "23:87: `ThreadError` is not checked: `rescue` takes the checked exceptions",
+        "50:6: `SystemCallError` can be raised: add `raises SystemCallError` to `kept`",
+        "57:4: `SystemCallError` can be raised: add `raises SystemCallError` to `undeclared`",
+        "57:4: `IOError` can be raised: add `raises IOError` to `undeclared`"
       ],
       <<~PARFE
       class Reader
@@ -1485,6 +1487,7 @@ class TypeCheckerTest < Minitest::Test
 
         def table(entries :: Hash⟨Symbol, Integer⟩) → void
           modifies entries
+          raises IOError, SystemCallError
           begin
             entries.each { |key, value| entries[:other] = value }
           rescue RuntimeError
@@ -1538,21 +1541,21 @@ class TypeCheckerTest < Minitest::Test
 
   # A class of exceptions is checked unless it is marked `unchecked`, and the mark is of the class, not of those that
   # inherit it: a class of the program or of a library that inherits `RuntimeError` is checked, as `Psych::Exception`
-  # of `YAML.safe_load`, and one of the program marked `unchecked` stops the program, as the classes of the core that
+  # of `YAML.safe_load`, and one of the program marked `unchecked` is not checked, as the classes of the core that
   # a caller causes do. `raises` and `rescue` name the checked classes, and a value of a class that is not checked can
   # be one of a class that inherits it and is, which `raise` raises.
   def test_unchecked_classes
     assert_errors(
       [
-        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked, and stop the program",
+        "1:16: `unchecked` marks a class of `StandardError`: the other exceptions are not checked",
         "23:4: `ConfigError` can be raised: add `raises ConfigError` to `config`",
-        "37:11: `Bug` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "37:11: `Bug` is not checked: `rescue` takes the checked exceptions",
         "42:4: `ConfigError` can be raised: add `raises ConfigError` to `relay`",
         "42:4: `Psych::Exception` can be raised: add `raises Psych::Exception` to `relay`",
         "42:4: `Strict` can be raised: add `raises Strict` to `relay`",
-        "27:11: `RuntimeError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
-        "27:25: `Bug` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
-        "27:30: `KeyError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue"
+        "27:11: `RuntimeError` is not checked: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:25: `Bug` is not checked: `raises` declares the checked exceptions, which a caller can rescue",
+        "27:30: `KeyError` is not checked: `raises` declares the checked exceptions, which a caller can rescue"
       ],
       <<~PARFE
       unchecked class Halt < Exception
@@ -1649,15 +1652,22 @@ class TypeCheckerTest < Minitest::Test
     end
   end
 
-  # The methods of `IO` raise `IOError` and `SystemCallError`, which the methods that call them declare, and an `ensure`
-  # clause runs from the state where they raise. `puts`, `print`, `p`, and `warn` raise nothing, as `loader.rb` stops
-  # the program where a write to the standard output or the standard error fails.
+  # The methods of `IO`, and `puts`, `print`, `p`, and `warn`, raise `IOError` and `SystemCallError`, which the methods
+  # that call them declare, and an `ensure` clause runs from the state where they raise
   def test_methods_of_io_raise
     assert_errors(
       [
         "9:8: `IOError` can be raised: add `raises IOError` to `write`",
         "9:8: `SystemCallError` can be raised: add `raises SystemCallError` to `write`",
         "27:6: the postcondition `result ≥ 0` of `count` does not hold, where the `ensure` clause runs after `IOError` is raised in line 24, when result = -1",
+        "32:4: `IOError` can be raised: add `raises IOError` to `say`",
+        "32:4: `SystemCallError` can be raised: add `raises SystemCallError` to `say`",
+        "33:4: `IOError` can be raised: add `raises IOError` to `say`",
+        "33:4: `SystemCallError` can be raised: add `raises SystemCallError` to `say`",
+        "34:4: `IOError` can be raised: add `raises IOError` to `say`",
+        "34:4: `SystemCallError` can be raised: add `raises SystemCallError` to `say`",
+        "35:4: `IOError` can be raised: add `raises IOError` to `say`",
+        "35:4: `SystemCallError` can be raised: add `raises SystemCallError` to `say`",
         "36:11: `IOError` can be raised: add `raises IOError` to `say`",
         "36:11: `SystemCallError` can be raised: add `raises SystemCallError` to `say`"
       ],
@@ -1922,9 +1932,10 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_and_collections
-    assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes"], <<~PARFE)
+    assert_errors(["14:16: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes"], <<~PARFE)
       class Counter
         def counts(words :: Array⟨String⟩) → Hash⟨String, Integer⟩
+          raises IOError, SystemCallError
           let counts = new Hash⟨String, Integer⟩()
           words.each do |word|
             counts[word] = (counts[word] || 0) + 1
@@ -2285,9 +2296,11 @@ class TypeCheckerTest < Minitest::Test
   def test_invariants
     assert_errors(
       [
-        "20:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold before calling `puts`, when @state = :paid, @paid_at = nil",
-        "26:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `close` returns, when @state = :paid, @paid_at = nil",
-        "37:4: cannot prove `@state = :open`, when @state = :paid"
+        "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold before calling `puts`, when @state = :paid, @paid_at = nil",
+        "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `pay_loudly` raises `IOError`, when @state = :paid, @paid_at = nil",
+        "21:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `pay_loudly` raises `SystemCallError`, when @state = :paid, @paid_at = nil",
+        "27:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `close` returns, when @state = :paid, @paid_at = nil",
+        "38:4: cannot prove `@state = :open`, when @state = :paid"
       ],
       <<~PARFE
         class Order
@@ -2308,6 +2321,7 @@ class TypeCheckerTest < Minitest::Test
 
           def pay_loudly(time :: Integer) → void
             modifies @state, @paid_at
+            raises IOError, SystemCallError
             @state = :paid
             puts "paid"
             @paid_at = time
@@ -4621,17 +4635,17 @@ class TypeCheckerTest < Minitest::Test
   def test_upper_bounds_of_methods
     assert_errors(
       [
-        "52:17: expected `Array⟨Node⟩`, but `Array⟨N⟩`",
-        "53:27: `text` is not a method of `Node`",
-        "54:4: expected `N`, but `fresh Node`",
-        "80:4: the type parameter `N` of `first` is `N`, which is not `Node`",
-        "80:25: `location` is not a method of `N`",
-        "85:10: `grow` is not pure, and cannot be called on `view Shape`, which is only read",
-        "92:9: the type parameter `N` of `first` is `Leaf`, which is not `Node`",
-        "93:9: the type parameter `N` of `first` is `Integer`, which is not `Node`",
-        "94:20: expected `Node`, but `Leaf`",
-        "95:9: the type parameter `N` of `either` is `frozen String`, which is not `Node | Leaf`",
-        "96:9: the type parameter `T` of `max` is `Integer`, which is not `Ordered⟨Integer⟩`"
+        "53:17: expected `Array⟨Node⟩`, but `Array⟨N⟩`",
+        "54:27: `text` is not a method of `Node`",
+        "55:4: expected `N`, but `fresh Node`",
+        "82:4: the type parameter `N` of `first` is `N`, which is not `Node`",
+        "82:25: `location` is not a method of `N`",
+        "87:10: `grow` is not pure, and cannot be called on `view Shape`, which is only read",
+        "95:9: the type parameter `N` of `first` is `Leaf`, which is not `Node`",
+        "96:9: the type parameter `N` of `first` is `Integer`, which is not `Node`",
+        "97:20: expected `Node`, but `Leaf`",
+        "98:9: the type parameter `N` of `either` is `frozen String`, which is not `Node | Leaf`",
+        "99:9: the type parameter `T` of `max` is `Integer`, which is not `Ordered⟨Integer⟩`"
       ],
       <<~PARFE
         data Node(location :: Integer)
@@ -4685,12 +4699,14 @@ class TypeCheckerTest < Minitest::Test
 
           # A `Node` is not an `N`, and an array of `N` is not an array of `Node`
           def self.wrong⟨N < Node⟩(node :: N, nodes :: Array⟨N⟩) → N
+            raises IOError, SystemCallError
             let others = nodes :: Array⟨Node⟩
             puts others.size, node.text
             new Node(location: 1)
           end
 
           def self.either⟨N < Node | Leaf⟩(node :: N) → Node | Leaf
+            raises IOError, SystemCallError
             puts node.location
             node
           end
@@ -4723,6 +4739,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def self.run(node :: Node, leaf :: Leaf, shape :: Shape, seen :: view Shape) → void
+            raises IOError, SystemCallError
             puts first([node]), sum(node, [node], nil), chain(node), sides(shape), sides(seen)
             puts either(leaf).location, narrowed(leaf), max(new Version(number: 1), new Version(number: 2)).number
             puts first([leaf])
@@ -4742,10 +4759,10 @@ class TypeCheckerTest < Minitest::Test
       [
         "49:24: the upper bound of `A` is `A` itself",
         "49:31: the upper bound of `B` is `B` itself",
-        "53:22: the upper bound of `A` is `A` itself",
+        "54:22: the upper bound of `A` is `A` itself",
         "23:17: the type parameter `N` of `none` is `Leaf`, which is not `Node`",
         "43:15: `read` is not compatible with `Base#read`: the upper bounds of the type parameters are different",
-        "65:24: the type parameter `B` of `later` is `Leaf`, which is not `Node`"
+        "67:24: the type parameter `B` of `later` is `Leaf`, which is not `Node`"
       ],
       <<~PARFE
         data Node(location :: Integer)
@@ -4797,10 +4814,12 @@ class TypeCheckerTest < Minitest::Test
 
         class Circular
           def self.each_other⟨A < B, B < A⟩(a :: A, b :: B) → void
+            raises IOError, SystemCallError
             puts a, b
           end
 
           def self.optional⟨A < A?⟩(a :: A) → void
+            raises IOError, SystemCallError
             puts a
           end
         end
@@ -4824,9 +4843,9 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "29:4: the postcondition `result.location < a.location` of `earlier` does not hold, when result.location = -36458, a.location = -36458",
-        "39:22: the precondition `number > 0` of `positive` does not hold, when number = 0",
-        "61:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
-        "73:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
+        "40:22: the precondition `number > 0` of `positive` does not hold, when number = 0",
+        "62:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
+        "74:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
       ],
       <<~PARFE
         data Node(location :: Integer)
@@ -4866,6 +4885,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def self.run(a :: Node, b :: Node) → Integer
+            raises IOError, SystemCallError
             ensures result ≥ a.location
             puts positive(1), positive(0)
             later(a, b).location
@@ -4924,8 +4944,8 @@ class TypeCheckerTest < Minitest::Test
         "71:43: the type parameter `B` of `Pair` is `Leaf`, which is not `Node`",
         "74:28: the type parameter `T` of `Box` is `Integer`, which is not `Node`",
         "74:50: the type parameter `T` of `Box` is `String`, which is not `Node`",
-        "75:20: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
-        "80:35: the type parameter `T` of `Box` is `N`, which is not `Node`"
+        "76:20: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
+        "81:35: the type parameter `T` of `Box` is `N`, which is not `Node`"
       ],
       <<~PARFE
         data Node(location :: Integer)
@@ -5002,6 +5022,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def self.parameter(box :: Box⟨Integer⟩) → Box⟨String⟩?
+            raises IOError, SystemCallError
             let boxes = new Array⟨Box⟨Leaf⟩⟩()
             puts box.location, boxes.size
             nil
@@ -5216,6 +5237,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors([], <<~PARFE)
       class Reader
         def self.text(text :: String, name :: Symbol, code :: Integer) → void
+          raises IOError, SystemCallError
           let number = text.ord + text.hex + text.oct
           let utf8 = text.encoding == Encoding::UTF_8 && text.valid_encoding?
           let binary = text.b.force_encoding(Encoding::BINARY)
@@ -5742,15 +5764,15 @@ class TypeCheckerTest < Minitest::Test
   def test_models_of_extern
     assert_errors(
       [
-        "61:4: the postcondition `recorder.lines′ = recorder.lines` of `clear` does not hold",
-        "67:4: the postcondition `recorder.lines′ = recorder.lines` of `reset` does not hold",
-        "73:4: the postcondition `recorder.lines′ = recorder.lines` of `reset_device` does not hold",
-        "79:4: the postcondition `recorder.lines′ = recorder.lines` of `copy` does not hold",
-        "85:4: the postcondition `other.lines′ = other.lines` of `other` does not hold",
-        "92:4: the postcondition `recorder.lines′ = recorder.lines` of `loop` does not hold",
-        "102:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
-        "106:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
-        "110:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
+        "62:4: the postcondition `recorder.lines′ = recorder.lines` of `clear` does not hold",
+        "68:4: the postcondition `recorder.lines′ = recorder.lines` of `reset` does not hold",
+        "74:4: the postcondition `recorder.lines′ = recorder.lines` of `reset_device` does not hold",
+        "80:4: the postcondition `recorder.lines′ = recorder.lines` of `copy` does not hold",
+        "86:4: the postcondition `other.lines′ = other.lines` of `other` does not hold",
+        "93:4: the postcondition `recorder.lines′ = recorder.lines` of `loop` does not hold",
+        "103:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
+        "107:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
+        "111:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
       ],
       <<~PARFE
         extern
@@ -5802,6 +5824,7 @@ class TypeCheckerTest < Minitest::Test
 
           def self.counted(recorder :: Recorder) → void
             modifies recorder
+            raises IOError, SystemCallError
             let count = recorder.count
             recorder.add(1)
             puts count
@@ -6400,11 +6423,11 @@ class TypeCheckerTest < Minitest::Test
         "3:6: the precondition `other ≥ 0` of `**` does not hold, when other = -1",
         "15:6: the postcondition `result ≥ 0` of `compare` does not hold, when result = -1",
         "21:17: expected `Integer`, but `Integer | nil`",
-        "30:4: the postcondition `result ≥ 0` of `slices` does not hold, when result = -1",
-        "34:17: expected `Integer`, but `frozen String`",
-        "34:4: expected `frozen String`, but `Integer`",
-        "42:17: expected `Integer`, but `Float`",
-        "42:4: expected `Float`, but `Integer`"
+        "31:4: the postcondition `result ≥ 0` of `slices` does not hold, when result = -1",
+        "35:17: expected `Integer`, but `frozen String`",
+        "35:4: expected `frozen String`, but `Integer`",
+        "43:17: expected `Integer`, but `Float`",
+        "43:4: expected `Float`, but `Integer`"
       ],
       <<~PARFE
       module Probe
@@ -6431,6 +6454,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def self.slices(xs :: Array⟨Integer⟩) → Integer
+          raises IOError, SystemCallError
           ensures result ≥ 0
           let r = xs.each_slice(2) { |slice| puts(slice.size) }
           if r.nil?
@@ -7052,16 +7076,16 @@ class TypeCheckerTest < Minitest::Test
   def test_values_of_instance_variables_in_initialize
     assert_errors(
       [
-        "21:17: `self` is used before `initialize` assigns `@count`, `@total`",
-        "22:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
-        "23:16: `@count` is read before `initialize` assigns it",
-        "24:13: `@total` is read before `initialize` assigns it",
-        "47:6: `initialize` returns before it assigns `@b`",
-        "59:4: `initialize` returns before it assigns `@c`",
-        "84:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
-        "110:4: `initialize` returns before it calls `super`",
-        "115:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
-        "124:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+        "22:17: `self` is used before `initialize` assigns `@count`, `@total`",
+        "23:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
+        "24:16: `@count` is read before `initialize` assigns it",
+        "25:13: `@total` is read before `initialize` assigns it",
+        "48:6: `initialize` returns before it assigns `@b`",
+        "60:4: `initialize` returns before it assigns `@c`",
+        "85:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "111:4: `initialize` returns before it calls `super`",
+        "116:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "125:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
       ],
       <<~PARFE
         class Registry
@@ -7083,6 +7107,7 @@ class TypeCheckerTest < Minitest::Test
 
           def initialize(registry :: Registry, flag :: bool) → void
             modifies registry
+            raises IOError, SystemCallError
             puts "making"
             registry.add(self)
             let early = size
@@ -7156,7 +7181,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           override def describe → void
-            puts @y
+            @y.to_s
           end
         end
 
@@ -12846,23 +12871,23 @@ class TypeCheckerTest < Minitest::Test
   def test_ractors
     assert_errors(
       [
-        "36:6: cannot prove `xs.size = 2`, when xs.size = 0",
-        "45:24: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
-        "46:28: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
-        "47:24: the body of `ractor` runs with the Ractor as `self`, which has no `@size`",
-        "48:24: `helper` is not a method of `Object`",
-        "57:23: the body of `ractor` runs in another Ractor, and cannot use `e`, which is outside it: list it in `ractor […]`",
-        "65:24: `xs` is listed twice",
-        "66:12: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
-        "67:21: the body of `ractor` cannot call `<<`, which is not pure",
-        "71:4: `Ractor#value` may not end (`diverges`), so `waits`, which calls it, says `diverges` too",
-        "95:24: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
-        "96:24: the body of `ractor` runs in another Ractor, which does not have the block of the method",
-        "97:24: the body of `ractor` cannot `return`",
-        "103:24: expected `String`, but `Integer`",
-        "104:12: expected `String`, but `Integer`",
-        "109:8: a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists",
-        "110:8: `Thread` does not declare `initialize`, which `new` calls: declare it in `extern`"
+        "40:6: cannot prove `xs.size = 2`, when xs.size = 0",
+        "49:24: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
+        "50:28: the body of `ractor` runs in another Ractor, and cannot use `k`, which is outside it: list it in `ractor […]`",
+        "51:24: the body of `ractor` runs with the Ractor as `self`, which has no `@size`",
+        "52:24: `helper` is not a method of `Object`",
+        "61:23: the body of `ractor` runs in another Ractor, and cannot use `e`, which is outside it: list it in `ractor […]`",
+        "69:24: `xs` is listed twice",
+        "70:12: a lambda is not given to `ractor`: Ruby copies the variables into the other Ractor, and does not copy a lambda",
+        "71:21: the body of `ractor` cannot call `<<`, which is not pure",
+        "75:4: `Ractor#value` may not end (`diverges`), so `waits`, which calls it, says `diverges` too",
+        "99:24: `Failed` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
+        "100:24: the body of `ractor` runs in another Ractor, which does not have the block of the method",
+        "101:24: the body of `ractor` cannot `return`",
+        "107:24: expected `String`, but `Integer`",
+        "108:12: expected `String`, but `Integer`",
+        "113:8: a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists",
+        "114:8: `Thread` does not declare `initialize`, which `new` calls: declare it in `extern`"
       ],
       <<~PARFE
         class Failed < StandardError
@@ -12886,7 +12911,11 @@ class TypeCheckerTest < Minitest::Test
           def run(n :: Integer, xs :: Array⟨Integer⟩) → Array⟨Integer⟩
             diverges
             let r = ractor [n, xs] {
-              puts "in the Ractor"
+              begin
+                puts "in the Ractor"
+              rescue IOError, SystemCallError
+                nil
+              end
               let ys = xs.dup
               ys << Job.square(n)
               ys
@@ -13097,7 +13126,7 @@ class TypeCheckerTest < Minitest::Test
           def self.forever → Integer
             diverges
             while true
-              puts 1
+              let one = 1
             end
             1
           end
@@ -13879,22 +13908,22 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def self.endless → void
-            (1..).each { |x| puts x }
+            (1..).each { |x| x.to_s }
           end
 
           def self.maybe(n :: Integer?) → void
-            (1..n).each { |x| puts x }
+            (1..n).each { |x| x.to_s }
           end
 
           def self.bounded(n :: Integer) → Array⟨Integer⟩
-            (1..n).each { |x| puts x }
+            (1..n).each { |x| x.to_s }
             let r = (0...n)
             r.map { |x| x + 1 }
           end
 
           def self.later → void
             diverges
-            (1..).each { |x| puts x }
+            (1..).each { |x| x.to_s }
           end
         end
 
@@ -16320,7 +16349,7 @@ class TypeCheckerTest < Minitest::Test
         "99:6: cannot prove `counter.count = 1`",
         "109:6: cannot prove `false`",
         "121:6: cannot prove `counter.count = 1`",
-        "131:11: `Invalid` is not checked, and stops the program: `rescue` takes the checked exceptions",
+        "131:11: `Invalid` is not checked: `rescue` takes the checked exceptions",
         "132:6: cannot prove `counter.count = 1`",
         "145:6: cannot prove `counter.count = 1`",
         "155:6: cannot prove `false`"
@@ -23235,7 +23264,7 @@ class TypeCheckerTest < Minitest::Test
             step
             total
           ensure
-            puts(total.to_s)
+            total.to_s
           end
         end
 
@@ -23277,7 +23306,7 @@ class TypeCheckerTest < Minitest::Test
         "282:6: the postcondition `done′ = 2` of `replaced_wrong` does not hold when it raises `Lost`",
         "310:6: the postcondition `result = 3` of `swallowed_wrong` does not hold",
         "323:14: `Failed` can be raised: add `raises Failed` to `settle`",
-        "349:11: `total` is not declared, where the `ensure` clause runs after `Failed` is raised in line 346",
+        "349:6: `total` is not declared, where the `ensure` clause runs after `Failed` is raised in line 346",
         "370:6: `unchanged` changes `@done` before it raises `Failed`, and `raises … when` is of a method that changes nothing where it raises"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }

@@ -143,7 +143,7 @@ class LinkerTest < Minitest::Test
     errors = check(files(main: "let account = new Account\naccount.deposit(10)\nassert account.funds = 11\n"))
     assert_equal 1, errors.size
     assert_match(/\Asrc\/main\.parfeb:3:0: cannot prove `account\.funds = 11`, when account\.funds = 10\z/, errors[0])
-    implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount)\n    puts @memos.size + balance\n")
+    implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount)\n    let size = @memos.size + balance\n")
     assert_equal [], check(files(implementation: implementation))
   end
 
@@ -1108,9 +1108,11 @@ class LinkerTest < Minitest::Test
     specification = <<~PARFE
       class Server
         def self.serve(port :: Integer) → void
+          raises IOError, SystemCallError
           diverges
 
         def self.start → void
+          raises IOError, SystemCallError
 
         def self.ping → Integer
       end
