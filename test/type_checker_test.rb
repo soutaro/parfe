@@ -3,19 +3,19 @@ require "open3"
 
 class TypeCheckerTest < Minitest::Test
   def parse(text, name)
-    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name)).program
+    ::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: name)).program
   end
 
   # The errors of `text`, as `line:column: message`, with the method bodies, the lemmas, and the measures checked in
   # `jobs` Ractors
   def check(text, jobs: 1)
-    core = parse(::File.read(::Roupe::Project::CORE), "core.roupe")
-    source = parse(text, "test.roupe")
-    environment = ::Roupe::Environment.new
+    core = parse(::File.read(::Parfe::Project::CORE), "core.parfe")
+    source = parse(text, "test.parfe")
+    environment = ::Parfe::Environment.new
     environment.add(core)
     environment.add(source)
     assert_equal [], environment.diagnostics.map { |diagnostic| diagnostic.to_s }
-    ::Roupe::TypeChecker.check(environment, [core, source], [source], jobs: jobs).map do |diagnostic|
+    ::Parfe::TypeChecker.check(environment, [core, source], [source], jobs: jobs).map do |diagnostic|
       "#{diagnostic.location.start_line}:#{diagnostic.location.start_column}: #{diagnostic.message}"
     end
   end
@@ -28,7 +28,7 @@ class TypeCheckerTest < Minitest::Test
   # Ractors at the same time with `jobs` more than one: the errors are the same, with the values of the
   # counterexamples, where the file has them
   def test_tasks
-    text = <<~ROUPE
+    text = <<~PARFE
       measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
         decreases n
 
@@ -73,7 +73,7 @@ class TypeCheckerTest < Minitest::Test
           @count * 2
         end
       end
-    ROUPE
+    PARFE
     errors = [
       "36:21: cannot find the type `Missing`",
       "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
@@ -100,7 +100,7 @@ class TypeCheckerTest < Minitest::Test
   # A difference that only the body of a method writes is checked by the checker of the body, in a Ractor too, with
   # the ancestors of the classes that the definitions of that checker read
   def test_differences_in_tasks
-    text = <<~ROUPE
+    text = <<~PARFE
       class Base
       end
 
@@ -121,7 +121,7 @@ class TypeCheckerTest < Minitest::Test
           kept
         end
       end
-    ROUPE
+    PARFE
     errors = [
       "17:24: `∖` cannot take `Sub` away from `Base`, which has other values too: write the members that are left",
       "13:4: expected `Integer`, but `(Sub | Other | nil) ∖ Other`"
@@ -131,7 +131,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_methods_and_variables
-    assert_errors(["10:4: expected `Integer`, but `frozen String`", "14:8: expected `Integer`, but `frozen String`"], <<~ROUPE)
+    assert_errors(["10:4: expected `Integer`, but `frozen String`", "14:8: expected `Integer`, but `frozen String`"], <<~PARFE)
       class Item
         let @count :: Integer
 
@@ -148,7 +148,7 @@ class TypeCheckerTest < Minitest::Test
           add("one")
         end
       end
-    ROUPE
+    PARFE
 
     assert_errors(
       [
@@ -160,7 +160,7 @@ class TypeCheckerTest < Minitest::Test
         "12:4: `undefined_thing` is not a method of `Item`",
         "14:8: `y` is already declared"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Item
           let @name :: frozen String
 
@@ -177,13 +177,13 @@ class TypeCheckerTest < Minitest::Test
             let y = 4
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_nil
     # An instance variable has the facts of the branches, until a method that modifies it is called
-    assert_errors(["16:10: `size` is called on `String | nil`, which can be nil"], <<~ROUPE)
+    assert_errors(["16:10: `size` is called on `String | nil`, which can be nil"], <<~PARFE)
       class Item
         var @note :: String?
 
@@ -225,11 +225,11 @@ class TypeCheckerTest < Minitest::Test
           text&.size
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_generics
-    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨frozen String⟩`"], <<~ROUPE)
+    assert_errors(["17:4: expected `Box⟨Integer⟩`, but `fresh Box⟨frozen String⟩`"], <<~PARFE)
       class Box⟨T⟩
         let @value :: T
 
@@ -253,11 +253,11 @@ class TypeCheckerTest < Minitest::Test
           items.map { |item| item.to_s }
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_data_and_unions
-    assert_errors(["18:6: `r` is not a method of `Rect`", "22:8: `new` needs the keywords `h`"], <<~ROUPE)
+    assert_errors(["18:6: `r` is not a method of `Rect`", "22:8: `new` needs the keywords `h`"], <<~PARFE)
       data Circle(r :: Integer)
       end
 
@@ -290,7 +290,7 @@ class TypeCheckerTest < Minitest::Test
           x.is_a?(String) ? x.size : x + 1
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A field of `data` or a reader that each class of a union has is read of a value of the union, in the code and in
@@ -302,7 +302,7 @@ class TypeCheckerTest < Minitest::Test
         "35:23: `name` of `shape` is not a reader, a field of `data`, or a method with a formula",
         "36:6: `name` is not a method of `Large`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Small(size :: Integer, name :: Symbol)
         end
 
@@ -347,7 +347,7 @@ class TypeCheckerTest < Minitest::Test
             size(s)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -362,7 +362,7 @@ class TypeCheckerTest < Minitest::Test
         "51:25: `wide` of `doc` is not a reader, a field of `data`, or a method with a formula",
         "52:6: `wide` is not a method of `Text`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Text(text :: frozen String, hard :: bool)
         end
 
@@ -417,7 +417,7 @@ class TypeCheckerTest < Minitest::Test
             d.wide
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -431,7 +431,7 @@ class TypeCheckerTest < Minitest::Test
         "43:4: expected `boxes`, but `wide_boxes`",
         "47:4: expected `tree`, but `even`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(n :: Integer)
         end
 
@@ -492,12 +492,12 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_case_without_else
-    assert_errors(["7:4: expected `Integer`, but `nil`"], <<~ROUPE)
+    assert_errors(["7:4: expected `Integer`, but `nil`"], <<~PARFE)
       data Circle(r :: Integer)
       end
 
@@ -509,7 +509,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
   end
 
   # `when nil` takes nil, and the other branches have the variable without it
@@ -519,7 +519,7 @@ class TypeCheckerTest < Minitest::Test
         "14:11: `size` is called on `nil`, which can be nil",
         "30:4: expected `Symbol`, but `nil`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Reader
           def size(body :: String?) → Integer
             case body
@@ -554,7 +554,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -566,7 +566,7 @@ class TypeCheckerTest < Minitest::Test
         "37:4: the postcondition `s = :high ⇒ result = 1` of `wrong` does not hold, when s = :high, result = 0",
         "47:4: the postcondition `result = 0` of `test` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(n :: Integer)
         end
 
@@ -619,7 +619,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -631,7 +631,7 @@ class TypeCheckerTest < Minitest::Test
         "9:2: the constant needs its type: `LIMIT = ... :: T`",
         "16:4: expected `frozen String`, but `Regexp`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           WORD = /[a-z]+/
           NAME = /\#{"a"}+/m
@@ -650,13 +650,13 @@ class TypeCheckerTest < Minitest::Test
             WORD
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_classes
     # `Base` does not implement `Named`
-    assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~ROUPE)
+    assert_errors(["30:32: expected `Named`, but `fresh Base`"], <<~PARFE)
       interface Named
         abstract def name → frozen String
       end
@@ -693,7 +693,7 @@ class TypeCheckerTest < Minitest::Test
           item.name
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A class without `initialize` takes no arguments, and a class of `extern` declares what its `initialize` takes
@@ -709,7 +709,7 @@ class TypeCheckerTest < Minitest::Test
         "44:8: `Queue` does not declare `initialize`, which `new` calls: declare it in `extern`",
         "48:8: `new` takes 0 arguments, but 1 given"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Empty
         end
 
@@ -760,10 +760,10 @@ class TypeCheckerTest < Minitest::Test
             new Object(1)
           end
         end
-      ROUPE
+      PARFE
     )
 
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Empty
       end
 
@@ -812,7 +812,7 @@ class TypeCheckerTest < Minitest::Test
           new Object()
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_override
@@ -827,7 +827,7 @@ class TypeCheckerTest < Minitest::Test
         # A class with `redefine` is not a subtype of its superclass
         "59:16: expected `Base`, but `fresh Redefined`"
       ],
-      <<~ROUPE
+      <<~PARFE
       class Base
         overridable def area(scale :: Integer) → Integer
           scale
@@ -889,14 +889,14 @@ class TypeCheckerTest < Minitest::Test
           let other = new Redefined() :: Base
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   def test_implements
     assert_errors(
       ["19:2: `Missing` needs `size` of `Named`", "27:2: `name` is not compatible with `Named`: it returns `Integer`, not `frozen String`"],
-      <<~ROUPE
+      <<~PARFE
       interface Named
         abstract def name → frozen String
         abstract def size(scale :: Integer) → Integer
@@ -933,7 +933,7 @@ class TypeCheckerTest < Minitest::Test
           scale
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -955,7 +955,7 @@ class TypeCheckerTest < Minitest::Test
         "95:17: `count` is outside a lambda, which cannot assign it",
         "99:9: `ParseError` can be raised in the lambda, but `λ() → Integer` does not raise it"
       ],
-      <<~ROUPE
+      <<~PARFE
       class ParseError < StandardError
       end
 
@@ -1057,7 +1057,7 @@ class TypeCheckerTest < Minitest::Test
           -> { parse("") }
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1071,7 +1071,7 @@ class TypeCheckerTest < Minitest::Test
         "28:7: expected `λ(Integer | nil) → Integer`, but `λ(Integer | nil, Integer) → Integer`",
         "36:13: expected `(λ(Integer | nil) → Integer) | nil`, but `λ(Integer) → Integer`"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Probe
         def self.fn(f :: λ(Integer?) → Integer) → Integer
           ensures result ≥ 0
@@ -1110,7 +1110,7 @@ class TypeCheckerTest < Minitest::Test
           optional(->(x :: Integer) { x })
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1134,7 +1134,7 @@ class TypeCheckerTest < Minitest::Test
         "20:6: `T` is `out`, but `value=` takes a value of it",
         "86:5: `B` is `in`, but `second` gives a value of it"
       ],
-      <<~ROUPE
+      <<~PARFE
       type list⟨E⟩ = Array⟨E⟩
 
       class Base⟨T⟩
@@ -1229,7 +1229,7 @@ class TypeCheckerTest < Minitest::Test
           wide.with(first: nil)
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1242,7 +1242,7 @@ class TypeCheckerTest < Minitest::Test
         "19:11: `T` is `out`, but `boxed` has it in a type argument that is neither `out` nor `in`, whose values are given and taken",
         "32:6: `T` is `in`, but `copied` has it in a type argument that is neither `out` nor `in`, whose values are given and taken"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Node⟨out T⟩(children :: frozen Array⟨T⟩, names :: frozen Hash⟨Symbol, T⟩)
         end
 
@@ -1277,7 +1277,7 @@ class TypeCheckerTest < Minitest::Test
           def copied(items :: Array⟨T⟩) → void
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1289,7 +1289,7 @@ class TypeCheckerTest < Minitest::Test
         "6:17: expected `Array⟨view String⟩`, but `frozen Array⟨frozen String⟩`",
         "26:7: `<<` is not pure, and cannot be called on `view Array⟨view String⟩`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Words
           def run(name :: String) → bool
             let xs = ["a", "b"]
@@ -1318,7 +1318,7 @@ class TypeCheckerTest < Minitest::Test
             xs << name
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1331,7 +1331,7 @@ class TypeCheckerTest < Minitest::Test
         "31:14: expected `T`, but `view T`",
         "36:11: `T` is `out`, but `has?` takes a value of it"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Table
           NAMES = { "foo" => 1 } :: frozen Hash⟨frozen String, Integer⟩
 
@@ -1378,7 +1378,7 @@ class TypeCheckerTest < Minitest::Test
             box.has?(name)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1393,7 +1393,7 @@ class TypeCheckerTest < Minitest::Test
         # A conversion that does not raise gives nil
         "49:10: expected `Integer`, but `Integer | nil`"
       ],
-      <<~ROUPE
+      <<~PARFE
       class Failure < StandardError
       end
 
@@ -1451,7 +1451,7 @@ class TypeCheckerTest < Minitest::Test
           n
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1473,7 +1473,7 @@ class TypeCheckerTest < Minitest::Test
         "56:4: `SystemCallError` can be raised: add `raises SystemCallError` to `undeclared`",
         "56:4: `IOError` can be raised: add `raises IOError` to `undeclared`"
       ],
-      <<~ROUPE
+      <<~PARFE
       class Reader
         def text(a :: view String, b :: view String) → Integer
           begin
@@ -1532,7 +1532,7 @@ class TypeCheckerTest < Minitest::Test
           read(path)
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1554,7 +1554,7 @@ class TypeCheckerTest < Minitest::Test
         "27:25: `Bug` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue",
         "27:30: `KeyError` is not checked, and stops the program: `raises` declares the checked exceptions, which a caller can rescue"
       ],
-      <<~ROUPE
+      <<~PARFE
       unchecked class Halt < Exception
       end
 
@@ -1603,7 +1603,7 @@ class TypeCheckerTest < Minitest::Test
           raise new RuntimeError("stop")
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -1627,8 +1627,8 @@ class TypeCheckerTest < Minitest::Test
     RUBY
     stdout, status = ::Open3.capture2({ "RUBYOPT" => nil, "RUBYLIB" => nil }, ::RbConfig.ruby, "--disable-gems", "-e", listing)
     assert status.success?
-    environment = ::Roupe::Environment.new
-    environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
+    environment = ::Parfe::Environment.new
+    environment.add(parse(::File.read(::Parfe::Project::CORE), "core.parfe"))
     linux = ::RUBY_PLATFORM.include?("linux")
     lines = stdout.lines.map { |line| line.split }
     refute_empty lines
@@ -1661,7 +1661,7 @@ class TypeCheckerTest < Minitest::Test
         "36:11: `IOError` can be raised: add `raises IOError` to `say`",
         "36:11: `SystemCallError` can be raised: add `raises SystemCallError` to `say`"
       ],
-      <<~ROUPE
+      <<~PARFE
       class Log
         let @io :: IO
 
@@ -1700,14 +1700,14 @@ class TypeCheckerTest < Minitest::Test
           STDOUT.puts(text)
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   # `loop` takes a `StopIteration` that its block raises, and returns, where the proofs read it as an exception of the
   # core that stops the program: no `StopIteration` is created
   def test_stop_iteration_is_not_created
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Gauge
         var @level :: Integer
         invariant @level ≥ 0
@@ -1756,7 +1756,7 @@ class TypeCheckerTest < Minitest::Test
           raise new KeyError("missing")
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "14:16: `StopIteration` is not created: `loop` ends where its block raises a `StopIteration`, which the proofs read as stopping the program, so leave a loop by `break`",
@@ -1779,7 +1779,7 @@ class TypeCheckerTest < Minitest::Test
         "49:20: `Shop::Point` has `private new`, and is created only in its methods",
         "51:11: `Shop::Point` has `private new`, and `with` is used only in its methods"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Shop
         private data LineItem(name :: frozen String, price :: Integer)
           def label → frozen String
@@ -1834,13 +1834,13 @@ class TypeCheckerTest < Minitest::Test
           item.price
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   # Ruby calls a protected method on another object only where `self` is an object of the class of the method
   def test_protected_methods_of_other_objects
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Counter
         var @count :: Integer
 
@@ -1907,7 +1907,7 @@ class TypeCheckerTest < Minitest::Test
           "hidden"
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "19:6: `secret` is protected, and is called on another object only where `self` is a `Counter`",
@@ -1922,7 +1922,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_and_collections
-    assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes"], <<~ROUPE)
+    assert_errors(["13:16: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes"], <<~PARFE)
       class Counter
         def counts(words :: Array⟨String⟩) → Hash⟨String, Integer⟩
           let counts = new Hash⟨String, Integer⟩()
@@ -1949,12 +1949,12 @@ class TypeCheckerTest < Minitest::Test
           f.call(3)
         end
       end
-    ROUPE
+    PARFE
   end
 
   # The enumerator of `each_with_index` gives a block two values, and a block with one parameter takes the element
   def test_enumerator_of_each_with_index
-    assert_errors(["5:6: expected `Integer`, but `nil`", "10:39: expected `Integer`, but `Symbol`"], <<~ROUPE)
+    assert_errors(["5:6: expected `Integer`, but `nil`", "10:39: expected `Integer`, but `Symbol`"], <<~PARFE)
       class Indexes
         def self.pair(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
           xs.each_with_index.map do |pair|
@@ -1967,9 +1967,9 @@ class TypeCheckerTest < Minitest::Test
           xs.each_with_index.map { |element| element }
         end
       end
-    ROUPE
+    PARFE
 
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Indexes
         def self.indexes(xs :: Array⟨Symbol⟩) → Array⟨Integer⟩
           xs.each_with_index.map { |element, index| index }
@@ -2012,7 +2012,7 @@ class TypeCheckerTest < Minitest::Test
           sum
         end
       end
-    ROUPE
+    PARFE
   end
 
   # `any?`, `all?`, and `count` of a hash give a block with one parameter one array of the key and the value, and
@@ -2024,7 +2024,7 @@ class TypeCheckerTest < Minitest::Test
         "11:30: expected `Symbol`, but `[Symbol, Integer]`",
         "15:31: expected `Symbol`, but `[Symbol, Integer]`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Tables
           def self.named?(key :: Symbol) → bool
             key == :a
@@ -2042,10 +2042,10 @@ class TypeCheckerTest < Minitest::Test
             table.count { |key| named?(key) }
           end
         end
-      ROUPE
+      PARFE
     )
 
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Tables
         def self.any(table :: Hash⟨Symbol, Integer⟩) → bool
           table.any? { |key, value| key == :a && value > 0 } || table.any? { |pair| pair.size == 2 }
@@ -2063,7 +2063,7 @@ class TypeCheckerTest < Minitest::Test
           table.select { |key| key == :a }.reject { |key, value| value > 0 }
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_preconditions_and_postconditions
@@ -2075,7 +2075,7 @@ class TypeCheckerTest < Minitest::Test
         "51:4: the postcondition `result ≠ nil` of `wrong` does not hold, when result = nil",
         "64:46: the precondition `connection ≠ nil` of `initialize` does not hold, when connection = nil"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Connection
           var @socket :: IO?
 
@@ -2142,13 +2142,13 @@ class TypeCheckerTest < Minitest::Test
             connection ? new Client(connection) : new Client(nil)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # A name in a query is a symbol of SMT-LIB whatever characters it has, and different names are different symbols
   def test_names_in_queries
-    template = <<~'ROUPE'
+    template = <<~'PARFE'
       class Token
         def good(kind :: Symbol) → Integer
           ensures result = 1
@@ -2166,14 +2166,14 @@ class TypeCheckerTest < Minitest::Test
           :other
         end
       end
-    ROUPE
+    PARFE
     symbols = [:"|", :"||", :"|=", :"a|b", :"\\\\", :"\\", :"a b", :"%", :"a\nend\nb", :"日本語"]
     symbols.each do |symbol|
       errors = ::Timeout.timeout(60) { check(template.gsub("SYMBOL") { ":#{symbol.to_s.inspect}" }) }
       assert_equal ["13:6: the postcondition `result = :other` of `bad` does not hold, when result = #{symbol.inspect}"], errors
     end
 
-    assert_errors(["28:4: the postcondition `result = 2` of `bad` does not hold, when result = 1"], <<~ROUPE)
+    assert_errors(["28:4: the postcondition `result = 2` of `bad` does not hold, when result = 1"], <<~PARFE)
       class Mask
         pure def |(other :: Mask) → Integer
           ensures result = 1
@@ -2204,7 +2204,7 @@ class TypeCheckerTest < Minitest::Test
           a | b
         end
       end
-    ROUPE
+    PARFE
   end
 
   # The errors of `text` with the script as `z3`, or without `z3` when it is nil
@@ -2228,7 +2228,7 @@ class TypeCheckerTest < Minitest::Test
   # An error of Z3 about a query is of that query, and Z3 that does not run is one error. The first proof here is of an
   # argument of `+`, which has overloads: the errors of an overload that is tried are taken back.
   def test_failures_of_z3
-    source = <<~ROUPE
+    source = <<~PARFE
       class Account
         def need(n :: Integer) → Integer
           requires n > 0
@@ -2244,7 +2244,7 @@ class TypeCheckerTest < Minitest::Test
           2
         end
       end
-    ROUPE
+    PARFE
 
     assert_errors(
       ["8:8: the precondition `n > 0` of `need` does not hold, when n = 0", "13:4: the postcondition `result = 1` of `second` does not hold, when result = 2"],
@@ -2289,7 +2289,7 @@ class TypeCheckerTest < Minitest::Test
         "26:4: the invariant `@state = :open ⇔ @paid_at = nil` does not hold when `close` returns, when @state = :paid, @paid_at = nil",
         "37:4: cannot prove `@state = :open`, when @state = :paid"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Order
           var @state :: :open | :paid
           var @paid_at :: Integer?
@@ -2329,7 +2329,7 @@ class TypeCheckerTest < Minitest::Test
             assert @state = :open
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -2340,7 +2340,7 @@ class TypeCheckerTest < Minitest::Test
         "30:6: the loop invariant `@owner ≠ nil` does not hold before the loop, when @owner = nil",
         "39:9: a lambda cannot assign `@owner`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Failure < StandardError
         end
 
@@ -2382,7 +2382,7 @@ class TypeCheckerTest < Minitest::Test
             -> { @owner = nil }
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -2399,7 +2399,7 @@ class TypeCheckerTest < Minitest::Test
         "10:23: `is` takes a class or a module",
         "11:13: `@missing` is not declared in the class"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           let @count :: Integer
 
@@ -2417,7 +2417,7 @@ class TypeCheckerTest < Minitest::Test
 
         interface Each
         end
-      ROUPE
+      PARFE
     )
   end
   def test_contracts_of_other_objects
@@ -2429,7 +2429,7 @@ class TypeCheckerTest < Minitest::Test
         "59:8: the precondition `@state = :open` of `add` does not hold, when @state = :ordered",
         "77:10: `order` modifies `@state` of an object that is not in the `modifies` of `close_quietly`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Cart
           var @state :: :open | :ordered
 
@@ -2509,7 +2509,7 @@ class TypeCheckerTest < Minitest::Test
             @cart.order if @cart.open?
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -2523,7 +2523,7 @@ class TypeCheckerTest < Minitest::Test
         "52:4: `peek` is `pure`, and cannot assign `@total`",
         "69:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -2599,12 +2599,12 @@ class TypeCheckerTest < Minitest::Test
             owner.count
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_fresh_objects_and_data
-    assert_errors(["24:4: expected `fresh Counter`, but `own Counter`"], <<~ROUPE)
+    assert_errors(["24:4: expected `fresh Counter`, but `own Counter`"], <<~PARFE)
       class Counter
         def self.build → fresh Counter
           new Counter
@@ -2653,7 +2653,7 @@ class TypeCheckerTest < Minitest::Test
           parts
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_integers
@@ -2667,7 +2667,7 @@ class TypeCheckerTest < Minitest::Test
         "83:12: the precondition `0 < amount ≤ @balance` of `withdraw` does not hold, when amount = 1, @balance = 0",
         "104:4: the postcondition `result = 0` of `same` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Account
           var @balance :: Integer
           var @limit :: Integer?
@@ -2774,7 +2774,7 @@ class TypeCheckerTest < Minitest::Test
             n == f ? 1 : 0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -2788,7 +2788,7 @@ class TypeCheckerTest < Minitest::Test
         "78:41: `m` is not `n`, the value of the refinement, which is all that its formula reads",
         "83:20: `price` may not be `{ price :: Integer where price ≥ 0 }`, when price = -1"
       ],
-      <<~ROUPE
+      <<~PARFE
         type cents = { n :: Integer where n ≥ 0 }
 
         class Account
@@ -2882,7 +2882,7 @@ class TypeCheckerTest < Minitest::Test
             order.number > 0 ? order : nil
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -2897,7 +2897,7 @@ class TypeCheckerTest < Minitest::Test
         "100:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
         "105:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Box
           let @items :: own Array⟨Integer⟩
           let @log :: Array⟨String⟩
@@ -3005,7 +3005,7 @@ class TypeCheckerTest < Minitest::Test
             box.items << 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3016,7 +3016,7 @@ class TypeCheckerTest < Minitest::Test
         "98:4: cannot prove `@history.size > 0`, when @history.size = 0",
         "105:4: cannot prove `leaky.count ≠ 1`, when leaky.count = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -3124,7 +3124,7 @@ class TypeCheckerTest < Minitest::Test
             assert leaky.count ≠ 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3139,7 +3139,7 @@ class TypeCheckerTest < Minitest::Test
         "78:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "96:12: expected `own Counter`, but `view Counter`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -3239,7 +3239,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3257,7 +3257,7 @@ class TypeCheckerTest < Minitest::Test
         "129:9: a lambda cannot call `bump`, which is not pure",
         "135:4: cannot prove `@count ≠ 1`, when @count = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -3395,13 +3395,13 @@ class TypeCheckerTest < Minitest::Test
             assert @count ≠ 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # `+` only reads the other array, which can be frozen, and the new array has the size of both
   def test_sum_of_arrays
-    assert_errors(["14:4: `(xs + ys).freeze` may not be `items`"], <<~ROUPE)
+    assert_errors(["14:4: `(xs + ys).freeze` may not be `items`"], <<~PARFE)
       type items = { items :: frozen Array⟨Integer⟩ where items.size > 0 }
 
       class Lists
@@ -3418,7 +3418,7 @@ class TypeCheckerTest < Minitest::Test
           (xs + ys).freeze
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_frozen
@@ -3430,7 +3430,7 @@ class TypeCheckerTest < Minitest::Test
         "52:4: only a new object can be frozen, and `xs` is `Array⟨Integer⟩`",
         "63:9: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
         end
 
@@ -3508,7 +3508,7 @@ class TypeCheckerTest < Minitest::Test
           def counter(counter :: frozen Counter) → void
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3519,7 +3519,7 @@ class TypeCheckerTest < Minitest::Test
         "28:4: the postcondition `result ⇔ xs.size = ys.size` of `differ?` does not hold, when result = false, xs.size = 1, ys.size = 1",
         "33:4: the precondition `a.size > 1` of `second` does not hold, when a.size = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Paths
           pure def same?(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
             ensures result ⇔ a.size = b.size
@@ -3555,7 +3555,7 @@ class TypeCheckerTest < Minitest::Test
             second(xs)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3565,7 +3565,7 @@ class TypeCheckerTest < Minitest::Test
         "5:12: expected `Integer`, but `frozen String`",
         "17:41: expected `Integer | nil`, but `frozen String`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Table
           PAIRS = { "a" => ["x", "y"] }.freeze :: frozen Hash⟨frozen String, [frozen String, frozen String]⟩
           CLASSES = [String, Integer].freeze :: frozen Array⟨Class⟩
@@ -3585,7 +3585,7 @@ class TypeCheckerTest < Minitest::Test
             count([1, nil].freeze) + count([nil, "a"].freeze) + EMPTY.size + CLASSES.size
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3605,7 +3605,7 @@ class TypeCheckerTest < Minitest::Test
         "116:11: expected `frozen Array⟨Integer⟩`, but `fresh Array⟨Integer⟩`: write `.freeze`, as the Ruby does not freeze it here",
         "127:15: `take` is not compatible with `Base#take`: the parameter 1 is `view Array⟨Integer⟩`, which does not freeze what the callers give as `frozen Array⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Failed < StandardError
         end
 
@@ -3735,7 +3735,7 @@ class TypeCheckerTest < Minitest::Test
           override def take(xs :: view Array⟨Integer⟩) → void
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3752,7 +3752,7 @@ class TypeCheckerTest < Minitest::Test
         "46:15: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
         "48:17: expected `Hash⟨Symbol, Integer⟩`, but `frozen Hash⟨Symbol, Integer⟩`: a literal is frozen, so write `new Hash⟨Symbol, Integer⟩()` for a hash that changes"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Log
           let @lines :: own Array⟨Integer⟩
           let @counts :: own Hash⟨Symbol, Integer⟩
@@ -3812,7 +3812,7 @@ class TypeCheckerTest < Minitest::Test
             ys.size
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3828,7 +3828,7 @@ class TypeCheckerTest < Minitest::Test
         "17:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
         "18:12: `<<` is not pure, and cannot be called on `frozen String`, which does not change"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Names
           NAME = "name"
 
@@ -3863,7 +3863,7 @@ class TypeCheckerTest < Minitest::Test
             NAME
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -3877,7 +3877,7 @@ class TypeCheckerTest < Minitest::Test
         "14:9: `<<` changes an object of `Array`, which is not in the `modifies` of `store`",
         "17:10: `[]=` is not pure, and cannot be called on `{ a: Integer, b: frozen String }`, which does not change"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Pairs
           var @items :: Array⟨Integer | frozen String⟩
 
@@ -3897,13 +3897,13 @@ class TypeCheckerTest < Minitest::Test
             record[:a] = 2
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # `dup` of a string is a new string, which a literal without interpolation is not
   def test_new_strings
-    assert_errors(["11:31: `<<` is not pure, and cannot be called on `frozen String`, which does not change"], <<~ROUPE)
+    assert_errors(["11:31: `<<` is not pure, and cannot be called on `frozen String`, which does not change"], <<~PARFE)
       class Printer
         def render(parts :: Array⟨String⟩) → frozen String
           let output = "".dup
@@ -3924,7 +3924,7 @@ class TypeCheckerTest < Minitest::Test
           copied
         end
       end
-    ROUPE
+    PARFE
   end
 
   # The value of `a || b` is the new object of a call or of `new` on its left, which no variable has, and that of a
@@ -3937,7 +3937,7 @@ class TypeCheckerTest < Minitest::Test
         "49:4: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`",
         "55:4: expected `fresh Array⟨Integer⟩`, but `Array⟨Integer⟩ | fresh Array⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Box
           def initialize → void
           end
@@ -3995,7 +3995,7 @@ class TypeCheckerTest < Minitest::Test
             other
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4008,7 +4008,7 @@ class TypeCheckerTest < Minitest::Test
         "10:18: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`",
         "12:28: only `Array`, `Hash`, `Set`, and `String` can be `frozen`: `frozen Counter`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
         end
 
@@ -4024,7 +4024,7 @@ class TypeCheckerTest < Minitest::Test
             @counter = counter
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4036,7 +4036,7 @@ class TypeCheckerTest < Minitest::Test
         "46:13: expected `Integer`, but `Named`",
         "57:13: expected `Integer`, but `Animal`"
       ],
-      <<~ROUPE
+      <<~PARFE
         module Named
           def label → frozen String
             "named"
@@ -4106,7 +4106,7 @@ class TypeCheckerTest < Minitest::Test
             0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4115,7 +4115,7 @@ class TypeCheckerTest < Minitest::Test
   # The type checker narrows the types by `nil?`, `is_a?`, `kind_of?`, `instance_of?`, `!`, `!=`, and `===` of `when`
   # as Ruby's methods do, so a class does not define its own
   def test_methods_that_narrow_types
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Null
         def self.===(other :: unknown) → bool
           true
@@ -4206,7 +4206,7 @@ class TypeCheckerTest < Minitest::Test
           -x.size
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "2:11: `Module#===` cannot be overridden",
@@ -4238,7 +4238,7 @@ class TypeCheckerTest < Minitest::Test
         "145:13: expected `frozen String`, but `frozen Array⟨Integer⟩`",
         "161:13: expected `Named | nil`, but `view Named`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Base
           var @count :: Integer
           attr_reader :count
@@ -4419,7 +4419,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4437,7 +4437,7 @@ class TypeCheckerTest < Minitest::Test
         "132:4: expected `Shape`, but `view Square`",
         "151:4: the type parameter `S` of `same` is `view Square`, which is not `Shape`"
       ],
-      <<~ROUPE
+      <<~PARFE
         interface Shape
           abstract def scale(k :: Integer) → void
             modifies self
@@ -4591,7 +4591,7 @@ class TypeCheckerTest < Minitest::Test
             same(holder.inner)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4611,7 +4611,7 @@ class TypeCheckerTest < Minitest::Test
         "95:9: the type parameter `N` of `either` is `frozen String`, which is not `Node | Leaf`",
         "96:9: the type parameter `T` of `max` is `Integer`, which is not `Ordered⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Node(location :: Integer)
         end
 
@@ -4710,7 +4710,7 @@ class TypeCheckerTest < Minitest::Test
             puts max(1, 2)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4725,7 +4725,7 @@ class TypeCheckerTest < Minitest::Test
         "43:15: `read` is not compatible with `Base#read`: the upper bounds of the type parameters are different",
         "65:24: the type parameter `B` of `later` is `Leaf`, which is not `Node`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Node(location :: Integer)
         end
 
@@ -4793,7 +4793,7 @@ class TypeCheckerTest < Minitest::Test
             later(node, node) + later(leaf, node)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4806,7 +4806,7 @@ class TypeCheckerTest < Minitest::Test
         "61:4: the postcondition `result = 4` of `forgotten` does not hold, when result = 3",
         "73:4: `grow` modifies `@sides` of an object that is not in the `modifies` of `missing`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Node(location :: Integer)
         end
 
@@ -4882,7 +4882,7 @@ class TypeCheckerTest < Minitest::Test
             grow(shape)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -4905,7 +4905,7 @@ class TypeCheckerTest < Minitest::Test
         "75:20: the type parameter `T` of `Box` is `Leaf`, which is not `Node`",
         "80:35: the type parameter `T` of `Box` is `N`, which is not `Node`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Node(location :: Integer)
         end
 
@@ -4989,7 +4989,7 @@ class TypeCheckerTest < Minitest::Test
             box.item
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5010,7 +5010,7 @@ class TypeCheckerTest < Minitest::Test
         "159:11: expected `frozen String`, but `String | nil`",
         "168:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -5185,13 +5185,13 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # Methods of the core
   def test_core
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Reader
         def self.text(text :: String, name :: Symbol, code :: Integer) → void
           let number = text.ord + text.hex + text.oct
@@ -5212,7 +5212,7 @@ class TypeCheckerTest < Minitest::Test
 
         def self.files(directory :: String) → Array⟨String⟩
           raises SystemCallError
-          Dir.glob("**/*.roupe", base: directory).map { |name| File.read(File.join(directory, name), encoding: "UTF-8") }
+          Dir.glob("**/*.parfe", base: directory).map { |name| File.read(File.join(directory, name), encoding: "UTF-8") }
         end
 
         def self.strings(text :: String, code :: Integer) → Integer
@@ -5228,14 +5228,14 @@ class TypeCheckerTest < Minitest::Test
           table.store(:a, 1)
         end
       end
-    ROUPE
+    PARFE
   end
 
   # The libraries of Ruby's standard library that the prelude declares in `extern "strscan"`, `extern "yaml"`, and
   # `extern "fileutils"`. `YAML.safe_load` raises a `Psych::Exception`, which is checked though it inherits
   # `RuntimeError`.
   def test_standard_libraries
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       module Reader
         def self.words(text :: String) → Array⟨String⟩
           diverges
@@ -5264,10 +5264,10 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
   end
 
-  # The files, the times, the digests, and the texts of JSON that `roupe check` reads and writes for its cache:
+  # The files, the times, the digests, and the texts of JSON that `parfe check` reads and writes for its cache:
   # `extern "digest"`, `extern "etc"`, and `extern "json"`, whose `JSON.parse` raises a `JSON::ParserError`, which is
   # checked, and the methods of `File`, `FileUtils`, `Time`, `Process`, `Warning`, `String`, and `Array` that it calls
   def test_files_times_digests_and_json
@@ -5276,7 +5276,7 @@ class TypeCheckerTest < Minitest::Test
         "45:4: the postcondition `result < text.bytesize` of `inside` does not hold, when result = 3, text.bytesize = 3",
         "55:9: `JSON::ParserError` can be raised: add `raises JSON::ParserError` to `read`"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Cache
         def self.prune(directory :: String, now :: Time) → Integer
           raises SystemCallError
@@ -5359,7 +5359,7 @@ class TypeCheckerTest < Minitest::Test
           path + last + taken.join
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5372,7 +5372,7 @@ class TypeCheckerTest < Minitest::Test
         "30:4: the postcondition `∀ x ∈ result.elements. x > 0` of `nonnegatives` does not hold",
         "44:4: the postcondition `(table.entries′)[:a] = 2` of `stored` does not hold, when (table.entries′)[:a] = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Probe
         def self.last_small(xs :: Array⟨Integer⟩, bound :: Integer) → Integer
           requires bound ≤ 3
@@ -5427,13 +5427,13 @@ class TypeCheckerTest < Minitest::Test
           nil
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   # A model is a name of the contracts for the value of an instance variable
   def test_model
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Cart
         model state :: :open | :ordered
         model items :: Array⟨frozen String⟩
@@ -5472,12 +5472,12 @@ class TypeCheckerTest < Minitest::Test
       cart.order
       let open = cart.open?
       assert ¬open
-    ROUPE
+    PARFE
   end
 
   # `modifies door.state` of the model of a parameter
   def test_model_of_parameter
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Door
         model state :: :open | :closed
         var @state :: :open | :closed
@@ -5506,11 +5506,11 @@ class TypeCheckerTest < Minitest::Test
       let door = new Door
       new Guard.lock(door)
       assert door.state = :closed
-    ROUPE
+    PARFE
   end
 
   def test_model_changes
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Cart
         model state :: :open | :ordered
         var @state :: :open | :ordered
@@ -5533,7 +5533,7 @@ class TypeCheckerTest < Minitest::Test
           @state = :ordered
         end
       end
-    ROUPE
+    PARFE
     assert_equal 2, errors.size
     assert_equal "14:4: `order` assigns `@state`: add `modifies @state`", errors[0]
     assert_match(/\A20:4: the postcondition `state′ = :open` of `keep` does not hold/, errors[1])
@@ -5550,7 +5550,7 @@ class TypeCheckerTest < Minitest::Test
         "7:8: `@missing` of the model `rest` is not declared in the class",
         "12:13: `box.weight` is not a model of a parameter"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Box
           model state :: Symbol
           let @count :: frozen String
@@ -5569,12 +5569,12 @@ class TypeCheckerTest < Minitest::Test
             @count = ""
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_measure
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       module Ledger
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
         end
@@ -5617,11 +5617,11 @@ class TypeCheckerTest < Minitest::Test
 
       let entry = new Entry(kind: :withdrawal, amount: 3)
       assert signed(entry) = -3
-    ROUPE
+    PARFE
   end
 
   def test_measure_rejects
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
       end
 
@@ -5641,7 +5641,7 @@ class TypeCheckerTest < Minitest::Test
           @balance = @balance + entry.amount
         end
       end
-    ROUPE
+    PARFE
     assert_equal 1, errors.size
     assert_match(/\A17:4: the postcondition `@balance′ = @balance \+ signed\(entry\)` of `record` does not hold, when /, errors[0])
   end
@@ -5658,7 +5658,7 @@ class TypeCheckerTest < Minitest::Test
         "16:13: `thrice` is not a measure",
         "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~ROUPE
+      <<~PARFE
         module Main
           measure twice(x :: Integer) → Integer ≜ x + x
           measure once(x :: Integer) → Integer ≜ twice(x) - x
@@ -5678,7 +5678,7 @@ class TypeCheckerTest < Minitest::Test
             check! once(n) = n
           end
         end
-      ROUPE
+      PARFE
     )
     assert_errors(
       ["3:4: a measure is declared at the top of a file, or in the body of a module or a class"],
@@ -5697,7 +5697,7 @@ class TypeCheckerTest < Minitest::Test
   def test_no_dynamic
     assert_errors(
       ["10:4: `dynamic` is not a method of `Account`"],
-      <<~ROUPE
+      <<~PARFE
       class Account
         var @balance :: Integer where @balance ≥ 0
 
@@ -5710,7 +5710,7 @@ class TypeCheckerTest < Minitest::Test
           dynamic { @balance = -5 }
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5730,7 +5730,7 @@ class TypeCheckerTest < Minitest::Test
         "106:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
         "110:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
       ],
-      <<~ROUPE
+      <<~PARFE
         extern
           class Device
             def reset → void
@@ -5843,7 +5843,7 @@ class TypeCheckerTest < Minitest::Test
             recorder.clear
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5856,7 +5856,7 @@ class TypeCheckerTest < Minitest::Test
         "22:9: `<<` modifies `self`: add `modifies self` to `put_silently`",
         "30:4: the postcondition `stack.elements′ = stack.elements` of `put` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Stack < Array⟨Integer⟩
           def initialize → void
             ensures elements′ = [0]
@@ -5889,7 +5889,7 @@ class TypeCheckerTest < Minitest::Test
             stack.put(1)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5900,7 +5900,7 @@ class TypeCheckerTest < Minitest::Test
         "28:9: the postcondition `wire.sent ⊑ wire.sent′` of `send_or_fail` does not hold when it raises `SystemCallError`",
         "56:4: the postcondition `@count′ = @count + 1` of `fail_later` does not hold when it raises `Failed`, when @count′ = 2438, @count = 2436"
       ],
-      <<~ROUPE
+      <<~PARFE
         extern
           class Wire
             model sent :: seq⟨Integer⟩
@@ -5959,7 +5959,7 @@ class TypeCheckerTest < Minitest::Test
             fail
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5970,7 +5970,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "14:4: the postcondition `result ⇒ reply.text ≠ \"OK\"` of `other?` does not hold, when result = true, reply.text = \"OK\""
       ],
-      <<~ROUPE
+      <<~PARFE
         class Reply
           def self.ok?(reply :: String) → bool
             ensures result ⇒ reply.text = "OK"
@@ -5987,7 +5987,7 @@ class TypeCheckerTest < Minitest::Test
             !(reply == "OK")
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -5996,7 +5996,7 @@ class TypeCheckerTest < Minitest::Test
   def test_extern_adds_methods
     assert_errors(
       ["40:4: the precondition `times > 0` of `beep` does not hold, when times = 0"],
-      <<~ROUPE
+      <<~PARFE
         extern
           class Array⟨T⟩
             pure def second → T?
@@ -6044,7 +6044,7 @@ class TypeCheckerTest < Minitest::Test
             gadget.spin + Gadget.spare
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6053,19 +6053,19 @@ class TypeCheckerTest < Minitest::Test
   def test_extern_adds_methods_only
     assert_errors(
       [
-        "21:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
-        "25:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
-        "29:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.roupe:2:8, and what adds to it writes the same",
-        "33:9: `Tools` is declared without type parameters at test.roupe:13:9, and what adds to it writes the same",
-        "38:13: `Gadget#part` is already declared at test.roupe:5:13",
-        "39:18: `Gadget.build` is already declared at test.roupe:7:18",
-        "40:13: `Gadget#weight` is already declared at test.roupe:18:13",
-        "41:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
-        "42:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
-        "43:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it",
-        "44:4: `Gadget` is declared at test.roupe:2:8, and an `extern` adds only methods to it"
+        "21:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.parfe:2:8, and what adds to it writes the same",
+        "25:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.parfe:2:8, and what adds to it writes the same",
+        "29:8: `Gadget` is declared as `Gadget⟨out T⟩` at test.parfe:2:8, and what adds to it writes the same",
+        "33:9: `Tools` is declared without type parameters at test.parfe:13:9, and what adds to it writes the same",
+        "38:13: `Gadget#part` is already declared at test.parfe:5:13",
+        "39:18: `Gadget.build` is already declared at test.parfe:7:18",
+        "40:13: `Gadget#weight` is already declared at test.parfe:18:13",
+        "41:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
+        "42:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
+        "43:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it",
+        "44:4: `Gadget` is declared at test.parfe:2:8, and an `extern` adds only methods to it"
       ],
-      <<~ROUPE
+      <<~PARFE
         extern
           class Gadget⟨out T⟩
             def initialize(part :: T) → void
@@ -6120,7 +6120,7 @@ class TypeCheckerTest < Minitest::Test
             gadget.five + Gadget::LIMIT
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6134,7 +6134,7 @@ class TypeCheckerTest < Minitest::Test
         "40:2: a class is declared at the top of a file, or in the body of a module or a class, not in code",
         "48:2: a method is declared in the body of a module or a class, not in code"
       ],
-      <<~ROUPE
+      <<~PARFE
       def double(n :: Integer) → Integer
         n * 2
       end
@@ -6187,7 +6187,7 @@ class TypeCheckerTest < Minitest::Test
         end
         n
       end
-      ROUPE
+      PARFE
     )
     assert_errors(
       [
@@ -6200,7 +6200,7 @@ class TypeCheckerTest < Minitest::Test
         "17:4: `import` is written at the top of a file, or in the body of a module or a class, not in code",
         "18:4: `extern` is written at the top of a file, or in the body of a module or a class, not in code"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Helpers
         def self.twice(n :: Integer) → Integer
           n * 2
@@ -6223,14 +6223,14 @@ class TypeCheckerTest < Minitest::Test
           Helpers.twice(1)
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   def test_check_of_model
     assert_errors(
       ["13:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"],
-      <<~ROUPE
+      <<~PARFE
         class Door
           model state :: :open | :closed
           var @state :: :open | :closed
@@ -6247,7 +6247,7 @@ class TypeCheckerTest < Minitest::Test
             @state = :closed
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6258,7 +6258,7 @@ class TypeCheckerTest < Minitest::Test
         "14:4: cannot prove `[a, b] = [b, a]`, when a = 5, b = 3",
         "15:4: cannot prove `[a, b][2] = a`, when a = 5, b = 3"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Box
           def run(a :: Integer, b :: Integer) → void
             assert [a, b].size = 2
@@ -6276,7 +6276,7 @@ class TypeCheckerTest < Minitest::Test
             assert [a, b][2] = a
           end
         end
-      ROUPE
+      PARFE
     )
     assert_errors(
       [
@@ -6286,7 +6286,7 @@ class TypeCheckerTest < Minitest::Test
         "6:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "7:15: `:x` is `:x`, which is not an integer"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Box
           def run(a :: Integer) → void
             assert [a] + a = [a]
@@ -6296,13 +6296,13 @@ class TypeCheckerTest < Minitest::Test
             assert [a][:x] = a
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # The elements of an `Array` are a sequence, which the contracts of its methods say
   def test_array_elements
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Queue
         def add(xs :: Array⟨Integer⟩, a :: Integer) → void
           modifies xs
@@ -6342,8 +6342,8 @@ class TypeCheckerTest < Minitest::Test
           assert xs.elements = []
         end
       end
-    ROUPE
-    errors = check(<<~ROUPE)
+    PARFE
+    errors = check(<<~PARFE)
       class Queue
         def add(xs :: Array⟨Integer⟩, a :: Integer) → void
           modifies xs
@@ -6363,7 +6363,7 @@ class TypeCheckerTest < Minitest::Test
           xs.last
         end
       end
-    ROUPE
+    PARFE
     assert_equal 3, errors.size
     assert_match(/\A5:4: the postcondition `xs.elements′ = xs.elements \+ \[a\]` of `add` does not hold/, errors[0])
     assert_match(/\A12:4: the postcondition `xs.elements′ = xs.elements \+ \[a\]` of `twice` does not hold/, errors[1])
@@ -6384,7 +6384,7 @@ class TypeCheckerTest < Minitest::Test
         "42:17: expected `Integer`, but `Float`",
         "42:4: expected `Float`, but `Integer`"
       ],
-      <<~ROUPE
+      <<~PARFE
       module Probe
         def self.power(n :: Integer) → Integer
           2 ** n
@@ -6429,7 +6429,7 @@ class TypeCheckerTest < Minitest::Test
           xs.sum { |x| x }
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6442,7 +6442,7 @@ class TypeCheckerTest < Minitest::Test
         "12:6: the precondition `index ≤ size` of `[]=` does not hold, when index = 3, size = 0",
         "19:7: the precondition `index ≤ size` of `insert` does not hold, when index = 2, size = 0"
       ],
-      <<~ROUPE
+      <<~PARFE
       class Filler
         def run → Integer
           ensures result = 11
@@ -6478,12 +6478,12 @@ class TypeCheckerTest < Minitest::Test
           names[0].size + names.fetch(1).size
         end
       end
-      ROUPE
+      PARFE
     )
   end
 
   def test_sequence_model
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Cart
         model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
@@ -6529,8 +6529,8 @@ class TypeCheckerTest < Minitest::Test
           assert newest = 2
         end
       end
-    ROUPE
-    errors = check(<<~ROUPE)
+    PARFE
+    errors = check(<<~PARFE)
       class Cart
         model items :: seq⟨Integer⟩
         let @items :: own Array⟨Integer⟩
@@ -6556,7 +6556,7 @@ class TypeCheckerTest < Minitest::Test
           @items.first
         end
       end
-    ROUPE
+    PARFE
     assert_equal 4, errors.size
     assert_match(/\A8:4: the postcondition `items′ = \[\]` of `initialize` does not hold/, errors[0])
     assert_match(/\A13:4: the postcondition `items′ = items \+ \[item\]` of `add` does not hold/, errors[1])
@@ -6564,7 +6564,7 @@ class TypeCheckerTest < Minitest::Test
     assert_match(/\A23:4: the postcondition `items.size > 0 ⇒ result = items\[items.size - 1\]` of `newest` does not hold/, errors[3])
     assert_errors(
       ["2:8: the model `items` is `seq⟨Integer⟩`, and `@items` is `own Array⟨String⟩`"],
-      <<~ROUPE
+      <<~PARFE
         class Cart
           model items :: seq⟨Integer⟩
           let @items :: own Array⟨String⟩
@@ -6574,13 +6574,13 @@ class TypeCheckerTest < Minitest::Test
             @items = new Array⟨String⟩()
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # `==` is `=` of the proofs where it is whether the two are the same object, and not where it compares the contents
   def test_equality_of_contents
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Point(x :: Integer, tag :: Symbol?)
       end
 
@@ -6690,7 +6690,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal 7, errors.size
     assert_match(/\A48:6: cannot prove `s = t`/, errors[0])
     assert_match(/\A56:6: cannot prove `ys.size = xs.size`/, errors[1])
@@ -6708,7 +6708,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "28:4: the postcondition `result ⇔ a.elements = b.elements` of `strings` does not hold, when result = true"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Paths
           def self.same(a :: view Array⟨Symbol⟩, b :: view Array⟨Symbol⟩) → bool
             ensures result ⇔ a.elements = b.elements
@@ -6739,7 +6739,7 @@ class TypeCheckerTest < Minitest::Test
             a == b
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6749,7 +6749,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "16:4: the postcondition `result ⇔ a = b` of `same` does not hold, when result = false"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Point(x :: Integer)
         end
 
@@ -6768,7 +6768,7 @@ class TypeCheckerTest < Minitest::Test
             a.equal?(b)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -6780,7 +6780,7 @@ class TypeCheckerTest < Minitest::Test
         "19:4: `check!` runs `=` as `==`, which is not `=` of `Array⟨Integer⟩`: use `assert`",
         "20:4: `check!` runs `=` as `==`, which is not `=` of `Float`: use `assert`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Point(x :: Integer)
         end
 
@@ -6803,13 +6803,13 @@ class TypeCheckerTest < Minitest::Test
             check! n = f
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # A new object is not any value that was there before it, so what changes one keeps the state of the other
   def test_new_objects
-    assert_errors([], <<~ROUPE)
+    assert_errors([], <<~PARFE)
       class Counter
         var @count :: Integer
 
@@ -6920,12 +6920,12 @@ class TypeCheckerTest < Minitest::Test
           assert box.kept ≠ xs
         end
       end
-    ROUPE
+    PARFE
   end
 
   # What can be another name of an object is not known from it
   def test_objects_that_can_be_the_same
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Point(x :: Integer)
       end
 
@@ -7011,7 +7011,7 @@ class TypeCheckerTest < Minitest::Test
           initialize(nil, false)
         end
       end
-    ROUPE
+    PARFE
     assert_equal 9, errors.size
     assert_equal "24:6: cannot prove `@first ≠ seen.first`", errors[0]
     assert_match(/\A39:4: the postcondition `ys.size′ = ys.size` of `parameters` does not hold/, errors[1])
@@ -7041,7 +7041,7 @@ class TypeCheckerTest < Minitest::Test
         "115:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
         "124:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Registry
           let @holders :: own Array⟨Holder⟩
 
@@ -7176,7 +7176,7 @@ class TypeCheckerTest < Minitest::Test
             @code = code
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7195,7 +7195,7 @@ class TypeCheckerTest < Minitest::Test
         "88:10: `declared` modifies `@level` of an object that is not in the `modifies` of `use`",
         "89:4: the postcondition `result = 0` of `use` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -7287,7 +7287,7 @@ class TypeCheckerTest < Minitest::Test
             child.level == before ? 0 : 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7297,7 +7297,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "21:2: `@level` is an instance variable of `Base`, which `Child` inherits: its objects have one `@level`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Base
           var @level :: Integer
 
@@ -7336,13 +7336,13 @@ class TypeCheckerTest < Minitest::Test
             @level = 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # A `rescue` clause, the code after a loop, and the code after a block do not know what `super` changed in the body
   def test_what_super_changes_in_a_body
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -7407,7 +7407,7 @@ class TypeCheckerTest < Minitest::Test
           assert n = before
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "40:6: cannot prove `n = before`",
@@ -7427,7 +7427,7 @@ class TypeCheckerTest < Minitest::Test
         "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
         "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Journal
           let @lines :: own Array⟨Integer⟩
           let @log :: Array⟨Integer⟩
@@ -7524,7 +7524,7 @@ class TypeCheckerTest < Minitest::Test
             restock(item)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7549,7 +7549,7 @@ class TypeCheckerTest < Minitest::Test
         "80:28: expected `fresh Array⟨Integer⟩`, but `view Array⟨Integer⟩`",
         "84:23: `dup` gives the copy the object of `@kept` of `Keeper`, which is `own`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           def initialize → void
           end
@@ -7637,12 +7637,12 @@ class TypeCheckerTest < Minitest::Test
             let second = counter.dup
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_objects_of_own_instance_variables
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Counter
         var @count :: Integer
 
@@ -7735,7 +7735,7 @@ class TypeCheckerTest < Minitest::Test
           assert counter.count = before
         end
       end
-    ROUPE
+    PARFE
     assert_equal 3, errors.size
     assert_match(/\A76:4: the postcondition `box.first.size′ = box.first.size` of `same` does not hold/, errors[0])
     assert_match(/\A84:4: cannot prove `counter.count = before`/, errors[1])
@@ -7751,7 +7751,7 @@ class TypeCheckerTest < Minitest::Test
         "12:4: expected `unique Array⟨Integer⟩`, but `unique Array⟨Integer⟩ | view Array⟨Integer⟩`",
         "15:44: expected `unique Array⟨Integer⟩`, but `Array⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           def initialize(start = 0 :: Integer, step: 1 :: Integer) → void
           end
@@ -7769,7 +7769,7 @@ class TypeCheckerTest < Minitest::Test
           def shared(xs :: Array⟨Integer⟩, ys = xs :: fresh Array⟨Integer⟩) → void
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7783,7 +7783,7 @@ class TypeCheckerTest < Minitest::Test
         "40:11: the precondition `offset ≥ 0` of `find` does not hold, when offset = -1",
         "46:4: the postcondition `result.text = \"a\"` of `text` does not hold, when result.text = \"\""
       ],
-      <<~ROUPE
+      <<~PARFE
         class Finder
           pure def find(offset = 0 :: Integer, flag = nil :: Symbol?, strict = true :: bool) → Integer
             requires offset ≥ 0
@@ -7832,7 +7832,7 @@ class TypeCheckerTest < Minitest::Test
             pad
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7852,7 +7852,7 @@ class TypeCheckerTest < Minitest::Test
         "46:14: `options` has no keyword `size`",
         "47:14: expected `Integer`, but `String`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Calls
           def initialize → void
           end
@@ -7902,7 +7902,7 @@ class TypeCheckerTest < Minitest::Test
             options(**strings)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -7930,7 +7930,7 @@ class TypeCheckerTest < Minitest::Test
         "51:4: `reads` is `pure`, and cannot call `[]=`, which is not pure",
         "52:4: `reads` is `pure`, and cannot call `[]=`, which is not pure"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_accessor :count
@@ -8003,7 +8003,7 @@ class TypeCheckerTest < Minitest::Test
             size + kept + count
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8020,7 +8020,7 @@ class TypeCheckerTest < Minitest::Test
         "38:13: `missing` is not a method of `Integer`",
         "39:9: `&:increment` calls `increment` of what the block is given, and the block of `loop` is given nothing"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -8072,7 +8072,7 @@ class TypeCheckerTest < Minitest::Test
             strings.fetch(0).size + zeros.size + totals.fetch(0) + sum + keys.size
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8122,7 +8122,7 @@ class TypeCheckerTest < Minitest::Test
         "188:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "191:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -8317,7 +8317,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8334,7 +8334,7 @@ class TypeCheckerTest < Minitest::Test
         "53:19: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "63:4: expected `own Counter`, but `view Counter`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -8400,7 +8400,7 @@ class TypeCheckerTest < Minitest::Test
             board.value
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8410,7 +8410,7 @@ class TypeCheckerTest < Minitest::Test
         "43:14: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
         "44:15: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
 
@@ -8457,7 +8457,7 @@ class TypeCheckerTest < Minitest::Test
             right.item.increment
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8479,7 +8479,7 @@ class TypeCheckerTest < Minitest::Test
         "105:52: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`",
         "114:31: expected `fresh Array⟨Integer⟩`, but `unique Array⟨Integer⟩`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Buffer
           var @items :: own Array⟨Integer⟩
           var @other :: own Array⟨Integer⟩
@@ -8597,7 +8597,7 @@ class TypeCheckerTest < Minitest::Test
             let made = each_new { |xs| xs.dup }
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8611,7 +8611,7 @@ class TypeCheckerTest < Minitest::Test
         "47:6: `increment` is not pure, and cannot be called on `view Gauge`, which is only read",
         "56:7: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩ | fresh Array⟨Integer⟩`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -8693,7 +8693,7 @@ class TypeCheckerTest < Minitest::Test
             @all = xs
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8712,7 +8712,7 @@ class TypeCheckerTest < Minitest::Test
         "64:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
         "85:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Token(kind :: Symbol, text :: String)
         end
 
@@ -8807,7 +8807,7 @@ class TypeCheckerTest < Minitest::Test
             old
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -8836,7 +8836,7 @@ class TypeCheckerTest < Minitest::Test
         "185:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
         "188:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Token(kind :: Symbol, text :: frozen String)
         end
 
@@ -9028,7 +9028,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-      ROUPE
+      PARFE
     )
   end
 
@@ -9053,7 +9053,7 @@ class TypeCheckerTest < Minitest::Test
         "104:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
         "104:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Buffer
           var @items :: own Array⟨Integer⟩
 
@@ -9172,7 +9172,7 @@ class TypeCheckerTest < Minitest::Test
             holder.bump
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9182,7 +9182,7 @@ class TypeCheckerTest < Minitest::Test
         "56:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1",
         "68:4: the postcondition `result = 0` of `moved` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           var @tokens :: unique Array⟨Integer⟩
           var @other :: unique Array⟨Integer⟩
@@ -9320,7 +9320,7 @@ class TypeCheckerTest < Minitest::Test
             tokens.size - before + 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9337,7 +9337,7 @@ class TypeCheckerTest < Minitest::Test
         "124:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
         "133:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           var @tokens :: unique Array⟨Integer⟩
           var @pending :: unique Array⟨Integer⟩
@@ -9473,7 +9473,7 @@ class TypeCheckerTest < Minitest::Test
             xs.size == n ? 0 : 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9484,7 +9484,7 @@ class TypeCheckerTest < Minitest::Test
         "59:7: `<<` changes an object of `Array`, which is not in the `modifies` of `run`",
         "60:4: the postcondition `result = 0` of `run` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           var @tokens :: unique Array⟨Integer⟩
 
@@ -9547,7 +9547,7 @@ class TypeCheckerTest < Minitest::Test
             1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9556,7 +9556,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "56:4: the postcondition `result = 1` of `wrong` does not hold, when result = 2"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           var @tokens :: unique Array⟨Integer⟩
           model tokens :: seq⟨Integer⟩
@@ -9615,7 +9615,7 @@ class TypeCheckerTest < Minitest::Test
             tokens.size
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9624,7 +9624,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "50:22: `@tokens` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@tokens` before"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Buffer
           var @items :: own Array⟨Integer⟩
           let @size :: Integer
@@ -9686,7 +9686,7 @@ class TypeCheckerTest < Minitest::Test
             tokens
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9697,7 +9697,7 @@ class TypeCheckerTest < Minitest::Test
         "37:4: the postcondition `result = 0` of `later_name` does not hold, when result = 1",
         "50:4: the postcondition `result = 0` of `stale` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Lexer
           var @owned :: own Array⟨Integer⟩
           var @tokens :: unique Array⟨Integer⟩
@@ -9750,7 +9750,7 @@ class TypeCheckerTest < Minitest::Test
             v.size == n ? 0 : 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9759,7 +9759,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "41:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Pair
           var @left :: unique Array⟨Integer⟩
           var @right :: unique Array⟨Integer⟩
@@ -9803,7 +9803,7 @@ class TypeCheckerTest < Minitest::Test
             @right.size == n ? 0 : 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9814,7 +9814,7 @@ class TypeCheckerTest < Minitest::Test
         "84:4: the postcondition `∀ x ∈ xs.elements. x < result` of `above_all` does not hold",
         "99:4: cannot prove `∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]`, when xs.size = 4"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure positive(numbers :: seq⟨Integer⟩) → bool ≜ ∀ number ∈ numbers. number > 0
 
         class Search
@@ -9916,7 +9916,7 @@ class TypeCheckerTest < Minitest::Test
             assert ∀ i ∈ 0...xs.size. xs.elements[0] < xs.elements[i]
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -9938,7 +9938,7 @@ class TypeCheckerTest < Minitest::Test
         "94:4: cannot prove `∀ x ∈ [a, b]. x = false`, when a = true, b = true",
         "106:4: the postcondition `∀ y ∈ s.elements′. y ∈ s.elements` of `append` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Sides
           def all_then_some(s :: Array⟨Integer⟩) → void
             requires ∀ x ∈ s.elements. x > 0
@@ -10047,7 +10047,7 @@ class TypeCheckerTest < Minitest::Test
             s << x
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10063,7 +10063,7 @@ class TypeCheckerTest < Minitest::Test
         "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "112:11: `x` is not a parameter or a variable"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           attr_reader :count
@@ -10178,7 +10178,7 @@ class TypeCheckerTest < Minitest::Test
             assert x > 0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10193,7 +10193,7 @@ class TypeCheckerTest < Minitest::Test
         "55:10: the invariant `∀ item ∈ items. item > 0` does not hold before the loop, which calls `add`",
         "88:4: the invariant `∀ name ∈ known. known[name] ≥ 0` does not hold before calling `add`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Positives
           model items :: seq⟨Integer⟩
           let @items :: own Array⟨Integer⟩
@@ -10284,7 +10284,7 @@ class TypeCheckerTest < Minitest::Test
             add(a)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10295,7 +10295,7 @@ class TypeCheckerTest < Minitest::Test
         "44:4: the postcondition `result ≠ nil ⇒ result ∈ entries ∧ result.kind = :deposit` of `first_entry` does not hold, when result.kind = :withdrawal",
         "44:4: the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `first_entry` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
         end
 
@@ -10342,7 +10342,7 @@ class TypeCheckerTest < Minitest::Test
             @entries.first
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10356,7 +10356,7 @@ class TypeCheckerTest < Minitest::Test
         "66:6: the postcondition `(Σ x ∈ s. x) ≥ 0` of `every` does not hold",
         "72:6: the postcondition `(Σ x ∈ s. x) = 5` of `by_size` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
         measure positives(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. if number > 0 then 1 else 0
@@ -10433,7 +10433,7 @@ class TypeCheckerTest < Minitest::Test
             ensures (Σ x ∈ s. x) = 5
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10449,7 +10449,7 @@ class TypeCheckerTest < Minitest::Test
         "26:12: `Σ x ∈ s. x` is `Integer`, which is not a condition",
         "30:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
         class Sums
@@ -10482,7 +10482,7 @@ class TypeCheckerTest < Minitest::Test
             check! total(xs.elements) = 0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10492,7 +10492,7 @@ class TypeCheckerTest < Minitest::Test
         "74:4: the postcondition `(Σ c ∈ [a, b]. c.count′) = (Σ c ∈ [a, b]. c.count) + 1` of `same_counter` does not hold",
         "80:4: the postcondition `(Σ x ∈ xs.elements′. x) = (Σ x ∈ xs.elements. x)` of `wrong_push` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure total(numbers :: seq⟨Integer⟩) → Integer ≜ Σ number ∈ numbers. number
 
         class Counter
@@ -10575,7 +10575,7 @@ class TypeCheckerTest < Minitest::Test
             xs << 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10587,7 +10587,7 @@ class TypeCheckerTest < Minitest::Test
         "56:4: the invariant `@balance = signed_sum(entries)` does not hold when `forget` returns, when @balance = 0, signed_sum(entries) = 5",
         "74:12: the precondition `0 < amount ≤ signed_sum(entries)` of `withdraw` does not hold, when amount = 130, signed_sum(entries) = 100"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
         end
 
@@ -10664,7 +10664,7 @@ class TypeCheckerTest < Minitest::Test
             account.withdraw(130)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10676,7 +10676,7 @@ class TypeCheckerTest < Minitest::Test
         "65:9: `add` is not pure, and cannot be called on `view Cart`, which is only read",
         "69:9: `unchanged` is `pure`, and cannot call `add`, which is not pure"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Cart
           model items :: seq⟨Integer⟩
           let @items :: own Array⟨Integer⟩
@@ -10748,7 +10748,7 @@ class TypeCheckerTest < Minitest::Test
             cart.add(1)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10761,7 +10761,7 @@ class TypeCheckerTest < Minitest::Test
         "197:4: the postcondition `result = 71` of `misread` does not hold, when result = 70",
         "204:4: the postcondition `account.balance′ = 81` of `refill` does not hold, when account.balance′ = 80"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
         end
 
@@ -10968,7 +10968,7 @@ class TypeCheckerTest < Minitest::Test
             account.deposit(10)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -10995,7 +10995,7 @@ class TypeCheckerTest < Minitest::Test
         "92:26: `nil` is `nil`, and `n` of `plus` is `Integer`",
         "93:21: `zero` of `Account` is not a reader, a field of `data`, or a method with a formula"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Account
           model count :: Integer
 
@@ -11093,7 +11093,7 @@ class TypeCheckerTest < Minitest::Test
             0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11103,11 +11103,11 @@ class TypeCheckerTest < Minitest::Test
         "1:8: `even` calls itself through `odd`: write `decreases` with the integers that its calls make smaller",
         "3:8: `odd` calls itself through `even`: write `decreases` with the integers that its calls make smaller"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure even(n :: Integer) → Integer ≜ odd(n)
 
         measure odd(n :: Integer) → Integer ≜ even(n)
-      ROUPE
+      PARFE
     )
   end
 
@@ -11119,7 +11119,7 @@ class TypeCheckerTest < Minitest::Test
         "55:4: the postcondition `result = sum_to(n)` of `wrong` does not hold, when result = 0, n = 1, sum_to(n) = 1",
         "64:4: cannot prove `joined([\"a\", \"b\"]) = \"b\\na\\n\"`, when joined([\"a\", \"b\"]) = \"a\\nb\\n\""
       ],
-      <<~ROUPE
+      <<~PARFE
         type nat = { n :: Integer where n ≥ 0 }
 
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
@@ -11191,7 +11191,7 @@ class TypeCheckerTest < Minitest::Test
             assert odd(n + 1)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11199,7 +11199,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures_of_sequences
     assert_errors(
       ["16:4: cannot prove `total(entries + [entry]) = total(entries)`, when total(entries + [entry]) = 9132, total(entries) = 0"],
-      <<~ROUPE
+      <<~PARFE
         data Entry(amount :: Integer, memo :: String)
         end
 
@@ -11218,7 +11218,7 @@ class TypeCheckerTest < Minitest::Test
             assert total(entries + [entry]) = total(entries)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11227,7 +11227,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures_with_quantifiers_of_ranges
     assert_errors(
       ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 12330, s[1] = 0"],
-      <<~ROUPE
+      <<~PARFE
         # The elements of `s` from `i` are each at most those after it
         measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
           i ≥ s.size ∨ ((∀ k ∈ i...s.size. s[i] ≤ s[k]) ∧ sorted_from(s, i + 1))
@@ -11247,7 +11247,7 @@ class TypeCheckerTest < Minitest::Test
           requires s.size > 1 ∧ sorted_from(s, 1)
           ensures  s[0] ≤ s[1]
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11256,7 +11256,7 @@ class TypeCheckerTest < Minitest::Test
   def test_recursive_measures_of_states
     assert_errors(
       ["22:4: the postcondition `weight(self, 2)′ = weight(self, 2) + 1` of `wrong` does not hold, when weight(self, 2)′ = 4, weight(self, 2) = 2"],
-      <<~ROUPE
+      <<~PARFE
         class Cart
           model items :: seq⟨Integer⟩
           var @items :: own Array⟨Integer⟩
@@ -11281,7 +11281,7 @@ class TypeCheckerTest < Minitest::Test
             @items << item
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11298,7 +11298,7 @@ class TypeCheckerTest < Minitest::Test
         "23:12: `decreases` of `deep` calls `deep`, and its terms do not call the measures that call each other",
         "29:67: `decreases n` of `inner` does not decrease at the call `inner(inner(n - 1))`, when n = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
           decreases n
 
@@ -11336,7 +11336,7 @@ class TypeCheckerTest < Minitest::Test
 
         measure count(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else count(before(n)) + 1
           decreases n
-      ROUPE
+      PARFE
     )
   end
 
@@ -11351,7 +11351,7 @@ class TypeCheckerTest < Minitest::Test
         "38:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
         "45:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
@@ -11410,13 +11410,13 @@ class TypeCheckerTest < Minitest::Test
             assert sum_to(n) ≥ 0 by sum_to_nonnegative(n) if n >= 0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # A goal of a lemma that does not read every parameter is proved without them
   def test_lemma_goals_without_every_parameter
-    assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~ROUPE)
+    assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~PARFE)
       lemma texts(t :: text, u :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m + {k => 1})[k] = 1
         ensures (t + u).size = t.size + u.size
@@ -11426,14 +11426,14 @@ class TypeCheckerTest < Minitest::Test
         ensures t.size ≥ 0
         ensures m[k] = 2
       end
-    ROUPE
+    PARFE
   end
 
   # A proof is written with `assert`, `assert φ by`, and `if`, whose branches give what they show under their conditions
   def test_proofs_of_lemmas
     assert_errors(
       [],
-      <<~ROUPE
+      <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
@@ -11520,7 +11520,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11533,7 +11533,7 @@ class TypeCheckerTest < Minitest::Test
         "44:9: `v` can be nil, which is not an integer: write `v ≠ nil ⇒` before it",
         "49:10: `missing` is not a parameter or a variable"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
@@ -11585,7 +11585,7 @@ class TypeCheckerTest < Minitest::Test
           let m = missing + 1
           assert false
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11605,7 +11605,7 @@ class TypeCheckerTest < Minitest::Test
         "50:14: the parameter `n` of `untyped` has no type",
         "55:4: a lemma is declared at the top of a file, or in the body of a module or a class"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
@@ -11664,7 +11664,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11673,7 +11673,7 @@ class TypeCheckerTest < Minitest::Test
   def test_cases_of_proofs
     assert_errors(
       [],
-      <<~ROUPE
+      <<~PARFE
         # The induction on a sequence
         lemma sum_at_least_size(s :: seq⟨Integer⟩)
           requires ∀ a ∈ s. a > 0
@@ -11761,7 +11761,7 @@ class TypeCheckerTest < Minitest::Test
             show sum_to(n) ≥ 0 by sum_to_nonnegative(n)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11789,7 +11789,7 @@ class TypeCheckerTest < Minitest::Test
         "100:24: `rest` is not a parameter or a variable",
         "111:4: `decreases s.size` of `not_smaller` does not decrease at `by not_smaller(s)`, when s.size = 1, last = 5"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(value :: Integer)
         end
 
@@ -11903,7 +11903,7 @@ class TypeCheckerTest < Minitest::Test
             show s.size ≥ 0 by not_smaller(s)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -11921,7 +11921,7 @@ class TypeCheckerTest < Minitest::Test
         "71:2: `decreases n` of `twice` does not decrease at `by twice(n - 1)`, when n = -1",
         "75:12: `decreases` of a lemma takes integers, and `:a` is `:a`"
       ],
-      <<~ROUPE
+      <<~PARFE
         measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
           decreases n
 
@@ -11999,7 +11999,7 @@ class TypeCheckerTest < Minitest::Test
           decreases :a
           assert n = n by label(n - 1)
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12025,7 +12025,7 @@ class TypeCheckerTest < Minitest::Test
         "73:4: `Count.same` does not call itself, and has no `decreases`",
         "104:4: `Base#walk` does not call itself, and has no `decreases`"
       ],
-      <<~ROUPE
+      <<~PARFE
         module Count
           def self.down(n :: Integer) → Integer
             decreases n
@@ -12198,7 +12198,7 @@ class TypeCheckerTest < Minitest::Test
             new Leaf(count)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12215,7 +12215,7 @@ class TypeCheckerTest < Minitest::Test
         "73:12: `decreases name` of `mixed` and `decreases n` of `Names.other` have terms of different kinds, at the call `other(name, n - 1)`",
         "78:4: `decreases n` of `other` and `decreases name` of `Names.mixed` have terms of different kinds, at the call `mixed(name, n)`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Name(namespace :: Name?, name :: Symbol)
         end
 
@@ -12296,7 +12296,7 @@ class TypeCheckerTest < Minitest::Test
             mixed(name, n)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12309,7 +12309,7 @@ class TypeCheckerTest < Minitest::Test
         "49:6: `decreases t` of `outside` does not decrease at the call `outside(t.children.fetch(i), i)`",
         "58:18: `decreases t` of `other` does not decrease at the call `other(xs.fetch(0), xs)`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(value :: Integer)
         end
 
@@ -12383,7 +12383,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12395,7 +12395,7 @@ class TypeCheckerTest < Minitest::Test
         "52:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `xs` is `Array⟨tree⟩`",
         "25:20: `decreases t` of `again` does not decrease at the call `again_all([t])`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(value :: Integer)
         end
 
@@ -12451,7 +12451,7 @@ class TypeCheckerTest < Minitest::Test
             xs.size > 1 ? loose(xs) : 0
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12469,7 +12469,7 @@ class TypeCheckerTest < Minitest::Test
         "50:27: `decreases t` of `other` does not decrease at the call `other(x, xs)`",
         "59:49: `decreases t` of `sliced` does not decrease at the call `sliced(pair.fetch(0))`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(value :: Integer)
         end
 
@@ -12564,7 +12564,7 @@ class TypeCheckerTest < Minitest::Test
             total
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12576,7 +12576,7 @@ class TypeCheckerTest < Minitest::Test
         "37:4: `yield` gives the block of `other` a value that is not of `nodes.elements`, as `blk takes` says",
         "42:4: `blk takes` of `passing` is proved where `yield` calls the block, so the method calls it only by `yield`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(value :: Integer)
         end
 
@@ -12628,7 +12628,7 @@ class TypeCheckerTest < Minitest::Test
             each_child(nodes) { |node| yield(node) }
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12646,7 +12646,7 @@ class TypeCheckerTest < Minitest::Test
         "70:25: `Ractor::ClosedError` can be raised in the body of `ractor`, which `value` would give as a `Ractor::RemoteError`: rescue it there",
         "74:9: `Ractor::Port#receive` may not end (`diverges`), and a lambda or an escaping block ends"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Ready(worker :: Integer, inbox :: Ractor::Port⟨Integer?⟩)
         end
 
@@ -12723,7 +12723,7 @@ class TypeCheckerTest < Minitest::Test
             -> { port.receive }
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12751,7 +12751,7 @@ class TypeCheckerTest < Minitest::Test
         "109:8: a Ractor is created by `ractor […] { … }`, whose body sees only the variables that it lists",
         "110:8: `Thread` does not declare `initialize`, which `new` calls: declare it in `extern`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Failed < StandardError
         end
 
@@ -12864,7 +12864,7 @@ class TypeCheckerTest < Minitest::Test
             new Thread()
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -12889,7 +12889,7 @@ class TypeCheckerTest < Minitest::Test
         "152:4: a method has one `diverges`",
         "181:4: `size` has a formula, which it returns, so it ends and is not `diverges`"
       ],
-      <<~ROUPE
+      <<~PARFE
         interface Task
           abstract def run → Integer
         end
@@ -13083,7 +13083,7 @@ class TypeCheckerTest < Minitest::Test
           break
         end
         Runner.forever
-      ROUPE
+      PARFE
     )
   end
 
@@ -13102,7 +13102,7 @@ class TypeCheckerTest < Minitest::Test
         "75:11: `Count.d` calls itself through `Count.c`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "61:4: `Count.a` calls itself only through `Count.b`, which `decreases trusted` takes to end, so it has no `decreases`"
       ],
-      <<~ROUPE
+      <<~PARFE
         module Count
           # Trusted: it calls itself with the same number
           def self.spin(n :: Integer) → Integer
@@ -13266,7 +13266,7 @@ class TypeCheckerTest < Minitest::Test
             run(n + 1)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -13293,7 +13293,7 @@ class TypeCheckerTest < Minitest::Test
         "179:10: the block of `each` can change `xs` at `next`, and `each` says that its block keeps it",
         "174:6: the block of `each` can change `xs` at the end of the loop, and `each` says that its block keeps it"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Bag
           let @items :: own Array⟨Integer⟩
           var @count :: Integer
@@ -13479,7 +13479,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -13503,7 +13503,7 @@ class TypeCheckerTest < Minitest::Test
         "83:11: `Keyed#<=>` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "112:20: `Shown#to_s` calls itself through `Writer#show`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Tree(label :: Symbol, left :: Tree?)
           # `"#{l}"` calls `to_s` of the field, which is smaller
           override pure def to_s → frozen String
@@ -13636,7 +13636,7 @@ class TypeCheckerTest < Minitest::Test
             calls to_s of self
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -13654,7 +13654,7 @@ class TypeCheckerTest < Minitest::Test
         "53:20: `Named#==` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
         "67:20: `Failed#to_s` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ],
-      <<~ROUPE
+      <<~PARFE
         class N
           let @v :: Integer
           attr_reader :v
@@ -13746,7 +13746,7 @@ class TypeCheckerTest < Minitest::Test
             (1..n).include?(2)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -13757,7 +13757,7 @@ class TypeCheckerTest < Minitest::Test
         "9:10: `each` of a range without an end does not end: give it an end that is not nil, or say `diverges` of `endless`",
         "13:11: `each` of a range without an end does not end: give it an end that is not nil, or say `diverges` of `maybe`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Ranges
           def self.slices(xs :: Array⟨Integer⟩) → Array⟨Integer⟩?
             let rest = xs[1..]
@@ -13786,7 +13786,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         (1..).each { |x| puts x }
-      ROUPE
+      PARFE
     )
   end
 
@@ -13795,7 +13795,7 @@ class TypeCheckerTest < Minitest::Test
   def test_lemmas_of_walks
     assert_errors(
       ["93:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
-      <<~ROUPE
+      <<~PARFE
         data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
         end
 
@@ -13900,7 +13900,7 @@ class TypeCheckerTest < Minitest::Test
             current
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -13914,7 +13914,7 @@ class TypeCheckerTest < Minitest::Test
         "51:4: the postcondition `even(result)` of `odd` does not hold, when result = 1, even(result) = false",
         "66:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
       ],
-      <<~ROUPE
+      <<~PARFE
         # The names that mean a declared name, through aliases
         least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
           | n ∈ d ⟹ means(d, a, n, n)
@@ -13984,7 +13984,7 @@ class TypeCheckerTest < Minitest::Test
               | inside(0)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14004,7 +14004,7 @@ class TypeCheckerTest < Minitest::Test
         "73:18: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "76:4: `arity` takes 1 argument"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
         end
 
@@ -14081,7 +14081,7 @@ class TypeCheckerTest < Minitest::Test
 
         least predicate arity(n :: Integer)
           | arity(n, n)
-      ROUPE
+      PARFE
     )
   end
 
@@ -14100,7 +14100,7 @@ class TypeCheckerTest < Minitest::Test
         "86:35: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
         "106:4: the postcondition `result ≠ nil ⇒ result = means(d.elements, a.entries, n)` of `declared_only` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         # What a name means, through aliases
         least function means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
           | n ∈ d ⟹ means(d, a, n) = n
@@ -14213,7 +14213,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14224,7 +14224,7 @@ class TypeCheckerTest < Minitest::Test
         "29:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
         "46:2: this rule and the one on line 45 can give `first` two values of the same arguments"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
         end
 
@@ -14271,7 +14271,7 @@ class TypeCheckerTest < Minitest::Test
         least function first(s :: seq⟨Integer⟩) → Integer?
           | first([x] + s) = x
           | first(s + [x]) = x
-      ROUPE
+      PARFE
     )
   end
 
@@ -14280,7 +14280,7 @@ class TypeCheckerTest < Minitest::Test
   def test_calls_that_quantifiers_write
     assert_errors(
       ["12:6: the proof of `two_up` does not show `n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)`"],
-      <<~ROUPE
+      <<~PARFE
         least predicate reach(a :: map⟨Symbol, Symbol⟩, n :: Symbol, x :: Symbol)
           | n ∈ a ∧ a[n] = x ⟹ reach(a, n, x)
           | n ∈ a ∧ a[n] = m ∧ reach(a, m, x) ⟹ reach(a, n, x)
@@ -14307,7 +14307,7 @@ class TypeCheckerTest < Minitest::Test
             show false
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14323,7 +14323,7 @@ class TypeCheckerTest < Minitest::Test
         "78:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
         "114:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers"
       ],
-      <<~ROUPE
+      <<~PARFE
         least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
           | n ∈ d ⟹ means(d, a, n, n)
           | n ∈ a ∧ means(d, a, a[n], t) ⟹ means(d, a, n, t)
@@ -14440,7 +14440,7 @@ class TypeCheckerTest < Minitest::Test
           decreases zero(n)
           show n = 0 by nothing_smaller(n)
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14452,7 +14452,7 @@ class TypeCheckerTest < Minitest::Test
         "100:15: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10",
         "140:24: the invariant `0 ≤ @count ≤ @most` does not hold before calling `room`, when @count = 11, @most = 10"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           var @count :: Integer
           var @twice :: Integer
@@ -14601,7 +14601,7 @@ class TypeCheckerTest < Minitest::Test
             @most - @count
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14615,7 +14615,7 @@ class TypeCheckerTest < Minitest::Test
         "81:4: cannot prove `a = b`",
         "86:4: cannot prove `a = b`"
       ],
-      <<~ROUPE
+      <<~PARFE
         type amount = { n :: Integer where n > 0 }
 
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
@@ -14733,7 +14733,7 @@ class TypeCheckerTest < Minitest::Test
             assert account.covers?(2) ∧ ¬account.covers?(3)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14744,7 +14744,7 @@ class TypeCheckerTest < Minitest::Test
       "7:4: the postcondition `(x is Integer ⇒ Box(x).value = x) ∧ result = 1` of `narrowed` does not hold, when result = 2",
       "12:4: the postcondition `(x ≠ nil ⇒ Box(x).value = x) ∧ result = 1` of `present` does not hold, when x = nil, Box(x).value = nil, result = 2",
       "17:4: the postcondition `(if x is Integer then Box(x).value = x else true) ∧ result = 1` of `branched` does not hold, when result = 2"
-    ], <<~ROUPE
+    ], <<~PARFE
       data Box(value :: Integer)
       end
 
@@ -14769,7 +14769,7 @@ class TypeCheckerTest < Minitest::Test
           1
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_values_of_data_that_are_not_written
@@ -14796,7 +14796,7 @@ class TypeCheckerTest < Minitest::Test
         "75:17: `Token` has `private new`, and its values are written only in its methods",
         "76:17: `T` is not a `data`, and a formula writes only a value of a `data` with its fields"
       ],
-      <<~ROUPE
+      <<~PARFE
         type amount = { n :: Integer where n > 0 }
 
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
@@ -14876,7 +14876,7 @@ class TypeCheckerTest < Minitest::Test
             requires Shop::Secret(1).code = 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14886,7 +14886,7 @@ class TypeCheckerTest < Minitest::Test
         "29:4: the postcondition `result.left = 2` of `wrong_pair` does not hold, when result.left = 3",
         "35:4: the postcondition `result.elements = [1, 3]` of `wrong_list` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Pair(left :: Integer, right :: Integer)
         end
 
@@ -14924,7 +14924,7 @@ class TypeCheckerTest < Minitest::Test
             [pair.right + 1, pair.left]
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14939,7 +14939,7 @@ class TypeCheckerTest < Minitest::Test
         "35:8: `new` needs the keywords `name`",
         "40:8: `new` needs the keywords `note`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Wrong⟨T⟩(
           taken = [] :: frozen Array⟨T⟩,
           flag = 1 :: bool,
@@ -14987,7 +14987,7 @@ class TypeCheckerTest < Minitest::Test
 
         data Aliased(note :: maybe)
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -14997,7 +14997,7 @@ class TypeCheckerTest < Minitest::Test
         "7:16: `Entry` is a `data`, and a class does not inherit from one",
         "16:13: `Pair⟨Integer⟩` is a `data`, and a class does not inherit from one"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer)
         end
 
@@ -15023,7 +15023,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -15042,7 +15042,7 @@ class TypeCheckerTest < Minitest::Test
         "138:4: `run` changes what its block changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
         "149:4: `guard_early` returns when `amount > 5`, and it raises `Overdraft` then, when amount = 6"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Overdraft < StandardError
         end
 
@@ -15206,7 +15206,7 @@ class TypeCheckerTest < Minitest::Test
         assert account.balance = 70
         account.withdraw(100)
         assert false
-      ROUPE
+      PARFE
     )
   end
 
@@ -15221,7 +15221,7 @@ class TypeCheckerTest < Minitest::Test
         "53:4: `raise_by` returns when `amount > 5`, and it raises `Overdraft` then, when amount = 6",
         "68:4: `lower_late` changes `@level` before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Overdraft < StandardError
         end
 
@@ -15292,7 +15292,7 @@ class TypeCheckerTest < Minitest::Test
             lower(amount)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -15302,7 +15302,7 @@ class TypeCheckerTest < Minitest::Test
         "27:4: `late` changes what its block changes before it raises `Overdraft`, and `raises … when` is of a method that changes nothing where it raises",
         "46:9: `Overdraft` can be raised: add `raises Overdraft` to `overridden`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Overdraft < StandardError
         end
 
@@ -15365,7 +15365,7 @@ class TypeCheckerTest < Minitest::Test
             count
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -15382,7 +15382,7 @@ class TypeCheckerTest < Minitest::Test
         "49:4: `StandardError` can be raised: add `raises StandardError` to `by_parameter`",
         "53:4: `Overdraft` can be raised: add `raises Overdraft` to `by_bound`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Overdraft < StandardError
         end
 
@@ -15448,7 +15448,7 @@ class TypeCheckerTest < Minitest::Test
             raise stop
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -15464,7 +15464,7 @@ class TypeCheckerTest < Minitest::Test
         "105:13: a lambda cannot create `Item`, whose `initialize` changes what it is given",
         "112:0: cannot prove `registry.count = 0`, when registry.count = 1"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Registry
           var @count :: Integer
           let @names :: own Array⟨frozen String⟩
@@ -15577,7 +15577,7 @@ class TypeCheckerTest < Minitest::Test
         new Item(registry)
         assert registry.count = 1
         assert registry.count = 0
-      ROUPE
+      PARFE
     )
   end
 
@@ -15586,7 +15586,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "34:4: `Overdraft` can be raised: add `raises Overdraft` to `add`"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Overdraft < StandardError
         end
 
@@ -15635,12 +15635,12 @@ class TypeCheckerTest < Minitest::Test
             account.balance += 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_rescue_clauses_with_the_state_of_the_exception
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -15871,7 +15871,7 @@ class TypeCheckerTest < Minitest::Test
         assert account.balance = 1
         assert account.balance = 3
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "71:4: the postcondition `¬result ⇒ account.balance′ = account.balance` of `pay_twice` does not hold",
@@ -15886,7 +15886,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_variables_of_rescue_clauses
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -15965,7 +15965,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "37:12: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read",
@@ -15978,7 +15978,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_exceptions_of_initialize
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -16027,7 +16027,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "36:8: the postcondition `registry.count′ = registry.count` of `fail` does not hold when it raises `Overdraft`",
@@ -16038,7 +16038,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_rescue_clauses_without_the_state_of_the_exception
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -16197,7 +16197,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "46:6: cannot prove `count > limit`",
@@ -16217,7 +16217,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_constraints
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Overdraft < StandardError
       end
 
@@ -16355,7 +16355,7 @@ class TypeCheckerTest < Minitest::Test
           ensures n ⊑ journal.lines
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "47:4: the constraint `lines ⊑ lines′` does not hold when `failing` raises `Overdraft`",
@@ -16378,7 +16378,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_invariants_after_attribute_writers
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Gauge
         var @level :: Integer
         var @high :: Integer
@@ -16409,7 +16409,7 @@ class TypeCheckerTest < Minitest::Test
       let gauge = new Gauge()
       gauge.note = "full"
       gauge.limit = 5
-    ROUPE
+    PARFE
     assert_equal(
       [
         "16:16: the invariant `0 ≤ @level ≤ @high` does not hold after `level=`, which assigns any value of its type to `@level`",
@@ -16420,7 +16420,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_attribute_writers_of_superclasses
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Base
         var @stamp :: Integer
         attr_accessor :stamp
@@ -16459,7 +16459,7 @@ class TypeCheckerTest < Minitest::Test
           assert other.stamp = before
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "21:4: cannot prove `base.stamp = before`",
@@ -16470,7 +16470,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_constraints_of_inherited_methods
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Refused < StandardError
       end
 
@@ -16611,7 +16611,7 @@ class TypeCheckerTest < Minitest::Test
           assert ratchet.read ≥ before
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "72:2: the constraint `level ≤ level′` does not hold of `lower`, which `Ratchet` inherits from `Gauge`",
@@ -16636,7 +16636,7 @@ class TypeCheckerTest < Minitest::Test
 
   # The invariants of a class hold of the methods that it inherits, by their contracts, as its constraints do
   def test_invariants_of_inherited_methods
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Refused < StandardError
       end
 
@@ -16778,7 +16778,7 @@ class TypeCheckerTest < Minitest::Test
         invariant size ≥ 0
         invariant size ≠ -1
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "68:2: the invariant `level ≥ 0` does not hold after `lower`, which `Floor` inherits from `Gauge`",
@@ -16803,7 +16803,7 @@ class TypeCheckerTest < Minitest::Test
   # invariants, which its `initialize` gives the object; and the refinement of an instance variable that takes nil
   # holds of nil, which it is until it is assigned.
   def test_invariants_of_new_objects
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       # The methods begin with `@x ≠ nil`, which `new` does not give
       class Empty
         var @x :: Integer?
@@ -16882,7 +16882,7 @@ class TypeCheckerTest < Minitest::Test
         var @limit :: Integer? where @limit = nil ∨ @limit > 0
         var @count :: Integer? where @count ≠ nil
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "4:2: the invariant `@x ≠ nil` does not hold of the object that `new` makes, as no `initialize` of `Empty` or of a superclass assigns its instance variables",
@@ -16898,7 +16898,7 @@ class TypeCheckerTest < Minitest::Test
   # The invariants of the classes that inherit a class hold where its methods call what can run their methods
   # and they begin with: a call that is not `pure`, a `pure def` of the program, the block, and `new`
   def test_invariants_of_the_classes_that_inherit
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Log
         var @size :: Integer
 
@@ -17135,7 +17135,7 @@ class TypeCheckerTest < Minitest::Test
           pour
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "48:12: the invariant `level ≥ least` of `Careful` does not hold before calling `step`",
@@ -17156,7 +17156,7 @@ class TypeCheckerTest < Minitest::Test
   # An object that is being made has the invariants of the classes with an `initialize` of their own where the
   # `initialize` of a superclass begins, and those of the others once the `initialize` that they inherit has run
   def test_invariants_of_the_classes_that_inherit_in_initialize
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Gauge
         var @level :: Integer
         var @hint :: Integer?
@@ -17243,7 +17243,7 @@ class TypeCheckerTest < Minitest::Test
           super()
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "10:4: the invariant `extra ≥ 0` of `Deep` does not hold before calling `setup`",
@@ -17262,7 +17262,7 @@ class TypeCheckerTest < Minitest::Test
   def test_quantified_refinements
     assert_errors [
       "30:22: `starts` may not be `{ starts :: frozen Array⟨Integer⟩ where starts.size > 0 ∧ ∀ i ∈ 1...starts.size. starts.elements[i - 1] < starts.elements[i] }`"
-    ], <<~ROUPE
+    ], <<~PARFE
       type ascending = { xs :: frozen Array⟨Integer⟩ where ∀ i ∈ 1...xs.size. xs.elements[i - 1] < xs.elements[i] }
 
       data Steps(starts :: frozen Array⟨Integer⟩ where starts.size > 0 ∧ ∀ i ∈ 1...starts.size. starts.elements[i - 1] < starts.elements[i])
@@ -17295,13 +17295,13 @@ class TypeCheckerTest < Minitest::Test
           new Steps(starts: starts)
         end
       end
-    ROUPE
+    PARFE
   end
 
   # The invariants of a `data` hold of each of its values, which do not change: `new` and `with` prove them of the
   # fields of the value that they make, and the facts of a value of the `data` say them
   def test_invariants_of_data
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Src(content :: frozen String)
       end
 
@@ -17374,7 +17374,7 @@ class TypeCheckerTest < Minitest::Test
         assert Loc(source, 0, 0).end_pos ≥ 0 by size_nonnegative(Loc(source, 0, 0))
         assert Loc(source, 1, 0).end_pos - Loc(source, 1, 0).start_pos ≥ 0 by size_nonnegative(Loc(source, 1, 0))
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "21:2: an invariant is in the body of a class or a `data`",
@@ -17396,7 +17396,7 @@ class TypeCheckerTest < Minitest::Test
       "6:12: the invariant `items.size > 0` of a `data` reads an object that can change after the value is made: write its field `frozen T`",
       "10:12: the invariant `name.size > 0` of a `data` reads an object that can change after the value is made: write its field `frozen T`",
       "18:12: the invariant `inner.items.size ≥ count` of a `data` reads an object that can change after the value is made: write its field `frozen T`"
-    ], <<~ROUPE
+    ], <<~PARFE
       data Kept(items :: frozen Array⟨Integer⟩)
         invariant items.size > 0
       end
@@ -17416,11 +17416,11 @@ class TypeCheckerTest < Minitest::Test
       data Deep(inner :: Shared, count :: Integer)
         invariant inner.items.size ≥ count
       end
-    ROUPE
+    PARFE
   end
 
   def test_refinements_of_parameters
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       measure double(n :: Integer where n ≥ 0) → Integer ≜ n + n
 
       class Window
@@ -17531,7 +17531,7 @@ class TypeCheckerTest < Minitest::Test
       type bounded = { n :: Integer where n ≤ limit }
       data Span(low :: Integer, high :: Integer where high ≥ low)
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "30:27: `n` is `Integer`, and `count` of `half` is `{ count :: Integer where count ≥ 0 }`",
@@ -17552,7 +17552,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_parts_of_sequences_and_formulas_of_arrays
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Journal
         let @lines :: own Array⟨Integer⟩
         model lines :: seq⟨Integer⟩
@@ -17666,7 +17666,7 @@ class TypeCheckerTest < Minitest::Test
           assert back.elements = front.elements
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "27:4: `wrong` does not return `lines.last(count)`",
@@ -17687,7 +17687,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_contracts_of_methods_without_bodies
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       # The errors of the contracts of the methods without bodies are reported where they are declared
       extern class Meter
         var @level :: Integer
@@ -17737,7 +17737,7 @@ class TypeCheckerTest < Minitest::Test
           meter.bump(1)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "46:4: cannot prove `some = 0`",
@@ -17755,7 +17755,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_in_the_contracts_of_extern
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       type amount = { n :: Integer where n > 0 }
 
       data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
@@ -17878,7 +17878,7 @@ class TypeCheckerTest < Minitest::Test
           assert kept.size ≤ entries.size
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "47:6: cannot prove `some ⇒ first.kind = :deposit`",
@@ -17894,7 +17894,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_expressions_of_blocks_in_contracts
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String?)
       end
 
@@ -17976,7 +17976,7 @@ class TypeCheckerTest < Minitest::Test
           xs.max_by { |entry| entry.amount > 0 }
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "43:4: the postcondition `∀ i ∈ 0...xs.size. xs.elements[i].kind = :deposit ⇒ result.elements[i] = xs.elements[i].amount + 1` of `signed` does not hold",
@@ -17991,7 +17991,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_in_contracts_where_they_are_declared
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       # The contract of a method of `extern` calls the block of the method in its postconditions
       extern class Bag⟨T⟩
         let @items :: Array⟨T⟩
@@ -18049,7 +18049,7 @@ class TypeCheckerTest < Minitest::Test
           assert ∀ x ∈ sifted.items.elements. x ≥ least
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "36:50: the block `blk` is called in the postconditions of a method of `extern` only, where `blk(x)` is what the block of a call gives",
@@ -18069,7 +18069,7 @@ class TypeCheckerTest < Minitest::Test
 
   # A `break` leaves a loop with the state where it is, where the invariants of the loop need not hold
   def test_states_that_a_break_leaves_a_loop_with
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Probe
         def self.found(xs :: Array⟨Integer⟩, n :: Integer) → Integer
           ensures result ≥ n ∨ result = -1
@@ -18183,7 +18183,7 @@ class TypeCheckerTest < Minitest::Test
           i
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "31:4: the postcondition `result ≥ 0` of `broken` does not hold",
@@ -18199,7 +18199,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_calls_that_a_break_leaves
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Journal
         var @count :: Integer
         attr_reader :count
@@ -18240,7 +18240,7 @@ class TypeCheckerTest < Minitest::Test
           assert journal.count ≥ 200
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "29:4: cannot prove `journal.count = before ∨ journal.count ≥ 100`",
@@ -18252,7 +18252,7 @@ class TypeCheckerTest < Minitest::Test
 
   # `super` is a call too: a `break` in its block leaves the method of the superclass where it calls the block
   def test_super_that_a_break_leaves
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Base
         var @n :: Integer
 
@@ -18281,7 +18281,7 @@ class TypeCheckerTest < Minitest::Test
           x
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         # The override says nothing of what it returns, and its callers read the contract of `Base#each`
@@ -18296,7 +18296,7 @@ class TypeCheckerTest < Minitest::Test
 
   # What the syntax changes without a call that is written, in the rounds of loops and of blocks, and before `rescue`
   def test_what_the_syntax_changes_in_loops_and_blocks
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Counter
         var @count :: Integer
         attr_accessor :count
@@ -18411,7 +18411,7 @@ class TypeCheckerTest < Minitest::Test
           assert counter.count = 1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "18:4: cannot prove `count = before`",
@@ -18431,7 +18431,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_of_calls_in_a_row
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       type amount = { n :: Integer where n > 0 }
 
       data Entry(kind :: :deposit | :withdrawal, amount :: amount, flagged :: bool)
@@ -18476,7 +18476,7 @@ class TypeCheckerTest < Minitest::Test
           entries.select { |entry| entry.kind == :deposit }.select { |entry| entry.flagged }.max_by { |entry| entry.amount }
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "27:4: cannot prove `false`"
@@ -18490,7 +18490,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "20:4: the postcondition `result.text = \"b\"` of `indented` does not hold, when result.text = \"b\\n\""
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Greeter
           pure def hello(name :: view String) → frozen String
             ensures result.text = "Hello, " + name.text + "!\n  bye\n"
@@ -18515,7 +18515,7 @@ class TypeCheckerTest < Minitest::Test
             EOS
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -18530,7 +18530,7 @@ class TypeCheckerTest < Minitest::Test
         "44:4: cannot prove `wide(\"abc\")`, when wide(\"abc\") = false",
         "45:4: cannot prove `shout(\"a\\\"\\n\") = \"a\"`, when shout(\"a\\\"\\n\") = \"a\\\"\\n!\""
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
         end
 
@@ -18578,7 +18578,7 @@ class TypeCheckerTest < Minitest::Test
             assert shout("a\"\n") = "a"
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -18595,7 +18595,7 @@ class TypeCheckerTest < Minitest::Test
         "177:4: the postcondition `result.text = line(entry)` of `spaces` does not hold, when result.text = \"+5  rent\", line(entry) = \"+5 rent\"",
         "184:4: the postcondition `result.text = a.text + (a.text.size + 1).to_s` of `bumped` does not hold, when result.text = \"ax2\", a.text = \"a\", a.text.size = 1, (a.text.size + 1).to_s = \"2\""
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         type amount = { n :: Integer where n > 0 }
 
         data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: String)
@@ -18782,12 +18782,12 @@ class TypeCheckerTest < Minitest::Test
             "#{a}#{a << "x"; a.size}"
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_texts_that_are_not_known
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Probe
         # `to_s` of an object that is not an integer or a string is not known
         pure def symbol(kind :: Symbol) → fresh String
@@ -18830,7 +18830,7 @@ class TypeCheckerTest < Minitest::Test
           s.upcase
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "5:4: the postcondition `result.text = \"<>\"` of `symbol` does not hold",
@@ -18864,7 +18864,7 @@ class TypeCheckerTest < Minitest::Test
         "17:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "18:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Probe
           pure def errors(memo :: String, other :: String, n :: Integer) → void
             # A string is not its text
@@ -18886,7 +18886,7 @@ class TypeCheckerTest < Minitest::Test
             check! memo.size = 3
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -18897,7 +18897,7 @@ class TypeCheckerTest < Minitest::Test
         "12:4: cannot prove `e.amount = 5 ⇒ e.amount.to_s + \"!\" = \"6!\"`, when e.amount = 5, e.amount.to_s = \"5\"",
         "13:4: cannot prove `e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = \"rent\" ⇒ line(e) = \"-5 rent\"`, when e.kind = :deposit, e.amount = 5, e.memo.text = \"rent\", line(e) = \"+5 rent\""
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
         end
 
@@ -18913,7 +18913,7 @@ class TypeCheckerTest < Minitest::Test
             assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ line(e) = "-5 rent"
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -18934,7 +18934,7 @@ class TypeCheckerTest < Minitest::Test
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
         end
 
@@ -19078,13 +19078,13 @@ class TypeCheckerTest < Minitest::Test
             a.bump()
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # The lines of a statement are a comprehension of texts
   def test_comprehensions_of_texts
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       data Entry(kind :: :deposit | :withdrawal, amount :: Integer, memo :: String)
       end
 
@@ -19139,7 +19139,7 @@ class TypeCheckerTest < Minitest::Test
           assert e.kind = :deposit ∧ e.amount = 5 ∧ e.memo.text = "rent" ⇒ lines([e, e]) = ["+5 rent", "-5 rent"]
         end
       end
-    ROUPE
+    PARFE
     # Z3 chooses the texts that it shows
     assert_equal(
       [
@@ -19170,7 +19170,7 @@ class TypeCheckerTest < Minitest::Test
         "20:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
         "21:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Probe
           pure def errors(s :: seq⟨Integer⟩, xs :: Array⟨Integer⟩, n :: Integer) → void
             # A comprehension is of a sequence
@@ -19194,13 +19194,13 @@ class TypeCheckerTest < Minitest::Test
             check! [x | x ∈ s] = [x | x ∈ s]
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # The variable of `∀`, `∃`, `Σ`, and a comprehension is of the type that is written with it
   def test_types_of_binders
-    assert_empty check(<<~'ROUPE')
+    assert_empty check(<<~'PARFE')
       data Entry(kind :: Symbol, amount :: Integer)
       end
 
@@ -19233,7 +19233,7 @@ class TypeCheckerTest < Minitest::Test
           assert ∀ x :: amount ∈ xs.elements. x ≠ nil ⇒ x + 1 > x
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_types_of_binders_that_the_values_are_not_of
@@ -19253,7 +19253,7 @@ class TypeCheckerTest < Minitest::Test
         "33:22: `y` is `Integer`, and the elements of `ys.elements` are `T`",
         "11:21: `x` is `Symbol`, and the elements of `xs.elements` are `Integer`"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Entry(kind :: Symbol, amount :: Integer)
           invariant ∀ i :: Symbol ∈ 0...amount. true
         end
@@ -19289,7 +19289,7 @@ class TypeCheckerTest < Minitest::Test
             requires ∀ y :: Integer ∈ ys.elements. true
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19304,7 +19304,7 @@ class TypeCheckerTest < Minitest::Test
         "57:8: the precondition `Cell⟨T⟩(items[0]) = Cell⟨T⟩(x)` of `begin_with` does not hold, when items[0] = 3, x = 4",
         "65:10: the precondition `counters.size > 0 ⇒ amount(counters[0]) = 1 ∧ n > 0` of `put` does not hold, when counters.size = 1, amount(counters[0]) = 1, n = 0"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         data Cell⟨T⟩(value :: T)
         end
 
@@ -19372,14 +19372,14 @@ class TypeCheckerTest < Minitest::Test
             group.put(0)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # A product of two parameters of a method without a body is read where a call gives a literal for one. A call that
   # does not is an error, as the precondition is not proved there.
   def test_preconditions_that_are_not_linear_at_calls
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       extern class Sheet
         pure def area(a :: Integer, b :: Integer) → Integer
           requires a * b > 0
@@ -19399,7 +19399,7 @@ class TypeCheckerTest < Minitest::Test
           shape.scaled(n, m)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "15:10: the precondition `a * b > 0` of `area` does not hold: `a * b` is not linear: one side of `*` must be an integer literal",
@@ -19415,7 +19415,7 @@ class TypeCheckerTest < Minitest::Test
         "25:16: `false` may not be `{ on :: bool where on }`, when false = false",
         "26:26: `n` may not be `{ x :: Integer | nil where x ≠ nil }`, when n = nil"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Box⟨T⟩
           let @item :: T where @item ≠ nil
 
@@ -19444,7 +19444,7 @@ class TypeCheckerTest < Minitest::Test
             new Box⟨Integer?⟩(n)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19456,7 +19456,7 @@ class TypeCheckerTest < Minitest::Test
         "66:4: the precondition `∀ x :: T ∈ xs.elements. n > 0` of `take` does not hold",
         "73:10: the precondition `∀ c :: own Counter ∈ counters. n > 0` of `put` does not hold"
       ],
-      <<~'ROUPE'
+      <<~'PARFE'
         class Counter
           let @count :: Integer
           attr_reader :count
@@ -19532,12 +19532,12 @@ class TypeCheckerTest < Minitest::Test
             group.put(0)
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_texts_of_objects_with_a_reader_named_text
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Label
         let @text :: String
         attr_reader :text
@@ -19578,7 +19578,7 @@ class TypeCheckerTest < Minitest::Test
           "<#{text}#{item.word}#{item.tag}>"
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "27:4: the postcondition `result.text = label.text.text` of `label` does not hold",
@@ -19603,7 +19603,7 @@ class TypeCheckerTest < Minitest::Test
         "57:19: expected `Named | Bottom`, but `Named | Union`",
         "68:12: expected `:x`, but `(:x | :y | Integer) ∖ :x`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Named(name :: Symbol)
         end
 
@@ -19692,7 +19692,7 @@ class TypeCheckerTest < Minitest::Test
           def take(value :: T ∖ nil) → void
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19702,7 +19702,7 @@ class TypeCheckerTest < Minitest::Test
         "22:0: `map` is a type of the specifications, and a type alias has another name",
         "17:19: `size` of `Text` is not a reader, a field of `data`, or a method with a formula"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Text
           let @body :: String
 
@@ -19725,7 +19725,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         type map = Integer
-      ROUPE
+      PARFE
     )
   end
 
@@ -19736,7 +19736,7 @@ class TypeCheckerTest < Minitest::Test
         "20:6: the proof of `wrong` does not show `m[k] = v`, when m[k] = nil",
         "24:6: the proof of `wrong_update` does not show `m + {k => v} = m`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Alias(old :: Symbol)
         end
 
@@ -19771,7 +19771,7 @@ class TypeCheckerTest < Minitest::Test
           ensures known(m, k) ⇒ m[k] ≠ nil
           ensures k ∈ m ∧ m[k].old = :b ⇒ m[k].old ≠ :c
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19784,7 +19784,7 @@ class TypeCheckerTest < Minitest::Test
         "5:21: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~ROUPE
+      <<~PARFE
         lemma errors(m :: map⟨Symbol, Integer⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
           ensures m + n = n
           ensures m.size ≥ 0
@@ -19797,7 +19797,7 @@ class TypeCheckerTest < Minitest::Test
             check! {k => 1}[k] = 1
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19805,7 +19805,7 @@ class TypeCheckerTest < Minitest::Test
   # identity, and `compare_by_identity`, which would compare the integers and the values of a `data` by the objects too,
   # is not declared
   def test_entries_of_hashes
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       data Key(id :: Integer)
       end
 
@@ -19917,7 +19917,7 @@ class TypeCheckerTest < Minitest::Test
           index.compare_by_identity
         end
       end
-    ROUPE
+    PARFE
     assert_equal 5, errors.size, errors.join("\n")
     assert_match(/\A87:4: the postcondition `result = index.entries\[key\]` of `strings` does not hold/, errors[0])
     assert_match(/\A92:4: the postcondition `result = index.entries\[key\]` of `names` does not hold/, errors[1])
@@ -19930,7 +19930,7 @@ class TypeCheckerTest < Minitest::Test
   def test_map_models
     assert_errors(
       ["46:8: the entries of `@index` are not known for the model `index`: a hash finds keys of `String` by `eql?` and `hash`, which do not compare them by identity"],
-      <<~ROUPE
+      <<~PARFE
         data Decl(name :: Symbol, depth :: Integer)
         end
 
@@ -19984,7 +19984,7 @@ class TypeCheckerTest < Minitest::Test
             @index = new Hash⟨String, Integer⟩()
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -19992,7 +19992,7 @@ class TypeCheckerTest < Minitest::Test
   def test_alternatives_that_narrow_types
     assert_errors(
       ["9:101: `items` of `Row | Leaf` is not a reader, a field of `data`, or a method with a formula"],
-      <<~ROUPE
+      <<~PARFE
         data Leaf(name :: Symbol)
         end
         data Row(name :: Symbol, items :: frozen Array⟨Integer⟩)
@@ -20015,7 +20015,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -20023,7 +20023,7 @@ class TypeCheckerTest < Minitest::Test
     # What a rule of `lists` says in a quantifier is the same in and out of the quantifiers of the invariant
     assert_errors(
       ["33:4: the postcondition `∀ i ∈ 0...rows.size. lists(result.elements[i], rows.elements[i])` of `wrong` does not hold, when rows.size = 1"],
-      <<~ROUPE
+      <<~PARFE
         data Row(items :: frozen Array⟨Integer⟩)
         end
 
@@ -20059,14 +20059,14 @@ class TypeCheckerTest < Minitest::Test
             found
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_maps_without_entries_of_least_functions
     assert_errors(
       ["13:4: the postcondition `result.entries = places(names.elements)` of `wrong` does not hold"],
-      <<~ROUPE
+      <<~PARFE
         least function places(names :: seq⟨Symbol⟩) → map⟨Symbol, Integer⟩ | nil
           | places([]) = {}
           | places(names + [name]) = places(names) + {name => names.size}
@@ -20082,7 +20082,7 @@ class TypeCheckerTest < Minitest::Test
             new Hash⟨Symbol, Integer⟩()
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -20092,7 +20092,7 @@ class TypeCheckerTest < Minitest::Test
         "21:4: the postcondition `∀ name ∈ depths.entries. ∃ found ∈ result.elements. found = name` of `wrong` does not hold",
         "27:4: the postcondition `result ⇒ [:A] ∉ depths.entries` of `wrong_path` does not hold, when result = true"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Depths
           pure def self.names(depths :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Symbol⟩
             ensures ∀ name ∈ depths.entries. ∃ found ∈ result.elements. found = name
@@ -20122,12 +20122,12 @@ class TypeCheckerTest < Minitest::Test
             !paths.empty?
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_map_models_of_arrays
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Registry
         model known :: map⟨seq⟨Symbol⟩, Integer⟩
         let @known :: own Hash⟨frozen Array⟨Symbol⟩, Integer⟩
@@ -20204,7 +20204,7 @@ class TypeCheckerTest < Minitest::Test
           @index = new Hash⟨frozen Array⟨String⟩, Integer⟩()
         end
       end
-    ROUPE
+    PARFE
     assert_equal 5, errors.size, errors.join("\n")
     assert_equal "69:8: the model `index` is `map⟨seq⟨String⟩, Integer⟩`, and `@index` is `own Hash⟨frozen Array⟨String⟩, Integer⟩`", errors[0]
     assert_match(/\A42:4: the postcondition `result = 1` of `other` does not hold/, errors[1])
@@ -20221,7 +20221,7 @@ class TypeCheckerTest < Minitest::Test
         "42:6: the proof of `wrong` does not show `a ∈ s ∪ t ⇒ a ∈ s`",
         "46:6: the proof of `wrong_forall` does not show `∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0`"
       ],
-      <<~ROUPE
+      <<~PARFE
         data Decl(name :: Symbol, depth :: Integer)
         end
 
@@ -20271,7 +20271,7 @@ class TypeCheckerTest < Minitest::Test
           requires ∀ x ∈ s. x.depth > 0
           ensures  ∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -20284,7 +20284,7 @@ class TypeCheckerTest < Minitest::Test
         "5:10: `[1]` is `seq⟨1⟩`, which is not a set",
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
-      <<~ROUPE
+      <<~PARFE
         lemma errors(s :: set⟨Integer⟩, m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer)
           ensures s ∪ 1 = s
           ensures ∀ x ∈ n. x > 0
@@ -20297,14 +20297,14 @@ class TypeCheckerTest < Minitest::Test
             check! k ∈ {k}
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   # The members of a Ruby `Set` are a set, which the contracts of the prelude say of a set whose members are compared by
   # identity, as the keys of a `Hash`
   def test_members_of_sets
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Tags
         model tags :: set⟨Symbol⟩
         let @tags :: own Set⟨Symbol⟩
@@ -20363,14 +20363,14 @@ class TypeCheckerTest < Minitest::Test
           @names = new Set⟨String⟩()
         end
       end
-    ROUPE
+    PARFE
     assert_equal 2, errors.size, errors.join("\n")
     assert_match(/\A46:4: the postcondition `result ⇔ s ∈ set.elements` of `strings` does not hold/, errors[0])
     assert_equal "51:8: the members of `@names` are not known for the model `names`: a set finds members of `String` by `eql?` and `hash`, which do not compare them by identity", errors[1]
   end
 
   def test_blocks_that_give_strings
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       type amount = { n :: Integer where n > 0 }
 
       data Entry(kind :: :deposit | :withdrawal, amount :: amount, memo :: frozen String)
@@ -20539,7 +20539,7 @@ class TypeCheckerTest < Minitest::Test
           words.map { |word| "#{word.word}#{word.tag}" }
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "80:4: the postcondition `result.elements = [entry.memo | entry ∈ entries]` of `copies` does not hold",
@@ -20556,7 +20556,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_that_give_strings_in_contracts
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       # `v = blk(x)` says that `v` is what the block gave for `x`. Of a block that writes a string, a call knows of it that
       # `v` is a string with the text that the block writes, where the postcondition gives the equality.
       extern class Bag
@@ -20695,7 +20695,7 @@ class TypeCheckerTest < Minitest::Test
           bag.equal(1, 2) { |x| "<#{x}>" }
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "80:4: the postcondition `result.text ≠ \"<1>\"` of `other` does not hold",
@@ -20715,7 +20715,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_that_give_strings_that_are_not_known
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       data Item(name :: frozen String, note :: frozen String?, count :: Integer, kind :: :big | :small)
       end
 
@@ -20886,7 +20886,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "50:4: the postcondition `result` of `note` does not hold",
@@ -20912,7 +20912,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_invariants_before_pure_methods_without_bodies
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       interface Sized
         abstract pure def size → Integer
           ensures result ≥ 0
@@ -20980,7 +20980,7 @@ class TypeCheckerTest < Minitest::Test
           size
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "30:12: the invariant `@x ≥ 0` does not hold before calling `area`",
@@ -20991,7 +20991,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_methods_that_call_their_blocks
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Log
         var @size :: Integer
         attr_reader :size
@@ -21105,7 +21105,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "34:4: cannot prove `@count = 0`",
@@ -21128,7 +21128,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_rounds_that_call_the_block_of_the_method
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Counter
         var @count :: Integer
 
@@ -21214,7 +21214,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "33:12: the invariant `@count ≥ 0` does not hold at the end of the block",
@@ -21227,7 +21227,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_super_with_the_block_of_the_method
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Box
         var @value :: Integer
         attr_reader :value
@@ -21330,7 +21330,7 @@ class TypeCheckerTest < Minitest::Test
           @m = 0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "59:4: cannot prove `box.value = 0`",
@@ -21344,7 +21344,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_invariants_before_new
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       data Entry(amount :: Integer)
       end
 
@@ -21437,7 +21437,7 @@ class TypeCheckerTest < Minitest::Test
         def use(late :: Late) → void
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "34:20: the invariant `@count ≥ 0` does not hold before `new` of `Probe`",
@@ -21448,7 +21448,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_of_methods_that_change_fields
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Wallet
         var @total :: Integer
         attr_reader :total
@@ -21605,7 +21605,7 @@ class TypeCheckerTest < Minitest::Test
           new Holder(log) { assert log.size = 0 }
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "42:11: cannot prove `@count = 0`",
@@ -21620,7 +21620,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_states_where_methods_with_blocks_begin
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Overdraft < StandardError
       end
 
@@ -21774,7 +21774,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "66:4: the precondition `count = 0` of `strict` does not hold",
@@ -21790,7 +21790,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_invariants_in_blocks_of_calls
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Helper
         def run(&blk :: λ() → void) → void
           yield
@@ -21919,7 +21919,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "58:15: the invariant `@count ≥ 0` does not hold at the end of the block",
@@ -21936,7 +21936,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_that_change_objects_in_methods_of_extern
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       extern class Timer
         def initialize → void
         pure def later(escaping &blk :: λ() → void) → Integer
@@ -22080,7 +22080,7 @@ class TypeCheckerTest < Minitest::Test
       assert ns.size = counters.size
       let ms = counters.map(&:count)
       assert ms.size = counters.size
-    ROUPE
+    PARFE
     assert_equal(
       [
         "21:4: the postcondition `result = 1` of `scan` does not hold",
@@ -22099,7 +22099,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_fields_first_read_after_the_block_of_the_method
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class User
         # The block of the method changes the fields that are first read after it too
         def relays(reader :: Reader, log :: Array⟨Integer⟩, &blk :: λ() → void) → void
@@ -22137,7 +22137,7 @@ class TypeCheckerTest < Minitest::Test
           @count = 0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "5:4: cannot prove `n = log.size`",
@@ -22148,7 +22148,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_states_of_objects_that_methods_create
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Maker
         # An array that the method creates is not there where the method begins: what a postcondition reads of it without
         # ′ is its state where the method returns
@@ -22343,7 +22343,7 @@ class TypeCheckerTest < Minitest::Test
           @count = @count + 1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "17:4: the postcondition `result.size = 1` of `pair_wrong` does not hold",
@@ -22364,7 +22364,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_states_of_objects_that_are_not_known_to_be_new
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Shop
         # The object in a field of a new object can be one that was there, which the new object is given: what a
         # postcondition reads of it without ′ is not known where the method has changed such an object, and ′ reads it
@@ -22643,7 +22643,7 @@ class TypeCheckerTest < Minitest::Test
           @count = @count + 1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "16:4: the postcondition `result.items = [1]` of `filled_unknown` does not hold: `result.items` without `′` is not known, as its object is not known to be there where `filled_unknown` begins, or to be created by it",
@@ -22663,7 +22663,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_callers_of_methods_that_return_new_objects
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class User
         # A caller reads what the postconditions say without ′ of a result of `fresh T` as its state after the call, also
         # where the call changes what its receiver owns
@@ -22760,7 +22760,7 @@ class TypeCheckerTest < Minitest::Test
           @count = @count + 1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "22:4: cannot prove `made.size = 3`",
@@ -22773,7 +22773,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_ensure_clauses_where_the_body_is_left
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Failed < StandardError
       end
 
@@ -23149,7 +23149,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "67:6: the postcondition `done′ = done` of `work_wrong` does not hold when it raises `Failed`",
@@ -23172,7 +23172,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_ensure_clauses_in_rounds_of_loops_and_blocks
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Failed < StandardError
       end
 
@@ -23386,7 +23386,7 @@ class TypeCheckerTest < Minitest::Test
           yield
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "41:6: the loop invariant `done = i` does not hold at `next`",
@@ -23402,7 +23402,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_ensure_clauses_where_the_block_of_the_method_leaves
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Failed < StandardError
       end
 
@@ -23509,7 +23509,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "38:6: cannot prove `@count = 5`, where the `ensure` clause runs after the block of the method leaves it in line 35",
@@ -23523,7 +23523,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_blocks_that_leave_the_methods_that_call_them
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Failed < StandardError
       end
 
@@ -23795,7 +23795,7 @@ class TypeCheckerTest < Minitest::Test
       rescue Failed
         puts("failed")
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "42:6: the postcondition `counter.count′ = 0` of `raised` does not hold when it raises `Failed`",
@@ -23813,7 +23813,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_contracts_of_methods_that_override
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Failed < StandardError
       end
 
@@ -24040,7 +24040,7 @@ class TypeCheckerTest < Minitest::Test
           lower
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "123:15: `needs` is not compatible with `Right#needs`: it requires `count > 0`, which the parent does not",
@@ -24058,7 +24058,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_what_methods_that_override_change_and_their_blocks
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Log
         var @size :: Integer
         attr_reader :size
@@ -24359,7 +24359,7 @@ class TypeCheckerTest < Minitest::Test
           nil
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "209:15: `touch` is not compatible with `Base#touch`: it modifies `log`, which the parent does not",
@@ -24383,7 +24383,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_contracts_of_methods_that_implement
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       interface Sized
         abstract pure def size → Integer
           ensures result ≥ 0
@@ -24522,7 +24522,7 @@ class TypeCheckerTest < Minitest::Test
           sized.size + sized.grow(1)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "78:2: `size` is not compatible with `Sized`: it does not ensure `result ≥ 0`, which the parent does",
@@ -24538,7 +24538,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_methods_of_modules_that_override
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Base
         def initialize → void
         end
@@ -24672,7 +24672,7 @@ class TypeCheckerTest < Minitest::Test
           base.take(1)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "59:2: `take` of `Loose` is not compatible with `Base#take`: it does not ensure `result ≥ 0`, which the parent does",
@@ -24692,11 +24692,11 @@ class TypeCheckerTest < Minitest::Test
   def test_attributes_and_methods_of_one_name
     assert_errors(
       [
-        "2:14: `count` is already defined by a `def` at test.roupe:7:11",
-        "21:16: `size` is already defined by a `def` at test.roupe:18:11",
-        "21:16: `size=` is already defined by a `def` at test.roupe:22:6"
+        "2:14: `count` is already defined by a `def` at test.parfe:7:11",
+        "21:16: `size` is already defined by a `def` at test.parfe:18:11",
+        "21:16: `size=` is already defined by a `def` at test.parfe:22:6"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Counter
           attr_reader :count
           let @count :: Integer
@@ -24722,12 +24722,12 @@ class TypeCheckerTest < Minitest::Test
             value
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
   def test_attributes_that_override
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Base
         overridable pure def size → Integer
           ensures result ≥ 0
@@ -24808,7 +24808,7 @@ class TypeCheckerTest < Minitest::Test
           1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "55:14: `size` of `Wrong` is not compatible with `Base#size`: it does not ensure `result ≥ 0`, which the parent does",
@@ -24824,7 +24824,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_class_methods_that_override
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Base
         overridable def self.make(count :: Integer) → Integer
           requires count ≥ 0
@@ -24994,7 +24994,7 @@ class TypeCheckerTest < Minitest::Test
           Base.make(-3)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "56:20: `self.make` is not compatible with `Base.make`: it requires `count > 5`, which the parent does not",
@@ -25018,7 +25018,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_super_and_abstract_of_class_methods
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Base
         overridable def self.make(count :: Integer) → Integer
           requires count ≥ 0
@@ -25123,7 +25123,7 @@ class TypeCheckerTest < Minitest::Test
           0
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "25:20: `self.missing` is a method of the class, which is not `abstract`",
@@ -25142,7 +25142,7 @@ class TypeCheckerTest < Minitest::Test
   # A class is a `Class`, and a module a `Module`: a method of either of the name of one of their public methods is
   # called on a value of `Class` or of `Module` too, so it overrides that method
   def test_class_methods_of_the_names_of_the_methods_of_classes
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Wrong
         def self.name → Integer
           -1
@@ -25190,7 +25190,7 @@ class TypeCheckerTest < Minitest::Test
           n.nil? ? 0 : n.size
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "2:11: `self.name` overrides `Module#name`: write `override`",
@@ -25203,7 +25203,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_new_self_runs_the_initialize_of_the_class_of_self
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Base
         var @count :: Integer
         attr_reader :count
@@ -25320,7 +25320,7 @@ class TypeCheckerTest < Minitest::Test
           super(0)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "13:8: `new self` can run `Zero#initialize`, which is not compatible with `Base#initialize`: it does not ensure `@count′ = count`, which the parent does",
@@ -25336,7 +25336,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_new_self_and_the_objects_that_initialize_changes
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Log
         var @size :: Integer
         attr_reader :size
@@ -25408,7 +25408,7 @@ class TypeCheckerTest < Minitest::Test
           super(value.size)
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "26:8: `new self` can run `Loud#initialize`, which is not compatible with `Recorder#initialize`: it modifies `other`, which the parent does not",
@@ -25422,7 +25422,7 @@ class TypeCheckerTest < Minitest::Test
   # `redefine` makes a class not a subtype of its superclass, which the proofs trust of the methods that it inherits,
   # but the class is still an object of the modules that it mixes in itself, whose methods it overrides
   def test_redefine_of_a_method_of_a_module_that_the_class_mixes_in
-    assert_errors(["12:15: `twice` redefines `Doubled#twice`, but `Mixed` is still a `Doubled`: write `override`"], <<~ROUPE)
+    assert_errors(["12:15: `twice` redefines `Doubled#twice`, but `Mixed` is still a `Doubled`: write `override`"], <<~PARFE)
       module Doubled
         abstract def twice(count :: Integer) → Integer
           ensures result ≥ 0
@@ -25439,11 +25439,11 @@ class TypeCheckerTest < Minitest::Test
           -1
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_modifies_self
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       class Log
         var @size :: Integer
         attr_reader :size
@@ -25630,7 +25630,7 @@ class TypeCheckerTest < Minitest::Test
           counter.reset
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "51:4: `reset` modifies `self`: add `modifies self` to `clear_one`",
@@ -25654,7 +25654,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_fields_of_the_classes_that_inherit_and_implement
-    errors = check(<<~'ROUPE')
+    errors = check(<<~'PARFE')
       interface Shape
         abstract def scale(factor :: Integer) → void
           modifies self
@@ -26050,7 +26050,7 @@ class TypeCheckerTest < Minitest::Test
           assert sub.extra = extra
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "43:2: `poke` is not compatible with `Shape`: it modifies `@radius`, which the parent does not",
@@ -26080,7 +26080,7 @@ class TypeCheckerTest < Minitest::Test
   # A loop, a block, and the body of a `rescue` change only the objects whose methods they call, where the receivers are
   # local variables that they do not assign
   def test_what_loops_and_blocks_do_not_change
-    errors = check(<<~ROUPE)
+    errors = check(<<~PARFE)
       class Probe
         def apart(xs :: Array⟨Integer⟩, ys :: Array⟨Integer⟩, n :: Integer) → void
           modifies ys
@@ -26155,7 +26155,7 @@ class TypeCheckerTest < Minitest::Test
           assert xs.size = 1
         end
       end
-    ROUPE
+    PARFE
     assert_equal(
       [
         "19:4: cannot prove `ys.size = 0`",
@@ -26176,7 +26176,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "23:4: the postcondition `∀ path ∈ paths.elements. path ∈ result.elements` of `all` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Table
           let @marks :: own Hash⟨frozen Array⟨Symbol⟩, bool⟩
           model marked :: map⟨seq⟨Symbol⟩, bool⟩
@@ -26202,7 +26202,7 @@ class TypeCheckerTest < Minitest::Test
             paths.select { |path| marked?(path) }
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -26213,7 +26213,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "25:8: the proof of `total` does not show `step(m, n) ≠ nil`, when step(m, n) = nil"
       ],
-      <<~ROUPE
+      <<~PARFE
         module Steps
           least function step(m :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
             | n ∈ m ∧ m[n] ≠ :stop ⟹ step(m, n) = m[n]
@@ -26243,7 +26243,7 @@ class TypeCheckerTest < Minitest::Test
             ensures step(m, n) ≠ nil
           end
         end
-      ROUPE
+      PARFE
     )
   end
 
@@ -26253,7 +26253,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "17:4: the postcondition `∀ value ∈ result.elements. value > 0` of `positive` does not hold"
       ],
-      <<~ROUPE
+      <<~PARFE
         class Prices
           def self.all(prices :: view Hash⟨Symbol, Integer⟩) → fresh Array⟨Integer⟩
             ensures ∀ name ∈ prices.entries. prices.entries[name] ∈ result.elements
@@ -26273,7 +26273,7 @@ class TypeCheckerTest < Minitest::Test
             prices.values
           end
         end
-      ROUPE
+      PARFE
     )
   end
 end

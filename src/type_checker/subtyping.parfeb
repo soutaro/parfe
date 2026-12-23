@@ -1,0 +1,455 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # The subtyping relation, which is nominal: a class is a subtype of its ancestors, and of the interfaces it
+    # implements. What it keeps, the bounds of the scope and the ancestors that it has found, which the memos of the
+    # definitions keep, is in shared tables, so its methods are `pure`.
+    class Subtyping
+      let @definitions :: Definitions
+      let @bounds :: Shared::Table⟨Symbol, Types::ty⟩
+      let @assumed :: Shared::Log⟨[Types::ty, Types::ty]⟩
+
+      # How deep the types are read, and the ancestors of a class: a deeper subtyping does not hold
+      DEPTH = 1000
+
+      def initialize(definitions :: Definitions) → void
+        @definitions = definitions
+        # The upper bounds of the type parameters where the checked code is, which `scope` sets
+        @bounds = new Shared::Table⟨Symbol, Types::ty⟩()
+        # The pairs of types with an alias whose subtyping is being decided, which hold where they are met again
+        @assumed = new Shared::Log⟨[Types::ty, Types::ty]⟩()
+      end
+
+      # The type parameters where the code that is checked from here on is: those of its class, and those of its method.
+      # A type parameter is a subtype of what its upper bound is.
+      pure def scope(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → void
+        @bounds.clear
+        bounds(class_parameters, method_parameters).each { |name, bound| @bounds[name] = bound }
+      end
+
+      # The upper bounds of the type parameters of a class and of a method of it, by their names. A parameter of the
+      # method hides the one of the class with the same name.
+      pure def bounds(class_parameters :: view Array⟨TypeParameter⟩, method_parameters :: view Array⟨TypeParameter⟩) → fresh Hash⟨Symbol, Types::ty⟩
+        let bounds = new Hash⟨Symbol, Types::ty⟩()
+        let hidden = method_parameters.map { |parameter| parameter.name }
+        class_parameters.each do |parameter|
+          let bound = parameter.upper_bound
+          # The bound of a parameter of the class does not refer to a parameter of the method
+          if bound && !hidden.include?(parameter.name) && Types.variables(bound).none? { |name| hidden.include?(name) }
+            bounds[parameter.name] = bound
+          end
+        end
+        method_parameters.each do |parameter|
+          let bound = parameter.upper_bound
+          if bound
+            bounds[parameter.name] = bound
+          end
+        end
+        bounds
+      end
+
+      # The upper bound of a type parameter in the scope, and nil of one without a bound
+      pure def upper_bound(variable :: Types::Variable) → Types::ty?
+        @bounds[variable.name]
+      end
+
+      # The type of the values of `subject` where a type parameter of the scope is its upper bound: a value of `N < Node`
+      # is a `Node`
+      pure def bounded(subject :: Types::ty) → Types::ty
+        bounded_by(subject, @bounds.to_h)
+      end
+
+      # The same with the upper bounds of `bounds`
+      pure def bounded_by(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩) → Types::ty
+        bounded_within(subject, bounds, DEPTH)
+      end
+
+      private pure def bounded_within(subject :: Types::ty, bounds :: view Hash⟨Symbol, Types::ty⟩, depth :: Integer) → Types::ty
+        decreases depth
+        if bounds.empty? || depth <= 0
+          return subject
+        end
+        case subject
+        when Types::Variable
+          let bound = bounds[subject.name]
+          if bound
+            subject.ownership == :view ? Types.viewed(bounded_within(bound, bounds, depth - 1)) : bounded_within(bound, bounds, depth - 1)
+          else
+            subject
+          end
+        when Types::Union
+          Types.union(subject.types.map { |member| bounded_within(member, bounds, depth - 1) })
+        when Types::Alias
+          let expanded = @definitions.expand(subject)
+          let replaced = bounded_within(expanded, bounds, depth - 1)
+          replaced == expanded ? subject : replaced
+        else
+          subject
+        end
+      end
+
+      # The ancestors of the instances of a class, from the nearest: the prepended modules, the class, the mixed
+      # modules, and the ancestors of the superclass. A class without superclass inherits `Object`.
+      pure def ancestors(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, false, DEPTH)
+      end
+
+      # The ancestors that the class is a subtype of: a class with a `redefine` method is not a subtype of its superclass,
+      # but it is an `Object`
+      pure def supertypes(subject :: Types::ClassInstance) → frozen Array⟨Types::ClassInstance⟩
+        collect_ancestors(subject, true, DEPTH)
+      end
+
+      # A class that inherits itself, which is an error of its declaration, has the ancestors that are found as deep as
+      # `depth`
+      private pure def collect_ancestors(subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → frozen Array⟨Types::ClassInstance⟩
+        decreases depth, 0
+        # The ancestors of the classes do not change after the definitions are read
+        let memos = @definitions.memos
+        let known = subtyping ? memos.supertypes[subject] : memos.ancestors[subject]
+        if known
+          return known
+        end
+        let definition = @definitions.class_definition(subject.name)
+        if definition.nil? || depth <= 0
+          return [subject]
+        end
+        let mapping = mapping(definition.type_parameters, subject.arguments)
+        let found = new Array⟨Types::ClassInstance⟩()
+        let mixins = definition.mixins.reverse
+        mixins.each do |mixin|
+          if mixin.kind == :prepend
+            more_ancestors(found, substitute_class(mixin.type, mapping), subtyping, depth - 1).each { |ancestor| found << ancestor }
+          end
+        end
+        found << subject
+        mixins.each do |mixin|
+          if mixin.kind != :prepend
+            more_ancestors(found, substitute_class(mixin.type, mapping), subtyping, depth - 1).each { |ancestor| found << ancestor }
+          end
+        end
+        let superclass = definition.superclass
+        if superclass && !(subtyping && definition.redefines)
+          more_ancestors(found, substitute_class(superclass, mapping), subtyping, depth - 1).each { |ancestor| found << ancestor }
+        elsif (definition.kind == :class || definition.kind == :data) && subject.name != [:BasicObject] && subject.name != [:Object]
+          more_ancestors(found, new Types::ClassInstance(name: [:Object], arguments: []), subtyping, depth - 1).each { |ancestor| found << ancestor }
+        elsif subject.name == [:Object]
+          more_ancestors(found, new Types::ClassInstance(name: [:BasicObject], arguments: []), subtyping, depth - 1).each { |ancestor| found << ancestor }
+        end
+        let ancestors = found.dup.freeze
+        if subtyping
+          memos.supertypes[subject] = ancestors
+        else
+          memos.ancestors[subject] = ancestors
+        end
+        ancestors
+      end
+
+      # The ancestors of `subject` that are not found yet
+      private pure def more_ancestors(found :: view Array⟨Types::ClassInstance⟩, subject :: Types::ClassInstance, subtyping :: bool, depth :: Integer) → fresh Array⟨Types::ClassInstance⟩
+        decreases depth, 1
+        collect_ancestors(subject, subtyping, depth).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
+      end
+
+      private pure def substitute_class(subject :: Types::ClassInstance, mapping :: view Hash⟨Symbol, Types::ty⟩) → Types::ClassInstance
+        let substituted = Types.substitute(subject, mapping)
+        substituted.is_a?(Types::ClassInstance) ? substituted : subject
+      end
+
+      pure def mapping(parameters :: view Array⟨TypeParameter⟩, arguments :: view Array⟨Types::ty⟩) → fresh Hash⟨Symbol, Types::ty⟩
+        let mapping = new Hash⟨Symbol, Types::ty⟩()
+        parameters.each_with_index do |parameter, index|
+          mapping[parameter.name] = arguments[index] || new Types::Unknown()
+        end
+        mapping
+      end
+
+      # The class of the values of a literal
+      pure def literal_class(literal :: Types::Literal) → Types::ClassInstance
+        Types.literal_class(literal)
+      end
+
+      # `bool` is `true | false`
+      pure def bool_classes → Types::ty
+        Types.union([new Types::ClassInstance(name: [:TrueClass], arguments: []), new Types::ClassInstance(name: [:FalseClass], arguments: [])])
+      end
+
+      pure def subtype?(sub :: Types::ty, sup :: Types::ty) → bool
+        subtype_within?(sub, sup, DEPTH)
+      end
+
+      # The subtyping of the types as far as `depth` calls of the methods below read them
+      private pure def subtype_within?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+        decreases depth
+        if sub == sup || sub.is_a?(Types::Invalid) || sup.is_a?(Types::Invalid)
+          return true
+        end
+        if depth <= 0
+          return false
+        end
+        case sup
+        when Types::Unknown, Types::Void
+          return true
+        when Types::Alias
+          return assuming(sub, sup) { subtype_within?(sub, @definitions.expand(sup), depth - 1) }
+        end
+        case sub
+        when Types::Bottom
+          true
+        when Types::Alias
+          assuming(sub, sup) { subtype_within?(@definitions.expand(sub), sup, depth - 1) }
+        when Types::Union
+          sub.types.all? { |member| subtype_within?(member, sup, depth - 1) }
+        when Types::Refinement
+          # A refinement is a subtype of its base, and the checker proves that a value is of another refinement
+          subtype_within?(sub.base, sup, depth - 1)
+        when Types::Variable
+          # A type parameter is a subtype of what its upper bound is, and of a union with the parameter
+          let bound = @bounds[sub.name]
+          (bound ? subtype_within?(sub.ownership == :view ? Types.viewed(bound) : bound, sup, depth - 1) : false) || subtype_of_members?(sub, sup, depth - 1)
+        else
+          subtype_of_members?(sub, sup, depth - 1)
+        end
+      end
+
+      # The subtyping of a type with an alias, which an alias that names itself in its type arguments, as
+      # `type tree = Leaf | Node⟨tree⟩`, meets again: it holds there, as the types are the same as far as they are
+      # read, and fails only where a part of them that is not an alias does
+      private pure def assuming(sub :: Types::ty, sup :: Types::ty, &blk :: λ() → bool) → bool
+        if @assumed.include?([sub, sup])
+          return true
+        end
+        let count = @assumed.size
+        @assumed << [sub, sup]
+        begin
+          yield
+        ensure
+          @assumed.truncate(count)
+        end
+      end
+
+      # `sub` is not a union or an alias, and is a subtype of a member of `sup`
+      private pure def subtype_of_members?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        if sup.is_a?(Types::Union)
+          sup.types.any? { |member| subtype_within?(sub, member, depth - 1) }
+        else
+          subtype_of_member?(sub, sup, depth - 1)
+        end
+      end
+
+      # Neither type is a union or an alias
+      private pure def subtype_of_member?(sub :: Types::ty, sup :: Types::ty, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        if sup.is_a?(Types::Bool)
+          return subtype_within?(sub, bool_classes, depth - 1)
+        end
+        if sup.is_a?(Types::Refinement)
+          return false
+        end
+        case sub
+        when Types::Unknown, Types::Void
+          false
+        when Types::Nil
+          subtype_within?(new Types::ClassInstance(name: [:NilClass], arguments: []), sup, depth - 1)
+        when Types::Bool
+          subtype_within?(bool_classes, sup, depth - 1)
+        when Types::Literal
+          subtype_within?(literal_class(sub), sup, depth - 1)
+        when Types::ClassInstance
+          class_subtype?(sub, sup, depth - 1)
+        when Types::Interface
+          if sup.is_a?(Types::Interface)
+            sub.name == sup.name && arguments_subtype?(sub.name, sub.arguments, sup.arguments, false, depth - 1)
+          else
+            object?(sup)
+          end
+        when Types::ClassSingleton
+          if sup.is_a?(Types::ClassSingleton)
+            singleton_ancestors(sub.name).include?(sup.name)
+          else
+            subtype_within?(new Types::ClassInstance(name: [:Class], arguments: []), sup, depth - 1)
+          end
+        when Types::Tuple
+          case sup
+          when Types::Tuple
+            let sup_types = sup.types
+            sub.types.size == sup_types.size && sub.types.zip(sup_types).freeze.all? { |member, sup_member| sup_member.nil? || subtype_within?(member, sup_member, depth - 1) }
+          else
+            # A tuple is an array literal, which the Ruby freezes
+            subtype_within?(new Types::ClassInstance(name: [:Array], arguments: [Types.union(sub.types)], ownership: :frozen), sup, depth - 1)
+          end
+        when Types::Record
+          case sup
+          when Types::Record
+            sub.names.sort == sup.names.sort && sub.fields.all? { |field| subtype_within?(field.type, sup.field(field.name) || new Types::Bottom(), depth - 1) }
+          else
+            let symbol = new Types::ClassInstance(name: [:Symbol], arguments: [])
+            subtype_within?(new Types::ClassInstance(name: [:Hash], arguments: [symbol, Types.union(sub.types)], ownership: :frozen), sup, depth - 1)
+          end
+        when Types::Function
+          case sup
+          when Types::Function
+            let sup_parameters = sup.parameters
+            sub.parameters.size == sup_parameters.size &&
+              sub.parameters.zip(sup_parameters).freeze.all? { |parameter, sup_parameter| sup_parameter.nil? || subtype_within?(sup_parameter, parameter, depth - 1) } &&
+              subtype_within?(sub.return_type, sup.return_type, depth - 1)
+          else
+            subtype_within?(new Types::ClassInstance(name: [:Proc], arguments: []), sup, depth - 1)
+          end
+        when Types::Variable
+          # A value of a type parameter can be an object that is only read, which a shared `Object` is not. `view T`
+          # takes the values of `T`.
+          sup.is_a?(Types::Variable) && sup.name == sub.name && sup.ownership == :view
+        else
+          # `self` and `instance` are subtypes only of themselves, and of the top types
+          object?(sup)
+        end
+      end
+
+      # The objects of `data` and the sequences, the texts, the maps, and the sets of the specifications do not change,
+      # and have no owners
+      pure def immutable?(name :: view Array⟨Symbol⟩) → bool
+        let definition = @definitions.class_definition(name)
+        definition ? definition.kind == :data || [[:seq], [:text], [:map], [:set]].include?(name) : false
+      end
+
+      # A new object can be any, and any can be read. An object that nothing else changes can be of the
+      # representation or shared, and is not known to be new. An object of the representation of `self` and a shared
+      # one are not each other. A place that freezes what it takes takes a new object and one that nothing else
+      # changes, which are frozen there.
+      private pure def ownership_subtype?(given :: Types::ownership, sup :: Types::ownership) → bool
+        let sub = (given == :freezing ? :frozen : given) :: Types::ownership
+        if sup == :freezing
+          return sub == :frozen || sole?(sub)
+        end
+        sub == sup || sup == :view || (sub == :fresh && sup != :fresh && sup != :frozen) || (sub == :unique && (sup.nil? || sup == :own))
+      end
+
+      private pure def sole?(ownership :: Types::ownership) → bool
+        ownership == :fresh || ownership == :unique
+      end
+
+      # `Object`, `BasicObject`, and `Kernel`, which every value but `nil` and the type variables is
+      private pure def object?(subject :: Types::ty) → bool
+        subject.is_a?(Types::ClassInstance) && [[:Object], [:BasicObject], [:Kernel]].include?(subject.name)
+      end
+
+      private pure def class_subtype?(sub :: Types::ClassInstance, sup :: Types::ty, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        case sup
+        when Types::ClassInstance
+          unless ownership_subtype?(sub.ownership, sup.ownership) || immutable?(sub.name)
+            return false
+          end
+          let ancestor = supertypes(sub).find { |candidate| candidate.name == sup.name }
+          ancestor ? arguments_subtype?(sup.name, ancestor.arguments, sup.arguments, read_only?(sup), depth - 1) : false
+        when Types::Interface
+          # An object of an interface is shared, as one of a class without an ownership is
+          unless ownership_subtype?(sub.ownership, nil) || immutable?(sub.name)
+            return false
+          end
+          supertypes(sub).each do |ancestor|
+            if implements?(ancestor, sup, depth - 1)
+              return true
+            end
+          end
+          false
+        else
+          false
+        end
+      end
+
+      # Whether the class implements the interface, with type arguments that are subtypes of those of the interface
+      private pure def implements?(ancestor :: Types::ClassInstance, sup :: Types::Interface, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        let definition = @definitions.class_definition(ancestor.name)
+        unless definition
+          return false
+        end
+        let mapping = mapping(definition.type_parameters, ancestor.arguments)
+        let implemented_types = definition.implements.dup.freeze
+        implemented_types.each do |implemented|
+          let substituted = Types.substitute(implemented, mapping)
+          if substituted.is_a?(Types::Interface) && substituted.name == sup.name && arguments_subtype?(sup.name, substituted.arguments, sup.arguments, false, depth - 1)
+            return true
+          end
+        end
+        false
+      end
+
+      # An `Array`, a `Hash`, or a `Set` that is frozen or only read, which keeps no value that it is given, as its
+      # `pure` methods only compare what they take: its type arguments are those of `out`
+      pure def read_only?(subject :: Types::ClassInstance) → bool
+        [:frozen, :freezing, :view].include?(subject.ownership) && [[:Array], [:Hash], [:Set]].include?(subject.name)
+      end
+
+      # The type arguments, compared by the variance of the parameters, or as those of `out` where `read_only`
+      private pure def arguments_subtype?(name :: view Array⟨Symbol⟩, subs :: view Array⟨Types::ty⟩, sups :: view Array⟨Types::ty⟩, read_only :: bool, depth :: Integer) → bool
+        decreases depth
+        if depth <= 0
+          return false
+        end
+        let definition = @definitions.class_definition(name)
+        let parameters = definition ? definition.type_parameters : [] :: frozen Array⟨TypeParameter⟩
+        let count = subs.size
+        var index = 0
+        while index < count
+          decreases count - index
+          let sub = subs.fetch(index)
+          let sup = sups[index]
+          let parameter = parameters[index]
+          let variance = read_only ? :out : (parameter ? parameter.variance : nil)
+          let holds =
+            if sup.nil?
+              true
+            elsif variance == :out
+              subtype_within?(sub, sup, depth - 1)
+            elsif variance == :in
+              subtype_within?(sup, sub, depth - 1)
+            else
+              subtype_within?(sub, sup, depth - 1) && subtype_within?(sup, sub, depth - 1)
+            end
+          unless holds
+            return false
+          end
+          index += 1
+        end
+        true
+      end
+
+      # The class and its superclasses
+      private pure def singleton_ancestors(name :: frozen Array⟨Symbol⟩) → fresh Array⟨frozen Array⟨Symbol⟩⟩
+        let names = new Array⟨frozen Array⟨Symbol⟩⟩()
+        var current = name :: frozen Array⟨Symbol⟩?
+        # Each class once, and `Object` and `BasicObject`, which a program may not declare
+        var rounds = @definitions.class_count + 2
+        while current && rounds > 0
+          decreases rounds
+          rounds -= 1
+          names << current
+          let definition = @definitions.class_definition(current)
+          let superclass = definition ? definition.superclass : nil
+          current = superclass ? superclass.name : (current == [:Object] || current == [:BasicObject] ? nil : [:Object])
+          if current && names.include?(current)
+            current = nil
+          end
+        end
+        names
+      end
+    end
+  end
+end

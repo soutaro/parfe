@@ -1,14 +1,14 @@
 # Ledger: a goal
 
-**This goal is met.** `examples/ledger` is this program with the specification in its own files: `roupe check` has no errors there, and all 18 changes of the bodies below are rejected, the last one too, as its specification says how a line is printed. What follows is the goal as it was written, with the syntax that was open then. The files of `src/` are from before a class had a specification and an implementation in two files, so `roupe check` does not read them now.
+**This goal is met.** `examples/ledger` is this program with the specification in its own files: `parfe check` has no errors there, and all 18 changes of the bodies below are rejected, the last one too, as its specification says how a line is printed. What follows is the goal as it was written, with the syntax that was open then. The files of `src/` are from before a class had a specification and an implementation in two files, so `parfe check` does not read them now.
 
-An account that keeps its entries, written with the contracts that a reviewer would read instead of the code. The type checker does not prove them yet: `roupe check` reports 16 errors. This directory measures how far Roupe is from "review the specification, not the implementation" on code that is about the contents of collections, which `examples/shop` does not reach.
+An account that keeps its entries, written with the contracts that a reviewer would read instead of the code. The type checker does not prove them yet: `parfe check` reports 16 errors. This directory measures how far Parfe is from "review the specification, not the implementation" on code that is about the contents of collections, which `examples/shop` does not reach.
 
-The goal is met when `roupe check` has no errors here and every change of the bodies below, except the last one, is rejected.
+The goal is met when `parfe check` has no errors here and every change of the bodies below, except the last one, is rejected.
 
 ```bash
-bundle exec exe/roupe check goals/ledger/roupe.yml   # 16 errors
-bundle exec exe/roupe build goals/ledger/roupe.yml   # builds without checking
+bundle exec exe/parfe check goals/ledger/parfe.yml   # 16 errors
+bundle exec exe/parfe build goals/ledger/parfe.yml   # builds without checking
 ruby goals/ledger/build/loader.rb
 ```
 
@@ -16,7 +16,7 @@ The specification of `Account` is 29 clauses and an invariant, for 15 lines of c
 
 ## What the checker cannot do yet
 
-Each row is an error of `roupe check`, or a reason that the body cannot be proved once the formula is accepted.
+Each row is an error of `parfe check`, or a reason that the body cannot be proved once the formula is accepted.
 
 | Needed | Where | Today |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Each row is an error of `roupe check`, or a reason that the body cannot be prove
 
 ## Changes of the bodies
 
-Each row is one change of `account.roupe`. "Today" is `roupe check` on this example with the 16 failing clauses taken out, which is what can be written today. "Goal" is the clause that rejects it once the table above is done.
+Each row is one change of `account.parfe`. "Today" is `parfe check` on this example with the 16 failing clauses taken out, which is what can be written today. "Goal" is the clause that rejects it once the table above is done.
 
 | Change | Today | Goal |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ The contracts in `src/` are flat: 29 clauses of the same weight, most of which o
 2. **Proved**: what links the representation to the model, lemmas, and the facts that follow from the model. The checker proves them, and a reviewer does not read them.
 3. **Trusted**: the contracts of `extern` and the prelude that the proofs use, and anything `trusted`. A reviewer reads this too, or trusts that someone did.
 
-The syntax below is a sketch, not Roupe: `model`, `measure` with a body, `Seq`, `Σ`, `constraint`, `⊑`, `raises … when`, and a `pure def` whose body is its specification are all open in the design.
+The syntax below is a sketch, not Parfe: `model`, `measure` with a body, `Seq`, `Σ`, `constraint`, `⊑`, `raises … when`, and a `pure def` whose body is its specification are all open in the design.
 
 ### Read
 

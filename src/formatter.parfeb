@@ -1,0 +1,2083 @@
+# shareable_constant_value: literal
+
+module Parfe
+  # Prints a syntax tree as Parfe source in one canonical layout.
+  #
+  # Symbols are printed in Unicode. A block is `{ }` and a short `if` is a modifier when they fit in a line, and
+  # parentheses are added where the precedence needs them. Comments are printed between the statements they were
+  # between, and a comment between the elements of a list, as in `[a, # comment`, stays after its element. Another
+  # comment inside an expression moves to the end of its statement. One empty line between statements is kept.
+  class Formatter
+    let @comments :: frozen Array⟨Location⟩
+    var @next_comment :: Integer
+    var @brace_only :: Integer
+
+    WIDTH = 100 :: Integer
+
+    # Precedence: an expression needs parentheses where a higher one is required
+    STATEMENT = 0 :: Integer
+    RESCUE = 1 :: Integer
+    ANNOTATION = 2 :: Integer
+    ASSIGNMENT = 3 :: Integer
+    TERNARY = 4 :: Integer
+    RANGE = 5 :: Integer
+    OR = 6 :: Integer
+    AND = 7 :: Integer
+    BITAND = 11 :: Integer
+    UNARY_MINUS = 15 :: Integer
+    POWER = 16 :: Integer
+    UNARY = 17 :: Integer
+    PRIMARY = 18 :: Integer
+
+    BINARY_PRECEDENCE = {
+      :"==" => 8, :"!=" => 8, :"=~" => 8, :"!~" => 8, :"===" => 8, :"<=>" => 8,
+      :"<" => 9, :"<=" => 9, :">" => 9, :">=" => 9,
+      :"|" => 10, :"^" => 10,
+      :"&" => 11,
+      :"<<" => 12, :">>" => 12,
+      :"+" => 13, :"-" => 13,
+      :"*" => 14, :"/" => 14, :"%" => 14,
+      :** => 16
+    } :: frozen Hash⟨Symbol, Integer⟩
+
+    UNARY_OPERATORS = { :-@ => "-", :+@ => "+", :! => "!", :~ => "~" } :: frozen Hash⟨Symbol, frozen String⟩
+
+    # Precedence in specifications. A quantifier, `if`, and `let` extend as far as they can.
+    SPEC_QUANTIFIER = 0 :: Integer
+    SPEC_IFF = 1 :: Integer
+    SPEC_IMPLIES = 2 :: Integer
+    SPEC_OR = 3 :: Integer
+    SPEC_AND = 4 :: Integer
+    SPEC_NOT = 5 :: Integer
+    SPEC_COMPARISON = 6 :: Integer
+    SPEC_SUM = 7 :: Integer
+    SPEC_PRODUCT = 8 :: Integer
+    SPEC_NEGATE = 9 :: Integer
+    SPEC_POSTFIX = 10 :: Integer
+
+    SPEC_ARITHMETIC = {
+      :+ => 7, :- => 7, :"∪" => 7,
+      :* => 8, :/ => 8, :% => 8, :"∩" => 8
+    } :: frozen Hash⟨Symbol, Integer⟩
+
+    # A symbol that the lexer reads without quotes
+    PLAIN_SYMBOL = /\A(?:#{::Parfe::Lexer::SYMBOL.source}|#{::Parfe::Lexer::OPERATOR_SYMBOL.source})\z/ :: Regexp
+
+    # The calls without parentheses at the start of a statement: `puts x`, `attr_reader :name`
+    COMMAND_METHODS = [
+      :puts, :print, :p, :pp, :warn, :raise, :require, :require_relative, :attr_reader, :attr_writer,
+      :attr_accessor, :extend, :private_constant
+    ] :: frozen Array⟨Symbol⟩
+
+    def self.modifier_body?(node)
+      case node
+      when ::Parfe::AST::CallNode, ::Parfe::AST::YieldNode, ::Parfe::AST::SuperNode, ::Parfe::AST::ReturnNode,
+        ::Parfe::AST::BreakNode, ::Parfe::AST::NextNode, ::Parfe::AST::LocalVariableWriteNode,
+        ::Parfe::AST::InstanceVariableWriteNode, ::Parfe::AST::OperatorWriteNode, ::Parfe::AST::NewNode,
+        ::Parfe::AST::AssertNode, ::Parfe::AST::CheckNode then true
+      else false
+      end
+    end
+
+    def self.command_unsafe?(node)
+      case node
+      when ::Parfe::AST::HashNode, ::Parfe::AST::IfNode, ::Parfe::AST::UnlessNode, ::Parfe::AST::WhileNode,
+        ::Parfe::AST::UntilNode, ::Parfe::AST::CaseNode, ::Parfe::AST::BeginNode, ::Parfe::AST::SuperNode,
+        ::Parfe::AST::ParenthesesNode, ::Parfe::AST::DefNode, ::Parfe::AST::ReturnNode, ::Parfe::AST::BreakNode,
+        ::Parfe::AST::NextNode, ::Parfe::AST::MultiWriteNode then true
+      else false
+      end
+    end
+
+    def self.format(parsed)
+      new ::Parfe::Formatter(parsed.comments).layout(parsed.program)
+    end
+
+    def initialize(comments)
+      @comments = comments.sort_by { |comment| comment.start_pos }
+      @next_comment = 0
+      # While positive, blocks are printed with `{ }`, because `do` would belong to an enclosing call or `while`
+      @brace_only = 0
+    end
+
+    def layout(program)
+      let doc = statements_doc(program.statements, program.location.end_pos)
+      let output = new ::Parfe::Formatter::Doc::Renderer(::Parfe::Formatter::WIDTH).render(doc)
+      output.empty? ? "" : output + "\n"
+    end
+
+    # --- Documents
+
+    private pure def text(string :: view String) → Doc::doc
+      ::Parfe::Formatter::Doc.text(string)
+    end
+
+    private pure def concat(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      concatenated(parts)
+    end
+
+    # The parts one after another, with the strings as texts
+    private pure def concatenated(parts :: view Array⟨Doc::doc | view String⟩) → Doc::Concat
+      ::Parfe::Formatter::Doc.concat(parts.map { |part| part.is_a?(::String) ? text(part) : part })
+    end
+
+    private pure def line → Doc::doc
+      ::Parfe::Formatter::Doc.line
+    end
+
+    private pure def softline → Doc::doc
+      ::Parfe::Formatter::Doc.softline
+    end
+
+    private pure def hardline → Doc::doc
+      ::Parfe::Formatter::Doc.hardline
+    end
+
+    private pure def nest(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      ::Parfe::Formatter::Doc.nest(concatenated(parts))
+    end
+
+    private pure def group(*parts :: Array⟨Doc::doc | view String⟩) → Doc::doc
+      ::Parfe::Formatter::Doc.group(concatenated(parts))
+    end
+
+    private pure def choice(flat :: Doc::doc, broken :: Doc::doc) → Doc::doc
+      ::Parfe::Formatter::Doc.choice(flat, broken)
+    end
+
+    private pure def join(docs :: view Array⟨Doc::doc⟩, separator :: Doc::doc | view String) → Doc::doc
+      ::Parfe::Formatter::Doc.join(docs, separator.is_a?(::String) ? text(separator) : separator)
+    end
+
+    private pure def empty?(doc :: Doc::doc) → bool
+      doc.is_a?(::Parfe::Formatter::Doc::Concat) && doc.parts.empty?
+    end
+
+    # `(a, b)` that breaks into one element per line
+    private pure def list(opening :: view String, docs :: view Array⟨Doc::doc⟩, closing :: view String) → Doc::doc
+      if docs.empty?
+        return text(opening + closing)
+      end
+      group(opening, nest(softline, join(docs, concat(",", line))), softline, closing)
+    end
+
+    # `(a, b)` of the nodes, which breaks into one element per line, with the comments between them
+    private def node_list(opening :: view String, nodes :: frozen Array⟨AST::node⟩, closing :: view String, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      blk takes nodes.elements
+      modifies self
+      if nodes.empty?
+        return text(opening + closing)
+      end
+      group(opening, nest(softline, elements_doc(nodes, limit) { |node| yield(node) }), softline, closing)
+    end
+
+    # The nodes separated by `,` and a line. The comment at the end of the line of an element stays after it, and the
+    # other comments before `limit` are on their own lines.
+    private def elements_doc(nodes :: frozen Array⟨AST::node⟩, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      blk takes nodes.elements
+      modifies self
+      let parts = new Array⟨Doc::doc⟩()
+      var previous = nil :: AST::node?
+      nodes.each do |node|
+        element_before(parts, previous, node)
+        parts << yield(node)
+        previous = node
+      end
+      elements_end(parts, previous, limit)
+    end
+
+    # Appends to `parts` what comes before an element of a list after `previous`: `,` after `previous`, with the
+    # comment at the end of its line, a line, and the other comments before the element on their own lines
+    private def element_before(parts :: Array⟨Doc::doc⟩, previous :: AST::node?, node :: AST::node) → void
+      modifies self, parts
+      var comments = comments_before(node.location.start_pos)
+      if previous
+        parts << text(",")
+        comments = trailing_comment(parts, previous, comments)
+        parts << line
+      end
+      comments.each do |comment|
+        parts << comment_doc(comment)
+        parts << hardline
+      end
+    end
+
+    # The elements of a list in `parts`, with the comments after the last one, `previous`, before `limit`
+    private def elements_end(parts :: Array⟨Doc::doc⟩, previous :: AST::node?, limit :: Integer) → Doc::doc
+      modifies self, parts
+      var comments = comments_before(limit)
+      if previous
+        comments = trailing_comment(parts, previous, comments)
+      end
+      comments.each do |comment|
+        parts << hardline
+        parts << comment_doc(comment)
+      end
+      concat(*parts)
+    end
+
+    # Appends the first of the comments where it is on the line where the node ends, and returns the others
+    private def trailing_comment(parts :: Array⟨Doc::doc⟩, node :: AST::node, comments :: frozen Array⟨Location⟩) → frozen Array⟨Location⟩
+      modifies parts
+      let first_comment = comments.first
+      unless first_comment && first_comment.start_line == node.location.end_line
+        return comments
+      end
+      parts << text(" ")
+      parts << comment_doc(first_comment)
+      comments.drop(1)
+    end
+
+    private pure def parenthesize(doc :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
+      precedence < min ? concat("(", doc, ")") : doc
+    end
+
+    # --- Comments
+
+    private pure def next_comment → Location?
+      @comments[@next_comment]
+    end
+
+    # A comment ends its line: it breaks every group around it, but its width does not break the code before it
+    private pure def comment_doc(comment :: Location) → Doc::doc
+      new ::Parfe::Formatter::Doc::Text(text: comment.text, hard: true)
+    end
+
+    private def comments_before(pos :: Integer) → frozen Array⟨Location⟩
+      modifies self
+      let comments = new Array⟨Location⟩()
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < pos
+          break
+        end
+        comments << comment
+        @next_comment += 1
+      end
+      comments
+    end
+
+    # Adds the comments before `pos` to `items`, and returns the last line of what has been added
+    private def take_comments_before(items :: Array⟨[Doc::doc, bool]⟩, pos :: Integer, line :: Integer?) → Integer?
+      modifies self, items
+      var last_line = line
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < pos
+          break
+        end
+        @next_comment += 1
+        items << [comment_doc(comment), !last_line.nil? && comment.start_line > last_line + 1]
+        last_line = comment.end_line
+      end
+      last_line
+    end
+
+    # Appends the comments inside the statement, and the ones after it on its last line before `limit`
+    private def with_trailing_comments(doc :: Doc::doc, location :: Location, limit :: Integer) → [Doc::doc, Integer]
+      modifies self
+      let parts = [doc].dup
+      var last_line = location.end_line
+      while @next_comment < @comments.size
+        decreases @comments.size - @next_comment
+        let comment = @comments.fetch(@next_comment)
+        unless comment.start_pos < location.end_pos || (comment.start_line == location.end_line && comment.start_pos < limit)
+          break
+        end
+        @next_comment += 1
+        if parts.size == 1
+          parts << text(" ")
+        else
+          parts << hardline
+        end
+        parts << comment_doc(comment)
+        if comment.end_line > last_line
+          last_line = comment.end_line
+        end
+      end
+      [concat(*parts), last_line]
+    end
+
+    # --- Statements
+
+    # The statements one per line, with the comments before `limit`
+    private def statements_doc(statements :: AST::StatementsNode, limit :: Integer) → Doc::doc
+      decreases statements, 0
+      modifies self
+      lines_doc(statements.body, limit) { |statement| statement_doc(statement) }
+    end
+
+    # The clauses of a contract and the statements, one per line in `items` after `last_line`, with the keywords of
+    # the clauses padded to `width`, and with the comments before `limit`
+    private def contract_lines(items :: Array⟨[Doc::doc, bool]⟩, nodes :: frozen Array⟨AST::node⟩, width :: Integer, last_line :: Integer?, limit :: Integer) → Integer?
+      decreases nodes, 0
+      modifies self, items
+      lines_into(items, nodes, last_line, limit) { |node| clause?(node) ? clause_doc(node, width) : statement_doc(node) }
+    end
+
+    # The nodes one per line, with the comments before `limit`
+    private def lines_doc(nodes :: frozen Array⟨AST::node⟩, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Doc::doc
+      blk takes nodes.elements
+      modifies self
+      let items = new Array⟨[Doc::doc, bool]⟩()
+      let last_line = lines_into(items, nodes, nil, limit) { |node| yield(node) }
+      lines_end(items, limit, last_line)
+    end
+
+    # Adds the nodes to `items`, one per line after `last_line`, with the comments before them and in them, and the
+    # ones after them on their last lines before `limit`, and returns the last line of what has been added
+    private def lines_into(items :: Array⟨[Doc::doc, bool]⟩, nodes :: frozen Array⟨AST::node⟩, last_line :: Integer?, limit :: Integer, &blk :: λ(AST::node) → Doc::doc) → Integer?
+      blk takes nodes.elements
+      modifies self, items
+      var line = last_line
+      nodes.each do |node|
+        line = take_comments_before(items, node.location.start_pos, line)
+        let blank = !line.nil? && node.location.start_line > line + 1
+        let doc, trailing_line = with_trailing_comments(yield(node), node.location, limit)
+        line = [trailing_line, heredoc_end_line(node)].compact.max
+        items << [doc, blank]
+      end
+      line
+    end
+
+    # The lines of `items`, with the comments before `limit`, and a blank line where one is between them
+    private def lines_end(items :: Array⟨[Doc::doc, bool]⟩, limit :: Integer, last_line :: Integer?) → Doc::doc
+      modifies self, items
+      take_comments_before(items, limit, last_line)
+      let parts = new Array⟨Doc::doc⟩()
+      items.each_with_index do |(doc, blank), index|
+        if index > 0
+          parts << hardline
+          if blank
+            parts << hardline
+          end
+        end
+        parts << doc
+      end
+      concat(*parts)
+    end
+
+    # The last line of the bodies of the heredocs in the node, which come after the line where the node ends
+    private pure def heredoc_end_line(node :: unknown) → Integer?
+      decreases trusted
+      case node
+      when ::Parfe::AST::StringNode, ::Parfe::AST::InterpolatedStringNode
+        let body = node.heredoc_location
+        body ? body.end_line : nil
+      when ::Array
+        node.filter_map { |element| heredoc_end_line(element) }.max
+      when ::Parfe::Location
+        nil
+      when ::Data
+        node.to_h.values.filter_map { |value| heredoc_end_line(value) }.max
+      end
+    end
+
+    # A comment at the end of the line where a construct starts, before its body: `class Foo # comment`
+    private def header_comment(start_line :: Integer, limit :: Integer) → Doc::doc
+      modifies self
+      let comment = next_comment
+      unless comment && comment.start_line == start_line && comment.start_pos < limit
+        return concat
+      end
+      @next_comment += 1
+      concat(" ", comment_doc(comment))
+    end
+
+    private pure def first_position(statements :: AST::StatementsNode, fallback :: Integer) → Integer
+      let first = statements.body[0]
+      first ? first.location.start_pos : fallback
+    end
+
+    # A declaration with its body and `end`
+    private def declaration_body(header :: Doc::doc, statements :: AST::StatementsNode, node :: AST::node) → Doc::doc
+      decreases statements, 1
+      modifies self
+      let comment = header_comment(node.location.start_line, first_position(statements, node.location.end_pos))
+      body_with_end(concat(header, comment), statements_doc(statements, node.location.end_pos))
+    end
+
+    # `header`, the indented body, and `end`
+    private pure def body_with_end(header :: Doc::doc, body :: Doc::doc) → Doc::doc
+      if empty?(body)
+        concat(header, hardline, "end")
+      else
+        concat(header, nest(hardline, body), hardline, "end")
+      end
+    end
+
+    private def statement_doc(node :: AST::node) → Doc::doc
+      decreases node, 4
+      modifies self
+      case node
+      when ::Parfe::AST::CallNode
+        command_call?(node) ? command_doc(node.name.to_s, node.arguments, node.location.end_pos) : expression(node, ::Parfe::Formatter::STATEMENT)
+      when ::Parfe::AST::YieldNode
+        if !node.arguments.empty? && command_argument_safe?(node.arguments[0]) && !contains_block?(node.arguments)
+          command_doc("yield", node.arguments, node.location.end_pos)
+        else
+          expression(node, ::Parfe::Formatter::STATEMENT)
+        end
+      when ::Parfe::AST::IfNode
+        let first = node.statements.body[0]
+        if node.subsequent.nil? && first && modifier_statement?(node.statements, node.location)
+          let flat = concat(statement_doc(first), " if ", condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { if_doc(node) }
+        else
+          if_doc(node)
+        end
+      when ::Parfe::AST::UnlessNode
+        let first = node.statements.body[0]
+        if node.else_clause.nil? && first && modifier_statement?(node.statements, node.location)
+          let flat = concat(statement_doc(first), " unless ", condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { unless_doc(node) }
+        else
+          unless_doc(node)
+        end
+      when ::Parfe::AST::WhileNode
+        let first = node.statements.body[0]
+        if node.contract.empty? && first && modifier_statement?(node.statements, node.location)
+          let flat = concat(statement_doc(first), " while ", condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { loop_doc("while", node) }
+        else
+          loop_doc("while", node)
+        end
+      when ::Parfe::AST::UntilNode
+        let first = node.statements.body[0]
+        if node.contract.empty? && first && modifier_statement?(node.statements, node.location)
+          let flat = concat(statement_doc(first), " until ", condition(node.predicate))
+          modifier_doc(flat, node.predicate, node.statements) { loop_doc("until", node) }
+        else
+          loop_doc("until", node)
+        end
+      when ::Parfe::AST::RescueModifierNode
+        concat(statement_doc(node.expression), " rescue ", condition(node.rescue_expression))
+      else
+        expression(node, ::Parfe::Formatter::STATEMENT)
+      end
+    end
+
+    # Whether the statements can be the body of a modifier, `x if c`: one statement, with no comment before the end of
+    # the node
+    private pure def modifier_statement?(statements :: AST::StatementsNode, location :: Location) → bool
+      let body = statements.body
+      let first = body[0]
+      body.size == 1 && !first.nil? && ::Parfe::Formatter.modifier_body?(first) && !comment_before?(location.end_pos)
+    end
+
+    # `x if c`, `flat`, when it fits, and the block otherwise.
+    #
+    # When the condition assigns a local variable, the form stays as written: the body of a modifier comes before the
+    # condition in the source, so moving it changes whether a name in the body is the variable or a method call.
+    private def modifier_doc(flat :: Doc::doc, condition_node :: AST::node, statements :: AST::StatementsNode, &blk :: λ() → Doc::doc) → Doc::doc
+      modifies self
+      if assigns_local?(condition_node)
+        return statements.location.start_pos < condition_node.location.start_pos ? flat : yield
+      end
+      choice(flat, yield)
+    end
+
+    private pure def assigns_local?(value :: unknown) → bool
+      decreases trusted
+      case value
+      when ::Parfe::AST::LocalVariableWriteNode, ::Parfe::AST::MultiWriteNode
+        true
+      when ::Parfe::AST::OperatorWriteNode
+        value.target.is_a?(::Parfe::AST::LocalVariableTargetNode)
+      when ::Array
+        value.any? { |element| assigns_local?(element) }
+      when ::Parfe::Location
+        false
+      when ::Data
+        value.to_h.values.any? { |element| assigns_local?(element) }
+      else
+        false
+      end
+    end
+
+    private pure def comment_before?(pos :: Integer) → bool
+      let comment = next_comment
+      !comment.nil? && comment.start_pos < pos
+    end
+
+    # A call without parentheses at the start of a statement: `puts x`, `attr_reader :name`
+    private pure def command_call?(node :: AST::CallNode) → bool
+      node.receiver.nil? && !node.arguments.empty? && node.block.nil? && node.type_arguments.empty? &&
+        ::Parfe::Formatter::COMMAND_METHODS.include?(node.name) && command_argument_safe?(node.arguments[0]) &&
+        !contains_block?(node.arguments)
+    end
+
+    private def command_doc(name :: view String, arguments :: frozen Array⟨AST::node⟩, limit :: Integer) → Doc::doc
+      decreases arguments, 1
+      modifies self
+      let parts = new Array⟨Doc::doc⟩()
+      let last = argument_parts(parts, arguments, nil)
+      group(name, " ", nest(elements_end(parts, last, limit)))
+    end
+
+    # Whether the expression can start an argument after a space
+    private pure def command_argument_safe?(node :: AST::node) → bool
+      decreases node
+      if ::Parfe::Formatter.command_unsafe?(node)
+        return false
+      end
+      case node
+      when ::Parfe::AST::RangeNode
+        !node.left.nil? && command_argument_safe?(node.left)
+      when ::Parfe::AST::AndNode, ::Parfe::AST::OrNode
+        command_argument_safe?(node.left)
+      when ::Parfe::AST::AnnotationNode
+        command_argument_safe?(node.expression)
+      when ::Parfe::AST::KeywordHashNode
+        true
+      when ::Parfe::AST::CallNode
+        node.receiver.nil? || ::Parfe::Formatter::UNARY_OPERATORS.key?(node.name) || command_argument_safe?(node.receiver)
+      else
+        true
+      end
+    end
+
+    # Whether a block is in the nodes, which would need `{ }` if the call has no parentheses
+    private pure def contains_block?(value :: unknown) → bool
+      decreases trusted
+      case value
+      when ::Parfe::AST::BlockNode, ::Parfe::AST::LambdaNode, ::Parfe::AST::RactorNode
+        true
+      when ::Array
+        value.any? { |element| contains_block?(element) }
+      when ::Parfe::Location
+        false
+      when ::Data
+        value.to_h.values.any? { |element| contains_block?(element) }
+      else
+        false
+      end
+    end
+
+    # --- Expressions
+
+    # The condition of `if`, `while`, and modifiers
+    private def condition(node :: AST::node) → Doc::doc
+      decreases node, 4
+      modifies self
+      expression(node, ::Parfe::Formatter::ASSIGNMENT)
+    end
+
+    private def argument_doc(node :: AST::node) → Doc::doc
+      decreases node, 4
+      modifies self
+      case node
+      when ::Parfe::AST::KeywordHashNode
+        join(node.elements.map { |element| assoc_doc(element) }, ", ")
+      when ::Parfe::AST::SplatNode
+        concat("*", expression(node.expression, ::Parfe::Formatter::ASSIGNMENT))
+      when ::Parfe::AST::BlockArgumentNode
+        concat("&", expression(node.expression, ::Parfe::Formatter::ASSIGNMENT))
+      else
+        expression(node, ::Parfe::Formatter::ANNOTATION)
+      end
+    end
+
+    # The arguments in `( )`, with the comments before `limit`
+    private def arguments_doc(arguments :: frozen Array⟨AST::node⟩, limit :: Integer) → Doc::doc
+      decreases arguments, 1
+      modifies self
+      let parts = new Array⟨Doc::doc⟩()
+      arguments_list(parts, argument_parts(parts, arguments, nil), limit)
+    end
+
+    # The arguments of the call in `( )`, with the block argument, and with the comments before `limit`
+    private def call_arguments_doc(node :: AST::CallNode | AST::NewNode | AST::SuperNode, limit :: Integer) → Doc::doc
+      decreases node, 0
+      modifies self
+      let parts = new Array⟨Doc::doc⟩()
+      var last = argument_parts(parts, node.arguments, nil)
+      let block = node.block
+      if block.is_a?(::Parfe::AST::BlockArgumentNode)
+        last = argument_part(parts, last, block)
+      end
+      arguments_list(parts, last, limit)
+    end
+
+    # `( )` of the arguments in `parts`, the last of which is `last`, with the comments before `limit`
+    private def arguments_list(parts :: Array⟨Doc::doc⟩, last :: AST::node?, limit :: Integer) → Doc::doc
+      modifies self, parts
+      unless last
+        return text("()")
+      end
+      group("(", nest(softline, elements_end(parts, last, limit)), softline, ")")
+    end
+
+    # Appends the arguments to `parts` after `previous`, with the elements of a keyword hash as arguments, so that
+    # each of them can have its own line, and returns the last one
+    private def argument_parts(parts :: Array⟨Doc::doc⟩, arguments :: frozen Array⟨AST::node⟩, previous :: AST::node?) → AST::node?
+      decreases arguments, 0
+      modifies self, parts
+      var last = previous
+      arguments.each do |argument|
+        if argument.is_a?(::Parfe::AST::KeywordHashNode)
+          argument.elements.each { |element| last = argument_part(parts, last, element) }
+        else
+          last = argument_part(parts, last, argument)
+        end
+      end
+      last
+    end
+
+    # Appends the argument to `parts` after `previous`, and returns it
+    private def argument_part(parts :: Array⟨Doc::doc⟩, previous :: AST::node?, node :: AST::node) → AST::node
+      decreases node, 6
+      modifies self, parts
+      element_before(parts, previous, node)
+      parts << element_doc(node)
+      node
+    end
+
+    private def element_doc(node :: AST::node) → Doc::doc
+      decreases node, 5
+      modifies self
+      case node
+      when ::Parfe::AST::AssocNode, ::Parfe::AST::AssocSplatNode
+        assoc_doc(node)
+      else
+        argument_doc(node)
+      end
+    end
+
+    # The end of the arguments: the block is not for them
+    private pure def arguments_limit(node :: AST::CallNode | AST::NewNode | AST::SuperNode) → Integer
+      let block = node.block
+      block.is_a?(::Parfe::AST::BlockNode) ? block.location.start_pos : node.location.end_pos
+    end
+
+    private def expression(node :: AST::node, min :: Integer) → Doc::doc
+      decreases node, 3
+      modifies self
+      case node
+      when ::Parfe::AST::IntegerNode, ::Parfe::AST::FloatNode
+        text(node.location.text)
+      when ::Parfe::AST::StringNode
+        if node.heredoc_location
+          let opening = node.location.text
+          heredoc_body_doc(opening, heredoc_text(node, opening.include?("'")))
+        else
+          text(node.value.inspect)
+        end
+      when ::Parfe::AST::InterpolatedStringNode
+        if node.heredoc_location
+          heredoc_doc(node.location.text, node.parts)
+        else
+          concat("\"", *node.parts.map { |part| interpolated_part(part) }, "\"")
+        end
+      when ::Parfe::AST::SymbolNode
+        symbol_doc(node.value)
+      when ::Parfe::AST::InterpolatedSymbolNode
+        concat(":\"", *node.parts.map { |part| interpolated_part(part) }, "\"")
+      when ::Parfe::AST::RegularExpressionNode
+        plain_regexp_doc(node.source, node.options)
+      when ::Parfe::AST::InterpolatedRegularExpressionNode
+        regexp_doc(node.parts, node.options)
+      when ::Parfe::AST::ArrayNode
+        node_list("[", node.elements, "]", node.location.end_pos) { |element| argument_doc(element) }
+      when ::Parfe::AST::HashNode
+        if node.elements.empty?
+          text("{}")
+        else
+          let elements = elements_doc(node.elements, node.location.end_pos) { |element| assoc_doc(element) }
+          group("{", nest(line, elements), line, "}")
+        end
+      when ::Parfe::AST::RangeNode
+        let operator = node.exclude_end ? "..." : ".."
+        let left = node.left ? expression(node.left, ::Parfe::Formatter::OR) : text("")
+        let right = node.right ? expression(node.right, ::Parfe::Formatter::OR) : text("")
+        parenthesize(concat(left, operator, right), ::Parfe::Formatter::RANGE, min)
+      when ::Parfe::AST::LambdaNode
+        let parameters = node.parameters ? parameters_doc(node.parameters, :lambda) : text("")
+        concat("->", parameters, block_body_doc(node.body, node.location, true, concat))
+      when ::Parfe::AST::NilNode then text("nil")
+      when ::Parfe::AST::TrueNode then text("true")
+      when ::Parfe::AST::FalseNode then text("false")
+      when ::Parfe::AST::SelfNode then text("self")
+      when ::Parfe::AST::LocalVariableReadNode, ::Parfe::AST::InstanceVariableReadNode, ::Parfe::AST::ConstantReadNode
+        text(node.name.to_s)
+      when ::Parfe::AST::ConstantPathNode
+        concat(node.parent ? expression(node.parent, ::Parfe::Formatter::PRIMARY) : text(""), "::", node.name.to_s)
+      when ::Parfe::AST::LocalVariableWriteNode, ::Parfe::AST::InstanceVariableWriteNode, ::Parfe::AST::ConstantWriteNode
+        assignment(text(node.name.to_s), "=", node.value, min)
+      when ::Parfe::AST::OperatorWriteNode
+        assignment(target_doc(node.target), "#{node.operator}=", node.value, min)
+      when ::Parfe::AST::MultiWriteNode
+        let rest = node.rest
+        let targets = targets_doc(target_docs(node.lefts), rest ? target_doc(rest) : nil, target_docs(node.rights))
+        let doc = concat(targets, " = ", expression(node.value, ::Parfe::Formatter::RESCUE))
+        parenthesize(doc, ::Parfe::Formatter::STATEMENT, min)
+      when ::Parfe::AST::LocalVariableDeclarationNode
+        let target_node = node.target
+        let target =
+          if target_node.is_a?(::Parfe::AST::MultiTargetNode)
+            let rest = target_node.rest
+            targets_doc(target_docs(target_node.lefts), rest ? target_doc(rest) : nil, target_docs(target_node.rights))
+          else
+            target_doc(target_node)
+          end
+        concat("#{node.kind} ", target, " = ", expression(node.value, ::Parfe::Formatter::RESCUE))
+      when ::Parfe::AST::InstanceVariableDeclarationNode
+        concat("#{node.kind} #{node.name} :: ", declared_type_doc(node.name, node.type))
+      when ::Parfe::AST::ModelNode
+        concat("model #{node.name} :: ", type_doc(node.type, false))
+      when ::Parfe::AST::ModelValueNode
+        text("model #{node.name} = #{node.variable}")
+      when ::Parfe::AST::MeasureNode
+        let parameters = node.parameters.map { |parameter| concat("#{parameter.name} :: ", declared_type_doc(parameter.name, parameter.type)) }
+        let rules = node.rules
+        if rules
+          let listed = parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")")
+          let header =
+            if rules.fetch(0).value
+              concat("least function #{node.name}", listed, " → ", type_doc(node.return_type, false))
+            else
+              concat("least predicate #{node.name}", listed)
+            end
+          let rules_doc = lines_doc(rules, node.location.end_pos) do |rule|
+            unless rule.is_a?(::Parfe::AST::RuleNode)
+              raise "a rule of a least predicate or function is a RuleNode"
+            end
+            rule_doc(rule)
+          end
+          return concat(header, nest(hardline, rules_doc))
+        end
+        let header = concat(
+          "measure #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"), " → ",
+          type_doc(node.return_type, false), " ≜"
+        )
+        let body = node.body
+        unless body
+          raise "a measure without rules has a body"
+        end
+        var measure_doc = group(header, nest(line, spec_doc(body, ::Parfe::Formatter::SPEC_QUANTIFIER)))
+        let decreasing = node.decreases
+        if decreasing
+          measure_doc = concat(measure_doc, nest(hardline, clause_doc(decreasing, 0)))
+        end
+        measure_doc
+      when ::Parfe::AST::ConstantDeclarationNode
+        concat("#{node.name} :: ", type_doc(node.type, false))
+      when ::Parfe::AST::CallNode
+        call_doc(node, min)
+      when ::Parfe::AST::SplatNode
+        concat("*", expression(node.expression, ::Parfe::Formatter::ASSIGNMENT))
+      when ::Parfe::AST::YieldNode
+        node.arguments.empty? ? text("yield") : concat("yield", arguments_doc(node.arguments, node.location.end_pos))
+      when ::Parfe::AST::SuperNode
+        concat("super", super_arguments_doc(node), node.block.is_a?(::Parfe::AST::BlockNode) ? block_doc(node.block) : text(""))
+      when ::Parfe::AST::NewNode
+        new_doc(node)
+      when ::Parfe::AST::AnnotationNode
+        let doc = concat(expression(node.expression, ::Parfe::Formatter::TERNARY), " :: ", type_doc(node.type, false))
+        parenthesize(doc, ::Parfe::Formatter::ANNOTATION, min)
+      when ::Parfe::AST::AndNode
+        let left = expression(node.left, ::Parfe::Formatter::AND)
+        binary_doc(left, "&&", expression(node.right, ::Parfe::Formatter::AND + 1), ::Parfe::Formatter::AND, min)
+      when ::Parfe::AST::OrNode
+        let left = expression(node.left, ::Parfe::Formatter::OR)
+        binary_doc(left, "||", expression(node.right, ::Parfe::Formatter::OR + 1), ::Parfe::Formatter::OR, min)
+      when ::Parfe::AST::ParenthesesNode
+        let body = node.body
+        if body.nil?
+          text("()")
+        else
+          concat("(", join(body.body.map { |statement| statement_doc(statement) }, "; "), ")")
+        end
+      when ::Parfe::AST::IfNode
+        if_expression(node, min)
+      when ::Parfe::AST::UnlessNode
+        unless_doc(node)
+      when ::Parfe::AST::WhileNode
+        loop_doc("while", node)
+      when ::Parfe::AST::UntilNode
+        loop_doc("until", node)
+      when ::Parfe::AST::CaseNode
+        case_doc(node)
+      when ::Parfe::AST::BeginNode
+        begin_doc(text("begin"), node, node.location.end_pos, node.location.start_line)
+      when ::Parfe::AST::ReturnNode, ::Parfe::AST::BreakNode, ::Parfe::AST::NextNode
+        let keyword =
+          case node
+          when ::Parfe::AST::ReturnNode then "return"
+          when ::Parfe::AST::BreakNode then "break"
+          else "next"
+          end
+        let doc = node.value ? concat(keyword, " ", expression(node.value, ::Parfe::Formatter::ANNOTATION)) : text(keyword)
+        parenthesize(doc, ::Parfe::Formatter::STATEMENT, min)
+      when ::Parfe::AST::RescueModifierNode
+        let doc = concat(expression(node.expression, ::Parfe::Formatter::ANNOTATION), " rescue ", condition(node.rescue_expression))
+        parenthesize(doc, ::Parfe::Formatter::RESCUE, min)
+      when ::Parfe::AST::RactorNode
+        let variables = node.variables.map { |variable| variable.name.to_s }.join(", ")
+        concat("ractor [", variables, "]", block_body_doc(node.body, node.location, true, concat))
+      when ::Parfe::AST::InvariantNode
+        clause_doc(node, 0)
+      when ::Parfe::AST::ConstraintNode
+        concat("constraint ", spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+      when ::Parfe::AST::AssertNode
+        proved_doc("assert ", node)
+      when ::Parfe::AST::LemmaNode
+        lemma_doc(node)
+      when ::Parfe::AST::CheckNode
+        concat("check! ", spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+      else
+        declaration_doc(node)
+      end
+    end
+
+    private def interpolated_part(part :: AST::node) → Doc::doc
+      decreases part, 0
+      modifies self
+      case part
+      when ::Parfe::AST::StringNode
+        text(part.value.inspect[1..-2] || "")
+      when ::Parfe::AST::EmbeddedStatementsNode
+        let statements = part.statements
+        let body = statements ? join(statements.body.map { |statement| expression(statement, ::Parfe::Formatter::STATEMENT) }, "; ") : text("")
+        concat("\#{", body, "}")
+      else
+        raise new ::ArgumentError("unexpected part: #{part.class}")
+      end
+    end
+
+    # `<<~EOS`, or `<<~'EOS'` without escapes and interpolation, with the parts of the body
+    private def heredoc_doc(opening :: view String, parts :: frozen Array⟨AST::node⟩) → Doc::doc
+      decreases parts, 0
+      modifies self
+      let raw = opening.include?("'")
+      let body = "".dup
+      parts.each do |part|
+        case part
+        when ::Parfe::AST::StringNode
+          body << heredoc_text(part, raw)
+        when ::Parfe::AST::EmbeddedStatementsNode
+          body << new ::Parfe::Formatter::Doc::Renderer(::Float::INFINITY).render(interpolated_part(part))
+        else
+          raise new ::ArgumentError("unexpected part: #{part.class}")
+        end
+      end
+      heredoc_body_doc(opening, body)
+    end
+
+    # The characters of a string of a heredoc, with the escapes of a string where it is not `raw`
+    private pure def heredoc_text(part :: AST::StringNode, raw :: bool) → fresh String
+      raw ? part.value.dup : heredoc_escape(part.value)
+    end
+
+    # The heredoc of `opening` with the lines of the body. A line that would be read as indentation or as the end of
+    # the body starts with an escape.
+    private pure def heredoc_body_doc(opening :: view String, body :: view String) → Doc::doc
+      let found = opening.match(/[A-Za-z_][A-Za-z0-9_]*/)
+      let identifier = (found && found[0]) || ""
+      let raw = opening.include?("'")
+      var lines = body.split("\n", -1)
+      if lines.last == ""
+        lines.pop
+      end
+      unless raw
+        lines = lines.map { |line| line.strip == identifier ? "\\u{#{line[0]&.ord&.to_s(16)}}#{line[1..]}" : line }
+        let written = lines.reject { |line| line.match?(/\A[ \t]*\z/) }
+        if !written.empty? && written.all? { |line| line.start_with?(" ") }
+          let index = lines.index(written[0]) || 0
+          lines[index] = "\\s#{lines[index][1..]}"
+        end
+      end
+      ::Parfe::Formatter::Doc.heredoc(raw ? "<<~'#{identifier}'" : "<<~#{identifier}", identifier, lines)
+    end
+
+    # The characters of a line of a heredoc, with the escapes of a string, but `"`
+    private pure def heredoc_escape(value :: view String) → fresh String
+      value.split("\n", -1).map do |segment|
+        (segment.inspect[1..-2] || "").gsub(/\\(.)/m) { |escape| escape == "\\\"" ? "\"" : escape }
+      end.join("\n")
+    end
+
+    # `/source/options`, or `%r{source}options` when the source has `/`
+    private def regexp_doc(parts :: frozen Array⟨AST::node⟩, options :: view String) → Doc::doc
+      decreases parts, 0
+      modifies self
+      let slash = parts.any? { |part| part.is_a?(::Parfe::AST::StringNode) && part.value.match?(%r{(?<!\\)/}) }
+      let opening, closing = slash ? ["%r{", "}"] : ["/", "/"]
+      let body = parts.map do |part|
+        if part.is_a?(::Parfe::AST::StringNode)
+          text(part.value)
+        else
+          interpolated_part(part)
+        end
+      end
+      concat(opening, *body, closing, options)
+    end
+
+    # `/source/options` of a regular expression without interpolation, or `%r{source}options` when the source has `/`
+    private pure def plain_regexp_doc(source :: view String, options :: view String) → Doc::doc
+      let opening, closing = source.match?(%r{(?<!\\)/}) ? ["%r{", "}"] : ["/", "/"]
+      concat(opening, text(source), closing, options)
+    end
+
+    # `:name`, or `:"a b"` of a symbol that is not a name
+    private pure def symbol_doc(value :: Symbol) → Doc::doc
+      let plain = value.inspect
+      plain.match?(::Parfe::Formatter::PLAIN_SYMBOL) ? text(plain) : text(":#{value.to_s.inspect}")
+    end
+
+    # `a: 1`, `"a b": 1`, `"a" => 1`, `**h`
+    private def assoc_doc(node :: AST::node) → Doc::doc
+      decreases node, 0
+      modifies self
+      case node
+      when ::Parfe::AST::AssocSplatNode
+        concat("**", expression(node.value, ::Parfe::Formatter::ASSIGNMENT))
+      when ::Parfe::AST::AssocNode
+        let value = expression(node.value, ::Parfe::Formatter::ANNOTATION)
+        let key = node.key
+        case key
+        when ::Parfe::AST::SymbolNode
+          let name = key.value.to_s
+          if name.match?(/\A[A-Za-z_][A-Za-z0-9_]*[?!]?\z/)
+            concat(name, ": ", value)
+          else
+            concat(name.inspect, ": ", value)
+          end
+        when ::Parfe::AST::InterpolatedSymbolNode
+          concat("\"", *key.parts.map { |part| interpolated_part(part) }, "\": ", value)
+        else
+          concat(expression(key, ::Parfe::Formatter::ASSIGNMENT), " => ", value)
+        end
+      else
+        raise new ::ArgumentError("unexpected element: #{node.class}")
+      end
+    end
+
+    private def assignment(target :: Doc::doc, operator :: view String, value :: AST::node, min :: Integer) → Doc::doc
+      decreases value, 4
+      modifies self
+      let doc = concat(target, " #{operator} ", expression(value, ::Parfe::Formatter::RESCUE))
+      parenthesize(doc, ::Parfe::Formatter::ASSIGNMENT, min)
+    end
+
+    # `left op right` of the documents of the operands
+    private pure def binary_doc(left :: Doc::doc, operator :: view String, right :: Doc::doc, precedence :: Integer, min :: Integer) → Doc::doc
+      parenthesize(concat(left, " #{operator} ", right), precedence, min)
+    end
+
+    private def target_doc(node :: AST::node) → Doc::doc
+      decreases node, 0
+      modifies self
+      case node
+      when ::Parfe::AST::LocalVariableTargetNode, ::Parfe::AST::InstanceVariableTargetNode, ::Parfe::AST::RequiredParameterNode
+        text(node.name.to_s)
+      when ::Parfe::AST::CallTargetNode
+        concat(expression(node.receiver, ::Parfe::Formatter::PRIMARY), node.safe_navigation ? "&." : ".", node.name.to_s)
+      when ::Parfe::AST::IndexTargetNode
+        concat(expression(node.receiver, ::Parfe::Formatter::PRIMARY), "[", join(node.arguments.map { |argument| argument_doc(argument) }, ", "), "]")
+      when ::Parfe::AST::MultiTargetNode
+        let rest = node.rest
+        concat("(", targets_doc(target_docs(node.lefts), rest ? target_doc(rest) : nil, target_docs(node.rights)), ")")
+      else
+        raise new ::ArgumentError("unexpected target: #{node.class}")
+      end
+    end
+
+    private def target_docs(targets :: frozen Array⟨AST::target⟩) → fresh Array⟨Doc::doc⟩
+      decreases targets, 0
+      modifies self
+      targets.map { |target| target_doc(target) }
+    end
+
+    # `a, *b, c` of the targets before the rest, the rest, and the targets after it
+    private pure def targets_doc(lefts :: view Array⟨Doc::doc⟩, rest :: Doc::doc?, rights :: view Array⟨Doc::doc⟩) → Doc::doc
+      join(lefts + (rest ? [concat("*", rest)] : [] :: frozen Array⟨Doc::doc⟩) + rights, ", ")
+    end
+
+    private def call_doc(node :: AST::CallNode, min :: Integer) → Doc::doc
+      decreases node, 1
+      modifies self
+      let receiver = node.receiver
+      let name = node.name
+      let arguments = node.arguments
+      let plain = node.block.nil? && node.type_arguments.empty? && !node.safe_navigation
+
+      if receiver && plain && arguments.size == 1 && ::Parfe::Formatter::BINARY_PRECEDENCE.key?(name)
+        let precedence = ::Parfe::Formatter::BINARY_PRECEDENCE[name] || 0
+        if name == :**
+          # Right associative, and `2 ** -1` needs no parentheses
+          let doc = concat(expression(receiver, precedence + 1), " ** ", expression(arguments[0], ::Parfe::Formatter::UNARY_MINUS))
+          return parenthesize(doc, precedence, min)
+        end
+        let left = expression(receiver, precedence)
+        return binary_doc(left, name.to_s, expression(arguments.fetch(0), precedence + 1), precedence, min)
+      end
+
+      let operator = ::Parfe::Formatter::UNARY_OPERATORS[name]
+      if receiver && plain && arguments.empty? && operator
+        let precedence = name == :-@ ? ::Parfe::Formatter::UNARY_MINUS : ::Parfe::Formatter::UNARY
+        var operand = expression(receiver, precedence)
+        # `-(2)` is not the literal `-2`, and `-(-x)` is not `--x`
+        if name == :-@ && (receiver.is_a?(::Parfe::AST::IntegerNode) || receiver.is_a?(::Parfe::AST::FloatNode) || (receiver.is_a?(::Parfe::AST::CallNode) && receiver.name == :-@))
+          operand = concat("(", operand, ")")
+        end
+        return parenthesize(concat(operator, operand), precedence, min)
+      end
+
+      if receiver && plain && name == :[]
+        return concat(expression(receiver, ::Parfe::Formatter::PRIMARY), "[", join(arguments.map { |argument| argument_doc(argument) }, ", "), "]")
+      end
+
+      if receiver && plain && name == :[]= && arguments.size >= 2
+        let receiver_doc = expression(receiver, ::Parfe::Formatter::PRIMARY)
+        let index = new Array⟨Doc::doc⟩()
+        arguments.each_with_index do |argument, position|
+          if position < arguments.size - 1
+            index << argument_doc(argument)
+          end
+        end
+        return assignment(concat(receiver_doc, "[", join(index, ", "), "]"), "=", arguments.fetch(arguments.size - 1), min)
+      end
+
+      if receiver && plain && arguments.size == 1 && name.match?(/\A[A-Za-z_][A-Za-z0-9_]*=\z/)
+        let target = concat(expression(receiver, ::Parfe::Formatter::PRIMARY), node.safe_navigation ? "&." : ".", name.to_s.chomp("="))
+        return assignment(target, "=", arguments[0], min)
+      end
+
+      let parts = new Array⟨Doc::doc⟩()
+      if receiver
+        parts << expression(receiver, ::Parfe::Formatter::PRIMARY)
+        parts << text(node.safe_navigation ? "&." : ".")
+      end
+      parts << text(name.to_s)
+      unless node.type_arguments.empty?
+        parts << concat("⟨", join(node.type_arguments.map { |ty| type_doc(ty, false) }, ", "), "⟩")
+      end
+
+      let block = node.block
+      if !arguments.empty? || block.is_a?(::Parfe::AST::BlockArgumentNode)
+        parts << call_arguments_doc(node, arguments_limit(node))
+      elsif receiver.nil? && (name.match?(/\A[A-Z]/) || node.location.end_pos > node.name_location.end_pos)
+        # `foo()` is not the variable `foo`, and `Integer()` is not the constant
+        parts << text("()")
+      end
+      if block.is_a?(::Parfe::AST::BlockNode)
+        parts << block_doc(block)
+      end
+      concat(*parts)
+    end
+
+    private def super_arguments_doc(node :: AST::SuperNode) → Doc::doc
+      decreases node, 1
+      modifies self
+      node.arguments.empty? && !node.block.is_a?(::Parfe::AST::BlockArgumentNode) ? text("()") : call_arguments_doc(node, arguments_limit(node))
+    end
+
+    private def new_doc(node :: AST::NewNode) → Doc::doc
+      decreases node, 1
+      modifies self
+      let parts = [text("new "), type_doc(node.type, false)].dup
+      let block = node.block
+      if !node.arguments.empty? || block.is_a?(::Parfe::AST::BlockArgumentNode)
+        parts << call_arguments_doc(node, arguments_limit(node))
+      end
+      if block.is_a?(::Parfe::AST::BlockNode)
+        parts << block_doc(block)
+      end
+      concat(*parts)
+    end
+
+    private def block_doc(block :: AST::BlockNode) → Doc::doc
+      decreases block, 0
+      modifies self
+      let parameters = block.parameters ? concat(" |", parameters_doc(block.parameters, :block), "|") : concat
+      block_body_doc(block.body, block.location, true, parameters)
+    end
+
+    # ` { body }` when it fits, and ` do ... end` otherwise. Without `do_allowed`, the body is always in `{ }`.
+    private def block_body_doc(body :: AST::BeginNode | AST::StatementsNode, location :: Location, do_allowed :: bool, parameters :: Doc::doc) → Doc::doc
+      decreases body, 2
+      modifies self
+      let limit = location.end_pos
+      if body.is_a?(::Parfe::AST::BeginNode)
+        return begin_doc(concat(" do", parameters), body, limit, location.start_line)
+      end
+      let comment = header_comment(location.start_line, first_position(body, limit))
+      let statements = statements_doc(body, limit)
+      if empty?(statements) && empty?(comment)
+        return empty?(parameters) ? text(" {}") : concat(" {", parameters, " }")
+      end
+      let body_doc = empty?(statements) ? statements : nest(hardline, statements)
+      let broken =
+        if do_allowed && @brace_only == 0
+          concat(" do", parameters, comment, body_doc, hardline, "end")
+        else
+          concat(" {", parameters, comment, body_doc, hardline, "}")
+        end
+      unless empty?(comment)
+        return broken
+      end
+      choice(concat(" {", parameters, " ", statements, " }"), broken)
+    end
+
+    private def if_expression(node :: AST::IfNode, min :: Integer) → Doc::doc
+      decreases node, 2
+      modifies self
+      let subsequent = node.subsequent
+      if min <= ::Parfe::Formatter::TERNARY && subsequent.is_a?(::Parfe::AST::ElseNode) &&
+          node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
+        let then_node = node.statements.body[0]
+        let else_node = subsequent.statements.body[0]
+        let ternary = concat(
+          expression(node.predicate, ::Parfe::Formatter::RANGE), " ? ",
+          expression(then_node, ::Parfe::Formatter::ASSIGNMENT), " : ",
+          expression(else_node, ::Parfe::Formatter::ASSIGNMENT)
+        )
+        return choice(parenthesize(ternary, ::Parfe::Formatter::TERNARY, min), if_doc(node))
+      end
+      if_doc(node)
+    end
+
+    private def if_doc(node :: AST::IfNode) → Doc::doc
+      decreases node, 1
+      modifies self
+      let first_subsequent = node.subsequent
+      let first_limit = first_subsequent ? first_subsequent.location.start_pos : node.location.end_pos
+      let parts = [concat("if ", condition(node.predicate), header_comment(node.location.start_line, first_position(node.statements, first_limit)))].dup
+      if_branches(parts, node, node.location.end_pos)
+      parts << hardline
+      parts << text("end")
+      concat(*parts)
+    end
+
+    # The body of `if` or `elsif`, and the branches after it, `elsif` and `else`, before `end` at `end_pos`
+    private def if_branches(parts :: Array⟨Doc::doc⟩, node :: AST::IfNode, end_pos :: Integer) → void
+      decreases node, 0
+      modifies self, parts
+      let subsequent = node.subsequent
+      append_body(parts, node.statements, subsequent ? subsequent.location.start_pos : end_pos)
+      case subsequent
+      when ::Parfe::AST::IfNode
+        parts << hardline
+        let following = subsequent.subsequent
+        let elsif_limit = following ? following.location.start_pos : end_pos
+        parts << concat("elsif ", condition(subsequent.predicate), header_comment(subsequent.location.start_line, first_position(subsequent.statements, elsif_limit)))
+        if_branches(parts, subsequent, end_pos)
+      when ::Parfe::AST::ElseNode
+        append_clause(parts, "else", subsequent, end_pos)
+      end
+    end
+
+    private def append_body(parts :: Array⟨Doc::doc⟩, statements :: AST::StatementsNode, limit :: Integer) → void
+      decreases statements, 1
+      modifies self, parts
+      let body = statements_doc(statements, limit)
+      unless empty?(body)
+        parts << nest(hardline, body)
+      end
+    end
+
+    # `else` or `ensure` on a new line, with the comment after it and the body
+    private def append_clause(parts :: Array⟨Doc::doc⟩, keyword :: view String, clause :: AST::ElseNode | AST::EnsureNode, limit :: Integer) → void
+      decreases clause, 0
+      modifies self, parts
+      parts << hardline
+      parts << concat(keyword, header_comment(clause.location.start_line, first_position(clause.statements, limit)))
+      append_body(parts, clause.statements, limit)
+    end
+
+    private def unless_doc(node :: AST::UnlessNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let else_clause = node.else_clause
+      let first_limit = else_clause ? else_clause.location.start_pos : node.location.end_pos
+      let parts = [concat("unless ", condition(node.predicate), header_comment(node.location.start_line, first_position(node.statements, first_limit)))].dup
+      append_body(parts, node.statements, else_clause ? else_clause.location.start_pos : node.location.end_pos)
+      if else_clause
+        append_clause(parts, "else", else_clause, node.location.end_pos)
+      end
+      parts << hardline
+      parts << text("end")
+      concat(*parts)
+    end
+
+    private def loop_doc(keyword :: view String, node :: AST::UntilNode | AST::WhileNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      @brace_only += 1
+      let condition_doc = condition(node.predicate)
+      @brace_only -= 1
+      let first = node.contract[0]
+      let first_pos = first ? first.location.start_pos : first_position(node.statements, node.location.end_pos)
+      let comment = header_comment(node.location.start_line, first_pos)
+      let limit = node.location.end_pos
+      let width = clause_width(node.contract)
+      let items = new Array⟨[Doc::doc, bool]⟩()
+      let contract_end = contract_lines(items, node.contract, width, nil, limit)
+      let body_end = contract_lines(items, node.statements.body, width, contract_end, limit)
+      body_with_end(concat(keyword, " ", condition_doc, comment), lines_end(items, limit, body_end))
+    end
+
+    private def case_doc(node :: AST::CaseNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let first = node.conditions[0]
+      var comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
+      let subject = node.predicate
+      let parts = [concat(subject ? concat("case ", condition(subject)) : text("case"), comment)].dup
+      node.conditions.each_with_index do |clause, index|
+        let following = node.conditions[index + 1] || node.else_clause
+        let limit = following ? following.location.start_pos : node.location.end_pos
+        let conditions = join(clause.conditions.map { |condition| argument_doc(condition) }, ", ")
+        comment = header_comment(clause.location.start_line, first_position(clause.statements, limit))
+        let body = statements_doc(clause.statements, limit)
+        parts << hardline
+        if empty?(body)
+          parts << concat("when ", conditions, comment)
+        elsif empty?(comment)
+          parts << choice(concat("when ", conditions, " then ", body), concat("when ", conditions, nest(hardline, body)))
+        else
+          parts << concat("when ", conditions, comment, nest(hardline, body))
+        end
+      end
+      if node.else_clause
+        append_clause(parts, "else", node.else_clause, node.location.end_pos)
+      end
+      parts << hardline
+      parts << text("end")
+      concat(*parts)
+    end
+
+    # `header` and the body of `begin`, with `rescue`, `else`, and `ensure`, and `end`
+    private def begin_doc(header :: Doc::doc, node :: AST::BeginNode, limit :: Integer, start_line :: Integer) → Doc::doc
+      decreases node, 1
+      modifies self
+      let statements_limit = begin_statements_limit(node, limit)
+      let comment = header_comment(start_line, first_position(node.statements, statements_limit))
+      let items = new Array⟨[Doc::doc, bool]⟩()
+      let last_line = contract_lines(items, node.statements.body, 0, nil, statements_limit)
+      body_with_clauses(concat(header, comment), lines_end(items, statements_limit, last_line), node, limit)
+    end
+
+    # Where the statements of `begin` end: before its first clause, or at `limit`
+    private pure def begin_statements_limit(node :: AST::BeginNode, limit :: Integer) → Integer
+      let first_clause = node.rescue_clauses[0]
+      let else_clause = node.else_clause
+      let ensure_clause = node.ensure_clause
+      if first_clause
+        first_clause.location.start_pos
+      elsif else_clause
+        else_clause.location.start_pos
+      elsif ensure_clause
+        ensure_clause.location.start_pos
+      else
+        limit
+      end
+    end
+
+    # `header`, the lines of the body of `begin`, its clauses `rescue`, `else`, and `ensure`, and `end`
+    private def body_with_clauses(header :: Doc::doc, body :: Doc::doc, node :: AST::BeginNode, limit :: Integer) → Doc::doc
+      decreases node, 0
+      modifies self
+      let parts = [header].dup
+      unless empty?(body)
+        parts << nest(hardline, body)
+      end
+
+      node.rescue_clauses.each_with_index do |clause, index|
+        let following = node.rescue_clauses[index + 1] || node.else_clause || node.ensure_clause
+        let clause_limit = following ? following.location.start_pos : limit
+        let head = [text("rescue")].dup
+        unless clause.exceptions.empty?
+          head << text(" ")
+          head << join(clause.exceptions.map { |exception| argument_doc(exception) }, ", ")
+        end
+        if clause.reference
+          head << text(" => #{clause.reference.name}")
+        end
+        head << header_comment(clause.location.start_line, first_position(clause.statements, clause_limit))
+        parts << hardline
+        parts << concat(*head)
+        append_body(parts, clause.statements, clause_limit)
+      end
+      if node.else_clause
+        append_clause(parts, "else", node.else_clause, node.ensure_clause ? node.ensure_clause.location.start_pos : limit)
+      end
+      if node.ensure_clause
+        append_clause(parts, "ensure", node.ensure_clause, limit)
+      end
+      parts << hardline
+      parts << text("end")
+      concat(*parts)
+    end
+
+    # --- Declarations
+
+    private def declaration_doc(node :: AST::node) → Doc::doc
+      decreases node, 1
+      modifies self
+      case node
+      when ::Parfe::AST::DefNode
+        def_doc(node)
+      when ::Parfe::AST::ClassNode
+        let superclass = node.superclass ? concat(" < ", type_doc(node.superclass, false)) : text("")
+        let header = concat(visibility_doc(node.visibility), node.unchecked ? "unchecked class " : "class ", node.name.to_s, type_parameters_doc(node.type_parameters), superclass)
+        declaration_body(header, node.body, node)
+      when ::Parfe::AST::ModuleNode
+        let header = concat(visibility_doc(node.visibility), "module ", node.name.to_s, type_parameters_doc(node.type_parameters))
+        declaration_body(header, node.body, node)
+      when ::Parfe::AST::InterfaceNode
+        let header = concat(visibility_doc(node.visibility), "interface ", node.name.to_s, type_parameters_doc(node.type_parameters))
+        declaration_body(header, node.body, node)
+      when ::Parfe::AST::DataNode
+        data_doc(node)
+      when ::Parfe::AST::TypeAliasNode
+        let header = concat(visibility_doc(node.visibility), "type ", node.name.to_s, type_parameters_doc(node.type_parameters), " =")
+        let aliased = node.type
+        if aliased.is_a?(::Parfe::AST::Types::Union)
+          # A long union has a member in each line
+          group(header, nest(line, join(union_member_docs(aliased), concat(line, "| "))))
+        else
+          concat(header, " ", type_doc(aliased, false))
+        end
+      when ::Parfe::AST::ImportNode
+        let imported = node.names.map do |name|
+          name.alias_name ? text("#{name.name} as #{name.alias_name}") : text(name.name.to_s)
+        end
+        let names = imported.size == 1 ? imported[0] : concat("{", join(imported, ", "), "}")
+        concat("import ", expression(node.namespace, ::Parfe::Formatter::PRIMARY), "::", names)
+      when ::Parfe::AST::ImplementsNode
+        concat("implements ", type_doc(node.type, false))
+      when ::Parfe::AST::MixNode
+        let keyword =
+          case node.kind
+          when :append then "mix append: "
+          when :prepend then "mix prepend: "
+          else "mix "
+          end
+        concat(keyword, type_doc(node.type, false))
+      when ::Parfe::AST::SelfTypeNode
+        concat("self :: ", type_doc(node.type, false))
+      when ::Parfe::AST::ExternNode
+        let header = node.feature ? concat("extern ", node.feature.inspect) : text("extern")
+        let body = node.statements.body
+        # `extern class Array⟨T⟩ ... end` stays a prefix of the declaration
+        if body.size == 1 && body[0].location.end_pos == node.location.end_pos
+          concat(header, " ", statement_doc(body[0]))
+        else
+          declaration_body(header, node.statements, node)
+        end
+      else
+        raise new ::ArgumentError("unexpected node: #{node.class}")
+      end
+    end
+
+    # --- Contracts
+
+    private pure def clause?(node :: AST::node) → bool
+      node.is_a?(::Parfe::AST::RequiresNode) || node.is_a?(::Parfe::AST::EnsuresNode) || node.is_a?(::Parfe::AST::ModifiesNode) ||
+        node.is_a?(::Parfe::AST::RaisesNode) || node.is_a?(::Parfe::AST::DecreasesNode) || node.is_a?(::Parfe::AST::DivergesNode) ||
+        node.is_a?(::Parfe::AST::KeepsNode) || node.is_a?(::Parfe::AST::TakesNode) || node.is_a?(::Parfe::AST::CallsNode) ||
+        node.is_a?(::Parfe::AST::InvariantNode)
+    end
+
+    private pure def clause_keyword(node :: AST::node) → view String
+      case node
+      when ::Parfe::AST::RequiresNode then "requires"
+      when ::Parfe::AST::EnsuresNode then "ensures"
+      when ::Parfe::AST::ModifiesNode then "modifies"
+      when ::Parfe::AST::RaisesNode then "raises"
+      when ::Parfe::AST::DecreasesNode then "decreases"
+      when ::Parfe::AST::DivergesNode then "diverges"
+      else "invariant"
+      end
+    end
+
+    # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
+    # `blk keeps self` and `blk takes elements` begin with the name of the block, and `calls to_s of elements` with a
+    # name, and they are not padded.
+    private pure def clause_width(contract :: frozen Array⟨AST::node⟩) → Integer
+      let padded = contract.reject do |clause|
+        clause.is_a?(::Parfe::AST::KeepsNode) || clause.is_a?(::Parfe::AST::TakesNode) || clause.is_a?(::Parfe::AST::CallsNode)
+      end
+      padded.map { |clause| clause_keyword(clause).size }.max || 0
+    end
+
+    private def clause_doc(node :: AST::node, width :: Integer) → Doc::doc
+      decreases node, 0
+      modifies self
+      # `diverges` is a clause of one word
+      if node.is_a?(::Parfe::AST::DivergesNode)
+        return text("diverges")
+      end
+      if node.is_a?(::Parfe::AST::KeepsNode)
+        return concat("#{node.block} keeps ", join(node.targets.map { |target| spec_doc(target, ::Parfe::Formatter::SPEC_POSTFIX) }, ", "))
+      end
+      if node.is_a?(::Parfe::AST::TakesNode)
+        return concat("#{node.block} takes ", join(node.targets.map { |target| spec_doc(target, ::Parfe::Formatter::SPEC_QUANTIFIER) }, ", "))
+      end
+      if node.is_a?(::Parfe::AST::CallsNode)
+        let ty = node.type
+        let target_node = node.target
+        let target =
+          if ty
+            type_doc(ty, false)
+          elsif target_node
+            spec_doc(target_node, ::Parfe::Formatter::SPEC_QUANTIFIER)
+          else
+            raise "`calls` is of a type or of a term"
+          end
+        let having = node.having ? text(" with #{node.having}") : text("")
+        return concat("calls #{node.names.join(", ")} of ", target, having)
+      end
+      let keyword = text(clause_keyword(node).ljust(width) + " ")
+      case node
+      when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode, ::Parfe::AST::InvariantNode
+        concat(keyword, spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+      when ::Parfe::AST::ModifiesNode
+        concat(keyword, join(node.targets.map { |target| spec_doc(target, ::Parfe::Formatter::SPEC_POSTFIX) }, ", "))
+      when ::Parfe::AST::RaisesNode
+        let types = join(node.types.map { |ty| type_doc(ty, false) }, ", ")
+        let formula = node.formula
+        let condition = node.condition
+        if formula
+          concat(keyword, types, " ensures ", spec_doc(formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+        elsif condition
+          concat(keyword, types, " when ", spec_doc(condition, ::Parfe::Formatter::SPEC_QUANTIFIER))
+        else
+          concat(keyword, types)
+        end
+      when ::Parfe::AST::DecreasesNode
+        if node.trusted
+          return concat(keyword, "trusted")
+        end
+        concat(keyword, join(node.terms.map { |term| spec_doc(term, ::Parfe::Formatter::SPEC_QUANTIFIER) }, ", "))
+      else
+        raise new ::ArgumentError("unexpected clause: #{node.class}")
+      end
+    end
+
+    # --- Specifications
+
+    # A formula or a term, with parentheses where its precedence is lower than `min`
+    private def spec_doc(node :: AST::Spec::node, min :: Integer) → Doc::doc
+      decreases node, 1
+      modifies self
+      case node
+      when ::Parfe::AST::Spec::Quantifier
+        let binders = binders_doc(node.binders)
+        let doc = group(node.kind == :forall ? "∀ " : "∃ ", binders, ".", nest(line, spec_doc(node.body, ::Parfe::Formatter::SPEC_QUANTIFIER)))
+        parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Parfe::AST::Spec::Sum
+        let binders = binders_doc(node.binders)
+        let doc = group("Σ ", binders, ".", nest(line, spec_doc(node.body, ::Parfe::Formatter::SPEC_QUANTIFIER)))
+        parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Parfe::AST::Spec::If
+        let doc = group(
+          "if ", spec_doc(node.condition, ::Parfe::Formatter::SPEC_QUANTIFIER),
+          nest(line, "then ", spec_doc(node.then_branch, ::Parfe::Formatter::SPEC_QUANTIFIER)),
+          nest(line, "else ", spec_doc(node.else_branch, ::Parfe::Formatter::SPEC_QUANTIFIER))
+        )
+        parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Parfe::AST::Spec::Let
+        let doc = group(
+          "let #{node.name} = ", spec_doc(node.value, ::Parfe::Formatter::SPEC_SUM), " in",
+          nest(line, spec_doc(node.body, ::Parfe::Formatter::SPEC_QUANTIFIER))
+        )
+        parenthesize(doc, ::Parfe::Formatter::SPEC_QUANTIFIER, min)
+      when ::Parfe::AST::Spec::Binary
+        spec_binary_doc(node, min)
+      when ::Parfe::AST::Spec::Unary
+        if node.operator == :-
+          parenthesize(concat("-", spec_doc(node.operand, ::Parfe::Formatter::SPEC_NEGATE)), ::Parfe::Formatter::SPEC_NEGATE, min)
+        else
+          # A comparison after `¬` is in parentheses, so that `¬(x = nil)` does not read as `(¬x) = nil`
+          let operand = node.operand
+          let operand_min = operand.is_a?(::Parfe::AST::Spec::Unary) ? ::Parfe::Formatter::SPEC_NOT : ::Parfe::Formatter::SPEC_POSTFIX
+          parenthesize(concat("¬", spec_doc(operand, operand_min)), ::Parfe::Formatter::SPEC_NOT, min)
+        end
+      when ::Parfe::AST::Spec::Comparison
+        let parts = new Array⟨Doc::doc⟩()
+        # A long chain, as the steps of `show s = t = u`, has a line for each step
+        let step = node.operands.size > 2 ? line : text(" ")
+        node.operands.each_with_index do |operand, index|
+          if index > 0
+            parts << text(" #{node.operators.fetch(index - 1)}")
+            parts << step
+          end
+          parts << spec_doc(operand, ::Parfe::Formatter::SPEC_SUM)
+        end
+        let chain = concat(*parts)
+        parenthesize(node.operands.size > 2 ? group(nest(chain)) : chain, ::Parfe::Formatter::SPEC_COMPARISON, min)
+      when ::Parfe::AST::Spec::Is
+        let doc = concat(spec_doc(node.subject, ::Parfe::Formatter::SPEC_SUM), " is ", type_doc(node.type, false))
+        parenthesize(doc, ::Parfe::Formatter::SPEC_COMPARISON, min)
+      when ::Parfe::AST::Spec::Call
+        spec_call_doc(node)
+      when ::Parfe::AST::Spec::Post
+        concat(spec_doc(node.subject, ::Parfe::Formatter::SPEC_POSTFIX), "′")
+      when ::Parfe::AST::Spec::Sequence
+        let elements = node.elements.map { |element| spec_doc(element, ::Parfe::Formatter::SPEC_SUM) }
+        concat("[", join(elements, ", "), "]")
+      when ::Parfe::AST::Spec::Map
+        let entries = node.entries.map do |entry|
+          concat(spec_doc(entry.key, ::Parfe::Formatter::SPEC_SUM), " => ", spec_doc(entry.value, ::Parfe::Formatter::SPEC_SUM))
+        end
+        concat("{", join(entries, ", "), "}")
+      when ::Parfe::AST::Spec::Set
+        let elements = node.elements.map { |element| spec_doc(element, ::Parfe::Formatter::SPEC_SUM) }
+        concat("{", join(elements, ", "), "}")
+      when ::Parfe::AST::Spec::Comprehension
+        let binder = node.binder
+        concat(
+          "[", spec_doc(node.body, ::Parfe::Formatter::SPEC_SUM), " | ", binder_name_doc(binder), " ∈ ",
+          spec_doc(binder.domain, ::Parfe::Formatter::SPEC_SUM), "]"
+        )
+      when ::Parfe::AST::Spec::Data
+        let arguments = node.arguments.map { |argument| spec_doc(argument, ::Parfe::Formatter::SPEC_QUANTIFIER) }
+        concat(type_doc(node.type, false), list("(", arguments, ")"))
+      when ::Parfe::AST::Spec::RubyExpression
+        concat("⟦", expression(node.expression, ::Parfe::Formatter::STATEMENT), "⟧")
+      when ::Parfe::AST::Spec::Variable
+        text(node.name.to_s)
+      when ::Parfe::AST::Spec::InstanceVariable
+        let receiver = node.receiver
+        receiver ? text("#{receiver.name}.#{node.name}") : text(node.name.to_s)
+      when ::Parfe::AST::Spec::Literal
+        let value = node.value
+        case value
+        when ::Symbol
+          symbol_doc(value)
+        when ::String
+          text(value.inspect)
+        else
+          text(value.to_s)
+        end
+      when ::Parfe::AST::Spec::Nil then text("nil")
+      when ::Parfe::AST::Spec::Self then text("self")
+      when ::Parfe::AST::Spec::Result then text("result")
+      when ::Parfe::AST::Spec::EmptySet then text("∅")
+      else
+        raise new ::ArgumentError("unexpected node: #{node.class}")
+      end
+    end
+
+    # `x`, and `x :: Integer` of a binder with its type
+    private def binder_name_doc(binder :: AST::Spec::Binder) → Doc::doc
+      decreases binder, 0
+      modifies self
+      let ty = binder.type
+      ty ? concat(binder.name.to_s, " :: ", type_doc(ty, false)) : text(binder.name.to_s)
+    end
+
+    # `x ∈ s, i :: Integer ∈ 0...xs.size` of `∀`, `∃`, and `Σ`
+    private def binders_doc(binders :: frozen Array⟨AST::Spec::Binder⟩) → Doc::doc
+      decreases binders, 0
+      modifies self
+      join(binders.map { |binder| concat(binder_name_doc(binder), " ∈ ", spec_domain_doc(binder.domain)) }, ", ")
+    end
+
+    # `0...xs.size` or a set
+    private def spec_domain_doc(domain :: AST::Spec::node) → Doc::doc
+      decreases domain, 2
+      modifies self
+      if domain.is_a?(::Parfe::AST::Spec::Range)
+        let operator = domain.exclude_end ? "..." : ".."
+        concat(spec_doc(domain.left, ::Parfe::Formatter::SPEC_SUM), operator, spec_doc(domain.right, ::Parfe::Formatter::SPEC_SUM))
+      else
+        spec_doc(domain, ::Parfe::Formatter::SPEC_SUM)
+      end
+    end
+
+    # The logical operators break the line after them, and the operands of `∧` and `∨` are in one list
+    private def spec_binary_doc(node :: AST::Spec::Binary, min :: Integer) → Doc::doc
+      decreases node, 0
+      modifies self
+      let operator = node.operator
+      let arithmetic = ::Parfe::Formatter::SPEC_ARITHMETIC[operator]
+      if arithmetic
+        let doc = concat(spec_doc(node.left, arithmetic), " #{operator} ", spec_doc(node.right, arithmetic + 1))
+        return parenthesize(doc, arithmetic, min)
+      end
+
+      case operator
+      when :"∈", :"∉", :"⊆", :"⊑"
+        let doc = concat(spec_doc(node.left, ::Parfe::Formatter::SPEC_SUM), " #{operator} ", spec_doc(node.right, ::Parfe::Formatter::SPEC_SUM))
+        parenthesize(doc, ::Parfe::Formatter::SPEC_COMPARISON, min)
+      when :"⇔"
+        let operands = [spec_doc(node.left, ::Parfe::Formatter::SPEC_IMPLIES), spec_doc(node.right, ::Parfe::Formatter::SPEC_IMPLIES)].dup
+        parenthesize(logical_doc(operands, operator), ::Parfe::Formatter::SPEC_IFF, min)
+      when :"⇒"
+        # `a ⇒ b ⇒ c` is `a ⇒ (b ⇒ c)`
+        let operands = [spec_doc(node.left, ::Parfe::Formatter::SPEC_OR)].dup
+        implication_operands(operands, node.right)
+        parenthesize(logical_doc(operands, operator), ::Parfe::Formatter::SPEC_IMPLIES, min)
+      else
+        let precedence = operator == :"∧" ? ::Parfe::Formatter::SPEC_AND : ::Parfe::Formatter::SPEC_OR
+        let operands = [spec_doc(node.right, precedence + 1)].dup
+        logical_operands(operands, node.left, operator, precedence)
+        parenthesize(logical_doc(operands, operator), precedence, min)
+      end
+    end
+
+    # Appends the operands of `a ⇒ b ⇒ c`, which is `a ⇒ (b ⇒ c)`, from `node` on
+    private def implication_operands(operands :: Array⟨Doc::doc⟩, node :: AST::Spec::node) → void
+      decreases node, 2
+      modifies self, operands
+      if node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == :"⇒"
+        operands << spec_doc(node.left, ::Parfe::Formatter::SPEC_OR)
+        implication_operands(operands, node.right)
+      else
+        operands << spec_doc(node, ::Parfe::Formatter::SPEC_IMPLIES)
+      end
+    end
+
+    # Puts the operands of `a ∧ b ∧ c`, which is `(a ∧ b) ∧ c`, of `operator` before `operands`, from `node` on, from
+    # the last one
+    private def logical_operands(operands :: Array⟨Doc::doc⟩, node :: AST::Spec::node, operator :: Symbol, precedence :: Integer) → void
+      decreases node, 2
+      modifies self, operands
+      if node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == operator
+        operands.unshift(spec_doc(node.right, precedence + 1))
+        logical_operands(operands, node.left, operator, precedence)
+      else
+        operands.unshift(spec_doc(node, precedence))
+      end
+    end
+
+    # The operands after the first are indented when they break
+    private pure def logical_doc(operands :: view Array⟨Doc::doc⟩, operator :: Symbol) → Doc::doc
+      group(operands.fetch(0), nest(*operands.drop(1).map { |operand| concat(" #{operator}", line, operand) }))
+    end
+
+    private def spec_call_doc(node :: AST::Spec::Call) → Doc::doc
+      decreases node, 0
+      modifies self
+      let arguments = node.arguments.map { |argument| spec_doc(argument, ::Parfe::Formatter::SPEC_QUANTIFIER) }
+      let receiver = node.receiver
+      if receiver.nil?
+        return concat(node.name.to_s, list("(", arguments, ")"))
+      end
+      let receiver_doc = spec_doc(receiver, ::Parfe::Formatter::SPEC_POSTFIX)
+      if node.name == :[]
+        return concat(receiver_doc, "[", arguments.fetch(0), "]")
+      end
+      arguments.empty? ? concat(receiver_doc, ".", node.name.to_s) : concat(receiver_doc, ".", node.name.to_s, list("(", arguments, ")"))
+    end
+
+    private pure def visibility_doc(visibility :: :private | :protected | :public) → Doc::doc
+      visibility == :public ? text("") : text("#{visibility} ")
+    end
+
+    private def def_doc(node :: AST::DefNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let header = [visibility_doc(node.visibility)].dup
+      if node.modifier
+        header << text("#{node.modifier} ")
+      end
+      if node.final
+        header << text("final ")
+      end
+      if node.trusted
+        header << text("trusted ")
+      end
+      if node.pure
+        header << text("pure ")
+      end
+      header << text(node.singleton ? "def self." : "def ")
+      header << text(node.name.to_s)
+      header << type_parameters_doc(node.type_parameters)
+      let parameters = node.parameters
+      if parameters && !parameters_empty?(parameters)
+        header << parameters_doc(parameters, :def)
+      end
+      let return_type = node.return_type
+      if return_type
+        header << text(" → ")
+        header << type_doc(return_type, false)
+      end
+      var header_doc = group(*header)
+      let formula = node.formula
+      if formula
+        # A formula in its own line is further in than the body
+        header_doc = group(header_doc, " ≜", nest(nest(line, spec_doc(formula, ::Parfe::Formatter::SPEC_QUANTIFIER))))
+      end
+      # The parameters can break into lines, and a comment after the header is on its last line
+      let header_end = formula ? formula.location : return_type ? return_type.location : parameters ? parameters.location : nil
+      let header_line = header_end ? header_end.end_line : node.location.start_line
+
+      let contract = node.contract
+      let first = contract[0]
+      let body = node.body
+      case body
+      when nil
+        if first.nil?
+          return header_doc
+        end
+        header_doc = concat(header_doc, header_comment(header_line, first.location.start_pos))
+        let width = clause_width(contract)
+        concat(header_doc, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
+      when ::Parfe::AST::BeginNode
+        let limit = node.location.end_pos
+        let statements_limit = begin_statements_limit(body, limit)
+        header_doc = concat(header_doc, header_comment(header_line, first ? first.location.start_pos : first_position(body.statements, statements_limit)))
+        let width = clause_width(contract)
+        let items = new Array⟨[Doc::doc, bool]⟩()
+        let contract_end = contract_lines(items, contract, width, nil, statements_limit)
+        let body_end = contract_lines(items, body.statements.body, width, contract_end, statements_limit)
+        body_with_clauses(header_doc, lines_end(items, statements_limit, body_end), body, limit)
+      when ::Parfe::AST::StatementsNode
+        let limit = node.location.end_pos
+        let first_pos = first ? first.location.start_pos : first_position(body, limit)
+        header_doc = concat(header_doc, header_comment(header_line, first_pos))
+        let width = clause_width(contract)
+        let items = new Array⟨[Doc::doc, bool]⟩()
+        let contract_end = contract_lines(items, contract, width, nil, limit)
+        let body_end = contract_lines(items, body.body, width, contract_end, limit)
+        body_with_end(header_doc, lines_end(items, limit, body_end))
+      else
+        raise "the body of a method that is not read is not printed"
+      end
+    end
+
+    # A lemma with its clauses, and with its proof and `end` in an implementation
+    private def lemma_doc(node :: AST::LemmaNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let parameters = node.parameters.map do |parameter|
+        let ty = parameter.type
+        ty ? concat("#{parameter.name} :: ", declared_type_doc(parameter.name, ty)) : text(parameter.name.to_s)
+      end
+      let header = concat("lemma #{node.name}", parameters.empty? ? text("") : concat("(", join(parameters, ", "), ")"))
+      let contract = node.contract
+      let width = clause_width(contract)
+      let body = node.body
+      unless body
+        if contract.empty?
+          return header
+        end
+        return concat(header, nest(hardline, lines_doc(contract, node.location.end_pos) { |clause| clause_doc(clause, width) }))
+      end
+      unless body.is_a?(::Array)
+        raise "the proof of a lemma that is not read is not printed"
+      end
+      let limit = node.location.end_pos
+      let items = new Array⟨[Doc::doc, bool]⟩()
+      let contract_end = lines_into(items, contract, nil, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
+      let body_end = lines_into(items, body, contract_end, limit) { |member| clause?(member) ? clause_doc(member, width) : proof_doc(member) }
+      body_with_end(header, lines_end(items, limit, body_end))
+    end
+
+    # `| premises ⟹ means(n, t)` of a least predicate, and `| premises ⟹ means(n) = t` of a least function, which
+    # breaks its lines after the operators of the premises
+    private def rule_doc(node :: AST::RuleNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      var conclusion = spec_doc(node.conclusion, ::Parfe::Formatter::SPEC_QUANTIFIER)
+      let value = node.value
+      if value
+        conclusion = concat(spec_doc(node.conclusion, ::Parfe::Formatter::SPEC_SUM), " = ", spec_doc(value, ::Parfe::Formatter::SPEC_SUM))
+      end
+      let premises = node.premises
+      unless premises
+        return concat("| ", conclusion)
+      end
+      group(concat("| ", nest(concat(spec_doc(premises, ::Parfe::Formatter::SPEC_QUANTIFIER), " ⟹", line, conclusion))))
+    end
+
+    # A statement of the proof of a lemma
+    private def proof_doc(node :: AST::node) → Doc::doc
+      decreases node, 5
+      modifies self
+      if node.is_a?(::Parfe::AST::ProofIfNode)
+        return concat(proof_branches_doc(node, "if"), hardline, "end")
+      end
+      if node.is_a?(::Parfe::AST::ProofLetNode)
+        return concat("let #{node.name} = ", spec_doc(node.value, ::Parfe::Formatter::SPEC_SUM))
+      end
+      if node.is_a?(::Parfe::AST::ProofCaseNode)
+        return proof_case_doc(node)
+      end
+      if node.is_a?(::Parfe::AST::ShowNode)
+        return proved_doc("show ", node)
+      end
+      statement_doc(node)
+    end
+
+    # `assert φ` or `show φ`, with `by` and the lemma that shows it
+    private def proved_doc(keyword :: view String, node :: AST::AssertNode | AST::ShowNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let doc = concat(keyword, spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+      let lemma_use = node.lemma
+      # `by` is in the line where the formula ends, or begins the next line of a long one
+      lemma_use ? group(concat(doc, nest(concat(line, "by ", spec_doc(lemma_use, ::Parfe::Formatter::SPEC_QUANTIFIER))))) : doc
+    end
+
+    # `case s` with the statements of each `when`, before `end`
+    private def proof_case_doc(node :: AST::ProofCaseNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let first = node.clauses[0]
+      let comment = header_comment(node.location.start_line, first ? first.location.start_pos : node.location.end_pos)
+      let parts = [concat("case ", spec_doc(node.subject, ::Parfe::Formatter::SPEC_SUM), comment)].dup
+      node.clauses.each_with_index do |clause, index|
+        let following = node.clauses[index + 1]
+        parts << hardline
+        parts << proof_when_doc(clause, following ? following.location.start_pos : node.location.end_pos)
+      end
+      parts << hardline
+      parts << text("end")
+      concat(*parts)
+    end
+
+    # `when rest + [last]` with the statements after it, before `limit`
+    private def proof_when_doc(node :: AST::ProofWhenNode, limit :: Integer) → Doc::doc
+      decreases node, 0
+      modifies self
+      let first = node.body[0]
+      let comment = header_comment(node.location.start_line, first ? first.location.start_pos : limit)
+      let header = concat("when ", spec_doc(node.pattern, ::Parfe::Formatter::SPEC_SUM), comment)
+      let body = lines_doc(node.body, limit) { |statement| proof_doc(statement) }
+      empty?(body) ? header : concat(header, nest(hardline, body))
+    end
+
+    # `if φ` or `elsif φ` with the statements of its case, and those of the other cases, before `end`
+    private def proof_branches_doc(node :: AST::ProofIfNode, keyword :: view String) → Doc::doc
+      decreases node, 0
+      modifies self
+      let else_body = node.else_body
+      let then_limit = else_body.empty? ? node.location.end_pos : else_body[0].location.start_pos
+      let first_then = node.then_body[0]
+      let comment = header_comment(node.location.start_line, first_then ? first_then.location.start_pos : then_limit)
+      let parts = [concat("#{keyword} ", spec_doc(node.condition, ::Parfe::Formatter::SPEC_QUANTIFIER), comment)].dup
+      let then_doc = lines_doc(node.then_body, then_limit) { |statement| proof_doc(statement) }
+      unless empty?(then_doc)
+        parts << nest(hardline, then_doc)
+      end
+      let first = else_body[0]
+      if first.is_a?(::Parfe::AST::ProofIfNode) && else_body.size == 1 && first.location.text.start_with?("elsif")
+        parts << hardline
+        parts << proof_branches_doc(first, "elsif")
+      elsif first
+        parts << hardline
+        parts << text("else")
+        parts << nest(hardline, lines_doc(else_body, node.location.end_pos) { |statement| proof_doc(statement) })
+      end
+      concat(*parts)
+    end
+
+    private pure def parameters_empty?(node :: AST::ParametersNode) → bool
+      node.requireds.empty? && node.optionals.empty? && node.rest.nil? && node.keywords.empty? &&
+        node.keyword_rest.nil? && node.block.nil?
+    end
+
+    # The parameters of `kind` (`:def`, `:lambda`, or `:block`). Those of a method and of a lambda are in `( )`, which
+    # breaks into one parameter per line, with the comments between them.
+    private def parameters_doc(node :: AST::ParametersNode, kind :: :block | :def | :lambda) → Doc::doc
+      decreases node, 0
+      modifies self
+      let block = kind == :block
+      let parts = new Array⟨Doc::doc⟩()
+      var last = nil :: AST::node?
+      node.requireds.each { |parameter| last = parameter_part(parts, last, parameter, block) }
+      node.optionals.each { |parameter| last = parameter_part(parts, last, parameter, block) }
+      let rest = node.rest
+      if rest
+        last = parameter_part(parts, last, rest, block)
+      end
+      node.keywords.each { |parameter| last = parameter_part(parts, last, parameter, block) }
+      let keyword_rest = node.keyword_rest
+      if keyword_rest
+        last = parameter_part(parts, last, keyword_rest, block)
+      end
+      let block_parameter = node.block
+      if block_parameter
+        last = parameter_part(parts, last, block_parameter, block)
+      end
+
+      if block
+        join(parts, ", ")
+      elsif last
+        group("(", nest(softline, elements_end(parts, last, node.location.end_pos)), softline, ")")
+      else
+        text("()")
+      end
+    end
+
+    # Appends the parameter to `parts` after `previous`, and returns it. The parameters of a block are written without
+    # the comments between them.
+    private def parameter_part(parts :: Array⟨Doc::doc⟩, previous :: AST::node?, parameter :: AST::node, block :: bool) → AST::node
+      decreases parameter, 2
+      modifies self, parts
+      unless block
+        element_before(parts, previous, parameter)
+      end
+      parts << parameter_doc(parameter, block)
+      parameter
+    end
+
+    private def parameter_doc(parameter :: AST::node, block :: bool) → Doc::doc
+      decreases parameter, 1
+      modifies self
+      case parameter
+      when ::Parfe::AST::MultiTargetNode
+        target_doc(parameter)
+      when ::Parfe::AST::RequiredParameterNode
+        concat(parameter.name.to_s, refined_parameter_type_doc(parameter.name, parameter.type, block))
+      when ::Parfe::AST::OptionalParameterNode
+        concat(parameter.name.to_s, " = ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
+      when ::Parfe::AST::RestParameterNode
+        concat("*", parameter.name.to_s, parameter_type_doc(parameter.type, block))
+      when ::Parfe::AST::RequiredKeywordParameterNode
+        concat("#{parameter.name}:", refined_parameter_type_doc(parameter.name, parameter.type, block))
+      when ::Parfe::AST::OptionalKeywordParameterNode
+        concat("#{parameter.name}: ", default_value_doc(parameter.value, block), refined_parameter_type_doc(parameter.name, parameter.type, block))
+      when ::Parfe::AST::KeywordRestParameterNode
+        concat("**", parameter.name.to_s, parameter_type_doc(parameter.type, block))
+      when ::Parfe::AST::BlockParameterNode
+        let prefix = parameter.escaping ? "escaping " : ""
+        concat("#{prefix}&", parameter.name.to_s, parameter_type_doc(parameter.type, block))
+      else
+        raise new ::ArgumentError("unexpected parameter: #{parameter.class}")
+      end
+    end
+
+    private def parameter_type_doc(ty :: AST::Types::node?, block :: bool) → Doc::doc
+      decreases ty, 2
+      modifies self
+      ty ? concat(" :: ", type_doc(ty, block)) : text("")
+    end
+
+    # The type of the parameter `name` of a method or a lambda, whose refinement is `T where φ`
+    private def refined_parameter_type_doc(name :: Symbol, ty :: AST::Types::node?, block :: bool) → Doc::doc
+      decreases ty, 3
+      modifies self
+      ty && !block ? concat(" :: ", declared_type_doc(name, ty)) : parameter_type_doc(ty, block)
+    end
+
+    # A default value of a block parameter must not have `|`
+    private def default_value_doc(value :: AST::node, block :: bool) → Doc::doc
+      decreases value, 4
+      modifies self
+      expression(value, block ? ::Parfe::Formatter::BITAND : ::Parfe::Formatter::ASSIGNMENT)
+    end
+
+    private def data_doc(node :: AST::DataNode) → Doc::doc
+      decreases node, 0
+      modifies self
+      let fields = node_list("(", node.fields, ")", node.fields_location.end_pos) do |field|
+        unless field.is_a?(::Parfe::AST::DataFieldNode)
+          raise "a field of data is a DataFieldNode"
+        end
+        let default = field.value
+        let value = default ? concat(" = ", default_value_doc(default, false)) : text("")
+        concat(visibility_doc(field.visibility), field.name.to_s, value, " :: ", declared_type_doc(field.name, field.type))
+      end
+      var header = concat(visibility_doc(node.visibility), "data ", node.name.to_s, type_parameters_doc(node.type_parameters), fields)
+      header = concat(header, header_comment(node.fields_location.end_line, first_position(node.body, node.location.end_pos)))
+      let statements = statements_doc(node.body, node.location.end_pos)
+      let prefix = node.new_visibility == :private ? [text("private new")] : [] :: frozen Array⟨Doc::doc⟩
+      let inner = empty?(statements) ? prefix : prefix + [statements]
+      body_with_end(header, inner.empty? ? concat : join(inner, hardline))
+    end
+
+    private def type_parameters_doc(parameters :: frozen Array⟨AST::TypeParameterNode⟩) → Doc::doc
+      decreases parameters, 0
+      modifies self
+      if parameters.empty?
+        return text("")
+      end
+      let docs = parameters.map do |parameter|
+        let variance = parameter.variance ? "#{parameter.variance} " : ""
+        let bound = parameter.upper_bound ? concat(" < ", type_doc(parameter.upper_bound, false)) : text("")
+        concat(variance, parameter.name.to_s, bound)
+      end
+      concat("⟨", join(docs, ", "), "⟩")
+    end
+
+    # --- Types
+
+    # A function, a union, or a difference in a union needs parentheses
+    private def union_member_docs(ty :: AST::Types::Union) → fresh Array⟨Doc::doc⟩
+      decreases ty, 0
+      modifies self
+      ty.types.map do |member|
+        let doc = type_doc(member, false)
+        member.is_a?(::Parfe::AST::Types::Function) || member.is_a?(::Parfe::AST::Types::Union) || member.is_a?(::Parfe::AST::Types::Difference) ? concat("(", doc, ")") : doc
+      end
+    end
+
+    # A union and a function in a difference are in parentheses, and so is a difference that is taken away
+    private def difference_operand_doc(ty :: AST::Types::node, removed :: bool) → Doc::doc
+      decreases ty, 2
+      modifies self
+      let doc = type_doc(ty, false)
+      let grouped = ty.is_a?(::Parfe::AST::Types::Union) || ty.is_a?(::Parfe::AST::Types::Function) ||
+                (removed && ty.is_a?(::Parfe::AST::Types::Difference))
+      grouped ? concat("(", doc, ")") : doc
+    end
+
+    # The type of an instance variable or a field `name`, whose refinement is `T where φ`
+    private def declared_type_doc(name :: Symbol, ty :: AST::Types::node) → Doc::doc
+      decreases ty, 2
+      modifies self
+      if ty.is_a?(::Parfe::AST::Types::Refinement) && ty.name == name
+        return concat(type_doc(ty.type, false), " where ", spec_doc(ty.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
+      end
+      type_doc(ty, false)
+    end
+
+    # With `no_union`, a union needs parentheses, as in block parameters
+    private def type_doc(ty :: AST::Types::node, no_union :: bool) → Doc::doc
+      decreases ty, 1
+      modifies self
+      case ty
+      when ::Parfe::AST::Types::Name
+        let arguments = ty.arguments.empty? ? text("") : concat("⟨", join(ty.arguments.map { |argument| type_doc(argument, false) }, ", "), "⟩")
+        let ownership = ty.ownership ? "#{ty.ownership} " : ""
+        concat(ownership, ty.absolute ? "::" : "", ty.path.join("::"), arguments)
+      when ::Parfe::AST::Types::Optional
+        let inner = ty.type
+        var doc = type_doc(inner, false)
+        if inner.is_a?(::Parfe::AST::Types::Union) || inner.is_a?(::Parfe::AST::Types::Function) || inner.is_a?(::Parfe::AST::Types::Difference)
+          doc = concat("(", doc, ")")
+        end
+        concat(doc, "?")
+      when ::Parfe::AST::Types::Union
+        let doc = join(union_member_docs(ty), " | ")
+        no_union ? concat("(", doc, ")") : doc
+      when ::Parfe::AST::Types::Difference
+        concat(difference_operand_doc(ty.type, false), " ∖ ", difference_operand_doc(ty.removed, true))
+      when ::Parfe::AST::Types::Tuple
+        concat("[", join(ty.types.map { |member| type_doc(member, false) }, ", "), "]")
+      when ::Parfe::AST::Types::Record
+        let fields = ty.fields.map { |field| concat("#{field.name}: ", type_doc(field.type, false)) }
+        fields.empty? ? text("{}") : concat("{ ", join(fields, ", "), " }")
+      when ::Parfe::AST::Types::Refinement
+        concat("{ #{ty.name} :: ", type_doc(ty.type, false), " where ", spec_doc(ty.formula, ::Parfe::Formatter::SPEC_QUANTIFIER), " }")
+      when ::Parfe::AST::Types::Function
+        let self_type = ty.self_type ? concat(" [self: ", type_doc(ty.self_type, false), "]") : text("")
+        let raises_doc = ty.raises.empty? ? text("") : concat(" raises ", join(ty.raises.map { |exception| type_doc(exception, false) }, " | "))
+        concat(
+          "λ(", join(ty.parameters.map { |parameter| type_doc(parameter, false) }, ", "), ")", self_type, " → ",
+          type_doc(ty.return_type, no_union), raises_doc
+        )
+      when ::Parfe::AST::Types::Literal
+        let value = ty.value
+        value.is_a?(::Integer) ? text(value.to_s) : text(value.inspect)
+      when ::Parfe::AST::Types::Bool then text("bool")
+      when ::Parfe::AST::Types::Void then text("void")
+      when ::Parfe::AST::Types::Unknown then text("unknown")
+      when ::Parfe::AST::Types::Nil then text("nil")
+      when ::Parfe::AST::Types::Self then text("self")
+      when ::Parfe::AST::Types::Instance then text("instance")
+      else
+        raise new ::ArgumentError("unexpected type: #{ty.class}")
+      end
+    end
+  end
+end

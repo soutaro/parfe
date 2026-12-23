@@ -1,0 +1,14 @@
+# shareable_constant_value: literal
+
+module Parfe
+  class SyntaxError
+    let @location :: Location
+
+    attr_reader :location
+
+    def initialize(message, location)
+      super(message)
+      @location = location
+    end
+  end
+end

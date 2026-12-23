@@ -5,18 +5,18 @@ require "rbconfig"
 
 class EmitterTest < Minitest::Test
   def parse(text, name)
-    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name)).program
+    ::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: name)).program
   end
 
   # Emits `text` with the declarations of the core and `others`, and checks that the lines are kept
   def emit(text, others = [])
-    environment = ::Roupe::Environment.new
-    environment.add(parse(::File.read(::Roupe::Project::CORE), "core.roupe"))
-    others.each_with_index { |other, index| environment.add(parse(other, "other#{index}.roupe")) }
-    program = parse(text, "test.roupe")
+    environment = ::Parfe::Environment.new
+    environment.add(parse(::File.read(::Parfe::Project::CORE), "core.parfe"))
+    others.each_with_index { |other, index| environment.add(parse(other, "other#{index}.parfe")) }
+    program = parse(text, "test.parfe")
     environment.add(program)
     assert_equal [], environment.diagnostics.map { |diagnostic| diagnostic.to_s }
-    result = ::Roupe::Emitter.emit(environment, program)
+    result = ::Parfe::Emitter.emit(environment, program)
     assert_equal text.count("\n"), result.ruby.count("\n")
     assert_equal [], ::Prism.parse(result.ruby).errors.map { |error| error.message }
     result
@@ -29,7 +29,7 @@ class EmitterTest < Minitest::Test
   end
 
   def test_types_are_erased
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Box
         def map(f, count = 1, *rest, note: nil, key:, **opts, &blk)
 
@@ -53,10 +53,10 @@ class EmitterTest < Minitest::Test
           let a, b = pair
         end
       end
-    ROUPE
+    PARFE
 
     # The ASCII aliases
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Box
         def map(f)
           xs.map { |x| x }
@@ -68,11 +68,11 @@ class EmitterTest < Minitest::Test
           xs.map::<Integer> { |x| x }
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_declarations_are_erased
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       module Shop
         class Order
           # The id
@@ -110,11 +110,11 @@ class EmitterTest < Minitest::Test
           def self.crc32(text :: String) → Integer
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_constants
-    assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
+    assert_emit(<<~RUBY, <<~PARFE, [<<~OTHER])
       module Shop
         class Item < ::Shop::Base
 
@@ -134,7 +134,7 @@ class EmitterTest < Minitest::Test
           LIMIT = 10 :: Integer
         end
       end
-    ROUPE
+    PARFE
       module Shop
         class Base
           class Part
@@ -146,12 +146,12 @@ class EmitterTest < Minitest::Test
 
     result = emit("module Shop\n  class Item\n    Missing\n    Each\n  end\n  interface Each\n  end\nend\n")
     assert_equal(
-      ["test.roupe:3:4: cannot find `Missing`", "test.roupe:4:4: `Shop::Each` is an interface, which does not exist at runtime"],
+      ["test.parfe:3:4: cannot find `Missing`", "test.parfe:4:4: `Shop::Each` is an interface, which does not exist at runtime"],
       result.diagnostics.map { |diagnostic| diagnostic.to_s }
     )
 
     # A type alias, a measure, and a lemma are imported, and the Ruby does not have them
-    result = emit(<<~ROUPE)
+    result = emit(<<~PARFE)
       module Shop
         type cents = Integer
         measure double(n :: Integer) → Integer ≜ n + n
@@ -160,17 +160,17 @@ class EmitterTest < Minitest::Test
         end
       end
       import Shop::{cents, double, positive, missing}
-    ROUPE
-    assert_equal ["test.roupe:8:39: cannot find `Shop::missing`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    PARFE
+    assert_equal ["test.parfe:8:39: cannot find `Shop::missing`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
 
     # The superclass is outside the class, and does not see the class
     result = emit("class Item < Base\n  class Base\n  end\nend\n")
-    assert_equal ["test.roupe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    assert_equal ["test.parfe:1:13: cannot find `Base`"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
   end
 
   # A heredoc is kept, with the edits of the code in its interpolations, and its body stays in its lines
   def test_heredocs
-    assert_emit(<<~'RUBY', <<~'ROUPE')
+    assert_emit(<<~'RUBY', <<~'PARFE')
       class Item
         def show
 
@@ -196,11 +196,11 @@ class EmitterTest < Minitest::Test
           text
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_new
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Item
         def initialize(count)
         end
@@ -228,11 +228,11 @@ class EmitterTest < Minitest::Test
           new self(3)
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_methods
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Item
         private def a
         end
@@ -268,11 +268,11 @@ class EmitterTest < Minitest::Test
           1
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_contracts
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Account
 
 
@@ -316,12 +316,12 @@ class EmitterTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A least predicate is erased, with its rules, as a measure is
   def test_least_predicates
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
 
 
 
@@ -341,12 +341,12 @@ class EmitterTest < Minitest::Test
           n + 2
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A lemma and `assert φ by` are erased, as the program does not run them
   def test_lemmas
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
 
 
 
@@ -392,11 +392,11 @@ class EmitterTest < Minitest::Test
           assert sum_to(n) ≥ 0 by sum_to_nonnegative(n)
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_check
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       raise "check! failed: x ≠ nil ∧ x is Integer" unless ((x != nil) && x.is_a?(::Integer))
       raise "check! failed: ∀ i ∈ 0...xs.size, j ∈ s. xs[i] ≤ j" unless (0...xs.size).all? { |i| s.all? { |j| (xs[i] <= j) } }
       raise "check! failed: ∃ i ∈ 1..n. i = 2" unless (1..n).any? { |i| (i == 2) }
@@ -426,25 +426,25 @@ class EmitterTest < Minitest::Test
       check! x ≠ nil ∧
         y ≠ nil
       check! x = 1 if y
-    ROUPE
+    PARFE
   end
 
   def test_check_errors
     result = emit("check! result = @x′\n")
     assert_equal(
-      ["test.roupe:1:7: `result` cannot be checked when the program runs", "test.roupe:1:16: `@x′` cannot be checked when the program runs"],
+      ["test.parfe:1:7: `result` cannot be checked when the program runs", "test.parfe:1:16: `@x′` cannot be checked when the program runs"],
       result.diagnostics.map { |diagnostic| diagnostic.to_s }
     )
     result = emit("check! Σ x ∈ xs. x\n")
-    assert_equal ["test.roupe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+    assert_equal ["test.parfe:1:7: `Σ x ∈ xs. x` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
     result = emit("check! entry = Entry(:deposit, 1)\n")
     assert_equal(
-      ["test.roupe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
+      ["test.parfe:1:15: `Entry(:deposit, 1)` cannot be checked when the program runs"], result.diagnostics.map { |diagnostic| diagnostic.to_s }
     )
   end
 
   def test_data
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       module Shop
         ::Shop::Point = ::Data.define(:x, :y); class ::Shop::Point
           def sum
@@ -468,13 +468,13 @@ class EmitterTest < Minitest::Test
           private new
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A parameter of `frozen T` is frozen where the body begins, an instance variable where it is assigned, a method
   # freezes what it returns but in its lambdas, a field of `data` its value, and an annotation its expression
   def test_places_that_freeze
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       ::Entry = ::Data.define(:name, :tags, :notes); class ::Entry; def initialize(name:, tags:, notes: [].freeze) = super(name: name, tags: tags.freeze, notes: notes.freeze)
       end
       class Keeper
@@ -544,13 +544,13 @@ class EmitterTest < Minitest::Test
           new Keeper([:a], 1, extra: {})
         end
       end
-    ROUPE
+    PARFE
   end
 
   # An array or a hash literal is frozen where it is written, inside another literal too, and one that the code
   # freezes, or that a place of `frozen T` takes, is frozen once
   def test_literals_are_frozen
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Box
         def run(xs)
           a, b = [1, 2].freeze
@@ -576,13 +576,13 @@ class EmitterTest < Minitest::Test
           [b, 2]
         end
       end
-    ROUPE
+    PARFE
   end
 
   # A string literal is frozen, as the words of `%w` and a heredoc without interpolation are, and a string with
   # interpolation is new
   def test_string_literals_are_frozen
-    assert_emit(<<~'RUBY', <<~'ROUPE')
+    assert_emit(<<~'RUBY', <<~'PARFE')
       class Box
         def run(n)
           a = "a".freeze
@@ -630,11 +630,11 @@ class EmitterTest < Minitest::Test
           "y"
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_default_values_of_data_fields
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       ::Locals = ::Data.define(:name, :taken, :model, :note, :table); class ::Locals; def initialize(name:, taken: [].freeze, model: false, note: nil, table: {
         a: [1].freeze,
       }.freeze) = super(name: name, taken: taken, model: model, note: note, table: table)
@@ -646,12 +646,12 @@ class EmitterTest < Minitest::Test
       } :: Hash⟨Symbol, Array⟨Integer⟩⟩
       )
       end
-    ROUPE
+    PARFE
   end
 
   def test_differences_of_types
     # A field whose type has nil after the difference takes nil, as the type checker reads it
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       ::Pair = ::Data.define(:left, :right); class ::Pair; def initialize(left: nil, right:) = super(left: left, right: right)
       end
       x = 1
@@ -659,11 +659,11 @@ class EmitterTest < Minitest::Test
       data Pair(left :: (Integer | Symbol)? ∖ Symbol, right :: Integer? ∖ nil)
       end
       let x = 1 :: Integer? \\ nil
-    ROUPE
+    PARFE
   end
 
   def test_mix
-    assert_emit(<<~RUBY, <<~ROUPE, [<<~OTHER])
+    assert_emit(<<~RUBY, <<~PARFE, [<<~OTHER])
       class Item
         include ::Comparable
         include ::Enumerable
@@ -675,7 +675,7 @@ class EmitterTest < Minitest::Test
         mix append: Enumerable⟨Integer⟩
         mix prepend: Logging
       end
-    ROUPE
+    PARFE
       module Logging
         def log → void
         end
@@ -686,9 +686,9 @@ class EmitterTest < Minitest::Test
   # The body of `ractor` is the block of `Ractor.new`, whose parameters are the copies of the variables, with the
   # standard streams of `loader.rb` and an exception that stops the program
   def test_ractor
-    streams = "::Roupe::StandardStream.install($stdout, $stderr) if defined?(::Roupe::StandardStream)"
+    streams = "::Parfe::StandardStream.install($stdout, $stderr) if defined?(::Parfe::StandardStream)"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       n = 1
       r = ::Ractor.new(n) { |n| begin; #{streams}; begin; n + 1 ; end; rescue ::Exception; #{stop}; end }
       s = ::Ractor.new() do begin; #{streams}; begin;
@@ -710,7 +710,7 @@ class EmitterTest < Minitest::Test
         s,
       ] { n }
       p r.value + s.value + t.value
-    ROUPE
+    PARFE
   end
 
   # An exception that is not checked stops the program where a `rescue` or an `ensure` clause would take it: the
@@ -722,7 +722,7 @@ class EmitterTest < Minitest::Test
     marked = "#{unchecked}, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError"
     stop = "$stdout.flush; ::Kernel.warn($!.full_message) unless $!.is_a?(::SystemExit); ::Kernel.exit!($!.is_a?(::SystemExit) ? $!.status : 1)"
     stopping = "!$!.is_a?(::StandardError) || [#{unchecked}].include?($!.class.ancestors.find { |ancestor| [#{marked}].include?(ancestor) })"
-    result = emit(<<~ROUPE)
+    result = emit(<<~PARFE)
       class Failure < StandardError
       end
 
@@ -755,7 +755,7 @@ class EmitterTest < Minitest::Test
       let reader = new Reader()
       puts(reader.read([]))
       puts(reader.read([1]))
-    ROUPE
+    PARFE
     assert_equal(<<~RUBY, result.ruby)
       class Failure < ::StandardError
       end
@@ -804,7 +804,7 @@ class EmitterTest < Minitest::Test
   # fails raise a `RuntimeError`: they stop the program, as `rescue` and `ensure` would see the object that `work` left
   # midway
   def test_exceptions_of_the_core_stop_the_program
-    result = emit(<<~ROUPE)
+    result = emit(<<~PARFE)
       class Gauge
         var @level :: Integer
 
@@ -844,7 +844,7 @@ class EmitterTest < Minitest::Test
         end
         gauge.level
       end
-    ROUPE
+    PARFE
     {
       text: "(Encoding::CompatibilityError)",
       table: "can't add a new key into hash during iteration (RuntimeError)",
@@ -866,7 +866,7 @@ class EmitterTest < Minitest::Test
   # are checked, and `rescue` and `ensure` take them. A class marked `unchecked`, of the program or of the core, stops
   # the program.
   def test_exceptions_marked_unchecked
-    result = emit(<<~ROUPE)
+    result = emit(<<~PARFE)
       unchecked class Bug < StandardError
       end
 
@@ -893,7 +893,7 @@ class EmitterTest < Minitest::Test
           puts("ensured")
         end
       end
-    ROUPE
+    PARFE
     {
       config: ["ensured\nConfigError\n", 0, ""],
       yaml: ["ensured\nPsych::SyntaxError\n", 0, ""],
@@ -915,7 +915,7 @@ class EmitterTest < Minitest::Test
   # What a file needs when it is loaded: the namespaces it opens, the constants in the bodies outside methods, and the
   # superclasses and the mixins, which create the classes
   def test_references
-    result = emit(<<~ROUPE, ["module Shop\n  class Base\n    def x → void\n    end\n  end\n  module Tags\n    def y → void\n    end\n  end\n  LIMIT = 1 :: Integer\n  class Part\n    def z → void\n    end\n  end\nend\n"])
+    result = emit(<<~PARFE, ["module Shop\n  class Base\n    def x → void\n    end\n  end\n  module Tags\n    def y → void\n    end\n  end\n  LIMIT = 1 :: Integer\n  class Part\n    def z → void\n    end\n  end\nend\n"])
       module Shop
         class Item < Base
           mix Tags
@@ -925,7 +925,7 @@ class EmitterTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     assert_equal [[:Shop], [:Shop, :Item]], result.namespaces
     assert_equal [[:Shop, :LIMIT]], result.load_references
     assert_equal [[[:Shop, :Item], [:Shop, :Base]], [[:Shop, :Item], [:Shop, :Tags]]], result.ancestors
@@ -933,7 +933,7 @@ class EmitterTest < Minitest::Test
   end
 
   def test_raises_when
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Account
         def withdraw(amount)
 
@@ -953,11 +953,11 @@ class EmitterTest < Minitest::Test
           @balance = @balance - amount
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_methods_with_formulas
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Account
         def balance
           @balance
@@ -993,11 +993,11 @@ class EmitterTest < Minitest::Test
       end
 
       check! account.balance = 70 ∧ account.covers?(70)
-    ROUPE
+    PARFE
   end
 
   def test_constraints
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Journal
 
         def add(line)
@@ -1013,11 +1013,11 @@ class EmitterTest < Minitest::Test
           @lines << line
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_refinements_of_parameters
-    assert_emit(<<~RUBY, <<~ROUPE)
+    assert_emit(<<~RUBY, <<~PARFE)
       class Window
         def scaled(
           left,
@@ -1045,6 +1045,6 @@ class EmitterTest < Minitest::Test
 
         pure def take(count :: Integer where count ≥ 0) → Integer = count
       end
-    ROUPE
+    PARFE
   end
 end

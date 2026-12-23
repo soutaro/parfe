@@ -1,0 +1,128 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # Checks the tasks of a program one after another, with the definitions of its declarations and with Z3. A task is
+    # checked by a checker of its own, with no error reported and no value named before it, and by Z3 as when it has
+    # just started: what is found of it is what any worker finds of it, whatever the worker has checked before.
+    class Worker
+      let @definitions :: Definitions
+      let @solver :: SMT::Solver
+
+      def initialize(definitions :: Definitions, solver :: SMT::Solver) → void
+        @definitions = definitions
+        @solver = solver
+      end
+
+      # What the check of the task finds
+      pure def check(task :: Task) → Outcome
+        @solver.forget
+        let checker = new Checker(@definitions.fresh, @solver)
+        checker.check_task(task)
+        checker.outcome
+      end
+    end
+
+    # Checks the tasks of a program in Ractors, which run at the same time: each is a worker with Z3 of its own, and
+    # takes a task when it has checked another. A worker sends its messages to the port of the Ractor that checks the
+    # tasks, which sends the numbers of the tasks to the port of the worker. A Ractor has copies of the definitions and
+    # of the tasks, which share the syntax trees and the types: they do not change, so a Ractor reads them where they
+    # are. An exception that leaves a worker, which is not checked, stops the program.
+    class Workers
+      let @definitions :: Definitions
+      let @count :: Integer
+
+      # The worker of the number has started, and receives the numbers of the tasks at `inbox`
+      data Ready(worker :: Integer, inbox :: Ractor::Port⟨Integer?⟩)
+      end
+      # The task of the number is checked by the worker of the number, with the outcome
+      data Done(worker :: Integer, index :: Integer, outcome :: Outcome)
+      end
+
+      # `definitions` are of the declarations of the program, which are read. `count` is the number of the Ractors.
+      def initialize(definitions :: Definitions, count :: Integer) → void
+        # The Ractors read the declarations, and report no error to these
+        @definitions = definitions.fresh
+        @count = count
+      end
+
+      # The outcomes of the tasks, in their order
+      def check(tasks :: frozen Array⟨Task⟩) → fresh Array⟨Outcome⟩
+        diverges
+        let results = new Ractor::Port⟨Done | Ready⟩()
+        let workers = start(tasks, results)
+        # The tasks that take long are the first, so that the last ones that the workers take are small
+        let waiting = (0...tasks.size).to_a.sort_by { |index| [-tasks.fetch(index).size, index] }
+        let inboxes = new Hash⟨Integer, Ractor::Port⟨Integer?⟩⟩()
+        let outcomes = new Hash⟨Integer, Outcome⟩()
+        # The workers that have not been sent nil, after which a worker stops Z3 and ends
+        var running = workers.size
+        while running > 0
+          let message = results.receive
+          case message
+          when Ready
+            inboxes[message.worker] = message.inbox
+            let task = waiting.shift
+            give(message.inbox, task)
+            running -= task ? 0 : 1
+          when Done
+            outcomes[message.index] = message.outcome
+            let task = waiting.shift
+            give(inboxes.fetch(message.worker), task)
+            running -= task ? 0 : 1
+          end
+        end
+        workers.each { |worker| worker.value }
+        (0...tasks.size).map { |index| outcomes.fetch(index) }
+      end
+
+      # Checks the tasks of the numbers that the Ractor receives at a port of its own, which it sends to `results`
+      # first, until it receives nil, and sends each outcome to `results`. A Ractor of `check` runs it.
+      pure def self.work(definitions :: Definitions, tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩, number :: Integer) → void
+        diverges
+        let inbox = new Ractor::Port⟨Integer?⟩()
+        begin
+          let solver = new SMT::Solver()
+          begin
+            let worker = new Worker(definitions, solver)
+            results.send(new Ready(worker: number, inbox: inbox))
+            var index = inbox.receive
+            while index
+              results.send(new Done(worker: number, index: index, outcome: worker.check(tasks.fetch(index))))
+              index = inbox.receive
+            end
+          ensure
+            solver.close
+          end
+        rescue Ractor::ClosedError
+          # The Ractor that checks the tasks has ended
+          nil
+        end
+      end
+
+      # The Ractors of the workers
+      private def start(tasks :: frozen Array⟨Task⟩, results :: Ractor::Port⟨Done | Ready⟩) → fresh Array⟨Ractor⟨void⟩⟩
+        # Ruby warns once that the Ractors are experimental, which is not about the program that is checked
+        let experimental = Warning[:experimental]
+        Warning[:experimental] = false
+        begin
+          let definitions = @definitions
+          (0...@count).map do |number|
+            ractor [definitions, tasks, results, number] { Workers.work(definitions, tasks, results, number) }
+          end
+        ensure
+          Warning[:experimental] = experimental
+        end
+      end
+
+      # Sends the number of a task to the worker, or nil, after which it ends, unless it has ended
+      private def give(inbox :: Ractor::Port⟨Integer?⟩, index :: Integer?) → void
+        begin
+          inbox.send(index)
+        rescue Ractor::ClosedError
+          nil
+        end
+      end
+    end
+  end
+end

@@ -1,17 +1,17 @@
 # The parameters of a method in Steep
 
-What `Steep::TypeInference::MethodParams.build` of [Steep](https://github.com/soutaro/steep) does: it gives the parameters of a `def` the types that the method type of its declaration has, `a: Array[Integer]` and `b: String` of `def post(*a, b)` with `(*Integer, String) -> void`, and reports the parameters that do not match. `roupe check` proves that each parameter has the types of the arguments that it can receive, that one without a type is an error, and that a `def` without an error receives every call that the method type accepts.
+What `Steep::TypeInference::MethodParams.build` of [Steep](https://github.com/soutaro/steep) does: it gives the parameters of a `def` the types that the method type of its declaration has, `a: Array[Integer]` and `b: String` of `def post(*a, b)` with `(*Integer, String) -> void`, and reports the parameters that do not match. `parfe check` proves that each parameter has the types of the arguments that it can receive, that one without a type is an error, and that a `def` without an error receives every call that the method type accepts.
 
 This is not a copy of Steep's code, which breaks the first two of these in version 2.2.0, as below: it is a specification that `build` could have, with bodies that are proved to do what it says.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/steep/param.roupe` | a reviewer and the checker | `Param`, a parameter of a `def` with its types, and whether it is an error |
-| `src/steep/positional.roupe` | a reviewer and the checker | the positional parameters: `Params`, `MethodParams`, what a call is, the lemmas that say what the types are good for, and `build` |
-| `src/steep/positional.roupeb` | the checker only | the bodies, and the lemmas that the proofs use |
-| `src/steep/keyword.roupe` | a reviewer and the checker | the same of the keyword parameters |
-| `src/steep/keyword.roupeb` | the checker only | the bodies, and the lemmas that the proofs use |
-| `src/main.roupeb` | the checker only | the program, which prints the types of the parameters of four methods |
+| `src/steep/param.parfe` | a reviewer and the checker | `Param`, a parameter of a `def` with its types, and whether it is an error |
+| `src/steep/positional.parfe` | a reviewer and the checker | the positional parameters: `Params`, `MethodParams`, what a call is, the lemmas that say what the types are good for, and `build` |
+| `src/steep/positional.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
+| `src/steep/keyword.parfe` | a reviewer and the checker | the same of the keyword parameters |
+| `src/steep/keyword.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
+| `src/main.parfeb` | the checker only | the program, which prints the types of the parameters of four methods |
 
 What the specification says of the positional parameters:
 
@@ -45,14 +45,14 @@ What proves it:
 - `typed_params_next` says what a round of the loop of `build` adds, so the loop does not prove it again of the parameters before it.
 
 ```bash
-bundle exec exe/roupe check examples/steep_method_params/roupe.yml
-bundle exec exe/roupe build examples/steep_method_params/roupe.yml
+bundle exec exe/parfe check examples/steep_method_params/parfe.yml
+bundle exec exe/parfe build examples/steep_method_params/parfe.yml
 ruby examples/steep_method_params/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `positional.roupeb` or `keyword.roupeb`, which `roupe check` rejects, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks the rows marked with ✓.
+Each row is one change of `positional.parfeb` or `keyword.parfeb`, which `parfe check` rejects, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks the rows marked with ✓.
 
 | Change | Rejected by | |
 | --- | --- | --- |

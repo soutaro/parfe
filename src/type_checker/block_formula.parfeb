@@ -1,0 +1,333 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # Reads the body of a block as a formula. A block of one expression that a formula says too, as
+    # `{ |entry| entry.kind == :deposit }`, is the function of its parameters that the formula is, `entry.kind = :deposit`:
+    # the contract of a method of `extern` calls it, `blk(x)`. The expression reads the variables, `self`, and the
+    # instance variables, calls the readers and the methods with formulas, compares with `==`, `!=`, `<`, `<=`, `>`,
+    # `>=`, and `nil?`, computes with `+`, `-`, `*`, `/`, and `%`, and joins with `&&`, `||`, `!`, and `if`. Before it,
+    # the block can name such expressions with `let`, and the expression is read with them for the names.
+    #
+    # A block whose expression writes a string, as `{ |entry| "#{entry.amount} #{entry.memo}" }`, gives a new string each
+    # time, so it is not a function of its parameters. Its text is one: `text` reads the expression as the text of the
+    # string that it gives, of the characters that are written, `#{x}` and `x.to_s` of integers and of strings, `+` of
+    # two strings, and `if` of two strings.
+    #
+    # What the formula says is what the expression gives only where `Verifier` reads it as a formula that the program
+    # runs, as `check!` does: with `=` of the values whose `==` it is, and without the names of the specifications,
+    # which the checker asks of each formula of a block that it reads.
+    class BlockFormula
+      let @names :: frozen Array⟨Symbol⟩
+      let @values :: Shared::Table⟨Symbol, AST::Spec::node⟩
+      let @texts :: Shared::Table⟨Symbol, writing⟩
+      let @read :: Shared::Log⟨Symbol⟩
+
+      # The operators of the formulas for the methods that compare
+      COMPARISONS = { :== => :"=", :!= => :"≠", :< => :<, :<= => :"≤", :> => :>, :>= => :"≥" } :: frozen Hash⟨Symbol, Symbol⟩
+
+      ARITHMETIC = [:+, :-, :*, :/, :%] :: frozen Array⟨Symbol⟩
+
+      # The characters of a string literal
+      # The text of the string that an expression gives
+      type writing = Characters | Chosen | Joined | Printed | Read
+
+      data Characters(value :: frozen String)
+      end
+
+      # `#{x}` and `x.to_s`: the digits of an integer, and the text of a string
+      data Printed(term :: AST::Spec::node)
+      end
+
+      # An expression that gives a string, whose text it is
+      data Read(term :: AST::Spec::node)
+      end
+
+      # The texts, joined in their order
+      data Joined(texts :: frozen Array⟨writing⟩)
+      end
+
+      # One of two texts, by a condition
+      data Chosen(
+        condition :: AST::Spec::node,
+        then_text :: writing,
+        else_text :: writing
+      )
+      end
+
+      # `names` are the variables that the expression reads: the parameters of the block and the variables of the
+      # method
+      def initialize(names :: frozen Array⟨Symbol⟩) → void
+        @names = names
+        # The formulas and the texts of the `let` variables of the block that is read, by their names
+        @values = new Shared::Table⟨Symbol, AST::Spec::node⟩()
+        @texts = new Shared::Table⟨Symbol, writing⟩()
+        # The names of the `let` variables that were read, in the expressions of those after them and in the expression
+        # that the block gives
+        @read = new Shared::Log⟨Symbol⟩()
+      end
+
+      # The names of the parameters of the block, or nil for a block that takes more than values by their names
+      pure def self.parameters(block :: AST::BlockNode) → frozen Array⟨Symbol⟩?
+        let parameters = block.parameters
+        unless parameters
+          return []
+        end
+        unless parameters.optionals.empty? && parameters.rest.nil? && parameters.keywords.empty? && parameters.keyword_rest.nil? && parameters.block.nil?
+          return nil
+        end
+        let names = parameters.requireds.filter_map { |parameter| parameter.is_a?(AST::RequiredParameterNode) && parameter.type.nil? ? parameter.name : nil }
+        names.size == parameters.requireds.size ? names : nil
+      end
+
+      # The formula of the body of a block, or nil for one that a formula does not say
+      pure def term(node :: AST::StatementsNode) → AST::Spec::node?
+        let last = returned(node)
+        let found = last ? expression(last) : nil
+        found && all_read? ? found : nil
+      end
+
+      # The text of the string that the body of a block gives, or nil for one that is not known to give a string with a
+      # text that a formula says
+      pure def text(node :: AST::StatementsNode) → writing?
+        let last = returned(node)
+        let found = last ? written(last) : nil
+        found && all_read? ? found : nil
+      end
+
+      # Whether each `let` variable of the block is read, by the expression of one after it or by the expression that
+      # the block gives: then the latter is written with the expressions of all of them. `Verifier` reads what it is
+      # written with, where a call that is not of a reader or of a method with a formula is an error, and the
+      # expression of a variable that nothing reads, which can be any call, would not be read.
+      private pure def all_read? → bool
+        (@values.keys + @texts.keys).all? { |name| @read.include?(name) }
+      end
+
+      # The expression that the body of a block gives, after the `let` variables before it, which are read for their
+      # names in it. It is nil for a body with another statement.
+      private pure def returned(node :: AST::StatementsNode) → AST::node?
+        @values.clear
+        @texts.clear
+        @read.truncate(0)
+        unless node.is_a?(AST::StatementsNode)
+          return node
+        end
+        let body = node.body
+        let leading = body.take(body.size > 0 ? body.size - 1 : 0).freeze
+        leading.each do |statement|
+          let target = statement.is_a?(AST::LocalVariableDeclarationNode) && statement.kind == :let ? statement.target : nil
+          unless statement.is_a?(AST::LocalVariableDeclarationNode) && target.is_a?(AST::LocalVariableTargetNode)
+            return nil
+          end
+          let name = target.name
+          let value = expression(statement.value)
+          let text = value ? nil : written(statement.value)
+          unless value || text
+            return nil
+          end
+          if value
+            @values[name] = value
+          elsif text
+            @texts[name] = text
+          end
+        end
+        body.last
+      end
+
+      # The text of the string that the expression gives
+      private pure def written(node :: AST::node) → writing?
+        decreases node, 3
+        case node
+        when AST::StatementsNode
+          let body = node.body
+          let first = body[0]
+          body.size == 1 && first ? written(first) : nil
+        when AST::ParenthesesNode
+          let body = node.body
+          body ? written(body) : nil
+        when AST::StringNode
+          new Characters(value: node.value)
+        when AST::InterpolatedStringNode
+          let texts = new Array⟨writing⟩()
+          node.parts.each do |part|
+            let text =
+              case part
+              when AST::StringNode
+                new Characters(value: part.value)
+              when AST::EmbeddedStatementsNode
+                let embedded = part.statements
+                embedded ? printed(embedded) : new Characters(value: "")
+              else
+                nil
+              end
+            unless text
+              return nil
+            end
+            texts << text
+          end
+          new Joined(texts: texts)
+        when AST::IfNode
+          let condition = expression(node.predicate)
+          let statements = node.statements
+          let subsequent = node.subsequent
+          let then_text = statements ? written(statements) : nil
+          let else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
+          let else_text = subsequent.is_a?(AST::IfNode) ? written(subsequent) : (else_statements ? written(else_statements) : nil)
+          condition && then_text && else_text ? new Chosen(condition: condition, then_text: then_text, else_text: else_text) : nil
+        when AST::LocalVariableReadNode
+          if @texts.key?(node.name)
+            @read << node.name
+          end
+          @texts[node.name] || read(node)
+        when AST::CallNode
+          let receiver = node.receiver
+          let argument = node.arguments[0]
+          let plain = node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
+          if plain && receiver && node.name == :+ && node.arguments.size == 1 && argument
+            let left = written(receiver)
+            let right = written(argument)
+            return left && right ? new Joined(texts: [left, right]) : nil
+          end
+          if plain && receiver && node.name == :to_s && node.arguments.empty?
+            return printed(receiver)
+          end
+          read(node)
+        else
+          read(node)
+        end
+      end
+
+      # The text that `#{x}` and `x.to_s` write of the value of the expression, which is its text for a string, so
+      # `x.to_s` is written as `x` is
+      private pure def printed(node :: AST::node) → writing?
+        decreases node, 4
+        case node
+        when AST::StatementsNode
+          let body = node.body
+          let first = body[0]
+          return body.size == 1 && first ? printed(first) : nil
+        when AST::ParenthesesNode
+          let body = node.body
+          return body ? printed(body) : nil
+        when AST::CallNode
+          let receiver = node.receiver
+          if receiver && node.name == :to_s && node.arguments.empty? && node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
+            return printed(receiver)
+          end
+        end
+        let term = expression(node)
+        term ? new Printed(term: term) : written(node)
+      end
+
+      private pure def read(node :: AST::node) → Read?
+        let term = expression(node)
+        term ? new Read(term: term) : nil
+      end
+
+      # The formula of the expression, or nil for one that a formula does not say
+      private pure def expression(node :: AST::node) → AST::Spec::node?
+        decreases node, 1
+        case node
+        when AST::StatementsNode
+          let body = node.body
+          let first = body[0]
+          body.size == 1 && first ? expression(first) : nil
+        when AST::ParenthesesNode
+          let body = node.body
+          body ? expression(body) : nil
+        when AST::NilNode
+          new AST::Spec::Nil(location: node.location)
+        when AST::TrueNode
+          new AST::Spec::Literal(value: true, location: node.location)
+        when AST::FalseNode
+          new AST::Spec::Literal(value: false, location: node.location)
+        when AST::IntegerNode, AST::SymbolNode
+          new AST::Spec::Literal(value: node.value, location: node.location)
+        when AST::SelfNode
+          new AST::Spec::Self(location: node.location)
+        when AST::LocalVariableReadNode
+          if @values.key?(node.name)
+            @read << node.name
+          end
+          @values[node.name] || (@names.include?(node.name) ? new AST::Spec::Variable(name: node.name, location: node.location) : nil)
+        when AST::InstanceVariableReadNode
+          new AST::Spec::InstanceVariable(receiver: nil, name: node.name, location: node.location)
+        when AST::AndNode
+          joined(:"∧", node)
+        when AST::OrNode
+          joined(:"∨", node)
+        when AST::IfNode
+          let condition = expression(node.predicate)
+          let statements = node.statements
+          let subsequent = node.subsequent
+          let then_branch = statements ? expression(statements) : nil
+          let else_statements = subsequent.is_a?(AST::ElseNode) ? subsequent.statements : nil
+          let else_branch = subsequent.is_a?(AST::IfNode) ? expression(subsequent) : (else_statements ? expression(else_statements) : nil)
+          unless condition && then_branch && else_branch
+            return nil
+          end
+          new AST::Spec::If(condition: condition, then_branch: then_branch, else_branch: else_branch, location: node.location)
+        when AST::CallNode
+          call(node)
+        else
+          nil
+        end
+      end
+
+      # `a && b` and `a || b`
+      private pure def joined(operator :: Symbol, node :: AST::AndNode | AST::OrNode) → AST::Spec::Binary?
+        decreases node, 0
+        let left = expression(node.left)
+        let right = expression(node.right)
+        left && right ? new AST::Spec::Binary(operator: operator, left: left, right: right, location: node.location) : nil
+      end
+
+      # An operator of the formulas, a reader, or a method with a formula. `x.to_s` is none: it gives a string, whose
+      # text a formula says.
+      private pure def call(node :: AST::CallNode) → AST::Spec::node?
+        decreases node, 0
+        unless node.block.nil? && !node.safe_navigation && node.type_arguments.empty?
+          return nil
+        end
+        if node.name == :to_s && node.arguments.empty?
+          return nil
+        end
+        let receiver_node = node.receiver
+        let receiver = receiver_node ? expression(receiver_node) : new AST::Spec::Self(location: node.location)
+        unless receiver
+          return nil
+        end
+        let arguments = new Array⟨AST::Spec::node⟩()
+        node.arguments.each do |argument_node|
+          let argument = expression(argument_node)
+          unless argument
+            return nil
+          end
+          arguments << argument
+        end
+        let location = node.location
+        let argument = arguments[0]
+        if receiver_node && arguments.empty?
+          case node.name
+          when :!
+            return new AST::Spec::Unary(operator: :"¬", operand: receiver, location: location)
+          when :-@
+            return new AST::Spec::Unary(operator: :-, operand: receiver, location: location)
+          when :nil?
+            return new AST::Spec::Comparison(operands: [receiver, new AST::Spec::Nil(location: location)], operators: [:"="], location: location)
+          end
+        end
+        if receiver_node && arguments.size == 1 && argument
+          let compared = COMPARISONS[node.name]
+          if compared
+            return new AST::Spec::Comparison(operands: [receiver, argument], operators: [compared], location: location)
+          end
+          if ARITHMETIC.include?(node.name)
+            return new AST::Spec::Binary(operator: node.name, left: receiver, right: argument, location: location)
+          end
+        end
+        new AST::Spec::Call(receiver: receiver, name: node.name, name_location: node.name_location, arguments: arguments, location: location)
+      end
+    end
+  end
+end

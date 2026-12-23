@@ -24,7 +24,7 @@ class ExamplesTest < Minitest::Test
   LARGEST = "the postcondition `result ≠ nil ⇒ ∀ entry ∈ entries. entry.kind = :deposit ⇒ entry.amount ≤ result.amount` of `largest_deposit` does not hold"
   STATEMENT = "the postcondition `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]` of `statement` does not hold"
 
-  # The changes of `src/ledger/account.roupeb` that the README of `examples/ledger` lists
+  # The changes of `src/ledger/account.parfeb` that the README of `examples/ledger` lists
   LEDGER_CHANGES = [
     Change.new(
       name: "deposit adds the amount twice",
@@ -145,7 +145,7 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
-  # Four of the changes of `src/rbs/type_name_resolver.roupeb` that the README of `examples/rbs_type_names` lists,
+  # Four of the changes of `src/rbs/type_name_resolver.parfeb` that the README of `examples/rbs_type_names` lists,
   # each of which takes about a minute to check
   RBS_CHANGES = [
     Change.new(
@@ -178,7 +178,7 @@ class ExamplesTest < Minitest::Test
 
   LEADS = "the loop invariant `leads(bytes.elements, i, choice, length - 1)` does not hold at the end of the loop"
 
-  # The changes of `src/lz77.roupeb` that the README of `examples/lz77` lists
+  # The changes of `src/lz77.parfeb` that the README of `examples/lz77` lists
   LZ77_CHANGES = [
     Change.new(
       name: "same? compares the byte after the one it should",
@@ -239,7 +239,7 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
-  # The changes of `src/topological_sort.roupeb` that the README of `examples/topological_sort` lists: those whose error is
+  # The changes of `src/topological_sort.parfeb` that the README of `examples/topological_sort` lists: those whose error is
   # nil sort in another order, which the specification allows too
   TOPOLOGICAL_SORT_CHANGES = [
     Change.new(
@@ -299,7 +299,7 @@ class ExamplesTest < Minitest::Test
 
   # The changes of the files of `examples/steep_method_params/src/steep` that its README marks, by their files
   STEEP_CHANGES = {
-    "positional.roupeb" => [
+    "positional.parfeb" => [
       Change.new(
         name: "build leaves out the last parameter",
         from: "while j < definition.list.size\n",
@@ -321,7 +321,7 @@ class ExamplesTest < Minitest::Test
           "q.trailing` of `fewer?` does not hold"
       )
     ],
-    "keyword.roupeb" => [
+    "keyword.parfeb" => [
       Change.new(
         name: "param reports no error of a keyword that the method type does not have",
         from: "new Param(name: entry.value, types: types, error: true)",
@@ -349,7 +349,7 @@ class ExamplesTest < Minitest::Test
   CLOSED = "raise new EOFError(\"the server closed the connection\") if reply.nil?"
   REFUSED = "raise new Refused(reply.chomp) unless reply == \"OK\\n\""
 
-  # The changes of `src/meter/client.roupeb` that the README of `examples/meter` lists
+  # The changes of `src/meter/client.parfeb` that the README of `examples/meter` lists
   METER_CHANGES = [
     Change.new(name: "submit sends nothing", from: "      #{PUT}\n", to: "", error: SENT),
     Change.new(name: "submit sends the value twice", from: PUT, to: "#{PUT}\n      #{PUT}", error: SUBMITTED),
@@ -416,13 +416,13 @@ class ExamplesTest < Minitest::Test
 
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
-    project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
-    loaded = ::Roupe::Builder.new(project).load
+    project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
+    loaded = ::Parfe::Builder.new(project).load
     assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-    diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
+    diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
     assert_equal [], diagnostics.map { |diagnostic| diagnostic.to_s }
     ::Dir.mktmpdir do |dir|
-      result = ::Roupe::Builder.new(project.with(output: dir)).build
+      result = ::Parfe::Builder.new(project.with(output: dir)).build
       assert_equal [], result.diagnostics.map { |diagnostic| diagnostic.to_s }
       stdout, stderr, status = ::Open3.capture3(::RbConfig.ruby, ::File.join(dir, "loader.rb"))
       assert status.success?, stderr
@@ -442,7 +442,7 @@ class ExamplesTest < Minitest::Test
   # Checks the example with the change of the file, and returns what the type checker says first of it, without the
   # place and the values that it shows, or nil of a change that has no errors
   def first_error_of_changed_example(name, file, change)
-    project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
+    project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
     ::Dir.mktmpdir do |dir|
       ::FileUtils.cp_r(project.source, dir)
       path = ::File.join(dir, file)
@@ -450,9 +450,9 @@ class ExamplesTest < Minitest::Test
       assert_equal 1, source.scan(change.from).size, change.name
       ::File.write(path, source.sub(change.from) { change.to })
       changed = project.with(root: dir, source: ::File.join(dir, ::File.basename(project.source)))
-      loaded = ::Roupe::Builder.new(changed).load
+      loaded = ::Parfe::Builder.new(changed).load
       assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-      diagnostics = ::Roupe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
+      diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
       first = diagnostics.first
       first && first.to_s.delete_prefix("#{file}:").sub(/\A\d+:\d+: /, "").sub(/, when .*\z/m, "")
     end
@@ -486,7 +486,7 @@ class ExamplesTest < Minitest::Test
   # The rules of what a name means reject the bodies that resolve it otherwise
   def test_rbs_type_names_rejects_the_changes_of_the_bodies
     errors = RBS_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.roupeb", change)]
+      [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.parfeb", change)]
     end
     assert_equal(RBS_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
@@ -501,7 +501,7 @@ class ExamplesTest < Minitest::Test
   # The specification of LZ77 rejects the bodies that write other tokens or bytes, the fewest tokens that `parse` does
   # not write too
   def test_lz77_rejects_the_changes_of_the_bodies
-    errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.roupeb", change)] }
+    errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.parfeb", change)] }
     assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
@@ -516,7 +516,7 @@ class ExamplesTest < Minitest::Test
   # cycle that is not one, and accepts those that take another node first
   def test_topological_sort_rejects_the_changes_of_the_bodies
     errors = TOPOLOGICAL_SORT_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.roupeb", change)]
+      [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.parfeb", change)]
     end
     assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
@@ -550,7 +550,7 @@ class ExamplesTest < Minitest::Test
   # The specification of the client rejects the bodies that send something else, or that do not wait for the server
   def test_meter_rejects_the_changes_of_the_bodies
     errors = METER_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("meter", "src/meter/client.roupeb", change)]
+      [change.name, first_error_of_changed_example("meter", "src/meter/client.parfeb", change)]
     end
     assert_equal(METER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
@@ -558,7 +558,7 @@ class ExamplesTest < Minitest::Test
   # The specification of the account rejects the bodies that do something else
   def test_ledger_rejects_the_changes_of_the_bodies
     errors = LEDGER_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("ledger", "src/ledger/account.roupeb", change)]
+      [change.name, first_error_of_changed_example("ledger", "src/ledger/account.parfeb", change)]
     end
     assert_equal(LEDGER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end

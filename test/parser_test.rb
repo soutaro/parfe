@@ -2,7 +2,7 @@ require_relative "test_helper"
 
 class ParserTest < Minitest::Test
   def parse(text)
-    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: "test.roupe"))
+    ::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: "test.parfe"))
   end
 
   # The statements of the text, as nested arrays without locations and empty fields
@@ -32,7 +32,7 @@ class ParserTest < Minitest::Test
   end
 
   def assert_syntax_error(message, text)
-    error = assert_raises(::Roupe::SyntaxError) { parse(text) }
+    error = assert_raises(::Parfe::SyntaxError) { parse(text) }
     assert_equal message, error.message
   end
 
@@ -345,7 +345,7 @@ class ParserTest < Minitest::Test
 
   # A method or a lemma is found in a table by the name of its file and where it begins there
   def test_declaration_keys
-    text = <<~ROUPE
+    text = <<~PARFE
       class A
         def a → void
         end
@@ -357,11 +357,11 @@ class ParserTest < Minitest::Test
         def self.b → void
         end
       end
-    ROUPE
+    PARFE
     body = parse(text).program.statements.body.first.body.body
     assert_equal(
-      [["test.roupe", text.byteindex("def a")], ["test.roupe", text.byteindex("lemma")], ["test.roupe", text.byteindex("def self.b")]],
-      body.map { |node| Roupe::AST.key(node) }
+      [["test.parfe", text.byteindex("def a")], ["test.parfe", text.byteindex("lemma")], ["test.parfe", text.byteindex("def self.b")]],
+      body.map { |node| Parfe::AST.key(node) }
     )
   end
 
@@ -387,12 +387,12 @@ class ParserTest < Minitest::Test
         contract: [[:RaisesNode, { types: [named(:Errno, :ENOENT), named(:ParseError)] }]],
         body: [:StatementsNode, { body: [lvar(:count)] }]
       }],
-      statement(<<~ROUPE)
+      statement(<<~PARFE)
         private overridable def add⟨U⟩(sku :: String, count = 1 :: Integer, *tags :: Array⟨String⟩, note: nil :: String?, key: :: Symbol, **opts :: Hash⟨Symbol, String⟩, escaping &blk :: λ() → void) → Integer
           raises Errno::ENOENT, ParseError
           count
         end
-      ROUPE
+      PARFE
     )
 
     assert_equal(
@@ -420,7 +420,7 @@ class ParserTest < Minitest::Test
       statement("def self.parse(s :: String) → Email? = nil")
     )
 
-    assert_equal [:status=, :==, :[], :[]=, :<=>, :-, :class], statements(<<~ROUPE).map { |node| node[1][:name] }
+    assert_equal [:status=, :==, :[], :[]=, :<=>, :-, :class], statements(<<~PARFE).map { |node| node[1][:name] }
       def status=(value :: Symbol) → void
       end
       def ==(other :: unknown) → bool
@@ -435,7 +435,7 @@ class ParserTest < Minitest::Test
       end
       def class → void
       end
-    ROUPE
+    PARFE
   end
 
   def test_class_and_module
@@ -533,11 +533,11 @@ class ParserTest < Minitest::Test
           value: [:HashNode, { elements: [[:AssocNode, { key: [:SymbolNode, { value: :a }], value: int(1) }]] }]
         }]
       ],
-      statement(<<~ROUPE)[1][:fields]
+      statement(<<~PARFE)[1][:fields]
         data Locals(name :: Symbol, taken = [] :: Array⟨Symbol⟩, model = false :: bool,
                     private depth = -1 :: Integer, table = { a: 1 } :: Hash⟨Symbol, Integer⟩)
         end
-      ROUPE
+      PARFE
     )
     message = "the default value of a field is a literal: `nil`, `true`, `false`, a number, a string, a symbol, or an array or a hash of them"
     assert_syntax_error(message, "data Point(x = y :: Integer)\nend")
@@ -562,7 +562,7 @@ class ParserTest < Minitest::Test
           [:DefNode, { name: :size, pure: true, return_type: named(:Integer) }]
         ] }] }]] }]
       }],
-      statement(<<~ROUPE)
+      statement(<<~PARFE)
         extern "json"
           module JSON
             VERSION :: String
@@ -571,7 +571,7 @@ class ParserTest < Minitest::Test
             pure def size → Integer
           end
         end
-      ROUPE
+      PARFE
     )
     assert_equal(
       [:ExternNode, { statements: [:StatementsNode, { body: [[:ClassNode, {
@@ -846,7 +846,7 @@ class ParserTest < Minitest::Test
         [:EnsuresNode, { formula: compare([:Result], :"=", [:Post, { subject: spec_ivar(:@balance) }]) }],
         [:DecreasesNode, { terms: [spec_ivar(:@balance), spec_int(1)] }]
       ],
-      statement(<<~ROUPE)[1][:contract]
+      statement(<<~PARFE)[1][:contract]
         def withdraw(amount :: Integer) → Integer
           requires amount > 0 ∧ amount ≤ @balance
           modifies @balance, from.@balance, xs
@@ -856,7 +856,7 @@ class ParserTest < Minitest::Test
 
           @balance -= amount
         end
-      ROUPE
+      PARFE
     )
 
     # A method without body ends at its last clause
@@ -1120,11 +1120,11 @@ end")
     assert_syntax_error "`by` takes a call of a lemma, as `assert φ by total_append(s, t)`", "def f(n :: Integer) → void\n  assert n ≥ 0 by total(n).size\nend"
     assert_syntax_error "`check!` runs its formula, and a lemma is used by `assert`", "def f(n :: Integer) → void\n  check! n ≥ 0 by total(n)\nend"
     # A specification states a lemma, without its proof and `end`
-    stated = ::Roupe::Parser.parse(::Roupe::Source.from_string("lemma total(n :: Integer)
+    stated = ::Parfe::Parser.parse(::Parfe::Source.from_string("lemma total(n :: Integer)
   ensures n ≥ 0
 
 lemma other
-  requires 1 > 0", name: "sums.roupe"), specification: true).program.statements.body.map { |node| dump(node) }
+  requires 1 > 0", name: "sums.parfe"), specification: true).program.statements.body.map { |node| dump(node) }
     assert_equal(
       [
         [:LemmaNode, {
@@ -1517,11 +1517,11 @@ end")
     assert_equal compare(spec_var(:amount), :"≤", spec_var(:balance)), covers[1][:formula]
     assert_equal [[:RequiresNode, { formula: compare(spec_var(:amount), :>, spec_int(0)) }]], covers[1][:contract]
     # A specification has the formula, and the implementation the body
-    declared = ::Roupe::Parser.parse(::Roupe::Source.from_string("class Account
+    declared = ::Parfe::Parser.parse(::Parfe::Source.from_string("class Account
   pure def balance → Integer ≜ signed_sum(entries)
 
   pure def size → Integer
-end", name: "account.roupe"), specification: true).program.statements.body.map { |node| dump(node) }
+end", name: "account.parfe"), specification: true).program.statements.body.map { |node| dump(node) }
     assert_equal(
       [
         [:DefNode, {
@@ -1587,15 +1587,15 @@ end"
     assert_syntax_error "expected `)`, but found `where`", "def take(*counts :: Array⟨Integer⟩ where counts.size > 0) → void\nend"
   end
 
-  # The files of the compiler, in src/, are Roupe, which `rake compile` compiles to lib/roupe
+  # The files of the compiler, in src/, are Parfe, which `rake compile` compiles to lib/parfe
   def test_files_of_the_checker
     library = ::File.expand_path("../src", __dir__)
-    names = ::Dir.glob("**/*.roupeb", base: library).sort
+    names = ::Dir.glob("**/*.parfeb", base: library).sort
     refute_empty names
     failed = names.filter_map do |name|
       parse(::File.read(::File.join(library, name)))
       nil
-    rescue ::Roupe::SyntaxError => error
+    rescue ::Parfe::SyntaxError => error
       "#{name}: #{error.message}"
     end
     assert_equal [], failed

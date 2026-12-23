@@ -1,13 +1,13 @@
 # Ledger
 
-An account that keeps its entries, with a specification that a reviewer reads in place of the code: `roupe check` proves the bodies against it, and rejects the bodies that do something else, which are listed below. `examples/shop` is about the state of an object, and this example is about the contents of collections: the entries of the account, and the lines of its statement.
+An account that keeps its entries, with a specification that a reviewer reads in place of the code: `parfe check` proves the bodies against it, and rejects the bodies that do something else, which are listed below. `examples/shop` is about the state of an object, and this example is about the contents of collections: the entries of the account, and the lines of its statement.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/ledger/entry.roupe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
-| `src/ledger/account.roupe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
-| `src/ledger/account.roupeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, and the bodies |
-| `src/main.roupeb` | the checker only | the program: top-level code has no specification |
+| `src/ledger/entry.parfe` | a reviewer and the checker | `Entry`, `Overdraft`, the type `amount`, and the measures `signed_sum` and `line` |
+| `src/ledger/account.parfe` | a reviewer and the checker | the model of `Account`, its invariant and constraint, and the contracts of its public methods, over the model only |
+| `src/ledger/account.parfeb` | the checker only | the instance variables, the abstraction `model entries = @entries`, the cache invariant, and the bodies |
+| `src/main.parfeb` | the checker only | the program: top-level code has no specification |
 
 What the specification says, and what proves it:
 
@@ -19,18 +19,18 @@ What the specification says, and what proves it:
 - The three postconditions of `largest_deposit` are proved of `@entries.select { |entry| entry.kind == :deposit }.max_by { |entry| entry.amount }` with the contracts of `select` and `max_by` in the prelude, which call their blocks, as `ensures ∀ x ∈ result.elements. blk(x)`: a call reads the two blocks as the formulas `entry.kind = :deposit` and `entry.amount`.
 - `measure line` says how an entry is printed, as a `text`, and `statement` ensures `[text.text | text ∈ result.elements] = [line(entry) | entry ∈ entries]`, a comprehension on each side. It is proved of `@entries.map` with the contract of `map` in the prelude, `ensures ∀ i ∈ 0...size. result.elements[i] = blk(elements[i])`. The block gives a new string for each entry, so what a call knows of `result.elements[i]` is its text: the text of `sign`, which is `"+"` or `"-"` by the kind, the digits of `entry.amount`, a space, and the text of `entry.memo`, which is `line(entry)`.
 
-`roupe review examples/ledger/roupe.yml` prints what a reviewer reads: the two specifications; what their proofs trust, the methods of the prelude that the bodies call, with their contracts, as `ensures elements′ = elements + [element]` of `Array#<<`; the public methods that say nothing of what they return or change, of which the example has none; and `src/main.roupeb`, whose code has no specification.
+`parfe review examples/ledger/parfe.yml` prints what a reviewer reads: the two specifications; what their proofs trust, the methods of the prelude that the bodies call, with their contracts, as `ensures elements′ = elements + [element]` of `Array#<<`; the public methods that say nothing of what they return or change, of which the example has none; and `src/main.parfeb`, whose code has no specification.
 
 ```bash
-bundle exec exe/roupe check examples/ledger/roupe.yml
-bundle exec exe/roupe review examples/ledger/roupe.yml
-bundle exec exe/roupe build examples/ledger/roupe.yml
+bundle exec exe/parfe check examples/ledger/parfe.yml
+bundle exec exe/parfe review examples/ledger/parfe.yml
+bundle exec exe/parfe build examples/ledger/parfe.yml
 ruby examples/ledger/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `account.roupeb`, a body that a reviewer of the code would have to catch. `roupe check` rejects each of them, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks every row.
+Each row is one change of `account.parfeb`, a body that a reviewer of the code would have to catch. `parfe check` rejects each of them, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks every row.
 
 | Change | Rejected by |
 | --- | --- |
@@ -58,4 +58,4 @@ Each row is one change of `account.roupeb`, a body that a reviewer of the code w
 
 The two changes of `@balance` are rejected by the invariant of the implementation, which a reviewer does not read. The specification rejects them without it: with the invariant taken out too, `balance` is not proved to return `signed_sum(entries)`.
 
-The first 18 rows are the changes of `goals/ledger`, where this program was written before Roupe proved it, to measure what was missing.
+The first 18 rows are the changes of `goals/ledger`, where this program was written before Parfe proved it, to measure what was missing.

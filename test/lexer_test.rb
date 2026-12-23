@@ -2,7 +2,7 @@ require_relative "test_helper"
 
 class LexerTest < Minitest::Test
   def lexer(text)
-    ::Roupe::Lexer.new(::Roupe::Source.from_string(text, name: "test.roupe"))
+    ::Parfe::Lexer.new(::Parfe::Source.from_string(text, name: "test.parfe"))
   end
 
   # Lexes the whole text in one mode, and returns the types and the values of the tokens
@@ -195,16 +195,16 @@ class LexerTest < Minitest::Test
   end
 
   def test_string_errors
-    error = assert_raises(::Roupe::SyntaxError) { lex('"abc', :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex('"abc', :expr_beg) }
     assert_equal "unterminated string literal", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("'abc", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("'abc", :expr_beg) }
     assert_equal "unterminated string literal", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex('"#{x', :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex('"#{x', :expr_beg) }
     assert_equal "unterminated string interpolation", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex('"#@x"', :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex('"#@x"', :expr_beg) }
     assert_equal "write `\#{...}` to interpolate a variable", error.message
   end
 
@@ -255,7 +255,7 @@ class LexerTest < Minitest::Test
       [[:requires, "requires"], [:result, "result"], [:check!, "check!"], [:defined?, "defined?"]],
       lex("requires result check! defined?", :expr_beg)
     )
-    # A keyword of Roupe with `(` after it is a method name, but of statements, clauses, and modifiers
+    # A keyword of Parfe with `(` after it is a method name, but of statements, clauses, and modifiers
     assert_equal [[:identifier, "import"], [:"(", "("]], lex("import(", :expr_beg)
     assert_equal [[:identifier, "fresh"], [:"(", "("]], lex("fresh(", :expr_end)
     assert_equal [[:fresh, "fresh"], [:"(", "("]], lex("fresh (", :expr_beg)
@@ -271,10 +271,10 @@ class LexerTest < Minitest::Test
   def test_variables
     assert_equal [[:ivar, "@balance"]], lex("@balance", :expr_beg)
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("@@count", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("@@count", :expr_beg) }
     assert_equal "class variables are not supported", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("$stdout", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("$stdout", :expr_beg) }
     assert_equal "global variables are not supported", error.message
   end
 
@@ -305,7 +305,7 @@ class LexerTest < Minitest::Test
     ivar = tokens[5]
     assert_equal :ivar, ivar.type
     assert_equal [2, 2], [ivar.location.start_line, ivar.location.start_column]
-    assert_equal "test.roupe:2:2", ivar.location.to_s
+    assert_equal "test.parfe:2:2", ivar.location.to_s
   end
 
   def test_space_before
@@ -315,23 +315,23 @@ class LexerTest < Minitest::Test
   end
 
   def test_confusable_characters
-    error = assert_raises(::Roupe::SyntaxError) { lex("a − b", :expr_end) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("a − b", :expr_end) }
     assert_equal "`−` (U+2212 MINUS SIGN) is not allowed; use `-`", error.message
     assert_equal [1, 2], [error.location.start_line, error.location.start_column]
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("ᴧ(Integer) → void", :type) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("ᴧ(Integer) → void", :type) }
     assert_equal "`ᴧ` (U+1D27 GREEK LETTER SMALL CAPITAL LAMDA) is not allowed; use `λ`", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("Array〈Integer〉", :type) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("Array〈Integer〉", :type) }
     assert_equal "`〈` (U+3008 LEFT ANGLE BRACKET) is not allowed; use `⟨`", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("ty ⧵ Union", :type) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("ty ⧵ Union", :type) }
     assert_equal "`⧵` (U+29F5 REVERSE SOLIDUS OPERATOR) is not allowed; use `∖`", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("@balance’", :spec) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("@balance’", :spec) }
     assert_equal "`’` (U+2019 RIGHT SINGLE QUOTATION MARK) is not allowed; use `′`", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("∑ x ∈ s. x", :spec) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("∑ x ∈ s. x", :spec) }
     assert_equal "`∑` (U+2211 N-ARY SUMMATION) is not allowed; use `Σ`", error.message
 
     # Strings and comments may contain any character
@@ -342,7 +342,7 @@ class LexerTest < Minitest::Test
   end
 
   def test_unexpected_character
-    error = assert_raises(::Roupe::SyntaxError) { lex("café", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("café", :expr_beg) }
     assert_equal "unexpected character `é` (U+00E9)", error.message
     assert_equal [1, 3], [error.location.start_line, error.location.start_column]
   end
@@ -402,37 +402,37 @@ class LexerTest < Minitest::Test
     # After an operand, `<<` is the operator
     assert_equal [[:identifier, "a"], [:"<<", "<<"], [:~, "~"], [:identifier, "b"]], lex("a <<~b", :expr_end)
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS\nabc\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<~EOS\nabc\n", :expr_beg) }
     assert_equal "unterminated heredoc: `EOS` is not found", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<~EOS", :expr_beg) }
     assert_equal "unterminated heredoc: `EOS` is not found", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~EOS\na \\\nb\nEOS\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<~EOS\na \\\nb\nEOS\n", :expr_beg) }
     assert_equal "a line of a heredoc does not go on in the next line with `\\`", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~A\n\#{<<~B}\nb\nB\nA\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<~A\n\#{<<~B}\nb\nB\nA\n", :expr_beg) }
     assert_equal "a heredoc in the body of a heredoc is not supported", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = [<<~A, \"b\nc\"]\na\nA\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = [<<~A, \"b\nc\"]\na\nA\n", :expr_beg) }
     assert_equal "the line of a heredoc must end before its body", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<EOS\nabc\nEOS\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<EOS\nabc\nEOS\n", :expr_beg) }
     assert_equal "write a heredoc as `<<~EOS`, whose body is indented with the code", error.message
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<~`EOS`\nls\nEOS\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<~`EOS`\nls\nEOS\n", :expr_beg) }
     assert_equal "command literals are not supported", error.message
   end
 
   def test_unsupported_literals
-    error = assert_raises(::Roupe::SyntaxError) { lex("x = <<-EOS\nabc\nEOS\n", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("x = <<-EOS\nabc\nEOS\n", :expr_beg) }
     assert_equal "write a heredoc as `<<~EOS`, whose body is indented with the code", error.message
     assert_equal [[:identifier, "a"], [:"<<", "<<"], [:identifier, "b"]], lex("a <<b", :expr_end)
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("`ls`", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("`ls`", :expr_beg) }
     assert_equal "command literals are not supported", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("%x(ls)", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("%x(ls)", :expr_beg) }
     assert_equal "command literals are not supported", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("1r", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("1r", :expr_beg) }
     assert_equal "rational literals are not supported", error.message
 
-    error = assert_raises(::Roupe::SyntaxError) { lex("2i", :expr_beg) }
+    error = assert_raises(::Parfe::SyntaxError) { lex("2i", :expr_beg) }
     assert_equal "imaginary literals are not supported", error.message
   end
 
@@ -448,7 +448,7 @@ class LexerTest < Minitest::Test
   end
 
   def test_invalid_source
-    error = assert_raises(::Roupe::SyntaxError) { lexer("\xFF".dup.force_encoding(::Encoding::UTF_8)) }
+    error = assert_raises(::Parfe::SyntaxError) { lexer("\xFF".dup.force_encoding(::Encoding::UTF_8)) }
     assert_equal "source is not valid UTF-8", error.message
 
     assert_raises(::ArgumentError) { lexer("x").next_token(:ruby) }

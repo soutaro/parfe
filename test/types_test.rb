@@ -2,7 +2,7 @@ require_relative "test_helper"
 
 # The union of types: which members it has, which the specification of `Types.union` does not say
 class TypesTest < Minitest::Test
-  Types = ::Roupe::TypeChecker::Types
+  Types = ::Parfe::TypeChecker::Types
 
   def instance(name, *arguments)
     Types::ClassInstance.new(name: [name], arguments: arguments)
