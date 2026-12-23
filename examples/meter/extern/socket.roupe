@@ -1,0 +1,47 @@
+# What the proofs trust of Ruby's sockets
+extern "socket"
+  # A line that a program writes to a socket, or that it reads from one. Ruby has no such class: only the contracts
+  # write its values.
+  data Event(direction :: :received | :sent, line :: text)
+  end
+
+  class TCPSocket < IO
+    # The lines that the program has written to the socket and read from it, in their order. Ruby does not keep them:
+    # only the contracts read them.
+    model history :: seq⟨Event⟩
+
+    def initialize(host :: view String, port :: Integer) → void
+      raises  SystemCallError
+      ensures history′ = []
+
+    # Where it raises, a part of the line can be written
+    def write(line :: view String) → Integer
+      raises  IOError, SystemCallError ensures history ⊑ history′
+      ensures history′ = history + [Event(:sent, line.text)]
+
+    # The next line, or nil where the other side has closed the connection
+    def gets → fresh String?
+      raises  IOError, SystemCallError ensures history′ = history
+      ensures result = nil ⇒ history′ = history
+      ensures result ≠ nil ⇒ history′ = history + [Event(:received, result.text)]
+
+    def close → nil
+      raises  IOError, SystemCallError ensures history′ = history
+      ensures history′ = history
+  end
+
+  class TCPServer
+    def initialize(host :: view String, port :: Integer) → void
+      raises SystemCallError
+    def accept → fresh TCPSocket
+      raises  IOError, SystemCallError
+      ensures result.history = []
+    pure def local_address → Addrinfo
+    def close → nil
+      raises IOError, SystemCallError
+  end
+
+  class Addrinfo
+    pure def ip_port → Integer
+  end
+end

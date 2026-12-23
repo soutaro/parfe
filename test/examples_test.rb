@@ -297,6 +297,80 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  PUT = "@socket.write(\"PUT \#{value}\\n\")"
+  SUBMITTED = "the postcondition `socket.history′ = socket.history + accepted(put(value))` of `submit` does not hold"
+  SENT = "the postcondition `socket.history + [Event(:sent, put(value))] ⊑ socket.history′` of `submit` does not hold when it raises " \
+    "`Meter::Refused`"
+  LOGGED_IN = "the precondition `accepted(login(token)) ⊑ connection.history` of `initialize` does not hold"
+  SUBMITTED_FROM = "the postcondition `socket.history′ = socket.history + submitted(values.elements, i)` of `submit_from` does not hold"
+  CLOSED = "raise new EOFError(\"the server closed the connection\") if reply.nil?"
+  REFUSED = "raise new Refused(reply.chomp) unless reply == \"OK\\n\""
+
+  # The changes of `src/meter/client.roupeb` that the README of `examples/meter` lists
+  METER_CHANGES = [
+    Change.new(name: "submit sends nothing", from: "      #{PUT}\n", to: "", error: SENT),
+    Change.new(name: "submit sends the value twice", from: PUT, to: "#{PUT}\n      #{PUT}", error: SUBMITTED),
+    Change.new(name: "submit sends another value", from: PUT, to: PUT.sub("value", "value + 1"), error: SENT),
+    Change.new(name: "submit sends no newline", from: PUT, to: PUT.sub("\\n", ""), error: SENT),
+    Change.new(
+      name: "submit prints another line to the socket",
+      from: PUT,
+      to: "#{PUT}\n      @socket.puts(\"LOGOUT\")",
+      error: "the invariant `accepted(login(token)) ⊑ socket.history` does not hold when `submit` raises `IOError`"
+    ),
+    Change.new(
+      name: "submit does not wait for the answer",
+      from: "      #{PUT}\n      let reply = @socket.gets\n      #{CLOSED}\n      #{REFUSED}\n",
+      to: "      #{PUT}\n",
+      error: SUBMITTED
+    ),
+    Change.new(
+      name: "submit ignores the answer",
+      from: "      #{REFUSED}\n    end\n",
+      to: "    end\n",
+      error: SUBMITTED
+    ),
+    Change.new(
+      name: "submit returns where the server has closed the connection",
+      from: "@socket.gets\n      #{CLOSED}",
+      to: "@socket.gets\n      return if reply.nil?",
+      error: SUBMITTED
+    ),
+    Change.new(
+      name: "submit returns where the connection fails",
+      from: PUT,
+      to: "begin\n        #{PUT}\n      rescue IOError, SystemCallError\n        return\n      end",
+      error: SUBMITTED
+    ),
+    Change.new(
+      name: "submit sends a refused value again",
+      from: "      #{REFUSED}\n    end\n",
+      to: "      unless reply == \"OK\\n\"\n        #{PUT}\n        let again = @socket.gets\n        " \
+        "raise new Refused(\"twice\") unless again && again == \"OK\\n\"\n      end\n    end\n",
+      error: SUBMITTED
+    ),
+    Change.new(
+      name: "connect does not log in",
+      from: "      socket.write(\"LOGIN \#{token}\\n\")\n      let reply = socket.gets\n      #{CLOSED}\n      #{REFUSED}\n",
+      to: "",
+      error: LOGGED_IN
+    ),
+    Change.new(name: "connect ignores the answer", from: "      #{REFUSED}\n      new", to: "      new", error: LOGGED_IN),
+    Change.new(
+      name: "submit_all leaves out the first value",
+      from: "submit_from(values, 0)",
+      to: "submit_from(values, 1)",
+      error: "the postcondition `socket.history′ = socket.history + submitted(values.elements, 0)` of `submit_all` does not hold"
+    ),
+    Change.new(name: "submit_all leaves out the last value", from: "if i < values.size", to: "if i < values.size - 1", error: SUBMITTED_FROM),
+    Change.new(
+      name: "submit_all submits the last value first",
+      from: "        submit(values.fetch(i))\n        submit_from(values, i + 1)\n",
+      to: "        submit_from(values, i + 1)\n        submit(values.fetch(i))\n",
+      error: SUBMITTED_FROM
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Roupe::Project.load(::File.join(ROOT, "examples", name, "roupe.yml"))
@@ -402,6 +476,21 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.roupeb", change)]
     end
     assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_meter
+    assert_equal(<<~OUTPUT, run_example("meter"))
+      the server refused 1000: NG
+      the server has 21, 20, 23
+    OUTPUT
+  end
+
+  # The specification of the client rejects the bodies that send something else, or that do not wait for the server
+  def test_meter_rejects_the_changes_of_the_bodies
+    errors = METER_CHANGES.to_h do |change|
+      [change.name, first_error_of_changed_example("meter", "src/meter/client.roupeb", change)]
+    end
+    assert_equal(METER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else
