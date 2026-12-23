@@ -5714,6 +5714,283 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # The models of a class of `extern` are of the states of its objects, as `elements` of an `Array`: a method that is
+  # not `pure` changes the state, and what it does to it is what its contract says. A method of a class that the class
+  # inherits, and that says nothing of the models, changes it too, also where the object is given as one of that class.
+  def test_models_of_extern
+    assert_errors(
+      [
+        "61:4: the postcondition `recorder.lines′ = recorder.lines` of `clear` does not hold",
+        "67:4: the postcondition `recorder.lines′ = recorder.lines` of `reset` does not hold",
+        "73:4: the postcondition `recorder.lines′ = recorder.lines` of `reset_device` does not hold",
+        "79:4: the postcondition `recorder.lines′ = recorder.lines` of `copy` does not hold",
+        "85:4: the postcondition `other.lines′ = other.lines` of `other` does not hold",
+        "92:4: the postcondition `recorder.lines′ = recorder.lines` of `loop` does not hold",
+        "102:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
+        "106:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
+        "110:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
+      ],
+      <<~ROUPE
+        extern
+          class Device
+            def reset → void
+          end
+
+          class Recorder < Device
+            model lines :: seq⟨Integer⟩
+
+            def initialize → void
+              ensures lines′ = []
+
+            def add(line :: Integer) → void
+              ensures lines′ = lines + [line]
+
+            pure def count → Integer
+              ensures result = lines.size
+
+            def clear → void
+          end
+
+          module Copier
+            def self.copy(to :: Device) → void
+              modifies to
+          end
+        end
+
+        module Known
+          def self.add(recorder :: Recorder) → void
+            modifies recorder
+            ensures recorder.lines′ = recorder.lines + [1]
+            recorder.add(1)
+          end
+
+          def self.apart(recorder :: Recorder, other :: Recorder) → void
+            requires recorder ≠ other
+            modifies recorder
+            ensures other.lines′ = other.lines
+            recorder.add(1)
+          end
+
+          def self.created → fresh Recorder
+            ensures result.lines′ = [3]
+            let recorder = new Recorder
+            recorder.add(3)
+            recorder
+          end
+
+          def self.counted(recorder :: Recorder) → void
+            modifies recorder
+            let count = recorder.count
+            recorder.add(1)
+            puts count
+            assert recorder.count = count + 1
+          end
+        end
+
+        module Changed
+          def self.clear(recorder :: Recorder) → void
+            modifies recorder
+            ensures recorder.lines′ = recorder.lines
+            recorder.clear
+          end
+
+          def self.reset(recorder :: Recorder) → void
+            modifies recorder
+            ensures recorder.lines′ = recorder.lines
+            recorder.reset
+          end
+
+          def self.reset_device(device :: Device, recorder :: Recorder) → void
+            modifies device
+            ensures recorder.lines′ = recorder.lines
+            device.reset
+          end
+
+          def self.copy(recorder :: Recorder) → void
+            modifies recorder
+            ensures recorder.lines′ = recorder.lines
+            Copier.copy(recorder)
+          end
+
+          def self.other(recorder :: Recorder, other :: Recorder) → void
+            modifies recorder
+            ensures other.lines′ = other.lines
+            recorder.add(1)
+          end
+
+          def self.loop(recorder :: Recorder) → void
+            modifies recorder
+            ensures recorder.lines′ = recorder.lines
+            var i = 0
+            while i < 3
+              decreases 3 - i
+              recorder.add(i)
+              i += 1
+            end
+          end
+        end
+
+        module Unsaid
+          def self.add(recorder :: Recorder) → void
+            recorder.add(1)
+          end
+
+          def self.reset(device :: Device) → void
+            device.reset
+          end
+
+          pure def self.clear(recorder :: Recorder) → void
+            recorder.clear
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # The state of an object of a class that inherits one of `extern` changes where its methods call those that it
+  # inherits, which the methods say with `modifies self`
+  def test_states_of_classes_that_inherit_extern
+    assert_errors(
+      [
+        "18:4: the postcondition `elements′ = elements + [value]` of `put_twice` does not hold, when value = 9",
+        "22:9: `<<` modifies `self`: add `modifies self` to `put_silently`",
+        "30:4: the postcondition `stack.elements′ = stack.elements` of `put` does not hold"
+      ],
+      <<~ROUPE
+        class Stack < Array⟨Integer⟩
+          def initialize → void
+            ensures elements′ = [0]
+            super()
+            self << 0
+          end
+
+          def put(value :: Integer) → void
+            modifies self
+            ensures elements′ = elements + [value]
+            self << value
+          end
+
+          def put_twice(value :: Integer) → void
+            modifies self
+            ensures elements′ = elements + [value]
+            self << value
+            self << value
+          end
+
+          def put_silently(value :: Integer) → void
+            self << value
+          end
+        end
+
+        class User
+          def self.put(stack :: Stack) → void
+            modifies stack
+            ensures stack.elements′ = stack.elements
+            stack.put(1)
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # An exception of a call leaves the method that calls it with what `raises … ensures` of the method of the call says
+  def test_raises_that_leave_with_what_a_call_says
+    assert_errors(
+      [
+        "28:9: the postcondition `wire.sent ⊑ wire.sent′` of `send_or_fail` does not hold when it raises `SystemCallError`",
+        "56:4: the postcondition `@count′ = @count + 1` of `fail_later` does not hold when it raises `Failed`, when @count′ = 2438, @count = 2436"
+      ],
+      <<~ROUPE
+        extern
+          class Wire
+            model sent :: seq⟨Integer⟩
+
+            def write(value :: Integer) → void
+              raises  IOError ensures sent ⊑ sent′
+              raises  SystemCallError
+              ensures sent′ = sent + [value]
+          end
+        end
+
+        class Failed < StandardError
+        end
+
+        module Sender
+          def self.send(wire :: Wire) → void
+            modifies wire
+            raises IOError ensures wire.sent ⊑ wire.sent′
+            raises SystemCallError
+            wire.write(1)
+            wire.write(2)
+          end
+
+          def self.send_or_fail(wire :: Wire) → void
+            modifies wire
+            raises IOError
+            raises SystemCallError ensures wire.sent ⊑ wire.sent′
+            wire.write(1)
+          end
+        end
+
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            @count = 0
+          end
+
+          def fail → void
+            modifies @count
+            raises Failed ensures @count′ = @count + 1
+            @count = @count + 1
+            raise new Failed
+          end
+
+          def fail_through → void
+            modifies @count
+            raises Failed ensures @count′ = @count + 1
+            fail
+          end
+
+          def fail_later → void
+            modifies @count
+            raises Failed ensures @count′ = @count + 1
+            @count = @count + 1
+            fail
+          end
+        end
+      ROUPE
+    )
+  end
+
+  # Two strings that are `==` have the same text. Two with the same text can be of encodings that `==` does not
+  # compare, so where `==` is false nothing is known.
+  def test_texts_of_equal_strings
+    assert_errors(
+      [
+        "14:4: the postcondition `result ⇒ reply.text ≠ \"OK\"` of `other?` does not hold, when result = true, reply.text = \"OK\""
+      ],
+      <<~ROUPE
+        class Reply
+          def self.ok?(reply :: String) → bool
+            ensures result ⇒ reply.text = "OK"
+            reply == "OK"
+          end
+
+          def self.same?(left :: String, right :: unknown) → bool
+            ensures result ∧ right is String ⇒ left.text = right.text
+            left == right
+          end
+
+          def self.other?(reply :: String) → bool
+            ensures result ⇒ reply.text ≠ "OK"
+            !(reply == "OK")
+          end
+        end
+      ROUPE
+    )
+  end
+
   # An `extern` that declares a class or a module that another `extern` declares, as those of the prelude, adds its
   # methods to it, with their contracts, which the proofs trust
   def test_extern_adds_methods
@@ -18542,9 +18819,9 @@ class TypeCheckerTest < Minitest::Test
           s << 65
         end
 
-        # `==` of two strings says nothing of their texts
+        # Two strings with the same text can be of encodings that `==` does not compare
         pure def same(a :: view String, b :: view String) → bool
-          ensures result ⇒ a.text = b.text
+          ensures a.text = b.text ⇒ result
           a == b
         end
 
@@ -18561,7 +18838,7 @@ class TypeCheckerTest < Minitest::Test
         "16:4: the postcondition `result.text = n.to_s` of `based` does not hold",
         "22:4: the postcondition `result.size = 1` of `plane` does not hold",
         "29:4: the postcondition `s.text.size′ = s.text.size + 1` of `added` does not hold",
-        "35:4: the postcondition `result ⇒ a.text = b.text` of `same` does not hold",
+        "35:4: the postcondition `a.text = b.text ⇒ result` of `same` does not hold",
         "40:4: the postcondition `result.text.size = s.text.size` of `upcase` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }

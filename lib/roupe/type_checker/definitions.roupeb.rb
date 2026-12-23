@@ -359,6 +359,15 @@ module Roupe
         @constants[path]
       end
 
+      # The classes of `extern` that have models: their objects have states, which the models read
+      def observed_classes
+        modeled = @classes.values.select do |definition|
+          declaration = definition.models.empty? ? nil : @environment.declaration(definition.name)
+          declaration ? declaration.extern : false
+        end
+        (modeled.map { |definition| definition.name }).freeze
+      end
+
       # The others see the classes as views
       def class_definitions
         @classes.values
