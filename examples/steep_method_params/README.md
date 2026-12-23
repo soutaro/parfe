@@ -6,10 +6,10 @@ This is not a copy of Steep's code, which breaks the first two of these in versi
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/steep/param.parfe` | a reviewer and the checker | `Param`, a parameter of a `def` with its types, and whether it is an error |
-| `src/steep/positional.parfe` | a reviewer and the checker | the positional parameters: `Params`, `MethodParams`, what a call is, the lemmas that say what the types are good for, and `build` |
+| `spec/steep/param.parfe` | a reviewer and the checker | `Param`, a parameter of a `def` with its types, and whether it is an error |
+| `spec/steep/positional.parfe` | a reviewer and the checker | the positional parameters: `Params`, `MethodParams`, what a call is, the lemmas that say what the types are good for, and `build` |
 | `src/steep/positional.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
-| `src/steep/keyword.parfe` | a reviewer and the checker | the same of the keyword parameters |
+| `spec/steep/keyword.parfe` | a reviewer and the checker | the same of the keyword parameters |
 | `src/steep/keyword.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
 | `src/main.parfeb` | the checker only | the program, which prints the types of the parameters of four methods |
 
