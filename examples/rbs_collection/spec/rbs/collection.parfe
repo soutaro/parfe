@@ -1,0 +1,112 @@
+module RBS
+  module Collection
+    # A gem of Gemfile.lock: its version, and the gems that it depends on
+    data Spec(version :: Integer, dependencies :: frozen Set⟨Symbol⟩)
+    end
+
+    # The RBS of a library: the source that has it, `:stdlib` for the standard libraries of rbs-gem, the versions of
+    # the library that the source has the RBS of, and the libraries that its manifest.yaml names
+    data Signature(
+      source :: Symbol,
+      versions :: frozen Array⟨Integer⟩,
+      manifest :: frozen Set⟨Symbol⟩
+    )
+      invariant versions.size > 0
+    end
+
+    # What `rbs collection` reads: the libraries that Gemfile and rbs_collection.yaml name, those that
+    # rbs_collection.yaml ignores, the gems of Gemfile.lock, and the RBS of each library that has one
+    data Project(
+      roots :: frozen Set⟨Symbol⟩,
+      ignored :: frozen Set⟨Symbol⟩,
+      gems :: frozen Hash⟨Symbol, Spec⟩,
+      signatures :: frozen Hash⟨Symbol, Signature⟩
+    )
+    end
+
+    # The RBS of a library that a lockfile has: its source and its version
+    data Locked(source :: Symbol, version :: Integer)
+    end
+
+    # A library of a lockfile. Why it is there: the library that needs it, or nil of one that the project names, and how
+    # far it is from a library that the project names. And its RBS, or nil of a gem that no source has the RBS of.
+    data Library(by :: Symbol?, depth :: Integer, rbs :: Locked?)
+    end
+
+    # The libraries that the project needs
+    data Lockfile(project :: Project, libraries :: frozen Hash⟨Symbol, Library⟩)
+      invariant closed(project, libraries.entries)
+      invariant founded(project, libraries.entries)
+      invariant chosen(project, libraries.entries)
+    end
+
+    # The RBS of the library is of the standard libraries of rbs-gem
+    measure stdlib(p :: Project, x :: Symbol) → bool ≜
+      x ∈ p.signatures.entries ∧ p.signatures.entries[x].source = :stdlib
+
+    # The libraries that the manifest.yaml of the RBS of the library names
+    measure manifest(p :: Project, x :: Symbol) → set⟨Symbol⟩ ≜
+      if x ∈ p.signatures.entries then p.signatures.entries[x].manifest.elements else ∅
+
+    # The gems that the gem of the library depends on
+    measure dependencies(p :: Project, x :: Symbol) → set⟨Symbol⟩ ≜
+      if x ∈ p.gems.entries then p.gems.entries[x].dependencies.elements else ∅
+
+    # What the library needs: the libraries of its manifest.yaml, and the gems that its gem depends on, but those of a
+    # library whose RBS is of the standard libraries of rbs-gem
+    measure needs(p :: Project, x :: Symbol) → set⟨Symbol⟩ ≜
+      if stdlib(p, x) then manifest(p, x) else manifest(p, x) ∪ dependencies(p, x)
+
+    # Nothing is missing: the libraries that the project names, and those that a library of `libs` needs, but the
+    # ignored ones
+    measure closed(p :: Project, libs :: map⟨Symbol, Library⟩) → bool ≜
+      (∀ x ∈ p.roots.elements. x ∈ p.ignored.elements ∨ x ∈ libs) ∧
+        (∀ x ∈ libs. ∀ y ∈ needs(p, x). y ∈ p.ignored.elements ∨ y ∈ libs)
+
+    # Nothing is there without a reason: each library is not ignored, and has a reason
+    measure founded(p :: Project, libs :: map⟨Symbol, Library⟩) → bool ≜
+      ∀ x ∈ libs.
+        x ∉ p.ignored.elements ∧ libs[x].depth ≥ 0 ∧ reasoned(p, libs, x, libs[x].by, libs[x].depth)
+
+    # The project names the library, or a library of `libs` that is nearer to one that the project names needs it
+    measure reasoned(p :: Project, libs :: map⟨Symbol, Library⟩, x :: Symbol, by :: Symbol?, depth :: Integer) → bool ≜
+      if by = nil
+        then x ∈ p.roots.elements
+        else by ∈ libs ∧ x ∈ needs(p, by) ∧ libs[by].depth < depth
+
+    # Each library has the RBS of its source, of the version that is the best for the gem of Gemfile.lock
+    measure chosen(p :: Project, libs :: map⟨Symbol, Library⟩) → bool ≜
+      ∀ x ∈ libs. picked(p, x, libs[x].rbs)
+
+    # The RBS of the library is of its source and of the best version, or the library has none where no source has it
+    measure picked(p :: Project, x :: Symbol, rbs :: Locked?) → bool ≜
+      if x ∈ p.signatures.entries
+        then rbs ≠ nil ∧
+          rbs.source = p.signatures.entries[x].source ∧
+          best(installed(p, x), p.signatures.entries[x].versions.elements, rbs.version)
+        else rbs = nil
+
+    # The version of the gem of the library, or nil of a library that Gemfile.lock does not have
+    measure installed(p :: Project, x :: Symbol) → Integer? ≜
+      if x ∈ p.gems.entries then p.gems.entries[x].version else nil
+
+    # The newest of the versions, of a library that Gemfile.lock does not have; the newest of those that are not newer
+    # than the installed one; or the oldest, where all are newer
+    measure best(installed :: Integer?, versions :: seq⟨Integer⟩, v :: Integer) → bool ≜
+      v ∈ versions ∧
+        (if installed = nil
+          then ∀ w ∈ versions. w ≤ v
+          else if v ≤ installed
+            then ∀ w ∈ versions. w ≤ installed ⇒ w ≤ v
+            else ∀ w ∈ versions. v ≤ w)
+
+    # A library of a lockfile of a project is of every lockfile of the project, with the same RBS
+    lemma same(a :: Lockfile, b :: Lockfile, x :: Symbol)
+      requires a.project = b.project
+      ensures  x ∈ a.libraries.entries ⇒
+        x ∈ b.libraries.entries ∧ b.libraries.entries[x].rbs = a.libraries.entries[x].rbs
+
+    pure def self.generate(project :: Project) → Lockfile
+      ensures result.project = project
+  end
+end

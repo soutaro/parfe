@@ -1,0 +1,368 @@
+module RBS
+  module Collection
+    # The libraries that are reached, each with why
+    data Reached(project :: Project, libraries :: frozen Hash⟨Symbol, Library⟩)
+      invariant founded(project, libraries.entries)
+      invariant chosen(project, libraries.entries)
+    end
+
+    # The libraries of `before` are of `after`
+    measure included(before :: map⟨Symbol, Library⟩, after :: map⟨Symbol, Library⟩) → bool ≜
+      before.keys ⊆ after.keys
+
+    # The libraries of `after` that are not of `before` have what they need
+    measure settled(p :: Project, before :: map⟨Symbol, Library⟩, after :: map⟨Symbol, Library⟩) → bool ≜
+      ∀ x ∈ after. x ∉ before ⇒ (∀ y ∈ needs(p, x). y ∈ p.ignored.elements ∨ y ∈ after)
+
+    # The first `i` of the names are ignored, or of `libs`
+    measure passed(p :: Project, names :: seq⟨Symbol⟩, i :: Integer, libs :: map⟨Symbol, Library⟩) → bool ≜
+      ∀ j ∈ 0...i. names[j] ∈ p.ignored.elements ∨ names[j] ∈ libs
+
+    # The libraries with a gem or with RBS: the others need nothing
+    measure known(p :: Project) → set⟨Symbol⟩ ≜ p.gems.entries.keys ∪ p.signatures.entries.keys
+
+    # Reaches the libraries that the project names, one after another, and what they need
+    def self.generate(project)
+      let roots = project.roots.to_a
+      var reached = new Reached(project: project, libraries: new Hash⟨Symbol, Library⟩)
+      var i = 0
+      while i < roots.size
+        invariant 0 ≤ i ≤ roots.size
+        invariant reached.project = project
+        invariant settled(project, {}, reached.libraries.entries)
+        invariant passed(project, roots.elements, i, reached.libraries.entries)
+        decreases roots.size - i
+        let after = assign(roots.fetch(i), nil, reached)
+        assert settled(project, {}, after.libraries.entries)
+          by settled_more(project, {}, reached.libraries.entries, after.libraries.entries)
+        assert passed(project, roots.elements, i + 1, after.libraries.entries)
+          by passed_next(
+            project,
+            roots.elements,
+            i,
+            reached.libraries.entries,
+            after.libraries.entries
+          )
+        reached = after
+        i += 1
+      end
+      assert closed(project, reached.libraries.entries)
+        by closed_of(project, roots.elements, reached.libraries.entries)
+      lockfile(reached)
+    end
+
+    private pure def self.lockfile(reached :: Reached) → Lockfile
+      requires closed(reached.project, reached.libraries.entries)
+      ensures  result.project = reached.project
+      new Lockfile(project: reached.project, libraries: reached.libraries)
+    end
+
+    # Reaches the library, which `by` needs, or which the project names, and what it needs, each library before the
+    # next
+    private pure def self.assign(name :: Symbol, by :: Symbol?, reached :: Reached) → Reached
+      requires  by = nil ⇒ name ∈ reached.project.roots.elements
+      requires  by ≠ nil ⇒ by ∈ reached.libraries.entries ∧ name ∈ needs(reached.project, by)
+      ensures   result.project = reached.project
+      ensures   included(reached.libraries.entries, result.libraries.entries)
+      ensures   name ∈ reached.project.ignored.elements ∨ name ∈ result.libraries.entries
+      ensures   settled(reached.project, reached.libraries.entries, result.libraries.entries)
+      decreases known(reached.project) - reached.libraries.entries.keys, 1
+      let project = reached.project
+      return reached if project.ignored.include?(name)
+      let locked = reached.libraries[name]
+      return reached unless locked.nil?
+      let first = entered(name, by, reached)
+      let needed = needed(project, name).to_a
+      var now = first
+      var i = 0
+      while i < needed.size
+        invariant 0 ≤ i ≤ needed.size
+        invariant now.project = project
+        invariant included(first.libraries.entries, now.libraries.entries)
+        invariant settled(project, first.libraries.entries, now.libraries.entries)
+        invariant passed(project, needed.elements, i, now.libraries.entries)
+        decreases needed.size - i
+        assert known(project) - (now.libraries.entries.keys - {name}) ⊆ known(
+          project
+        ) - reached.libraries.entries.keys
+          by kept(
+            known(project),
+            reached.libraries.entries,
+            first.libraries.entries,
+            now.libraries.entries,
+            name
+          )
+        now = step(name, first, needed, i, now)
+        i += 1
+      end
+      assert included(reached.libraries.entries, now.libraries.entries)
+        by included_more(reached.libraries.entries, first.libraries.entries, now.libraries.entries)
+      assert settled(project, reached.libraries.entries, now.libraries.entries)
+        by settled_with(
+          project,
+          reached.libraries.entries,
+          first.libraries.entries,
+          name,
+          needed.elements,
+          now.libraries.entries
+        )
+      now
+    end
+
+    # A round of the loop of `assign`: reaches one of the libraries that `name` needs
+    private pure def self.step(
+      name :: Symbol,
+      first :: Reached,
+      needed :: view Array⟨Symbol⟩,
+      i :: Integer,
+      now :: Reached
+    ) → Reached
+      requires  0 ≤ i < needed.size ∧ now.project = first.project
+      requires  ∀ y ∈ needed.elements. y ∈ needs(first.project, name)
+      requires  name ∈ first.libraries.entries
+      requires  included(first.libraries.entries, now.libraries.entries)
+      requires  settled(first.project, first.libraries.entries, now.libraries.entries)
+      requires  passed(first.project, needed.elements, i, now.libraries.entries)
+      ensures   result.project = first.project
+      ensures   included(first.libraries.entries, result.libraries.entries)
+      ensures   settled(first.project, first.libraries.entries, result.libraries.entries)
+      ensures   passed(first.project, needed.elements, i + 1, result.libraries.entries)
+      decreases known(first.project) - (now.libraries.entries.keys - {name}), 0
+      let project = first.project
+      let library = needed.fetch(i)
+      assert name ∈ now.libraries.entries
+      assert library ∈ needs(project, name)
+      assert known(project) - now.libraries.entries.keys ⊆ known(
+        project
+      ) - (now.libraries.entries.keys - {name}) ∧
+        known(project) - now.libraries.entries.keys ≠ known(
+          project
+        ) - (now.libraries.entries.keys - {name})
+        by without(known(project), now.libraries.entries, name)
+      let after = assign(library, name, now)
+      assert included(first.libraries.entries, after.libraries.entries)
+        by included_more(first.libraries.entries, now.libraries.entries, after.libraries.entries)
+      assert settled(project, first.libraries.entries, after.libraries.entries)
+        by settled_more(
+          project,
+          first.libraries.entries,
+          now.libraries.entries,
+          after.libraries.entries
+        )
+      assert passed(project, needed.elements, i + 1, after.libraries.entries)
+        by passed_next(project, needed.elements, i, now.libraries.entries, after.libraries.entries)
+      after
+    end
+
+    # The libraries that the library needs: those of its manifest.yaml, and the gems that its gem depends on, but those
+    # of a library whose RBS is of the standard libraries of rbs-gem
+    private pure def self.needed(project :: Project, name :: Symbol) → fresh Set⟨Symbol⟩
+      ensures result.elements = needs(project, name)
+      let signature = project.signatures[name]
+      let gem = project.gems[name]
+      if signature.nil?
+        return new Set⟨Symbol⟩ if gem.nil?
+        return gem.dependencies.dup
+      end
+      let source = signature.source
+      return signature.manifest.dup if source == :stdlib
+      return signature.manifest.dup if gem.nil?
+      signature.manifest | gem.dependencies
+    end
+
+    # The libraries with `name`, which `by` needs, or which the project names
+    private pure def self.entered(name :: Symbol, by :: Symbol?, reached :: Reached) → Reached
+      requires name ∉ reached.project.ignored.elements ∧ name ∉ reached.libraries.entries
+      requires by = nil ⇒ name ∈ reached.project.roots.elements
+      requires by ≠ nil ⇒ by ∈ reached.libraries.entries ∧ name ∈ needs(reached.project, by)
+      ensures  result.project = reached.project
+      ensures  name ∈ result.libraries.entries ∧
+        included(reached.libraries.entries, result.libraries.entries)
+      ensures  result.libraries.entries.keys ⊆ reached.libraries.entries.keys ∪ {name}
+      let library = library_of(name, by, reached)
+      assert chosen(reached.project, reached.libraries.entries + {name => library})
+        by chosen_next(reached.project, reached.libraries.entries, name, library)
+      let libraries = reached.libraries.dup
+      libraries[name] = library
+      assert name ∈ libraries.entries ∧ included(reached.libraries.entries, libraries.entries)
+      assert libraries.entries.keys ⊆ reached.libraries.entries.keys ∪ {name}
+      new Reached(project: reached.project, libraries: libraries)
+    end
+
+    # The library as a lockfile has it: one more than `by` from a library that the project names, with its RBS
+    private pure def self.library_of(name :: Symbol, by :: Symbol?, reached :: Reached) → Library
+      requires by = nil ⇒ name ∈ reached.project.roots.elements
+      requires by ≠ nil ⇒ by ∈ reached.libraries.entries ∧ name ∈ needs(reached.project, by)
+      ensures  result.depth ≥ 0
+      ensures  reasoned(reached.project, reached.libraries.entries, name, result.by, result.depth)
+      ensures  picked(reached.project, name, result.rbs)
+      var depth = 0
+      unless by.nil?
+        let parent = reached.libraries[by]
+        depth = parent.depth + 1 unless parent.nil?
+      end
+      new Library(by: by, depth: depth, rbs: locked(reached.project, name))
+    end
+
+    # The RBS of the library: that of its source, of the best version, or nil where no source has it
+    private pure def self.locked(project :: Project, name :: Symbol) → Locked?
+      ensures picked(project, name, result)
+      let signature = project.signatures[name]
+      return nil if signature.nil?
+      let gem = project.gems[name]
+      var installed = nil :: Integer?
+      installed = gem.version unless gem.nil?
+      new Locked(
+        source: signature.source,
+        version: find_best_version(installed, signature.versions)
+      )
+    end
+
+    # The newest version that is not newer than the installed one, the oldest where there is none, or the newest of a
+    # library that is not installed
+    private pure def self.find_best_version(
+      installed :: Integer?,
+      versions :: frozen Array⟨Integer⟩
+    ) → Integer
+      requires versions.size > 0
+      ensures  best(installed, versions.elements, result)
+      var found = versions.fetch(0)
+      var i = 1
+      while i < versions.size
+        invariant 1 ≤ i ≤ versions.size
+        invariant found ∈ versions.elements
+        invariant best_of(installed, versions.elements, i, found)
+        decreases versions.size - i
+        let v = versions.fetch(i)
+        if installed.nil?
+          found = v if v > found
+        elsif v <= installed
+          found = v if found > installed || v > found
+        else
+          found = v if found > installed && v < found
+        end
+        i += 1
+      end
+      found
+    end
+
+    # `v` is the best of the first `i` versions
+    measure best_of(installed :: Integer?, versions :: seq⟨Integer⟩, i :: Integer, v :: Integer) → bool ≜
+      if installed = nil
+        then ∀ j ∈ 0...i. versions[j] ≤ v
+        else if v ≤ installed
+          then ∀ j ∈ 0...i. versions[j] ≤ installed ⇒ versions[j] ≤ v
+          else ∀ j ∈ 0...i. v ≤ versions[j]
+
+    lemma chosen_next(p :: Project, libs :: map⟨Symbol, Library⟩, x :: Symbol, library :: Library)
+      requires chosen(p, libs) ∧ picked(p, x, library.rbs)
+      ensures  chosen(p, libs + {x => library})
+    end
+
+    lemma passed_next(p :: Project, names :: seq⟨Symbol⟩, i :: Integer, libs :: map⟨Symbol, Library⟩, more :: map⟨Symbol, Library⟩)
+      requires 0 ≤ i < names.size ∧ passed(p, names, i, libs) ∧ included(libs, more)
+      requires names[i] ∈ p.ignored.elements ∨ names[i] ∈ more
+      ensures  passed(p, names, i + 1, more)
+    end
+
+    lemma closed_of(p :: Project, roots :: seq⟨Symbol⟩, libs :: map⟨Symbol, Library⟩)
+      requires passed(p, roots, roots.size, libs) ∧
+        (∀ x ∈ p.roots.elements. x ∈ roots) ∧
+        settled(p, {}, libs)
+      ensures  closed(p, libs)
+    end
+
+    lemma settled_more(p :: Project, a :: map⟨Symbol, Library⟩, b :: map⟨Symbol, Library⟩, c :: map⟨Symbol, Library⟩)
+      requires settled(p, a, b) ∧ settled(p, b, c) ∧ included(b, c)
+      ensures  settled(p, a, c)
+    end
+
+    lemma included_more(a :: map⟨Symbol, Library⟩, b :: map⟨Symbol, Library⟩, c :: map⟨Symbol, Library⟩)
+      requires included(a, b) ∧ included(b, c)
+      ensures  included(a, c)
+    end
+
+    lemma kept(names :: set⟨Symbol⟩, before :: map⟨Symbol, Library⟩, first :: map⟨Symbol, Library⟩, after :: map⟨Symbol, Library⟩, x :: Symbol)
+      requires included(before, first) ∧ included(first, after) ∧ x ∉ before
+      ensures  names - (after.keys - {x}) ⊆ names - before.keys
+    end
+
+    lemma without(names :: set⟨Symbol⟩, libs :: map⟨Symbol, Library⟩, x :: Symbol)
+      requires x ∈ names ∧ x ∈ libs
+      ensures  names - libs.keys ⊆ names - (libs.keys - {x}) ∧
+        names - libs.keys ≠ names - (libs.keys - {x})
+    end
+
+    # A library that has what it needs is settled with the libraries after it
+    lemma settled_with(p :: Project, before :: map⟨Symbol, Library⟩, first :: map⟨Symbol, Library⟩, name :: Symbol, needed :: seq⟨Symbol⟩, after :: map⟨Symbol, Library⟩)
+      requires first.keys ⊆ before.keys ∪ {name}
+      requires settled(p, first, after) ∧ passed(p, needed, needed.size, after)
+      requires ∀ y ∈ needs(p, name). y ∈ needed
+      ensures  settled(p, before, after)
+    end
+
+    # A library with a reason is of every closed set
+    lemma least(p :: Project, libs :: map⟨Symbol, Library⟩, other :: map⟨Symbol, Library⟩, x :: Symbol, n :: Integer)
+      requires  founded(p, libs) ∧ closed(p, other) ∧ x ∈ libs ∧ libs[x].depth ≤ n
+      ensures   x ∈ other
+      decreases n
+      if x ∈ libs
+        if libs[x].by = nil
+          show x ∈ other
+        else
+          assert libs[x].by ∈ other by least(p, libs, other, libs[x].by, n - 1)
+          show x ∈ other
+        end
+      else
+        show false
+      end
+    end
+
+    lemma same(a, b, x)
+      if x ∈ a.libraries.entries
+        assert x ∈ b.libraries.entries
+          by least(
+            a.project,
+            a.libraries.entries,
+            b.libraries.entries,
+            x,
+            a.libraries.entries[x].depth
+          )
+        if x ∈ b.libraries.entries
+          assert picked(a.project, x, a.libraries.entries[x].rbs)
+            by chosen_at(a.project, a.libraries.entries, x)
+          assert picked(a.project, x, b.libraries.entries[x].rbs)
+            by chosen_at(a.project, b.libraries.entries, x)
+          show b.libraries.entries[x].rbs = a.libraries.entries[x].rbs
+            by picked_once(a.project, x, a.libraries.entries[x].rbs, b.libraries.entries[x].rbs)
+        else
+          show false
+        end
+      else
+        show x ∉ a.libraries.entries
+      end
+    end
+
+    lemma chosen_at(p :: Project, libs :: map⟨Symbol, Library⟩, x :: Symbol)
+      requires chosen(p, libs)
+      ensures  x ∈ libs ⇒ picked(p, x, libs[x].rbs)
+    end
+
+    lemma picked_once(p :: Project, x :: Symbol, a :: Locked?, b :: Locked?)
+      requires picked(p, x, a) ∧ picked(p, x, b)
+      ensures  a = b
+      case a
+      when nil
+        show a = b
+      when Locked(source, version)
+        case b
+        when nil
+          show false
+        when Locked(other_source, other_version)
+          assert version = other_version
+          show a = b
+        end
+      end
+    end
+  end
+end

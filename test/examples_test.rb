@@ -371,6 +371,35 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  # Four of the changes of `src/rbs/collection.parfeb` that the README of `examples/rbs_collection` lists
+  RBS_COLLECTION_CHANGES = [
+    Change.new(
+      name: "needed follows the gems of a library whose RBS is of the standard libraries",
+      from: "      return signature.manifest.dup if source == :stdlib\n",
+      to: "",
+      error: "the postcondition `result.elements = needs(project, name)` of `needed` does not hold"
+    ),
+    Change.new(
+      name: "assign reaches an ignored library",
+      from: "      return reached if project.ignored.include?(name)\n",
+      to: "",
+      error: "the precondition `name ∉ reached.project.ignored.elements ∧ name ∉ reached.libraries.entries` of `entered` does not hold"
+    ),
+    Change.new(
+      name: "library_of gives a library the depth of the one that needs it",
+      from: "depth = parent.depth + 1",
+      to: "depth = parent.depth",
+      error: "the postcondition `reasoned(reached.project, reached.libraries.entries, name, result.by, result.depth)` of `library_of` " \
+        "does not hold"
+    ),
+    Change.new(
+      name: "find_best_version takes the newest version of all",
+      from: "          found = v if found > installed || v > found\n        else\n          found = v if found > installed && v < found\n",
+      to: "          found = v if v > found\n        else\n          found = v if v > found\n",
+      error: "the loop invariant `best_of(installed, versions.elements, i, found)` does not hold at the end of the loop"
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
@@ -493,6 +522,40 @@ class ExamplesTest < Minitest::Test
       [change.name, first_error_of_changed_example("meter", "src/meter/client.parfeb", change)]
     end
     assert_equal(METER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_rbs_collection
+    assert_equal(<<~OUTPUT, run_example("rbs_collection"))
+      rdoc:
+        rdoc 0 (stdlib)
+      rdoc and rbs:
+        json 0 (stdlib), for rbs
+        logger 0 (stdlib), for rbs
+        monitor 0 (stdlib), for logger
+        optparse 0 (stdlib), for rbs
+        pp 0 (stdlib), for prism
+        prettyprint 0 (stdlib), for pp
+        prism 2 (rubygems), for rbs
+        rbs 4 (rubygems)
+        rdoc 0 (stdlib)
+        tsort 0 (stdlib), for rbs
+      activesupport, without nokogiri:
+        activesupport 7 (gem_rbs_collection)
+        concurrent-ruby 1 (gem_rbs_collection), for tzinfo
+        i18n 1 (gem_rbs_collection), for activesupport
+        logger 0 (stdlib), for activesupport
+        monitor 0 (stdlib), for logger
+        tzinfo no RBS, for activesupport
+    OUTPUT
+  end
+
+  # The specification of the lockfile rejects the bodies that follow other dependencies, reach an ignored library, give
+  # a reason that goes around, or take another version
+  def test_rbs_collection_rejects_the_changes_of_the_bodies
+    errors = RBS_COLLECTION_CHANGES.to_h do |change|
+      [change.name, first_error_of_changed_example("rbs_collection", "src/rbs/collection.parfeb", change)]
+    end
+    assert_equal(RBS_COLLECTION_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else

@@ -1,0 +1,140 @@
+import RBS::Collection::{Spec, Signature, Project}
+
+# A project to show, with its title
+data Shown(title :: frozen String, project :: Project)
+end
+
+module Projects
+  # A set of the names
+  def self.set(names :: frozen Array⟨Symbol⟩) → fresh Set⟨Symbol⟩
+    let set = new Set⟨Symbol⟩
+    names.each { |name| set << name }
+    set
+  end
+end
+
+let none = [] :: frozen Array⟨Symbol⟩
+
+# A project with rdoc, whose RBS is of the standard libraries of rbs-gem: the gems that Gemfile.lock says that rdoc
+# depends on do not count
+let gems = new Hash⟨Symbol, Spec⟩
+gems[:rdoc] = new Spec(version: 8, dependencies: Projects.set([:erb, :prism, :rbs, :tsort]))
+gems[:erb] = new Spec(version: 6, dependencies: Projects.set(none))
+gems[:prism] = new Spec(version: 2, dependencies: Projects.set(none))
+gems[:rbs] = new Spec(version: 4, dependencies: Projects.set([:logger, :prism, :tsort]))
+gems[:tsort] = new Spec(version: 0, dependencies: Projects.set(none))
+gems[:logger] = new Spec(version: 1, dependencies: Projects.set(none))
+let signatures = new Hash⟨Symbol, Signature⟩
+signatures[:rdoc] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:erb] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:tsort] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:logger] = new Signature(
+  source: :stdlib,
+  versions: [0],
+  manifest: Projects.set([:monitor])
+)
+signatures[:json] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:optparse] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:pp] = new Signature(
+  source: :stdlib,
+  versions: [0],
+  manifest: Projects.set([:prettyprint])
+)
+signatures[:prettyprint] = new Signature(
+  source: :stdlib,
+  versions: [0],
+  manifest: Projects.set(none)
+)
+signatures[:monitor] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+signatures[:prism] = new Signature(source: :rubygems, versions: [2], manifest: Projects.set([:pp]))
+signatures[:rbs] = new Signature(
+  source: :rubygems,
+  versions: [4],
+  manifest: Projects.set([:json, :optparse, :tsort, :rdoc])
+)
+let first = new Shown(
+  title: "rdoc",
+  project: new Project(
+    roots: Projects.set([:rdoc]),
+    ignored: Projects.set(none),
+    gems: gems.dup,
+    signatures: signatures.dup
+  )
+)
+
+# The same project with rbs too, whose RBS is of its gem: the gems that it depends on count
+let second = new Shown(
+  title: "rdoc and rbs",
+  project: new Project(
+    roots: Projects.set([:rdoc, :rbs]),
+    ignored: Projects.set(none),
+    gems: gems,
+    signatures: signatures
+  )
+)
+
+# A project with activesupport and nokogiri, which it ignores. tzinfo has no RBS, and concurrent-ruby, which it depends
+# on, is there. The RBS of activesupport is of the newest version that is not newer than the gem.
+let rails = new Hash⟨Symbol, Spec⟩
+rails[:activesupport] = new Spec(version: 8, dependencies: Projects.set([:i18n, :tzinfo]))
+rails[:i18n] = new Spec(version: 1, dependencies: Projects.set(none))
+rails[:tzinfo] = new Spec(version: 2, dependencies: Projects.set([:"concurrent-ruby"]))
+rails[:"concurrent-ruby"] = new Spec(version: 1, dependencies: Projects.set(none))
+rails[:nokogiri] = new Spec(version: 1, dependencies: Projects.set([:racc]))
+rails[:racc] = new Spec(version: 1, dependencies: Projects.set(none))
+let collection = new Hash⟨Symbol, Signature⟩
+collection[:activesupport] = new Signature(
+  source: :gem_rbs_collection,
+  versions: [6, 7, 9],
+  manifest: Projects.set([:logger])
+)
+collection[:i18n] = new Signature(
+  source: :gem_rbs_collection,
+  versions: [1],
+  manifest: Projects.set(none)
+)
+collection[:"concurrent-ruby"] = new Signature(
+  source: :gem_rbs_collection,
+  versions: [1],
+  manifest: Projects.set(none)
+)
+collection[:nokogiri] = new Signature(
+  source: :rubygems,
+  versions: [1],
+  manifest: Projects.set(none)
+)
+collection[:racc] = new Signature(
+  source: :gem_rbs_collection,
+  versions: [1],
+  manifest: Projects.set(none)
+)
+collection[:logger] = new Signature(
+  source: :stdlib,
+  versions: [0],
+  manifest: Projects.set([:monitor])
+)
+collection[:monitor] = new Signature(source: :stdlib, versions: [0], manifest: Projects.set(none))
+let third = new Shown(
+  title: "activesupport, without nokogiri",
+  project: new Project(
+    roots: Projects.set([:activesupport, :nokogiri]),
+    ignored: Projects.set([:nokogiri]),
+    gems: rails,
+    signatures: collection
+  )
+)
+
+# The libraries of the lockfile of each project in the order of their names: the version and the source of the RBS of
+# each, or that no source has its RBS, and the library that needs it
+[first, second, third].each do |shown|
+  puts "#{shown.title}:"
+  let lockfile = RBS::Collection.generate(shown.project)
+  lockfile.libraries.keys.sort.each do |name|
+    let library = lockfile.libraries.fetch(name)
+    let rbs = library.rbs
+    let by = library.by
+    let what = rbs.nil? ? "no RBS" : "#{rbs.version} (#{rbs.source})"
+    let why = by.nil? ? "" : ", for #{by}"
+    puts "  #{name} #{what}#{why}"
+  end
+end
