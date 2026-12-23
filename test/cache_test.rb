@@ -158,7 +158,7 @@ class CacheTest < Minitest::Test
       assert_checked TASKS, 0, [], PROGRAM, dir
       text = changed(PROGRAM, /  if n > 0\n.*?\n  end\n/m, "  show sum_to(n) ≥ 0 by sum_to_small(n)\n")
       expected = [
-        "11:6: `sum_to_small` calls itself through `sum_to_nonnegative`: write `decreases` with the integers that its calls make smaller"
+        "11:6: `sum_to_small` calls itself through `sum_to_nonnegative`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ]
 
       assert_checked TASKS, TASKS - 2, expected, text, dir
