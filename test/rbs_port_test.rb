@@ -45,6 +45,67 @@ class RBSPortTest < Minitest::Test
     RUBY
   end
 
+  # The resolver takes the contexts and the aliases of the gem, and gives its results
+  def test_resolver
+    _, status = run_parfe("build")
+    assert_predicate(status, :success?)
+    assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
+      ::Foo::Bar ::Bar ::Bar
+      ::Foo::Bar::_Each
+      [::Foo::t, [::Foo, ::Foo::t]] true true true
+      [nil, [::Foo, ::Foo::Nope, ::Nope]]
+      false nil ::Foo::Bar::_Each
+      RuntimeError: Type name must be a class name: _Each
+      RuntimeError true
+      ArgumentError: An alias of a declared name: ::Foo
+    OUTPUT
+      require "rbs/resolver/type_name_resolver"
+      include RBS
+
+      name = ->(string) { TypeName.parse(string) }
+      names = Set[name.("::Foo"), name.("::Bar"), name.("::Foo::Bar"), name.("::Foo::Bar::_Each"), name.("::Foo::t")]
+      foo = [nil, name.("::Foo")]
+      aliases = {
+        name.("::Foo::Baz") => [name.("Bar"), foo],
+        name.("::Loop") => [name.("Loop2"), nil],
+        name.("::Loop2") => [name.("Loop"), nil]
+      }
+      resolver = Resolver::TypeNameResolver.new(names, aliases)
+
+      # The innermost module that has the name, through the modules that RBS does not declare, and the alias
+      puts [[foo, false], nil].map { |context| resolver.resolve(name.("Bar"), context: context) }.push(
+        resolver.resolve(name.("Bar"), context: [[nil, name.("::Bar")], false])
+      ).join(" ")
+      puts resolver.resolve(name.("Baz::_Each"), context: foo)
+
+      # The result with the names that it depends on is frozen, and is one object for a name in an equal context
+      found = resolver.resolve_with_dependencies(name.("t"), context: foo)
+      again = resolver.resolve_with_dependencies(name.("t"), context: [nil, name.("::Foo")])
+      puts "[#{found[0]}, [#{found[1].join(", ")}]] #{found.frozen?} #{found[1].frozen?} #{found.equal?(again)}"
+      missing = resolver.resolve_with_dependencies(name.("Nope"), context: foo)
+      puts "[#{missing[0].inspect}, [#{missing[1].join(", ")}]]"
+
+      # `false` for an alias that leads to itself, also after `resolve` of it, and nil for a name that is not found
+      resolver.resolve(name.("Loop"), context: nil)
+      puts [name.("Loop"), name.("Nope"), name.("::Foo::Bar::_Each")].map { |n| resolver.resolve_namespace(n, context: nil) || resolver.resolve_namespace(n, context: nil).inspect }.join(" ")
+      begin
+        resolver.resolve_namespace(name.("_Each"), context: nil)
+      rescue RuntimeError => error
+        puts "#{error.class}: #{error.message}"
+      end
+      begin
+        resolver.resolve(name.("Bar"), context: [nil, name.("::Nope")])
+      rescue RuntimeError => error
+        puts "#{error.class} #{error.message.start_with?("Context must be normalized: ")}"
+      end
+      begin
+        Resolver::TypeNameResolver.new(names, { name.("::Foo") => [name.("Bar"), nil] })
+      rescue ArgumentError => error
+        puts "#{error.class}: #{error.message}"
+      end
+    RUBY
+  end
+
   private
 
   def run_parfe(command)

@@ -1,20 +1,7 @@
 module RBS
   class Namespace
-    lemma same(a, b)
-      decreases a
-      let outer = a.outer
-      let around = b.outer
-      if outer ≠ nil ∧ around ≠ nil
-        assert names(a) = names(outer) + [a.last] ∧ names(b) = names(around) + [b.last]
-        assert outer = around by same(outer, around)
-        show a = Namespace(outer, a.last, a.absolute) = Namespace(around, b.last, b.absolute) = b
-      else
-        show a = Namespace(nil, nil, a.absolute) = b
-      end
-    end
-
     def self.[](path, absolute)
-      var namespace = new Namespace(outer: nil, last: nil, absolute: absolute)
+      var namespace = new Namespace(type_name: nil, absolute: absolute)
       var index = 0
       while index < path.size
         invariant 0 ≤ index ≤ path.size
@@ -27,11 +14,11 @@ module RBS
     end
 
     def self.empty
-      new Namespace(outer: nil, last: nil, absolute: false)
+      new Namespace(type_name: nil, absolute: false)
     end
 
     def self.root
-      new Namespace(outer: nil, last: nil, absolute: true)
+      new Namespace(type_name: nil, absolute: true)
     end
 
     def self.parse(string)
@@ -44,14 +31,13 @@ module RBS
 
     def path
       decreases self
-      let outer = self.outer
-      let last = self.last
-      return [] :: frozen Array⟨Symbol⟩ if outer == nil || last == nil
-      outer.path + [last]
+      let type_name = self.type_name
+      return [] :: frozen Array⟨Symbol⟩ if type_name == nil
+      type_name.namespace.path + [type_name.name]
     end
 
     def empty?
-      last == nil
+      type_name == nil
     end
 
     def absolute?
@@ -65,18 +51,19 @@ module RBS
     def +(other)
       decreases other
       return other if other.absolute
-      let outer = other.outer
-      let last = other.last
-      return self if outer == nil || last == nil
-      (self + outer).append(last)
+      let inner = other.type_name
+      return self if inner == nil
+      (self + inner.namespace).append(inner.name)
     end
 
     def append(component)
-      new Namespace(outer: self, last: component, absolute: absolute)
+      new Namespace(type_name: TypeName[self, component], absolute: absolute)
     end
 
     def parent
-      outer || raise("Parent with empty namespace")
+      let type_name = self.type_name
+      raise "Parent with empty namespace" if type_name == nil
+      type_name.namespace
     end
 
     def absolute!
@@ -88,17 +75,13 @@ module RBS
     end
 
     def split
-      let outer = self.outer
-      let last = self.last
-      return nil if outer == nil || last == nil
-      [outer, last]
+      let type_name = self.type_name
+      return nil if type_name == nil
+      [type_name.namespace, type_name.name]
     end
 
     def to_type_name
-      let outer = self.outer
-      let last = self.last
-      raise "The empty namespace has no type name" if outer == nil || last == nil
-      TypeName[outer, last]
+      type_name || raise("The empty namespace has no type name")
     end
 
     def to_s
@@ -110,8 +93,8 @@ module RBS
     def ascend(&blk)
       decreases self
       yield self
-      let outer = self.outer
-      outer.ascend { |namespace| yield namespace } if outer
+      let type_name = self.type_name
+      type_name.namespace.ascend { |namespace| yield namespace } if type_name
       self
     end
   end

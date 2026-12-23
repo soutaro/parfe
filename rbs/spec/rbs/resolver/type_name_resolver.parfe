@@ -1,0 +1,187 @@
+module RBS
+  module Resolver
+    # How RBS resolves a type name, `#resolve`, and the name of a module, `#resolve_namespace`, with the aliases of
+    # modules, `module Foo = Bar`, and the names that the resolution depends on, `#resolve_with_dependencies`. What a
+    # name means is written as rules, of the parts of the name: `::Foo::Bar` is
+    # `TypeName(Namespace(TypeName(Namespace(nil, true), :Foo, :class), true), :Bar, :class)`, and `_Each` is
+    # `TypeName(Namespace(nil, false), :_Each, :interface)`.
+
+    # The modules around a declaration: the innermost one, or nil for a module that RBS does not declare, which RBS
+    # writes `false`, and the context around it
+    data Context(outer :: Context?, module_name :: TypeName?)
+    end
+
+    # `module Foo = Bar`: the old name, `Bar`, and the context of the declaration
+    data Alias(old_name :: TypeName, context :: Context?)
+    end
+
+    # What a name resolves to, and the names that the resolution looks up, whether they are declared or have aliases.
+    # `cyclic` is whether the resolution stopped at an alias that leads to itself.
+    data Resolution(type_name :: TypeName?, names :: Set⟨TypeName⟩, cyclic = false :: bool)
+    end
+
+    class TypeNameResolver
+      # The absolute names of the declared classes, modules, interfaces, and type aliases
+      model declared :: set⟨TypeName⟩
+      # The aliases of modules, by their absolute names
+      model aliases :: map⟨TypeName, Alias⟩
+
+      # An alias is the name of a module, which is not declared
+      invariant ∀ x ∈ aliases. x ∉ declared ∧ x.kind = :class
+
+      # A name that is declared or is an alias
+      measure known(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName) → bool ≜
+        name ∈ d ∨ name ∈ a
+
+      # Where a relative name of one word is: in the innermost module of the context that has it, or at the root. A
+      # module that RBS does not declare has none.
+      least function found(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, ctx :: Context?, x :: Symbol, k :: name_kind) → TypeName?
+        | known(d, a, TypeName(Namespace(nil, true), x, k)) ⟹
+          found(d, a, nil, x, k) = TypeName(Namespace(nil, true), x, k)
+        | m ≠ nil ∧ known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
+          found(d, a, Context(outer, m), x, k) = TypeName(Namespace(m, m.namespace.absolute), x, k)
+        | m = nil ∨ ¬known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
+          found(d, a, Context(outer, m), x, k) = found(d, a, outer, x, k)
+
+      # Where a name is: an absolute name of one word at the root, a relative one where it is found, and a name with a
+      # namespace in the module that the namespace means
+      least function placed(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName?
+        | placed(d, a, TypeName(Namespace(nil, true), x, k), ctx) = TypeName(
+          Namespace(nil, true),
+          x,
+          k
+        )
+        | placed(d, a, TypeName(Namespace(nil, false), x, k), ctx) = found(d, a, ctx, x, k)
+        | ns ≠ nil ∧ means(d, a, ns, ctx) = m ⟹
+          placed(d, a, TypeName(Namespace(ns, abs), x, k), ctx) = TypeName(
+            Namespace(m, m.namespace.absolute),
+            x,
+            k
+          )
+
+      # What a name means: the declared class, module, interface, or type alias where the name is, or what the old name
+      # of the alias there means in the context of the alias. A name that leads to nothing declared, or to the alias
+      # that it goes through again, means nothing.
+      least function means(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName?
+        | placed(d, a, name, ctx) = full ∧ full ∈ d ⟹ means(d, a, name, ctx) = full
+        | placed(d, a, name, ctx) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹
+          means(d, a, name, ctx) = means(d, a, old, actx)
+
+      # What a name resolves to: a declared absolute name is itself, and another name is what it means, or nil
+      measure resolved(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?) → TypeName? ≜
+        if name.namespace.absolute ∧ name ∈ d then name else means(d, a, name, ctx)
+
+      # What a name resolves to depends only on the names of `s`: an edit that keeps each of them declared or not, and
+      # its alias, keeps what the name resolves to
+      lemma unchanged(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?)
+        requires depends_only(d, a, s, name, ctx)
+        requires ∀ x ∈ s. (x ∈ d ⇔ x ∈ d2) ∧ a[x] = a2[x]
+        ensures  resolved(d2, a2, name, ctx) = resolved(d, a, name, ctx)
+
+      def initialize(
+        names :: unique Set⟨TypeName⟩,
+        module_aliases :: unique Hash⟨TypeName, Alias⟩
+      ) → void
+        requires ∀ x ∈ module_aliases.entries. x ∉ names.elements ∧ x.kind = :class
+        ensures  declared′ = names.elements ∧ aliases′ = module_aliases.entries
+
+      # What the name resolves to in the context. A module of the context that is not declared stops the program, where
+      # the resolution reads it: RBS expects the modules of a context to be declared.
+      pure def resolve(type_name :: TypeName, context: :: Context?) → TypeName?
+        ensures result = resolved(declared, aliases, type_name, context)
+
+      # The same of the name of a class or a module, or of a declared absolute name. It is false where the resolution
+      # stops at an alias that leads to itself, and another name stops the program.
+      pure def resolve_namespace(
+        type_name :: TypeName,
+        context: :: Context?
+      ) → TypeName | false | nil
+        ensures type_name.kind = :class ∨ type_name.namespace.absolute ∧ type_name ∈ declared
+        ensures if result is TypeName
+          then result = resolved(declared, aliases, type_name, context)
+          else resolved(declared, aliases, type_name, context) = nil
+
+      # What a name resolves to, with the names that it depends on, which RBS reads to resolve the name again after an
+      # edit of them
+      pure def resolve_with_dependencies(type_name :: TypeName, context: :: Context?) → Resolution
+        ensures result.type_name = resolved(declared, aliases, type_name, context)
+        ensures depends_only(declared, aliases, result.names.elements, type_name, context)
+
+      # The rules that `depends_only` is written with follow, which the proofs read. What they give is what `unchanged`
+      # says, so a reviewer does not need to read them.
+
+      # `placed` and `means` as RBS resolves a name: without the aliases of `v`, the aliases that it is resolving, as it
+      # does not go through one of them again, which is a cycle
+      least function placed_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
+        | placed_from(d, a, TypeName(Namespace(nil, true), x, k), ctx, v) = TypeName(
+          Namespace(nil, true),
+          x,
+          k
+        )
+        | placed_from(d, a, TypeName(Namespace(nil, false), x, k), ctx, v) = found(d, a, ctx, x, k)
+        | ns ≠ nil ∧ means_from(d, a, ns, ctx, v) = m ⟹
+          placed_from(d, a, TypeName(Namespace(ns, abs), x, k), ctx, v) = TypeName(
+            Namespace(m, m.namespace.absolute),
+            x,
+            k
+          )
+
+      least function means_from(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩) → TypeName?
+        | placed_from(d, a, name, ctx, v) = full ∧ full ∈ d ⟹ means_from(d, a, name, ctx, v) = full
+        | placed_from(d, a, name, ctx, v) = full ∧
+            full ∉ d ∧
+            full ∉ v ∧
+            a[full] = Alias(old, actx) ⟹
+          means_from(d, a, name, ctx, v) = means_from(d, a, old, actx, v ∪ {full})
+
+      # Finding a name of one word looks up only names of `s`: the modules of the context, from the innermost to the one
+      # that has the name, with the name in each, or to the root
+      least predicate found_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
+        | TypeName(Namespace(nil, true), x, k) ∈ s ⟹ found_within(d, a, s, nil, x, k)
+        | m ≠ nil ∧
+            m ∈ s ∧
+            TypeName(Namespace(m, m.namespace.absolute), x, k) ∈ s ∧
+            known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k)) ⟹
+          found_within(d, a, s, Context(outer, m), x, k)
+        | (m = nil ∨
+            m ∈ s ∧
+              TypeName(Namespace(m, m.namespace.absolute), x, k) ∈ s ∧
+              ¬known(d, a, TypeName(Namespace(m, m.namespace.absolute), x, k))) ∧
+            found_within(d, a, s, outer, x, k) ⟹
+          found_within(d, a, s, Context(outer, m), x, k)
+
+      # Placing a name, and resolving it, without the aliases of `v`, look up only names of `s`: the name where it is, and
+      # the names of the aliases that it goes through
+      least predicate placed_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        | placed_within(d, a, s, TypeName(Namespace(nil, true), x, k), ctx, v)
+        | found_within(d, a, s, ctx, x, k) ⟹
+          placed_within(d, a, s, TypeName(Namespace(nil, false), x, k), ctx, v)
+        | ns ≠ nil ∧ means_within(d, a, s, ns, ctx, v) ⟹
+          placed_within(d, a, s, TypeName(Namespace(ns, abs), x, k), ctx, v)
+
+      least predicate means_within(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        | placed_within(d, a, s, name, ctx, v) ∧ placed_from(d, a, name, ctx, v) = nil ⟹
+          means_within(d, a, s, name, ctx, v)
+        | placed_within(d, a, s, name, ctx, v) ∧
+            placed_from(d, a, name, ctx, v) = full ∧
+            full ∈ s ∧
+            (full ∈ d ∨ full ∉ a ∨ full ∈ v) ⟹
+          means_within(d, a, s, name, ctx, v)
+        | placed_within(d, a, s, name, ctx, v) ∧
+            placed_from(d, a, name, ctx, v) = full ∧
+            full ≠ nil ∧
+            full ∈ s ∧
+            full ∉ d ∧
+            full ∉ v ∧
+            a[full] = Alias(old, actx) ∧
+            means_within(d, a, s, old, actx, v ∪ {full}) ⟹
+          means_within(d, a, s, name, ctx, v)
+
+      # The resolution of a name looks up only names of `s`: the name itself, where it is absolute, which a declared one
+      # resolves to, and those of `means_within`
+      measure depends_only(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?) → bool ≜
+        (name.namespace.absolute ⇒ name ∈ s) ∧
+          (name.namespace.absolute ∧ name ∈ d ∨ means_within(d, a, s, name, ctx, ∅))
+    end
+  end
+end

@@ -1,40 +1,35 @@
 module RBS
-  # The namespace of a type name, as `::Foo::Bar::` of `::Foo::Bar::Baz`: the namespace around its last name, and the
-  # last name, or neither, of the root, `::`, and of the empty relative namespace. RBS has an array of the names in the
-  # place of the two, `path` here. The proofs know the contracts of a `Hash` of keys that are compared by identity only,
-  # as a `data` of such fields is, and the type names are the keys of most of the tables of RBS.
-  data Namespace(outer :: Namespace?, last :: Symbol?, absolute :: bool)
-    invariant outer = nil ⇔ last = nil
-    invariant outer ≠ nil ⇒ outer.absolute = absolute
+  # The namespace of a type name, as `::Foo::Bar::` of `::Foo::Bar::Baz`: the name of the class or the module that it
+  # is the namespace of, `::Foo::Bar`, or nil of the root, `::`, and of the empty relative namespace, and whether it is
+  # absolute. RBS has an array of the names in the place of the type name, `path` here. The proofs know the contracts
+  # of a `Hash` of keys that are compared by identity only, as a `data` of such fields is, and the type names are the
+  # keys of most of the tables of RBS, where the resolver looks up the type name of a namespace.
+  data Namespace(type_name :: TypeName?, absolute :: bool)
+    invariant type_name ≠ nil ⇒ type_name.namespace.absolute = absolute
 
     # The names of a namespace, the outermost first
     measure names(namespace :: Namespace) → seq⟨Symbol⟩ ≜
-      if namespace.outer = nil ∨ namespace.last = nil
+      if namespace.type_name = nil
         then []
-        else names(namespace.outer) + [namespace.last]
+        else names(namespace.type_name.namespace) + [namespace.type_name.name]
       decreases namespace
-
-    # A namespace is its names and whether it is absolute, as it is in RBS
-    lemma same(a :: Namespace, b :: Namespace)
-      requires names(a) = names(b) ∧ a.absolute = b.absolute
-      ensures  a = b
 
     # The namespace of the names
     pure def self.[](path :: view Array⟨Symbol⟩, absolute :: bool) → Namespace
       ensures names(result) = path.elements ∧ result.absolute = absolute
 
     pure def self.empty → Namespace
-      ensures result = Namespace(nil, nil, false)
+      ensures result = Namespace(nil, false)
 
     pure def self.root → Namespace
-      ensures result = Namespace(nil, nil, true)
+      ensures result = Namespace(nil, true)
 
     pure def self.parse(string :: view String) → Namespace
 
     pure def path → frozen Array⟨Symbol⟩
       ensures result.elements = names(self)
 
-    pure def empty? → bool ≜ last = nil
+    pure def empty? → bool ≜ type_name = nil
 
     pure def absolute? → bool ≜ absolute
 
@@ -46,12 +41,16 @@ module RBS
       ensures ¬other.absolute ⇒
         names(result) = names(self) + names(other) ∧ result.absolute = absolute
 
+    # The namespace of the class or the module of the name in this one
     pure def append(component :: Symbol) → Namespace
-      ensures result = Namespace(self, component, absolute)
+      ensures result.absolute = absolute ∧ names(result) = names(self) + [component]
+      ensures result.type_name ≠ nil ∧
+        result.type_name.namespace = self ∧
+        result.type_name.name = component
 
     # The namespace without its last name. An empty one stops the program.
     pure def parent → Namespace
-      ensures result = outer
+      ensures type_name ≠ nil ∧ result = type_name.namespace
 
     pure def absolute! → Namespace
       ensures names(result) = names(self) ∧ result.absolute
@@ -63,9 +62,9 @@ module RBS
     pure def split → [Namespace, Symbol] | nil
       ensures result = nil ⇔ empty?
 
-    # The type name whose last name is that of the namespace. An empty one stops the program.
+    # The name of the class or the module of the namespace. An empty one stops the program.
     pure def to_type_name → TypeName
-      ensures result.namespace = outer ∧ result.name = last
+      ensures result = type_name
 
     override pure def to_s → fresh String
 

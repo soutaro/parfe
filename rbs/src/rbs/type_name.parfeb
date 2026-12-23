@@ -45,7 +45,7 @@ module RBS
     end
 
     def to_namespace
-      namespace.append(name)
+      new Namespace(type_name: self, absolute: namespace.absolute)
     end
 
     def with_prefix(outer)
