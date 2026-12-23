@@ -2,7 +2,7 @@ require_relative "test_helper"
 
 class SMTTest < Minitest::Test
   def quote(name)
-    ::Roupe::TypeChecker::SMT.quote(name)
+    ::Parfe::TypeChecker::SMT.quote(name)
   end
 
   def test_quote
@@ -32,7 +32,7 @@ class SMTTest < Minitest::Test
 
   # A term that is in a term more than once, as the same object, is written once, in `let`, after the terms in it
   def test_shared_text
-    smt = ::Roupe::TypeChecker::SMT
+    smt = ::Parfe::TypeChecker::SMT
     inner = smt.apply("f", [smt.named("x")])
     outer = smt.apply("g", [inner, inner])
     term = smt.apply("and", [smt.apply("p", [outer]), smt.apply("q", [outer, inner])])
@@ -56,7 +56,7 @@ class SMTTest < Minitest::Test
   def test_names
     names = (0..127).map { |byte| "n#{byte.chr}" } + (0..127).map { |byte| "#{byte.chr}.1" } + ["é", "日本語", "v.:😀", "a|b", "a%7Cb", "\\|", "|\\"]
     assert_equal names.size, names.map { |name| quote(name) }.uniq.size
-    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    solver = ::Parfe::TypeChecker::SMT::Solver.new
     begin
       commands = names.each_with_index.flat_map do |name, index|
         ["(declare-const #{quote(name)} Int)", "(assert (= #{quote(name)} #{index}))"]
@@ -71,7 +71,7 @@ class SMTTest < Minitest::Test
 
   # Z3 reads the characters of a text as Ruby has them
   def test_characters
-    smt = ::Roupe::TypeChecker::SMT
+    smt = ::Parfe::TypeChecker::SMT
     assert_equal "\"abc\"", smt.characters("abc").to_s
     assert_equal "\"a\"\"b\\u{5c}\\u{a}\\u{e9}\"", smt.characters("a\"b\\\né").to_s
     texts = ["", "abc", "a\"b\"\"", "\\u{41}", "\\x41\\", "\n\t\0", "é√日本", "😀", "\u{2FFFF}", (0..127).map { |byte| byte.chr }.join]
@@ -91,7 +91,7 @@ class SMTTest < Minitest::Test
   end
 
   def test_solver
-    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    solver = ::Parfe::TypeChecker::SMT::Solver.new
     begin
       answer = solver.check(["(declare-const x Int)", "(assert (< 1 x 3))"], ["x"])
       assert_equal :sat, answer.status
@@ -122,7 +122,7 @@ class SMTTest < Minitest::Test
       "(declare-const a (Seq Int))", "(declare-const b (Seq Int))", "(assert (> (seq.len a) 2))",
       "(assert (not (= (seq.++ a b) (seq.++ b a))))"
     ]
-    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    solver = ::Parfe::TypeChecker::SMT::Solver.new
     begin
       # Z3 has not started
       solver.forget
@@ -147,7 +147,7 @@ class SMTTest < Minitest::Test
   # Whether Z3 finds soon that a query is not satisfiable: not where it is, where Z3 does not say, or where a command is
   # wrong, for which the query is given to `check`
   def test_solver_refutes
-    solver = ::Roupe::TypeChecker::SMT::Solver.new
+    solver = ::Parfe::TypeChecker::SMT::Solver.new
     begin
       assert solver.refutes?(["(declare-const x Int)", "(assert (< x x))"])
       refute solver.refutes?(["(declare-const x Int)", "(assert (< 1 x 3))"])
@@ -166,7 +166,7 @@ class SMTTest < Minitest::Test
 
   # A query that Z3 does not answer with the limit of its resources is given to it again after `(reset)`
   def test_solver_asks_again
-    solver = ::Roupe::TypeChecker::SMT::Solver.new(limit: 1)
+    solver = ::Parfe::TypeChecker::SMT::Solver.new(limit: 1)
     begin
       product = ["(declare-const x Int)", "(declare-const y Int)", "(assert (= (* x y) 91))"]
       answer = solver.check(product + ["(assert (< 1 x y))"], ["x", "y"])

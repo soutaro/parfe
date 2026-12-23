@@ -1,12 +1,12 @@
 # RBS type names
 
-How RBS resolves a type name, `RBS::Resolver::TypeNameResolver#resolve` of ruby/rbs master, and the name of a module, `#resolve_namespace`, with the aliases of modules, `module Foo = Bar`, and without the cache, and the names that a resolution looks up, `#resolve_with_dependencies`, which RBS keeps to resolve the name again after an edit of them. The specification says what a name means with rules, along the parts of the name, and the implementation is the one of RBS: a class name is resolved as a module, through the aliases, and the name of an interface or a type alias in the module that its namespace means, or in the innermost module of the context that declares it. A module name resolves the namespace, then the name in the module that the namespace means, follows an alias to its old name in the context of the alias, and stops at an alias that it has visited, which is a cycle. `roupe check` proves that the implementation gives what the rules say, with the lemmas of the implementation, and that an edit that leaves the names that `resolve_with_dependencies` returns as they were leaves what the name resolves to as it was.
+How RBS resolves a type name, `RBS::Resolver::TypeNameResolver#resolve` of ruby/rbs master, and the name of a module, `#resolve_namespace`, with the aliases of modules, `module Foo = Bar`, and without the cache, and the names that a resolution looks up, `#resolve_with_dependencies`, which RBS keeps to resolve the name again after an edit of them. The specification says what a name means with rules, along the parts of the name, and the implementation is the one of RBS: a class name is resolved as a module, through the aliases, and the name of an interface or a type alias in the module that its namespace means, or in the innermost module of the context that declares it. A module name resolves the namespace, then the name in the module that the namespace means, follows an alias to its old name in the context of the alias, and stops at an alias that it has visited, which is a cycle. `parfe check` proves that the implementation gives what the rules say, with the lemmas of the implementation, and that an edit that leaves the names that `resolve_with_dependencies` returns as they were leaves what the name resolves to as it was.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/rbs/type_name_resolver.roupe` | a reviewer and the checker | `TypeName`, `Context`, `Alias`, `Resolution`, the rules `found`, `placed`, and `means`, `resolved`, the lemma `unchanged`, the contracts of `resolve`, `resolve_namespace`, and `resolve_with_dependencies`, and the rules that `depends_only` is written with |
-| `src/rbs/type_name_resolver.roupeb` | the checker only | the bodies, and the lemmas that the proofs use |
-| `src/main.roupeb` | the checker only | the program, which resolves eight names, and prints the names that two resolutions look up |
+| `src/rbs/type_name_resolver.parfe` | a reviewer and the checker | `TypeName`, `Context`, `Alias`, `Resolution`, the rules `found`, `placed`, and `means`, `resolved`, the lemma `unchanged`, the contracts of `resolve`, `resolve_namespace`, and `resolve_with_dependencies`, and the rules that `depends_only` is written with |
+| `src/rbs/type_name_resolver.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
+| `src/main.parfeb` | the checker only | the program, which resolves eight names, and prints the names that two resolutions look up |
 
 What the specification says:
 
@@ -28,7 +28,7 @@ What proves it:
 - `unchanged` is proved by `means_same`, `placed_same`, and `found_same`, by induction on the derivations of `means_within`, `placed_within`, and `found_within`: each name that the resolution looks up is declared in both environments or in neither, and has the same alias, so it goes the same way in both, and `means_from` with no visited aliases is the same, which is `means` in both by `unvisited`.
 - The proofs name no heights of derivations and have no case analysis by rule: a proof knows which rules can derive a call by the terms of `means` and `placed` of its arguments, and a quantifier over the visited aliases has the terms of `reaches` of the members that it is written for. They name the alias that a name goes through, and its old name and context, with `let`.
 
-The rules were also compared with RBS master's own `resolve` and `resolve_namespace`, run on 1,000 random environments with classes, interfaces, type aliases, aliases that go through each other, and contexts with modules that RBS does not declare: the 545,244 answers are the same. The Ruby that `roupe build` writes of the implementation was compared with RBS master's `resolve_with_dependencies` on 300 such environments: the 107,744 answers are the same, and so are the sets of names, 332,571 of them. In RBS master, 77,170 random edits of other names than those it returned left its answer as it was.
+The rules were also compared with RBS master's own `resolve` and `resolve_namespace`, run on 1,000 random environments with classes, interfaces, type aliases, aliases that go through each other, and contexts with modules that RBS does not declare: the 545,244 answers are the same. The Ruby that `parfe build` writes of the implementation was compared with RBS master's `resolve_with_dependencies` on 300 such environments: the 107,744 answers are the same, and so are the sets of names, 332,571 of them. In RBS master, 77,170 random edits of other names than those it returned left its answer as it was.
 
 How it differs from RBS:
 
@@ -41,17 +41,17 @@ How it differs from RBS:
 - `aliases.key?(name)` is `@aliases[name] != nil`: the contract of `Hash#key?` says that it is true of the keys of `entries`, and a key of a `Hash` can have nil.
 - RBS returns `false` of a cycle, and nil here. The cache and the error of a context that is not normalized are left out. The module of a context is in the names, as RBS looks it up to raise that error, though what a name resolves to here does not depend on it.
 
-The methods end, as their `decreases` say. `resolve_type_name` and `resolve_head_namespace` call themselves with the context around, `decreases context`, a value of a `data` whose field is smaller, and `Names.show` of `main.roupeb` with the namespace. `resolve_namespace0` and `normalize_namespace` call each other: `normalize_namespace` adds an alias that is not visited, so fewer aliases are left, and `resolve_namespace0` calls itself with its namespace or calls `normalize_namespace`, which has 0 where it has 1: `decreases aliases.keys - visited.elements, 1, type_name` and `decreases aliases.keys - visited.elements, 0, type_name`. A body that does not stop at a visited alias recurses forever on a cycle, and is rejected by the `decreases` of `normalize_namespace` too, as by its postcondition.
+The methods end, as their `decreases` say. `resolve_type_name` and `resolve_head_namespace` call themselves with the context around, `decreases context`, a value of a `data` whose field is smaller, and `Names.show` of `main.parfeb` with the namespace. `resolve_namespace0` and `normalize_namespace` call each other: `normalize_namespace` adds an alias that is not visited, so fewer aliases are left, and `resolve_namespace0` calls itself with its namespace or calls `normalize_namespace`, which has 0 where it has 1: `decreases aliases.keys - visited.elements, 1, type_name` and `decreases aliases.keys - visited.elements, 0, type_name`. A body that does not stop at a visited alias recurses forever on a cycle, and is rejected by the `decreases` of `normalize_namespace` too, as by its postcondition.
 
 ```bash
-bundle exec exe/roupe check examples/rbs_type_names/roupe.yml
-bundle exec exe/roupe build examples/rbs_type_names/roupe.yml
+bundle exec exe/parfe check examples/rbs_type_names/parfe.yml
+bundle exec exe/parfe build examples/rbs_type_names/parfe.yml
 ruby examples/rbs_type_names/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `type_name_resolver.roupeb`, which `roupe check` rejects, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks the rows marked with ✓; checking each takes about a minute, as does checking the example.
+Each row is one change of `type_name_resolver.parfeb`, which `parfe check` rejects, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks the rows marked with ✓; checking each takes about a minute, as does checking the example.
 
 | Change | Rejected by | Tested |
 | --- | --- | --- |

@@ -1,0 +1,334 @@
+# shareable_constant_value: literal
+
+module Parfe
+  # Checks the types of Parfe programs
+  module TypeChecker
+    # The directory of the files of the checker, which a digest is of
+    LIBRARY = File.dirname(__dir__ || ".").freeze :: frozen String
+
+    def self.check(environment, programs, sources, linkage = new Linker::Linkage, jobs: 1, cache: nil)
+      run(environment, programs, sources, linkage, jobs: jobs, cache: cache).diagnostics
+    end
+
+    def self.run(environment, programs, sources, linkage, jobs: 1, cache: nil)
+      let definitions = Definitions.build(environment, programs, linkage)
+      let solver = new SMT::Solver()
+      let checker = new Checker(definitions, solver)
+      sources.dup.freeze.each { |source| checker.check_program(source) }
+      checker.check_declared_contracts
+      checker.check_hashed_models
+      let tasks = checker.tasks
+      # A task is checked with the declarations and its own code only
+      let declared = definitions.outline
+      let keys = cache ? task_keys(declared, tasks) : nil
+      # What is found of a task that the cache has as proved is what the cache has kept of it
+      let restored_outcomes = (0...tasks.size).map { |index| keys && cache ? restored(cache.read(keys.fetch(index)), declared) : nil }
+      let left = (0...tasks.size).to_a.select { |index| restored_outcomes.fetch(index).nil? }
+      let found = new Hash⟨Integer, Outcome⟩()
+      checked(declared, tasks, left, jobs, solver).each_with_index { |outcome, position| found[left.fetch(position)] = outcome }
+      let first = (0...tasks.size).map { |index| restored_outcomes.fetch(index) || found.fetch(index) }.freeze
+      if keys && cache
+        left.each do |index|
+          let kept = kept(first.fetch(index), declared)
+          if kept
+            cache.store(keys.fetch(index), kept)
+          end
+        end
+        cache.prune(Time.now)
+      end
+      # The errors of a call are reported when it is of methods that call each other, which the calls of all the tasks
+      # tell, and the cache does not keep them: a task that it has with such a call is checked for them
+      let again = unread(first)
+      let rechecked = new Hash⟨Integer, Outcome⟩()
+      checked(declared, tasks, again, jobs, solver).each_with_index { |outcome, position| rechecked[again.fetch(position)] = outcome }
+      let outcomes = (0...tasks.size).map { |index| rechecked[index] || first.fetch(index) }.freeze
+      solver.close
+      # The methods that call each other are known when the calls of all the bodies are read
+      checker.check_terminations(outcomes)
+      merged(checker.outcome, tasks, outcomes).with(known: tasks.size - left.size - again.size)
+    end
+
+    # What is found of the tasks of the numbers `indexes`, in their order: they are checked in `jobs` Ractors at the
+    # same time, or by `solver` one after another
+    private def self.checked(declared :: Definitions, tasks :: view Array⟨Task⟩, indexes :: view Array⟨Integer⟩, jobs :: Integer, solver :: SMT::Solver) → fresh Array⟨Outcome⟩
+      diverges
+      let pending = indexes.map { |index| tasks.fetch(index) }.freeze
+      let count = jobs < pending.size ? jobs : pending.size
+      if count > 1
+        # Each worker runs Z3 for itself
+        solver.close
+        new Workers(declared, count).check(pending)
+      else
+        let worker = new Worker(declared, solver)
+        pending.map { |task| worker.check(task) }
+      end
+    end
+
+    # The keys of the tasks in a cache: each is the digest of all that the check of its task reads, which is the
+    # checker, with the Ruby that runs it and the Z3 that it runs, the declarations, and the task, with its code. The
+    # tasks of a key are proved or not together, so the cache has the proof of one for another, of another run. It is
+    # nil when Z3 does not run, or when the files of the checker cannot be read.
+    private def self.task_keys(declared :: Definitions, tasks :: view Array⟨Task⟩) → fresh Array⟨String⟩ | nil
+      let solver = SMT::Solver.version
+      let library = library_digest
+      unless solver && library
+        return nil
+      end
+      let environment = declared.environment
+      let declarations = new Fingerprint(environment, false)
+      declarations.write([library, RUBY_DESCRIPTION, solver].freeze)
+      declarations.write(declared)
+      let base = declarations.digest
+      tasks.map do |task|
+        let fingerprint = new Fingerprint(environment, true)
+        fingerprint.write(base)
+        fingerprint.write(task.node)
+        fingerprint.write(task.context)
+        fingerprint.write(task.group)
+        fingerprint.digest
+      end
+    end
+
+    # The digest of the files of the checker, with the declarations of the core, by their names, or nil when they
+    # cannot be read
+    private def self.library_digest → fresh String | nil
+      let digest = new Digest::SHA256()
+      begin
+        Dir.glob(File.join("**", "*"), base: LIBRARY).sort.each do |name|
+          let path = File.join(LIBRARY, name)
+          if File.file?(path)
+            let content = File.binread(path)
+            digest << "#{name.bytesize}:#{name}#{content.bytesize}:" << content
+          end
+        end
+      rescue SystemCallError
+        return nil
+      end
+      digest.hexdigest
+    end
+
+    # What the cache keeps of a task that is checked with no error, which is all that is found of it but the errors
+    # of its calls: the methods and the calls that its check read, the methods by their classes and their names, and
+    # whether each call has errors. It is nil of a task with an error, which is not kept.
+    private def self.kept(outcome :: Outcome, declared :: Definitions) → fresh String | nil
+      unless outcome.declared.empty? && outcome.reported.empty? && outcome.unavailable.nil?
+        return nil
+      end
+      let methods = outcome.calls.methods
+      let names = methods.map do |method|
+        let found = declared_method(declared, method.owner, method.name, method.singleton)
+        found && found.node.equal?(method.node) ? [method.owner.map { |name| name.to_s }, method.name.to_s, method.singleton] : nil
+      end
+      let sites = outcome.calls.sites.map do |site|
+        let caller = methods.index { |method| method.node.equal?(site.caller.node) }
+        let callee = methods.index { |method| method.node.equal?(site.callee.node) }
+        # A call whose errors are not read has errors
+        let diagnostics = site.diagnostics
+        caller && callee ? [caller, callee, diagnostics.nil? || !diagnostics.empty?] : nil
+      end
+      if names.include?(nil) || sites.include?(nil)
+        return nil
+      end
+      JSON.generate({ "methods" => names, "sites" => sites })
+    end
+
+    # What is found of a task that the cache has as proved, from what `kept` wrote of it: no error, and its calls,
+    # without the errors of those that have them, which are nil. It is nil when the cache has nothing of the task, or
+    # another text.
+    private def self.restored(text :: view String | nil, declared :: Definitions) → Outcome?
+      unless text
+        return nil
+      end
+      begin
+        let read = JSON.parse(text)
+      rescue JSON::ParserError
+        return nil
+      end
+      case read
+      when Hash
+        restored_calls(read["methods"], read["sites"], declared)
+      else
+        nil
+      end
+    end
+
+    # What is found of a task of which `kept` wrote the methods and the calls, or nil of other values
+    private def self.restored_calls(names :: unknown, sites :: unknown, declared :: Definitions) → Outcome?
+      case names
+      when Array
+        case sites
+        when Array
+          let methods = names.filter_map { |name| named_method(declared, name) }.freeze
+          let calls = sites.filter_map { |site| restored_site(site, methods) }
+          if methods.size != names.size || calls.size != sites.size
+            return nil
+          end
+          new Outcome(declared: [], reported: [], trusted: [], unavailable: nil, calls: new MethodCalls::Calls(methods: methods, sites: calls))
+        else
+          nil
+        end
+      else
+        nil
+      end
+    end
+
+    # The call that `kept` wrote as `site`, by the numbers of its methods and whether it has errors, or nil
+    private def self.restored_site(site :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodCalls::Site?
+      case site
+      when Array
+        unless site.size == 3
+          return nil
+        end
+        let caller = method_at(site[0], methods)
+        let callee = method_at(site[1], methods)
+        let errors = site[2]
+        unless caller && callee && (true == errors || false == errors)
+          return nil
+        end
+        new MethodCalls::Site(caller: caller, callee: callee, diagnostics: true == errors ? nil : [])
+      else
+        nil
+      end
+    end
+
+    # The method of the number, or nil of another value
+    private def self.method_at(number :: unknown, methods :: view Array⟨MethodDefinition⟩) → MethodDefinition?
+      case number
+      when Integer
+        number >= 0 ? methods[number] : nil
+      else
+        nil
+      end
+    end
+
+    # The method that `kept` wrote as `name`, the names of its owner, its name, and whether it is of the class, or nil
+    private def self.named_method(declared :: Definitions, name :: unknown) → MethodDefinition?
+      case name
+      when Array
+        unless name.size == 3
+          return nil
+        end
+        let owner = owner_names(name[0])
+        let method_name = name[1]
+        let singleton = name[2]
+        unless owner && (true == singleton || false == singleton)
+          return nil
+        end
+        case method_name
+        when String
+          declared_method(declared, owner, method_name.to_sym, true == singleton)
+        else
+          nil
+        end
+      else
+        nil
+      end
+    end
+
+    # The names of the owner of a method that `kept` wrote, or nil
+    private def self.owner_names(owner :: unknown) → fresh Array⟨Symbol⟩ | nil
+      case owner
+      when Array
+        let names = owner.filter_map do |part|
+          case part
+          when String
+            part.to_sym
+          else
+            nil
+          end
+        end
+        names.size == owner.size ? names : nil
+      else
+        nil
+      end
+    end
+
+    # The method of the name that the class or the module of the path declares, or nil
+    private def self.declared_method(declared :: Definitions, owner :: view Array⟨Symbol⟩, name :: Symbol, singleton :: bool) → MethodDefinition?
+      let definition = declared.class_definition(owner)
+      unless definition
+        return nil
+      end
+      singleton ? definition.singleton_methods[name] : definition.methods[name]
+    end
+
+    # The numbers of the tasks that are checked for the errors of their calls, which are not read: the cache has their
+    # outcomes, without those errors, and the calls are of methods that call each other, of which they are reported
+    private def self.unread(outcomes :: frozen Array⟨Outcome⟩) → fresh Array⟨Integer⟩
+      let calls = new MethodCalls()
+      outcomes.each { |outcome| calls.read(outcome.calls) }
+      # The groups whose calls `Checker#check_terminations` reports: of the calls that do not go through a method that
+      # `decreases trusted` takes to end, without the groups with a method that `diverges`
+      let all_grouped, _all_alone = calls.groups
+      let trusting = all_grouped.flat_map { |group| group.select { |method| MethodCalls.trusted_end?(method) } }.freeze
+      let grouped, _alone = calls.groups(trusting)
+      # The calls by the methods that make them and that they call
+      let reported = new Hash⟨[[frozen String, Integer], [frozen String, Integer]], bool⟩()
+      grouped.each do |group|
+        if group.any? { |method| MethodCalls.diverges?(method) }
+          next
+        end
+        calls.sites(group).each do |site|
+          if site.diagnostics.nil?
+            reported[[MethodCalls.identity(site.caller), MethodCalls.identity(site.callee)]] = true
+          end
+        end
+      end
+      (0...outcomes.size).to_a.select do |index|
+        outcomes.fetch(index).calls.sites.any? do |site|
+          site.diagnostics.nil? && reported.key?([MethodCalls.identity(site.caller), MethodCalls.identity(site.callee)])
+        end
+      end
+    end
+
+    # What is found of the code around the tasks, with what is found of each task where the files have the task
+    private def self.merged(around :: Outcome, tasks :: view Array⟨Task⟩, outcomes :: view Array⟨Outcome⟩) → Checked
+      let declared = spliced(around.declared, tasks.map { |task| task.declared }, outcomes.map { |outcome| outcome.declared })
+      let reported = spliced(around.reported, tasks.map { |task| task.reported }, outcomes.map { |outcome| outcome.reported })
+      let called = spliced(around.trusted, tasks.map { |task| task.trusted }, outcomes.map { |outcome| outcome.trusted })
+      # A method is trusted once, where it is called first: the methods are found by the keys of their declarations
+      # (`AST.key`). One without a declaration is not written in a file.
+      let trusted_methods = new Hash⟨[frozen String, Integer], Review::Called⟩()
+      called.each do |method|
+        let node = method.node
+        if node
+          trusted_methods[AST.key(node)] = new Review::Called(owner: method.owner, node: node)
+        end
+      end
+      # Z3 did not run: one error says so, after the others
+      let unavailable = ([around] + outcomes).filter_map { |outcome| outcome.unavailable }.first(1)
+      # A loop is read again where the rounds of a loop around it are
+      let loops = new Array⟨Location⟩()
+      let seen = new Hash⟨[frozen String, Integer], bool⟩()
+      ([around] + outcomes).each do |outcome|
+        outcome.loops.each do |location|
+          let key = ([location.source.name, location.start_pos] :: [frozen String, Integer])
+          unless seen.key?(key)
+            seen[key] = true
+            loops << location
+          end
+        end
+      end
+      let sorted = loops.sort_by { |location| ([location.source.name, location.start_pos] :: [frozen String, Integer]) }
+      # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
+      # an error of a type by each task that reads the type
+      new Checked(
+        diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: sorted, tasks: tasks.size, known: 0
+      )
+    end
+
+    # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
+    # elements of `around` that are before the tasks, which do not decrease
+    private def self.spliced⟨T⟩(around :: view Array⟨T⟩, places :: view Array⟨Integer⟩, parts :: view Array⟨frozen Array⟨T⟩⟩) → fresh Array⟨T⟩
+      let merged = new Array⟨T⟩()
+      var taken = 0
+      places.each_with_index do |place, index|
+        merged.concat(around.slice(taken, place - taken) || new Array⟨T⟩())
+        merged.concat(parts.fetch(index))
+        taken = place
+      end
+      merged.concat(around.drop(taken))
+      merged
+    end
+  end
+end

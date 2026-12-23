@@ -1,0 +1,135 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module AST
+    # The syntax of specifications: the formulas of contracts and the terms in them, which share one grammar. The type
+    # checker tells the formulas from the terms.
+    module Spec
+      # A formula or a term
+      type node = Quantifier | Sum | Range | Binary | Unary | Comparison | Is | If | Let | Variable | InstanceVariable
+        | Call | Post | RubyExpression | Literal | Sequence | Comprehension | Map | Set | Data | Nil | Self | Result
+        | EmptySet
+
+      # `∀ i ∈ 0...xs.size. φ` and `∃ s ∈ shapes. s is Circle`. `kind` is `:forall` or `:exists`.
+      data Quantifier(kind :: :exists | :forall, binders :: frozen Array⟨Binder⟩, body :: node, location :: Location)
+      end
+
+      # `Σ entry ∈ entries. entry.amount`: the terms of the elements of a sequence, added up. With several binders, it
+      # is the sum of the sums: `Σ x ∈ s, y ∈ t. x + y` is `Σ x ∈ s. Σ y ∈ t. x + y`.
+      data Sum(binders :: frozen Array⟨Binder⟩, body :: node, location :: Location)
+      end
+
+      # `i ∈ 0...xs.size` and `x :: Integer ∈ s`. `type` is the type that is written, or nil, and `domain` is a `Range`,
+      # or a term of a sequence, a set, or a map.
+      data Binder(name :: Symbol, name_location :: Location, type :: Types::node?, domain :: node, location :: Location)
+      end
+
+      # `0...xs.size` in a binder
+      data Range(left :: node, right :: node, exclude_end :: bool, location :: Location)
+      end
+
+      # `a ⇔ b`, `a ⇒ b`, `a ∨ b`, `a ∧ b`, `a + b`, `s ∪ t`, `x ∈ s`, `s ⊆ t`. `operator` is the Unicode symbol:
+      # `:"∧"`, `:+`, and so on.
+      data Binary(operator :: Symbol, left :: node, right :: node, location :: Location)
+      end
+
+      # `¬a` and `-n`. `operator` is `:"¬"` or `:-`.
+      data Unary(operator :: Symbol, operand :: node, location :: Location)
+      end
+
+      # `x = nil`, `0 ≤ i < n`. `operators` are the relations between the `operands`: `:"="`, `:"≠"`, `:<`, `:"≤"`,
+      # `:>`, and `:"≥"`.
+      data Comparison(operands :: frozen Array⟨node⟩, operators :: frozen Array⟨Symbol⟩, location :: Location)
+      end
+
+      # `s is Circle`. `type` is a `Types::Name`.
+      data Is(subject :: node, type :: Types::Name, location :: Location)
+      end
+
+      # `if φ then a else b`
+      data If(condition :: node, then_branch :: node, else_branch :: node, location :: Location)
+      end
+
+      # `let x = e in φ`
+      data Let(
+        name :: Symbol,
+        name_location :: Location,
+        value :: node,
+        body :: node,
+        location :: Location
+      )
+      end
+
+      # `x`: a parameter, a local variable, a bound variable, or a measure without arguments
+      data Variable(name :: Symbol, location :: Location)
+      end
+
+      # `@balance`, and `from.@balance` and `@cart.@state` in `modifies`, whose `receiver` is the `Variable` or the
+      # `InstanceVariable`
+      data InstanceVariable(receiver :: InstanceVariable | Variable | nil, name :: Symbol, location :: Location)
+      end
+
+      # `xs.size`, `o.paid?`, `xs[i]` (`:[]`), and `signed(entry)` of a measure, whose `receiver` is nil
+      data Call(
+        receiver :: node?,
+        name :: Symbol,
+        name_location :: Location,
+        arguments :: frozen Array⟨node⟩,
+        location :: Location
+      )
+      end
+
+      # `@balance′`, the value after the method
+      data Post(subject :: node, location :: Location)
+      end
+
+      # `⟦price <= limit⟧`. `expression` is the node of the Ruby expression, where `result` is a `LocalVariableReadNode`.
+      data RubyExpression(expression :: AST::node, location :: Location)
+      end
+
+      # `1`, `:paid`, `"a"`, `true`, and `false`
+      data Literal(value :: Symbol | Integer | frozen String | bool, location :: Location)
+      end
+
+      # `[a, b]` and `[]`: the sequence of the values
+      data Sequence(elements :: frozen Array⟨node⟩, location :: Location)
+      end
+
+      # `[line(entry) | entry ∈ entries]`: the sequence of the term `body` for the elements of a sequence, in their
+      # order. `binder` is the `Binder` of the element, whose `domain` is the term of the sequence.
+      data Comprehension(body :: node, binder :: Binder, location :: Location)
+      end
+
+      # `{k => v, l => w}` and `{}`: the map of the keys to the values. `entries` are the `MapEntry`s, in the order they
+      # are written, where a later one of a key takes the place of an earlier one.
+      data Map(entries :: frozen Array⟨MapEntry⟩, location :: Location)
+      end
+
+      # `k => v` of a map
+      data MapEntry(key :: node, value :: node, location :: Location)
+      end
+
+      # `{a, b}`: the set of the elements, which is not empty. `∅` is the empty one.
+      data Set(elements :: frozen Array⟨node⟩, location :: Location)
+      end
+
+      # `Entry(:deposit, amount, memo)`: the value of the `data` with the fields, in the order of its declaration. `type`
+      # is the `Types::Name` of the `data`.
+      data Data(type :: Types::Name, arguments :: frozen Array⟨node⟩, location :: Location)
+      end
+
+      data Nil(location :: Location)
+      end
+      data Self(location :: Location)
+      end
+
+      # The value that the method returns
+      data Result(location :: Location)
+      end
+
+      # `∅`
+      data EmptySet(location :: Location)
+      end
+    end
+  end
+end

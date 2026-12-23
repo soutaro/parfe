@@ -4,7 +4,7 @@ class CLITest < Minitest::Test
   def run_cli(*argv)
     stdout = StringIO.new
     stderr = StringIO.new
-    status = ::Roupe::CLI.new(stdout: stdout, stderr: stderr).run(argv)
+    status = ::Parfe::CLI.new(stdout: stdout, stderr: stderr).run(argv)
     [status, stdout.string, stderr.string]
   end
 
@@ -12,7 +12,7 @@ class CLITest < Minitest::Test
   def run_cli_with_cache(cache, *argv)
     stdout = StringIO.new
     stderr = StringIO.new
-    status = ::Roupe::CLI.new(stdout: stdout, stderr: stderr, cache: cache).run(argv)
+    status = ::Parfe::CLI.new(stdout: stdout, stderr: stderr, cache: cache).run(argv)
     [status, stdout.string, stderr.string]
   end
 
@@ -20,19 +20,19 @@ class CLITest < Minitest::Test
     status, stdout, _ = run_cli("--version")
 
     assert_equal 0, status
-    assert_equal "roupe #{::Roupe::VERSION}\n", stdout
+    assert_equal "parfe #{::Parfe::VERSION}\n", stdout
   end
 
   def test_help
     status, stdout, _ = run_cli
 
     assert_equal 0, status
-    assert_equal ::Roupe::CLI::USAGE, stdout
+    assert_equal ::Parfe::CLI::USAGE, stdout
   end
 
   def test_format
     ::Dir.mktmpdir do |dir|
-      path = ::File.join(dir, "a.roupeb")
+      path = ::File.join(dir, "a.parfeb")
       ::File.write(path, "if a\n  foo(1)\nend\n")
       status, stdout, _ = run_cli("format", path)
 
@@ -41,10 +41,10 @@ class CLITest < Minitest::Test
     end
   end
 
-  # A `.roupe` file is a specification, whose methods have no bodies
+  # A `.parfe` file is a specification, whose methods have no bodies
   def test_format_specification
     ::Dir.mktmpdir do |dir|
-      path = ::File.join(dir, "a.roupe")
+      path = ::File.join(dir, "a.parfe")
       ::File.write(path, "class A\n  def a  → Integer\n    ensures result > 0\n  def b → void\nend\n")
       status, stdout, _ = run_cli("format", path)
 
@@ -55,13 +55,13 @@ class CLITest < Minitest::Test
       status, _, stderr = run_cli("format", path)
 
       assert_equal 1, status
-      assert_equal "#{path}:3:4: a specification has no code: write it in the implementation, the `.roupeb` file\n", stderr
+      assert_equal "#{path}:3:4: a specification has no code: write it in the implementation, the `.parfeb` file\n", stderr
     end
   end
 
   def test_format_syntax_error
     ::Dir.mktmpdir do |dir|
-      path = ::File.join(dir, "a.roupe")
+      path = ::File.join(dir, "a.parfe")
       ::File.write(path, "foo(\n")
       status, stdout, stderr = run_cli("format", path)
 
@@ -75,58 +75,58 @@ class CLITest < Minitest::Test
     status, _, stderr = run_cli("format")
 
     assert_equal 1, status
-    assert_equal "Usage: roupe format FILE\n", stderr
+    assert_equal "Usage: parfe format FILE\n", stderr
   end
 
   def test_build
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
       ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\nend\n")
-      ::File.write(::File.join(dir, "src", "a.roupeb"), "class A\n  def a\n    1\n  end\nend\n")
-      status, stdout, _ = run_cli("build", ::File.join(dir, "roupe.yml"))
+      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\nend\n")
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\nend\n")
+      status, stdout, _ = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 0, status
       assert_equal "Wrote 3 files to build\n", stdout
-      assert_equal "class A\n\nend\n", ::File.read(::File.join(dir, "build", "a.roupe.rb"))
-      assert_equal "class A\n  def a\n    1\n  end\nend\n", ::File.read(::File.join(dir, "build", "a.roupeb.rb"))
+      assert_equal "class A\n\nend\n", ::File.read(::File.join(dir, "build", "a.parfe.rb"))
+      assert_equal "class A\n  def a\n    1\n  end\nend\n", ::File.read(::File.join(dir, "build", "a.parfeb.rb"))
 
-      ::File.delete(::File.join(dir, "src", "a.roupeb"))
-      ::File.write(::File.join(dir, "src", "a.roupe"), "class A < B\nend\n")
-      status, _, stderr = run_cli("build", ::File.join(dir, "roupe.yml"))
+      ::File.delete(::File.join(dir, "src", "a.parfeb"))
+      ::File.write(::File.join(dir, "src", "a.parfe"), "class A < B\nend\n")
+      status, _, stderr = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
-      assert_equal "src/a.roupe:1:10: cannot find `B`\n", stderr
+      assert_equal "src/a.parfe:1:10: cannot find `B`\n", stderr
     end
   end
 
   def test_check
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
       ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\nend\n")
-      ::File.write(::File.join(dir, "src", "a.roupeb"), "class A\n  def a\n    1\n  end\nend\n")
-      status, stdout, _ = run_cli("check", ::File.join(dir, "roupe.yml"))
+      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\nend\n")
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\nend\n")
+      status, stdout, _ = run_cli("check", ::File.join(dir, "parfe.yml"))
 
       assert_equal 0, status
       assert_equal "No errors\n", stdout
 
-      ::File.write(::File.join(dir, "src", "a.roupeb"), "class A\n  def a\n    \"a\"\n  end\nend\n")
-      status, stdout, stderr = run_cli("check", ::File.join(dir, "roupe.yml"))
+      ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    \"a\"\n  end\nend\n")
+      status, stdout, stderr = run_cli("check", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
       assert_equal "1 error\n", stdout
-      assert_equal "src/a.roupeb:3:4: expected `Integer`, but `frozen String`\n", stderr
+      assert_equal "src/a.parfeb:3:4: expected `Integer`, but `frozen String`\n", stderr
     end
   end
 
   # `-j N` is the number of the method bodies, the lemmas, and the measures that are checked at the same time
   def test_check_with_jobs
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
       ::Dir.mkdir(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\n  def b → Integer\n  def c → Integer\nend\n")
-      ::File.write(::File.join(dir, "src", "a.roupeb"), <<~ROUPE)
+      ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\n  def c → Integer\nend\n")
+      ::File.write(::File.join(dir, "src", "a.parfeb"), <<~PARFE)
         class A
           def a
             "a"
@@ -140,16 +140,16 @@ class CLITest < Minitest::Test
             :c
           end
         end
-      ROUPE
-      errors = "src/a.roupeb:3:4: expected `Integer`, but `frozen String`\nsrc/a.roupeb:11:4: expected `Integer`, but `Symbol`\n"
+      PARFE
+      errors = "src/a.parfeb:3:4: expected `Integer`, but `frozen String`\nsrc/a.parfeb:11:4: expected `Integer`, but `Symbol`\n"
       [["-j", "1"], ["-j", "2"], ["--jobs", "8"]].each do |options|
-        status, stdout, stderr = run_cli("check", *options, ::File.join(dir, "roupe.yml"))
+        status, stdout, stderr = run_cli("check", *options, ::File.join(dir, "parfe.yml"))
 
         assert_equal 1, status, options.inspect
         assert_equal "2 errors\n", stdout, options.inspect
         assert_equal errors, stderr, options.inspect
       end
-      status, stdout, stderr = run_cli("check", ::File.join(dir, "roupe.yml"), "--jobs", "3")
+      status, stdout, stderr = run_cli("check", ::File.join(dir, "parfe.yml"), "--jobs", "3")
 
       assert_equal 1, status
       assert_equal "2 errors\n", stdout
@@ -162,16 +162,16 @@ class CLITest < Minitest::Test
       status, _, stderr = run_cli("check", *arguments)
 
       assert_equal 1, status, arguments.inspect
-      assert_equal "Usage: roupe check [-j N] [--no-cache] [CONFIG]\n", stderr, arguments.inspect
+      assert_equal "Usage: parfe check [-j N] [--no-cache] [CONFIG]\n", stderr, arguments.inspect
     end
   end
 
   # The files of a project with two method bodies
   def write_cached_project(dir)
-    ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+    ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
     ::Dir.mkdir(::File.join(dir, "src"))
-    ::File.write(::File.join(dir, "src", "a.roupe"), "class A\n  def a → Integer\n  def b → Integer\nend\n")
-    ::File.write(::File.join(dir, "src", "a.roupeb"), "class A\n  def a\n    1\n  end\n\n  def b\n    2\n  end\nend\n")
+    ::File.write(::File.join(dir, "src", "a.parfe"), "class A\n  def a → Integer\n  def b → Integer\nend\n")
+    ::File.write(::File.join(dir, "src", "a.parfeb"), "class A\n  def a\n    1\n  end\n\n  def b\n    2\n  end\nend\n")
   end
 
   # The files of the cache, with the times that they were read last
@@ -184,8 +184,8 @@ class CLITest < Minitest::Test
   def test_check_with_cache
     ::Dir.mktmpdir do |dir|
       write_cached_project(dir)
-      config = ::File.join(dir, "roupe.yml")
-      cache = ::File.join(dir, "cache", "roupe")
+      config = ::File.join(dir, "parfe.yml")
+      cache = ::File.join(dir, "cache", "parfe")
 
       assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", config)
       assert_equal 2, cached_proofs(cache).size
@@ -195,14 +195,14 @@ class CLITest < Minitest::Test
       assert_equal [0, "No errors\n", ""], run_cli_with_cache(cache, "check", config, "--no-cache", "-j", "1")
       assert_equal [0, "No errors\n", ""], run_cli("check", config)
 
-      path = ::File.join(dir, "src", "a.roupeb")
+      path = ::File.join(dir, "src", "a.parfeb")
       ::File.write(path, ::File.read(path).sub("    2\n", "    :b\n"))
       2.times do
         status, stdout, stderr = run_cli_with_cache(cache, "check", config)
 
         assert_equal 1, status
         assert_equal "Read 1 of 2 proofs from the cache\n1 error\n", stdout
-        assert_equal "src/a.roupeb:7:4: expected `Integer`, but `Symbol`\n", stderr
+        assert_equal "src/a.parfeb:7:4: expected `Integer`, but `Symbol`\n", stderr
       end
       assert_equal 2, cached_proofs(cache).size
       ::File.write(path, ::File.read(path).sub("    :b\n", "    3\n"))
@@ -216,8 +216,8 @@ class CLITest < Minitest::Test
   def test_review_without_cache
     ::Dir.mktmpdir do |dir|
       write_cached_project(dir)
-      config = ::File.join(dir, "roupe.yml")
-      cache = ::File.join(dir, "cache", "roupe")
+      config = ::File.join(dir, "parfe.yml")
+      cache = ::File.join(dir, "cache", "parfe")
       status, stdout, _ = run_cli_with_cache(cache, "review", config)
 
       assert_equal 0, status
@@ -240,18 +240,18 @@ class CLITest < Minitest::Test
   end
 
   def test_cache_directory
-    assert_equal "/caches/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "/caches", "HOME" => "/home/user" })
-    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "HOME" => "/home/user" })
+    assert_equal "/caches/parfe", ::Parfe::CLI.cache_directory({ "XDG_CACHE_HOME" => "/caches", "HOME" => "/home/user" })
+    assert_equal "/home/user/.cache/parfe", ::Parfe::CLI.cache_directory({ "HOME" => "/home/user" })
     # A path that is not absolute is not read
-    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "caches", "HOME" => "/home/user" })
-    assert_equal "/home/user/.cache/roupe", ::Roupe::CLI.cache_directory({ "XDG_CACHE_HOME" => "", "HOME" => "/home/user" })
-    assert_nil ::Roupe::CLI.cache_directory({})
-    assert_nil ::Roupe::CLI.cache_directory({ "HOME" => "" })
+    assert_equal "/home/user/.cache/parfe", ::Parfe::CLI.cache_directory({ "XDG_CACHE_HOME" => "caches", "HOME" => "/home/user" })
+    assert_equal "/home/user/.cache/parfe", ::Parfe::CLI.cache_directory({ "XDG_CACHE_HOME" => "", "HOME" => "/home/user" })
+    assert_nil ::Parfe::CLI.cache_directory({})
+    assert_nil ::Parfe::CLI.cache_directory({ "HOME" => "" })
   end
 
   def test_build_without_config
     ::Dir.mktmpdir do |dir|
-      status, _, stderr = run_cli("build", ::File.join(dir, "roupe.yml"))
+      status, _, stderr = run_cli("build", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
       assert_match(/No such file or directory/, stderr)
@@ -265,17 +265,17 @@ class CLITest < Minitest::Test
     assert_match(/Unknown command: frobnicate/, stderr)
   end
 
-  # The files of a project for `roupe review`: a specification with methods that say nothing, a `trusted` method, a
+  # The files of a project for `parfe review`: a specification with methods that say nothing, a `trusted` method, a
   # class that only the implementation has, `extern` declarations, and code at the top of a file
   def write_review_project(dir)
-    ::File.write(::File.join(dir, "roupe.yml"), <<~ROUPE)
+    ::File.write(::File.join(dir, "parfe.yml"), <<~PARFE)
       source: src
       output: build
       extern:
         - extern
-    ROUPE
+    PARFE
     ::FileUtils.mkdir_p(::File.join(dir, "extern"))
-    ::File.write(::File.join(dir, "extern/clock.roupe"), <<~ROUPE)
+    ::File.write(::File.join(dir, "extern/clock.parfe"), <<~PARFE)
       extern "clock"
         class Clock
           pure def self.now → Integer
@@ -289,9 +289,9 @@ class CLITest < Minitest::Test
           def initialize(seconds :: Integer) → void
         end
       end
-    ROUPE
+    PARFE
     ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
-    ::File.write(::File.join(dir, "src/shop/cart.roupe"), <<~ROUPE)
+    ::File.write(::File.join(dir, "src/shop/cart.parfe"), <<~PARFE)
       module Shop
         class Cart
           model total :: Integer
@@ -326,9 +326,9 @@ class CLITest < Minitest::Test
           protected def weight → Integer
         end
       end
-    ROUPE
+    PARFE
     ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
-    ::File.write(::File.join(dir, "src/shop/cart.roupeb"), <<~ROUPE)
+    ::File.write(::File.join(dir, "src/shop/cart.parfeb"), <<~PARFE)
       import Shop::{Tally}
 
       module Shop
@@ -376,9 +376,9 @@ class CLITest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     ::FileUtils.mkdir_p(::File.join(dir, "src/shop"))
-    ::File.write(::File.join(dir, "src/shop/tally.roupeb"), <<~ROUPE)
+    ::File.write(::File.join(dir, "src/shop/tally.parfeb"), <<~PARFE)
       module Shop
         # Internal to the implementation: no specification names it
         class Tally
@@ -395,36 +395,36 @@ class CLITest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
     ::FileUtils.mkdir_p(::File.join(dir, "src"))
-    ::File.write(::File.join(dir, "src/main.roupeb"), <<~ROUPE)
+    ::File.write(::File.join(dir, "src/main.parfeb"), <<~PARFE)
       import Shop::{Cart}
 
       let cart = new Cart()
       cart.add(3)
       puts cart.empty?
       puts [1, 2].first
-    ROUPE
+    PARFE
   end
 
   def test_review
     ::Dir.mktmpdir do |dir|
       write_review_project(dir)
-      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
 
       assert_equal "", stderr
       assert_equal 0, status
       assert_equal <<~TEXT, stdout
         Specifications (read these):
-          src/shop/cart.roupe
+          src/shop/cart.parfe
 
         Trusted, used by the proofs:
-          src/shop/cart.roupe  Shop::Cart#log(line)       trusted pure, which is not checked
-          extern/clock.roupe   Clock.now                  pure → Integer
+          src/shop/cart.parfe  Shop::Cart#log(line)       trusted pure, which is not checked
+          extern/clock.parfe   Clock.now                  pure → Integer
                                                           ensures result ≥ 0
-          extern/clock.roupe   Clock.wait(seconds)        → void
+          extern/clock.parfe   Clock.wait(seconds)        → void
                                                           requires seconds ≥ 0
-          extern/clock.roupe   Timer#initialize(seconds)  → void
+          extern/clock.parfe   Timer#initialize(seconds)  → void
           prelude              Integer#+(other)           pure → Integer
                                                           ensures result = self + other
           prelude              Integer#==(other)          pure → bool
@@ -433,12 +433,12 @@ class CLITest < Minitest::Test
                                                           calls to_ary, to_s of objects.elements
 
         Thin specifications:
-          src/shop/cart.roupe:15  Shop::Cart#clear
-          src/shop/cart.roupe:19  Shop::Cart#stamp
-          src/shop/cart.roupe:27  Shop::Cart#pause(seconds)
+          src/shop/cart.parfe:15  Shop::Cart#clear
+          src/shop/cart.parfe:19  Shop::Cart#stamp
+          src/shop/cart.parfe:27  Shop::Cart#pause(seconds)
 
         Without a specification:
-          src/main.roupeb  top-level code
+          src/main.parfeb  top-level code
       TEXT
     end
   end
@@ -447,23 +447,23 @@ class CLITest < Minitest::Test
   def test_review_with_errors
     ::Dir.mktmpdir do |dir|
       write_review_project(dir)
-      path = ::File.join(dir, "src", "shop", "cart.roupeb")
+      path = ::File.join(dir, "src", "shop", "cart.parfeb")
       ::File.write(path, ::File.read(path).sub("@total = tally.plus(price)", "@total = tally.plus(price) + 1"))
-      ::File.delete(::File.join(dir, "src", "main.roupeb"))
-      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+      ::File.delete(::File.join(dir, "src", "main.parfeb"))
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
-      assert_match(/\Asrc\/shop\/cart\.roupeb:15:6: the postcondition `total′ = total \+ price` of `add` does not hold/, stderr)
+      assert_match(/\Asrc\/shop\/cart\.parfeb:15:6: the postcondition `total′ = total \+ price` of `add` does not hold/, stderr)
       assert_equal "Not proved: 1 error\n\nSpecifications (read these):\n", stdout.lines.first(3).join
       assert_equal "Without a specification:\n  (none)\n", stdout.lines.last(2).join
 
       # A file that is not read has nothing to review
       ::File.write(path, "class")
-      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
 
       assert_equal 1, status
       assert_match(/\A\d+ errors\n\z/, stdout)
-      assert_match(/\Asrc\/shop\/cart\.roupeb:1:5: /, stderr)
+      assert_match(/\Asrc\/shop\/cart\.parfeb:1:5: /, stderr)
     end
   end
 
@@ -471,9 +471,9 @@ class CLITest < Minitest::Test
   # it redefines, as `Base#work` calls `step`, which `Sub` makes return -1: the proofs trust it
   def test_review_of_redefine
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
       ::FileUtils.mkdir_p(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src/base.roupe"), <<~ROUPE)
+      ::File.write(::File.join(dir, "src/base.parfe"), <<~PARFE)
         class Base
           def step(count :: Integer) → Integer
             ensures result ≥ 0
@@ -486,8 +486,8 @@ class CLITest < Minitest::Test
           redefine def step(count :: Integer) → Integer
             ensures result = -1
         end
-      ROUPE
-      ::File.write(::File.join(dir, "src/base.roupeb"), <<~ROUPE)
+      PARFE
+      ::File.write(::File.join(dir, "src/base.parfeb"), <<~PARFE)
         class Base
           def step(count)
             0
@@ -510,18 +510,18 @@ class CLITest < Minitest::Test
             0
           end
         end
-      ROUPE
-      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+      PARFE
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
 
       assert_equal "", stderr
       assert_equal 0, status
       assert_equal <<~TEXT, stdout
         Specifications (read these):
-          src/base.roupe
+          src/base.parfe
 
         Trusted, used by the proofs:
-          src/base.roupe   Sub#step(count)    redefine, which the methods that the class inherits call unchecked
-          src/base.roupeb  Quiet#step(count)  redefine, which the methods that the class inherits call unchecked
+          src/base.parfe   Sub#step(count)    redefine, which the methods that the class inherits call unchecked
+          src/base.parfeb  Quiet#step(count)  redefine, which the methods that the class inherits call unchecked
 
         Thin specifications:
           (none)
@@ -536,17 +536,17 @@ class CLITest < Minitest::Test
   # implementation, and of the code outside the methods
   def test_review_of_decreases_trusted
     ::Dir.mktmpdir do |dir|
-      ::File.write(::File.join(dir, "roupe.yml"), "source: src\noutput: build\n")
+      ::File.write(::File.join(dir, "parfe.yml"), "source: src\noutput: build\n")
       ::FileUtils.mkdir_p(::File.join(dir, "src"))
-      ::File.write(::File.join(dir, "src/reader.roupe"), <<~ROUPE)
+      ::File.write(::File.join(dir, "src/reader.parfe"), <<~PARFE)
         class Reader
           def self.read(n :: Integer) → Integer
             decreases trusted
 
           def self.skip(n :: Integer) → Integer
         end
-      ROUPE
-      ::File.write(::File.join(dir, "src/reader.roupeb"), <<~ROUPE)
+      PARFE
+      ::File.write(::File.join(dir, "src/reader.parfeb"), <<~PARFE)
         class Reader
           def self.read(n)
             n > 0 ? read(n) : 0
@@ -572,35 +572,35 @@ class CLITest < Minitest::Test
             i
           end
         end
-      ROUPE
-      ::File.write(::File.join(dir, "src/main.roupeb"), <<~ROUPE)
+      PARFE
+      ::File.write(::File.join(dir, "src/main.parfeb"), <<~PARFE)
         var i = 0
         while i != 3
           decreases trusted
           i += 1
         end
         puts Reader.read(i) + Reader.skip(i)
-      ROUPE
-      status, stdout, stderr = run_cli("review", ::File.join(dir, "roupe.yml"))
+      PARFE
+      status, stdout, stderr = run_cli("review", ::File.join(dir, "parfe.yml"))
 
       assert_equal "", stderr
       assert_equal 0, status
       assert_equal <<~TEXT, stdout.gsub(/^  prelude .*\n(?: {10,}.*\n)*/, "")
         Specifications (read these):
-          src/reader.roupe
+          src/reader.parfe
 
         Trusted, used by the proofs:
-          src/reader.roupe     Reader.read(n)            decreases trusted, whose end is not proved
-          src/reader.roupeb    Helper.walk(n)            decreases trusted, whose end is not proved
-          src/main.roupeb:2    code outside the methods  a loop with decreases trusted, whose end is not proved
-          src/reader.roupeb:8  Reader.skip(n)            a loop with decreases trusted, whose end is not proved
+          src/reader.parfe     Reader.read(n)            decreases trusted, whose end is not proved
+          src/reader.parfeb    Helper.walk(n)            decreases trusted, whose end is not proved
+          src/main.parfeb:2    code outside the methods  a loop with decreases trusted, whose end is not proved
+          src/reader.parfeb:8  Reader.skip(n)            a loop with decreases trusted, whose end is not proved
 
         Thin specifications:
-          src/reader.roupe:2  Reader.read(n)
-          src/reader.roupe:5  Reader.skip(n)
+          src/reader.parfe:2  Reader.read(n)
+          src/reader.parfe:5  Reader.skip(n)
 
         Without a specification:
-          src/main.roupeb  top-level code
+          src/main.parfeb  top-level code
       TEXT
     end
   end
@@ -610,7 +610,7 @@ class CLITest < Minitest::Test
       status, _, stderr = run_cli("review", *arguments)
 
       assert_equal 1, status, arguments.inspect
-      assert_equal "Usage: roupe review [-j N] [CONFIG]\n", stderr, arguments.inspect
+      assert_equal "Usage: parfe review [-j N] [CONFIG]\n", stderr, arguments.inspect
     end
   end
 end

@@ -4,11 +4,11 @@ A client that submits the values of a meter to a server over a socket. `examples
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `extern/socket.roupe` | a reviewer and the checker | what the proofs trust of `TCPSocket`: the model `history`, the lines written and read, and what `write` and `gets` add to it |
-| `src/meter/protocol.roupe` | a reviewer and the checker | the lines of the protocol, `login` and `put`, and the histories `accepted` and `submitted` |
-| `src/meter/client.roupe` | a reviewer and the checker | the contracts of `Client` |
-| `src/meter/client.roupeb` | the checker only | the bodies |
-| `src/meter/server.roupeb`, `src/main.roupeb` | the checker only | a server for the example, which runs in a Ractor, and the program: nothing is proved of what the server does |
+| `extern/socket.parfe` | a reviewer and the checker | what the proofs trust of `TCPSocket`: the model `history`, the lines written and read, and what `write` and `gets` add to it |
+| `src/meter/protocol.parfe` | a reviewer and the checker | the lines of the protocol, `login` and `put`, and the histories `accepted` and `submitted` |
+| `src/meter/client.parfe` | a reviewer and the checker | the contracts of `Client` |
+| `src/meter/client.parfeb` | the checker only | the bodies |
+| `src/meter/server.parfeb`, `src/main.parfeb` | the checker only | a server for the example, which runs in a Ractor, and the program: nothing is proved of what the server does |
 
 What the specification says:
 
@@ -20,20 +20,20 @@ What the specification says:
 
 What it does not say:
 
-- The contracts of `extern/socket.roupe` are not proved. `roupe review` lists them, with the other methods that the bodies call.
+- The contracts of `extern/socket.parfe` are not proved. `parfe review` lists them, with the other methods that the bodies call.
 - The history is of this side of the socket. That the server has the value where it answers `OK` is a promise of the server, which the proofs do not read.
 - Where `submit` raises `IOError` or `SystemCallError`, the line, or a part of it, can have been sent, and the server can have the value: a program that submits it again can submit it twice.
 
 ```bash
-bundle exec exe/roupe check examples/meter/roupe.yml
-bundle exec exe/roupe review examples/meter/roupe.yml
-bundle exec exe/roupe build examples/meter/roupe.yml
+bundle exec exe/parfe check examples/meter/parfe.yml
+bundle exec exe/parfe review examples/meter/parfe.yml
+bundle exec exe/parfe build examples/meter/parfe.yml
 ruby examples/meter/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `client.roupeb`. `roupe check` rejects each of them, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks every row.
+Each row is one change of `client.parfeb`. `parfe check` rejects each of them, and "Rejected by" is the clause of the first error that it reports. `test/examples_test.rb` checks every row.
 
 | Change | Rejected by |
 | --- | --- |

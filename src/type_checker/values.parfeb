@@ -1,0 +1,283 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # A field of the objects of a class, which is a function from the objects to the values: `Shop::Cart@state` of an
+    # instance variable, and `Shop::Book.title` of a field of `data`. A field that does not change has one version, and
+    # a `var` instance variable has a version for each change.
+    data Family(name :: frozen String, type :: Types::ty, mutable :: bool)
+    end
+
+    # A version of a field, whose values are of the type
+    data Version(family :: frozen String, type :: Types::ty)
+    end
+
+    # The SMT names of the values and of the fields in the checked code, with their types and the names in the source
+    # that errors show. The objects of a check share it, and what it adds is not seen by the contracts: its tables
+    # are shared tables, so its methods are `pure`.
+    class Values
+      let @counter :: Shared::Counter
+      let @types :: Shared::Table⟨view String, Types::ty⟩
+      let @labels :: Shared::Table⟨view String, frozen String⟩
+      let @families :: Shared::Table⟨view String, Family⟩
+      let @versions :: Shared::Table⟨view String, Version⟩
+      let @observers :: Shared::Table⟨view String, Types::ty⟩
+      let @stamps :: Shared::Table⟨view String, Integer⟩
+      let @created :: Shared::Table⟨view String, bool⟩
+      let @literals :: Shared::Table⟨view String, bool⟩
+      let @initializing :: Shared::Table⟨view String, bool⟩
+      let @history :: Shared::Table⟨view String, frozen Array⟨Integer⟩⟩
+      let @entered :: Shared::Counter
+      let @taken :: Shared::Table⟨view String, frozen String⟩
+      let @stale :: Shared::Table⟨view String, bool⟩
+
+      def initialize → void
+        @counter = new Shared::Counter()
+        @types = new Shared::Table⟨view String, Types::ty⟩()
+        @labels = new Shared::Table⟨view String, frozen String⟩()
+        @families = new Shared::Table⟨view String, Family⟩()
+        @versions = new Shared::Table⟨view String, Version⟩()
+        @observers = new Shared::Table⟨view String, Types::ty⟩()
+        # The numbers of the names of the values and of the versions, in the order they are made, and the names of the
+        # new objects
+        @stamps = new Shared::Table⟨view String, Integer⟩()
+        @created = new Shared::Table⟨view String, bool⟩()
+        @literals = new Shared::Table⟨view String, bool⟩()
+        # The names of `self` in `initialize`
+        @initializing = new Shared::Table⟨view String, bool⟩()
+        # The numbers of the versions of each field, the number at the entry of the method that is checked, and the
+        # fields that the values of the names are taken from
+        @history = new Shared::Table⟨view String, frozen Array⟨Integer⟩⟩()
+        @entered = new Shared::Counter()
+        @taken = new Shared::Table⟨view String, frozen String⟩()
+        # The versions that are made while a local variable has the object of their instance variable of `self`
+        @stale = new Shared::Table⟨view String, bool⟩()
+      end
+
+      # A method is checked from here: the names and the versions before are of other methods
+      pure def enter → void
+        @entered.set(@counter.value)
+      end
+
+      # The number of the last name
+      pure def count → Integer
+        @counter.value
+      end
+
+      # The names after the number are used no more, as those of a query that Z3 does not answer, and the next names
+      # have their numbers
+      pure def forget_after(number :: Integer) → void
+        @counter.set(number)
+      end
+
+      pure def declare_family(family :: Family) → void
+        unless @families.key?(family.name)
+          @families[family.name] = family
+          @versions[base(family.name)] = new Version(family: family.name, type: family.type)
+          @stamps[base(family.name)] = 0
+        end
+      end
+
+      pure def family(name :: view String) → Family?
+        @families[name]
+      end
+
+      # The version of the states of the frozen objects of the class, which is one, as they do not change
+      pure def frozen_version(family :: view String) → frozen String
+        let version = "#{family}frozen".freeze
+        unless @versions.key?(version)
+          @versions[version] = new Version(family: family.dup.freeze, type: new Types::Unknown())
+        end
+        version
+      end
+
+      pure def frozen_version?(name :: view String) → bool
+        name.end_with?("#frozen")
+      end
+
+      # The version of the field where a method began, as the formulas of the state where it leaves read it without
+      # `′`: no fact is of it but what a proof of them is given. Its values are of the type.
+      pure def old_version(family :: view String, subject :: Types::ty) → frozen String
+        let version = "#{family}.old".freeze
+        @versions[version] = new Version(family: family.dup.freeze, type: subject)
+        version
+      end
+
+      pure def old_version?(name :: view String) → bool
+        name.end_with?(".old")
+      end
+
+      # The fields that change
+      pure def mutable_families → fresh Array⟨frozen String⟩
+        @families.values.select { |family| family.mutable }.map { |family| family.name }
+      end
+
+      # An observer of the state of an object, as `Array#size`, which is a function from the states to the values of
+      # the type
+      pure def declare_observer(name :: view String, subject :: Types::ty) → void
+        @observers[name] = subject
+      end
+
+      pure def observer(name :: view String) → Types::ty?
+        @observers[name]
+      end
+
+      # The version of the field at the entry of a method, or the only one of a field that does not change
+      pure def base(name :: view String) → frozen String
+        let found = @families[name]
+        found && !found.mutable ? found.name : "#{name}.0".freeze
+      end
+
+      # A new version of a field
+      pure def fresh_version(name :: view String, subject :: Types::ty) → frozen String
+        let number = @counter.count_up
+        let version = "#{name}.#{number}".freeze
+        @versions[version] = new Version(family: name.dup.freeze, type: subject)
+        @stamps[version] = number
+        @history[name] = ((@history[name] || ([] :: frozen Array⟨Integer⟩)) + [number]).freeze
+        version
+      end
+
+      # Whether the version is the one of its field just before the version or the name of the number is made: it is
+      # made before, and the code that is checked between them makes no other version of the field. The code is
+      # checked in the order it runs, but for the branches, so it can be the one when this is false.
+      pure def current?(name :: view String, time :: Integer) → bool
+        let found = @versions[name]
+        let made = @stamps[name]
+        unless found && made
+          return false
+        end
+        let entered = @entered.value
+        let from = made > entered ? made : entered
+        let stamps = @history[found.family] || ([] :: frozen Array⟨Integer⟩)
+        made < time && stamps.none? { |stamp| from < stamp && stamp < time }
+      end
+
+      # The version is made while a local variable has the object of its instance variable of `self`, which the
+      # instance variable does not have then: the local variable can have given it to another place
+      pure def declare_stale(name :: view String) → void
+        @stale[name] = true
+      end
+
+      pure def stale?(name :: view String) → bool
+        @stale.key?(name)
+      end
+
+      pure def version(name :: view String) → Version?
+        @versions[name]
+      end
+
+      # A new name of a value of the type
+      pure def fresh(label :: view String, subject :: Types::ty) → frozen String
+        let number = @counter.count_up
+        let name = "#{label}.#{number}".freeze
+        @types[name] = subject
+        @labels[name] = label.dup.freeze
+        @stamps[name] = number
+        name
+      end
+
+      # The number of the name of a value or of a version, which is larger than the numbers of the names made before
+      # it. The version of a field at the entry of a method, and the only one of a field that does not change, are 0.
+      # It is nil for another name.
+      pure def stamp(name :: view String) → Integer?
+        @stamps[name]
+      end
+
+      # The name is of a value that is there at the entry of the method, as the versions of the fields there: `self`
+      # and the parameters
+      pure def declare_entry(name :: view String) → void
+        @stamps[name] = 0
+      end
+
+      # The name is of the object that a variable takes from the instance variable of `unique T` of the field
+      pure def declare_taken(name :: view String, family :: view String) → void
+        @taken[name] = family.dup.freeze
+      end
+
+      pure def taken_from(name :: view String) → frozen String | nil
+        @taken[name]
+      end
+
+      # The name is of a new object: one that the code creates where the name is made, which is not any value that was
+      # there before it
+      pure def declare_created(name :: view String) → void
+        @created[name] = true
+      end
+
+      pure def created?(name :: view String) → bool
+        @created.key?(name)
+      end
+
+      # The object of the name can be one that was there before, as a literal that is frozen where it is written, which
+      # Ruby makes once
+      pure def forget_created(name :: view String) → void
+        @created.delete(name)
+      end
+
+      # The name is of the string of a literal, which is a new object or one that does not change
+      pure def declare_literal(name :: view String) → void
+        @literals[name] = true
+      end
+
+      pure def literal?(name :: view String) → bool
+        @literals.key?(name)
+      end
+
+      # Whether the name is of an object that the method creates, or of one that has not changed since the method began:
+      # its state where the method leaves is the one that a caller reads of it after the call
+      pure def made?(name :: view String) → bool
+        @created.key?(name) || @literals.key?(name)
+      end
+
+      # Whether the value of the term was there where the method began, so that it is not an object that the method
+      # creates: `self` and a parameter, what a field had then for such an object, as a field that does not change has,
+      # and an element of what a sequence was then. `making` is whether the method is `initialize`, which gives the
+      # fields that do not change their values.
+      pure def old?(term :: SMT::term, making :: bool) → bool
+        decreases term
+        case term
+        when SMT::Name
+          @stamps[term.name] == 0
+        when SMT::Apply
+          let inner = term.arguments[0]
+          unless inner && old?(inner, making)
+            return false
+          end
+          if term.function == "seq.nth" || term.function == "seq.of"
+            return true
+          end
+          let found = @versions[term.function]
+          let field = found ? @families[found.family] : nil
+          if @observers.key?(term.function)
+            true
+          elsif found && field
+            field.mutable ? @stamps[term.function] == 0 : !making
+          else
+            false
+          end
+        else
+          false
+        end
+      end
+
+      # The name is of `self` in `initialize`, which is making the object: its fields that do not change get their
+      # values in the method
+      pure def declare_initializing(name :: view String) → void
+        @initializing[name] = true
+      end
+
+      pure def initializing?(name :: view String) → bool
+        @initializing.key?(name)
+      end
+
+      pure def type_of(name :: view String) → Types::ty?
+        @types[name]
+      end
+
+      pure def label(name :: view String) → frozen String | nil
+        @labels[name]
+      end
+    end
+  end
+end

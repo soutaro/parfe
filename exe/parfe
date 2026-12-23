@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+
+require_relative "../lib/parfe"
+
+exit ::Parfe::CLI.new(stdout: ::STDOUT, stderr: ::STDERR, cache: ::Parfe::CLI.cache_directory(::ENV)).run(::ARGV)

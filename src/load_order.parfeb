@@ -1,0 +1,224 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module LoadOrder
+    # Kahn's algorithm: takes a file of `remaining` that needs no file of `remaining`, puts it after `order` with its
+    # place in `rank`, and takes it out of `remaining`, until `remaining` is empty, or every file of it needs another,
+    # where `next_file` finds a cycle.
+    def self.sort(files, needs)
+      let order = new Array⟨Integer⟩()
+      let rank = new Hash⟨Integer, Integer⟩()
+      let remaining = files.dup
+      while true
+        invariant kahn(files.elements, needs.elements, order.elements, rank.entries, remaining.elements)
+        decreases remaining.elements
+        let found = next_file(needs, remaining)
+        break if found.nil?
+        return found if found.is_a?(Cycle)
+        assert remaining.elements - {found} ⊆ remaining.elements ∧ remaining.elements - {found} ≠ remaining.elements
+          by smaller(remaining.elements, found)
+        assert kahn(
+          files.elements,
+          needs.elements,
+          order.elements + [found],
+          rank.entries + {found => order.size},
+          remaining.elements - {found}
+        )
+          by kahn_next(files.elements, needs.elements, order.elements, rank.entries, remaining.elements, found)
+        rank[found] = order.size
+        order << found
+        remaining.delete(found)
+      end
+      assert permutation(files.elements, order.elements) ∧ forward(needs.elements, order.elements)
+        by kahn_done(files.elements, needs.elements, order.elements, rank.entries, remaining.elements)
+      order_of(files, needs, order)
+    end
+
+    # What the loop of `sort` keeps: `rank` has the place of each file of `order`, which is of the files, and not of
+    # `remaining`; a file is in `order` or in `remaining`; and a file of `order` needs only files before it, which are
+    # not of `remaining`
+    measure kahn(files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩) → bool ≜
+      (∀ i ∈ 0...order.size. order[i] ∈ files ∧ order[i] ∈ rank ∧ rank[order[i]] = i) ∧
+        (∀ w ∈ rank. 0 ≤ rank[w] < order.size ∧ order[rank[w]] = w ∧ w ∉ remaining) ∧
+        (∀ w ∈ remaining. w ∈ files) ∧
+        (∀ f ∈ files. f ∈ rank ∨ f ∈ remaining) ∧
+        (∀ n ∈ needs. n.file ∈ rank ⇒ n.needed ∉ remaining ∧ (n.needed ∈ rank ⇒ rank[n.needed] < rank[n.file]))
+
+    # A round of the loop of `sort` keeps `kahn`
+    lemma kahn_next(files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩, x :: Integer)
+      requires kahn(files, needs, order, rank, remaining) ∧
+        x ∈ remaining ∧
+        (∀ n ∈ needs. n.file = x ⇒ n.needed ∉ remaining)
+      ensures  kahn(files, needs, order + [x], rank + {x => order.size}, remaining - {x})
+      assert (order + [x]).size = order.size + 1 ∧
+        (order + [x])[order.size] = x ∧
+        (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
+        by snoc_at(order, x)
+      show kahn(files, needs, order + [x], rank + {x => order.size}, remaining - {x})
+    end
+
+    # Where `remaining` is empty, `order` is the files in an order where each is after the files that it needs
+    lemma kahn_done(files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩)
+      requires kahn(files, needs, order, rank, remaining) ∧ (∀ v ∈ remaining. false)
+      ensures  permutation(files, order) ∧ forward(needs, order)
+    end
+
+    lemma snoc_at(s :: seq⟨Integer⟩, x :: Integer)
+      ensures (s + [x]).size = s.size + 1 ∧
+        (s + [x])[s.size] = x ∧
+        (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
+    end
+
+    lemma smaller(s :: set⟨Integer⟩, x :: Integer)
+      requires x ∈ s
+      ensures  s - {x} ⊆ s ∧ s - {x} ≠ s
+    end
+
+    # The files of `order` as an `Order`
+    private def self.order_of(files :: frozen Set⟨Integer⟩, needs :: frozen Set⟨Need⟩, order :: view Array⟨Integer⟩) → Order
+      requires permutation(files.elements, order.elements) ∧ forward(needs.elements, order.elements)
+      ensures  permutation(files.elements, result.files.elements) ∧ forward(needs.elements, result.files.elements)
+      let sorted = new Order(files: order.dup)
+      assert permutation(files.elements, sorted.files.elements)
+        by same_permutation(files.elements, order.elements, sorted.files.elements)
+      assert forward(needs.elements, sorted.files.elements)
+        by same_forward(needs.elements, order.elements, sorted.files.elements)
+      sorted
+    end
+
+    lemma same_permutation(files :: set⟨Integer⟩, a :: seq⟨Integer⟩, b :: seq⟨Integer⟩)
+      requires a = b ∧ permutation(files, a)
+      ensures  permutation(files, b)
+    end
+
+    lemma same_forward(needs :: set⟨Need⟩, a :: seq⟨Integer⟩, b :: seq⟨Integer⟩)
+      requires a = b ∧ forward(needs, a)
+      ensures  forward(needs, b)
+    end
+
+    # A file of `remaining` that needs no file of `remaining`, a cycle of files of `remaining`, or nil where `remaining`
+    # is empty. It goes from a file of `remaining` to a file of `remaining` that it needs, until it reaches one that
+    # needs none, or one that it has passed, which closes a cycle. The postconditions read `remaining` where it
+    # returns, as the loop does not know that it does not change `remaining`, a set, where it calls `<<` of an array,
+    # which a set has too.
+    private def self.next_file(needs :: frozen Set⟨Need⟩, remaining :: view Set⟨Integer⟩) → Integer | Cycle | nil
+      ensures result is Integer ⇒
+        result ∈ remaining.elements′ ∧
+          (∀ n ∈ needs.elements. n.file = result ⇒ n.needed ∉ remaining.elements′)
+      ensures result is Cycle ⇒ cycle(needs.elements, result.files.elements)
+      ensures result = nil ⇒ (∀ v ∈ remaining.elements′. false)
+      let start = member(remaining)
+      return nil if start.nil?
+      let walk = [start].dup
+      let at = new Hash⟨Integer, Integer⟩()
+      at[start] = 0
+      while true
+        invariant walked(needs.elements, remaining.elements, walk.elements, at.entries)
+        decreases remaining.elements - at.entries.keys
+        let last = walk.fetch(walk.size - 1)
+        let need = needed(needs, remaining, last)
+        return last if need.nil?
+        let after = need.needed
+        let seen = at[after]
+        return closed(needs, walk.dup, seen) unless seen.nil?
+        assert remaining.elements - (at.entries + {after => walk.size}).keys ⊆ remaining.elements - at.entries.keys ∧
+          remaining.elements - (at.entries + {after => walk.size}).keys ≠ remaining.elements - at.entries.keys
+          by unseen_smaller(remaining.elements, at.entries, after, walk.size)
+        assert walked(needs.elements, remaining.elements, walk.elements + [after], at.entries + {after => walk.size})
+          by walk_next(needs.elements, remaining.elements, walk.elements, at.entries, after)
+        at[after] = walk.size
+        walk << after
+      end
+    end
+
+    # What the loop of `next_file` keeps: the last file of `walk` is of `remaining`, `at` has where each file that it
+    # has is in `walk`, and each file of `walk` needs the one after it
+    measure walked(needs :: set⟨Need⟩, remaining :: set⟨Integer⟩, walk :: seq⟨Integer⟩, at :: map⟨Integer, Integer⟩) → bool ≜
+      walk.size ≥ 1 ∧
+        walk[walk.size - 1] ∈ remaining ∧
+        (∀ w ∈ at. 0 ≤ at[w] < walk.size ∧ walk[at[w]] = w) ∧
+        (∀ i ∈ 0...walk.size - 1. Need(walk[i], walk[i + 1]) ∈ needs)
+
+    # A round of the loop of `next_file` keeps `walked`
+    lemma walk_next(needs :: set⟨Need⟩, remaining :: set⟨Integer⟩, walk :: seq⟨Integer⟩, at :: map⟨Integer, Integer⟩, x :: Integer)
+      requires walked(needs, remaining, walk, at) ∧
+        Need(walk[walk.size - 1], x) ∈ needs ∧
+        x ∈ remaining ∧
+        x ∉ at
+      ensures  walked(needs, remaining, walk + [x], at + {x => walk.size})
+      assert (walk + [x]).size = walk.size + 1 ∧
+        (walk + [x])[walk.size] = x ∧
+        (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
+        by snoc_at(walk, x)
+      show walked(needs, remaining, walk + [x], at + {x => walk.size})
+    end
+
+    lemma unseen_smaller(s :: set⟨Integer⟩, m :: map⟨Integer, Integer⟩, x :: Integer, n :: Integer)
+      requires x ∈ s ∧ x ∉ m
+      ensures  s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
+    end
+
+    # A member of the set, or nil where it has none
+    private def self.member(set :: view Set⟨Integer⟩) → Integer?
+      ensures result ≠ nil ⇒ result ∈ set.elements
+      ensures result = nil ⇒ (∀ v ∈ set.elements. false)
+      let members = set.to_a
+      return nil if members.empty?
+      members.fetch(0)
+    end
+
+    # A need of `file` of a file of `remaining`, or nil where there is none
+    private def self.needed(needs :: view Set⟨Need⟩, remaining :: view Set⟨Integer⟩, file :: Integer) → Need?
+      ensures result ≠ nil ⇒ result ∈ needs.elements ∧ result.file = file ∧ result.needed ∈ remaining.elements
+      ensures result = nil ⇒ (∀ n ∈ needs.elements. n.file = file ⇒ n.needed ∉ remaining.elements)
+      let list = needs.to_a
+      var i = 0
+      while i < list.size
+        invariant 0 ≤ i ≤ list.size
+        invariant ∀ j ∈ 0...i. list.elements[j].file = file ⇒ list.elements[j].needed ∉ remaining.elements
+        decreases list.size - i
+        let need = list.fetch(i)
+        return need if need.file == file && remaining.include?(need.needed)
+        i += 1
+      end
+      nil
+    end
+
+    # The cycle that a need of the last file of `walk` of `walk[seen]` closes: from `walk[seen]` along `walk` to its
+    # last file, and back to `walk[seen]`
+    private def self.closed(needs :: frozen Set⟨Need⟩, walk :: frozen Array⟨Integer⟩, seen :: Integer) → Cycle
+      requires 0 ≤ seen < walk.size ∧ Need(walk.elements[walk.size - 1], walk.elements[seen]) ∈ needs.elements
+      requires ∀ i ∈ 0...walk.size - 1. Need(walk.elements[i], walk.elements[i + 1]) ∈ needs.elements
+      ensures  cycle(needs.elements, result.files.elements)
+      let path = [walk.fetch(seen)].dup
+      var i = seen + 1
+      while i < walk.size
+        invariant seen + 1 ≤ i ≤ walk.size ∧ path.size ≥ 1 ∧ path.elements[0] = walk.elements[seen]
+        invariant path.elements[path.size - 1] = walk.elements[i - 1] ∧ chain(needs.elements, path.elements)
+        decreases walk.size - i
+        let file = walk.fetch(i)
+        assert chain(needs.elements, path.elements + [file]) by chain_next(needs.elements, path.elements, file)
+        path << file
+        i += 1
+      end
+      let first = walk.fetch(seen)
+      assert chain(needs.elements, path.elements + [first]) by chain_next(needs.elements, path.elements, first)
+      path << first
+      new Cycle(files: path)
+    end
+
+    # Each file of `path` needs the next
+    measure chain(needs :: set⟨Need⟩, path :: seq⟨Integer⟩) → bool ≜
+      ∀ j ∈ 0...path.size - 1. Need(path[j], path[j + 1]) ∈ needs
+
+    lemma chain_next(needs :: set⟨Need⟩, path :: seq⟨Integer⟩, x :: Integer)
+      requires chain(needs, path) ∧ path.size ≥ 1 ∧ Need(path[path.size - 1], x) ∈ needs
+      ensures  chain(needs, path + [x])
+      assert (path + [x]).size = path.size + 1 ∧
+        (path + [x])[path.size] = x ∧
+        (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])
+        by snoc_at(path, x)
+      show chain(needs, path + [x])
+    end
+  end
+end

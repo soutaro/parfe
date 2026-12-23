@@ -1,7 +1,7 @@
 require_relative "test_helper"
 
 class CacheTest < Minitest::Test
-  PROGRAM = <<~ROUPE
+  PROGRAM = <<~PARFE
     measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
       decreases n
 
@@ -45,25 +45,25 @@ class CacheTest < Minitest::Test
         @count * 2
       end
     end
-  ROUPE
+  PARFE
 
   # The measure, the two lemmas, and the three method bodies of `PROGRAM`
   TASKS = 6
 
   def parse(text, name)
-    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name)).program
+    ::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: name)).program
   end
 
   # What the check of `text` gives with the cache of the directory
-  def run_check(text, directory, name: "test.roupe")
-    core = parse(::File.read(::Roupe::Project::CORE), "core.roupe")
+  def run_check(text, directory, name: "test.parfe")
+    core = parse(::File.read(::Parfe::Project::CORE), "core.parfe")
     source = parse(text, name)
-    environment = ::Roupe::Environment.new
+    environment = ::Parfe::Environment.new
     environment.add(core)
     environment.add(source)
     assert_equal [], environment.diagnostics.map { |diagnostic| diagnostic.to_s }
-    cache = directory ? ::Roupe::TypeChecker::Cache.new(directory) : nil
-    ::Roupe::TypeChecker.run(environment, [core, source], [source], ::Roupe::Linker::Linkage.new, cache: cache)
+    cache = directory ? ::Parfe::TypeChecker::Cache.new(directory) : nil
+    ::Parfe::TypeChecker.run(environment, [core, source], [source], ::Parfe::Linker::Linkage.new, cache: cache)
   end
 
   def errors(checked)
@@ -71,7 +71,7 @@ class CacheTest < Minitest::Test
   end
 
   # The numbers of the tasks of `text` and of those that the cache has, with the errors
-  def assert_checked(tasks, known, expected, text, directory, name: "test.roupe")
+  def assert_checked(tasks, known, expected, text, directory, name: "test.parfe")
     checked = run_check(text, directory, name: name)
 
     assert_equal expected, errors(checked)
@@ -88,7 +88,7 @@ class CacheTest < Minitest::Test
     ::Dir.mktmpdir do |dir|
       assert_checked TASKS, 0, [], PROGRAM, dir
       assert_checked TASKS, TASKS, [], PROGRAM, dir
-      assert_checked TASKS, TASKS, [], PROGRAM, dir, name: "other.roupe"
+      assert_checked TASKS, TASKS, [], PROGRAM, dir, name: "other.parfe"
 
       # No cache, and another one
       assert_checked TASKS, 0, [], PROGRAM, nil
@@ -171,7 +171,7 @@ class CacheTest < Minitest::Test
   # every task reads them
   def test_methods_that_give_self
     ::Dir.mktmpdir do |dir|
-      text = PROGRAM + <<~ROUPE
+      text = PROGRAM + <<~PARFE
         class Log
           var @last :: Counter?
 
@@ -189,7 +189,7 @@ class CacheTest < Minitest::Test
             nil
           end
         end
-      ROUPE
+      PARFE
       tasks = TASKS + 3
 
       assert_checked tasks, 0, [], text, dir
@@ -200,7 +200,7 @@ class CacheTest < Minitest::Test
     end
   end
 
-  WALKER = <<~ROUPE
+  WALKER = <<~PARFE
     class Walker
       def down(n :: Integer) → Integer
         requires n ≥ 0
@@ -230,7 +230,7 @@ class CacheTest < Minitest::Test
         n
       end
     end
-  ROUPE
+  PARFE
 
   # The methods that call each other are told by the calls of all the bodies, which the cache keeps of each task, so
   # the errors of a task that it has are reported when another body has its method call itself
@@ -269,7 +269,7 @@ class CacheTest < Minitest::Test
     end
   end
 
-  TRUSTING = <<~ROUPE
+  TRUSTING = <<~PARFE
     class Walker
       def down(n :: Integer) → Integer
         requires n ≥ 0
@@ -297,7 +297,7 @@ class CacheTest < Minitest::Test
         down(n)
       end
     end
-  ROUPE
+  PARFE
 
   # The calls through a method that `decreases trusted` takes to end do not make the methods call each other, so a
   # task whose call is of methods that call each other only through one, as `up(5)` in `down`, is not checked again
@@ -352,7 +352,7 @@ class CacheTest < Minitest::Test
   # The cache is the files of its directory, one for each key
   def test_store
     ::Dir.mktmpdir do |dir|
-      cache = ::Roupe::TypeChecker::Cache.new(::File.join(dir, "roupe"))
+      cache = ::Parfe::TypeChecker::Cache.new(::File.join(dir, "parfe"))
       key = "ab" + "0" * 62
 
       assert_nil cache.read(key)
@@ -360,8 +360,8 @@ class CacheTest < Minitest::Test
 
       assert_equal "kept", cache.read(key)
       assert_nil cache.read("ab" + "1" * 62)
-      assert_equal ["proved/ab/#{"0" * 62}"], ::Dir.glob("**/*", base: ::File.join(dir, "roupe")).select { |name| ::File.file?(::File.join(dir, "roupe", name)) }
-      assert_equal "kept", ::Roupe::TypeChecker::Cache.new(::File.join(dir, "roupe")).read(key)
+      assert_equal ["proved/ab/#{"0" * 62}"], ::Dir.glob("**/*", base: ::File.join(dir, "parfe")).select { |name| ::File.file?(::File.join(dir, "parfe", name)) }
+      assert_equal "kept", ::Parfe::TypeChecker::Cache.new(::File.join(dir, "parfe")).read(key)
     end
   end
 
@@ -370,21 +370,21 @@ class CacheTest < Minitest::Test
     ::Dir.mktmpdir do |dir|
       path = ::File.join(dir, "file")
       ::File.write(path, "")
-      cache = ::Roupe::TypeChecker::Cache.new(::File.join(path, "roupe"))
+      cache = ::Parfe::TypeChecker::Cache.new(::File.join(path, "parfe"))
       key = "ab" + "0" * 62
 
       cache.store(key, "kept")
       cache.prune(::Time.now)
 
       assert_nil cache.read(key)
-      assert_checked TASKS, 0, [], PROGRAM, ::File.join(path, "roupe")
+      assert_checked TASKS, 0, [], PROGRAM, ::File.join(path, "parfe")
     end
   end
 
   # A proof that no check has read for 30 days is removed, once a day, and a check that reads one keeps it
   def test_prune
     ::Dir.mktmpdir do |dir|
-      cache = ::Roupe::TypeChecker::Cache.new(dir)
+      cache = ::Parfe::TypeChecker::Cache.new(dir)
       now = ::Time.now
       day = 86_400
       keys = ["aa", "bb", "cc"].map { |start| start + "0" * 62 }
@@ -414,12 +414,12 @@ class CacheTest < Minitest::Test
   # The digest of the declarations is of all that the definitions, their classes, and the environment have, but what
   # the comments of `contents` say
   def test_contents
-    core = parse(::File.read(::Roupe::Project::CORE), "core.roupe")
-    source = parse(PROGRAM, "test.roupe")
-    environment = ::Roupe::Environment.new
+    core = parse(::File.read(::Parfe::Project::CORE), "core.parfe")
+    source = parse(PROGRAM, "test.parfe")
+    environment = ::Parfe::Environment.new
     environment.add(core)
     environment.add(source)
-    definitions = ::Roupe::TypeChecker::Definitions.build(environment, [core, source])
+    definitions = ::Parfe::TypeChecker::Definitions.build(environment, [core, source])
     # A class is a `data`, which is written with all its fields
     [
       [definitions, [:@linkage, :@alias_types, :@diagnostics, :@differences, :@supertype_names, :@subtype_names, :@memos, :@differences_checked]],
@@ -442,25 +442,25 @@ class CacheTest < Minitest::Test
 
   # The declarations that the tasks are checked with have no body and no proof, and the digest of them stops at one
   def test_declarations_without_bodies
-    core = parse(::File.read(::Roupe::Project::CORE), "core.roupe")
-    source = parse(PROGRAM, "test.roupe")
-    environment = ::Roupe::Environment.new
+    core = parse(::File.read(::Parfe::Project::CORE), "core.parfe")
+    source = parse(PROGRAM, "test.parfe")
+    environment = ::Parfe::Environment.new
     environment.add(core)
     environment.add(source)
-    definitions = ::Roupe::TypeChecker::Definitions.build(environment, [core, source])
+    definitions = ::Parfe::TypeChecker::Definitions.build(environment, [core, source])
     declared = definitions.outline
     twice = definitions.class_definition([:Counter]).methods.fetch(:twice)
     lemma = definitions.lemma_definition([:sum_to_nonnegative])
 
-    assert_kind_of ::Roupe::AST::StatementsNode, twice.node.body
-    assert_kind_of ::Roupe::AST::ElidedNode, declared.class_definition([:Counter]).methods.fetch(:twice).node.body
+    assert_kind_of ::Parfe::AST::StatementsNode, twice.node.body
+    assert_kind_of ::Parfe::AST::ElidedNode, declared.class_definition([:Counter]).methods.fetch(:twice).node.body
     assert_equal twice.node.contract, declared.class_definition([:Counter]).methods.fetch(:twice).node.contract
     assert_kind_of ::Array, lemma.node.body
-    assert_kind_of ::Roupe::AST::ElidedNode, declared.lemma_definition([:sum_to_nonnegative]).node.body
+    assert_kind_of ::Parfe::AST::ElidedNode, declared.lemma_definition([:sum_to_nonnegative]).node.body
     assert_raises(::RuntimeError) { declared.class_definition([:Counter]).methods.fetch(:twice).node.body.to_h }
-    assert_match(/\A\h{64}\z/, ::Roupe::TypeChecker::Fingerprint.new(environment, false).write(declared).digest)
-    assert_raises(::RuntimeError) { ::Roupe::TypeChecker::Fingerprint.new(environment, false).write(definitions) }
-    assert_raises(::RuntimeError) { ::Roupe::TypeChecker::Fingerprint.new(environment, false).write(lemma) }
-    assert_raises(::RuntimeError) { ::Roupe::TypeChecker::Fingerprint.new(environment, true).write(::Object.new) }
+    assert_match(/\A\h{64}\z/, ::Parfe::TypeChecker::Fingerprint.new(environment, false).write(declared).digest)
+    assert_raises(::RuntimeError) { ::Parfe::TypeChecker::Fingerprint.new(environment, false).write(definitions) }
+    assert_raises(::RuntimeError) { ::Parfe::TypeChecker::Fingerprint.new(environment, false).write(lemma) }
+    assert_raises(::RuntimeError) { ::Parfe::TypeChecker::Fingerprint.new(environment, true).write(::Object.new) }
   end
 end

@@ -1,0 +1,95 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module AST
+    # The syntax of types
+    module Types
+      # A type
+
+
+
+      # `Integer`, `::Shop::Order`, `Array⟨T⟩`, `cents`, and type variables. `path` is the Symbols of the names, and
+      # `ownership` is `:own`, `:view`, `:fresh`, `:unique`, or `:frozen` of `own Counter`, `view ClassDefinition`,
+      # `fresh Definitions`, `unique Buffer`, and `frozen Array⟨Symbol⟩`.
+      ::Parfe::AST::Types::Name = ::Data.define(:path, :absolute, :arguments, :ownership, :location); class ::Parfe::AST::Types::Name; def initialize(path:, absolute:, arguments:, ownership: nil, location:) = super(path: path.freeze, absolute: absolute, arguments: arguments.freeze, ownership: ownership, location: location)
+
+
+
+
+
+
+      end
+
+      # `String?`
+      ::Parfe::AST::Types::Optional = ::Data.define(:type, :location); class ::Parfe::AST::Types::Optional
+      end
+
+      # `Circle | Rect`
+      ::Parfe::AST::Types::Union = ::Data.define(:types, :location); class ::Parfe::AST::Types::Union; def initialize(types:, location:) = super(types: types.freeze, location: location)
+      end
+
+      # `ty ∖ (Union | Bottom)`: the members of `type` without those of `removed`
+      ::Parfe::AST::Types::Difference = ::Data.define(:type, :removed, :location); class ::Parfe::AST::Types::Difference
+      end
+
+      # `[A, B]`
+      ::Parfe::AST::Types::Tuple = ::Data.define(:types, :location); class ::Parfe::AST::Types::Tuple; def initialize(types:, location:) = super(types: types.freeze, location: location)
+      end
+
+      # `{ name: String, age: Integer }`
+      ::Parfe::AST::Types::Record = ::Data.define(:fields, :location); class ::Parfe::AST::Types::Record; def initialize(fields:, location:) = super(fields: fields.freeze, location: location)
+      end
+
+      # `name: String` in a record type
+      ::Parfe::AST::Types::RecordField = ::Data.define(:name, :type, :location); class ::Parfe::AST::Types::RecordField
+      end
+
+      # `{ n :: Integer where n ≥ 0 }`, the values of `type` of which `formula` holds. `@balance :: Integer where
+      # @balance ≥ 0` of an instance variable and `price :: Integer where price ≥ 0` of a field of `data` have the
+      # refinement as their type, whose `name` is the instance variable or the field.
+      ::Parfe::AST::Types::Refinement = ::Data.define(:name, :type, :formula, :location); class ::Parfe::AST::Types::Refinement
+
+
+
+
+
+      end
+
+      # `λ(T, U) → V`, `λ(T) [self: B] → V`, `λ(T) → U raises E`
+      ::Parfe::AST::Types::Function = ::Data.define(:parameters, :self_type, :return_type, :raises, :location); class ::Parfe::AST::Types::Function; def initialize(parameters:, self_type: nil, return_type:, raises:, location:) = super(parameters: parameters.freeze, self_type: self_type, return_type: return_type, raises: raises.freeze, location: location)
+
+
+
+
+
+
+      end
+
+      # `:paid`, `"foo"`, `1`, `true`, `false`
+      ::Parfe::AST::Types::Literal = ::Data.define(:value, :location); class ::Parfe::AST::Types::Literal; def initialize(value:, location:) = super(value: value.freeze, location: location)
+      end
+
+      ::Parfe::AST::Types::Bool = ::Data.define(:location); class ::Parfe::AST::Types::Bool
+      end
+      ::Parfe::AST::Types::Void = ::Data.define(:location); class ::Parfe::AST::Types::Void
+      end
+      ::Parfe::AST::Types::Unknown = ::Data.define(:location); class ::Parfe::AST::Types::Unknown
+      end
+      ::Parfe::AST::Types::Nil = ::Data.define(:location); class ::Parfe::AST::Types::Nil
+      end
+      ::Parfe::AST::Types::Self = ::Data.define(:location); class ::Parfe::AST::Types::Self
+      end
+      ::Parfe::AST::Types::Instance = ::Data.define(:location); class ::Parfe::AST::Types::Instance
+      end
+
+      # Whether `frozen` is written in the type, of a class, of a member of a union, or of the base of a refinement,
+      # without its aliases: a parameter, an instance variable, a field, the value of a method, or an annotation of the
+      # type freezes what it takes, which the emitter writes and the type checker reads
+
+
+      # Whether the type has nil as it is written, without its aliases, which the emitter does not read: a field of a
+      # `data` of such a type takes nil where `new` does not give it
+
+    end
+  end
+end

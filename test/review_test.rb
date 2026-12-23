@@ -1,9 +1,9 @@
 require_relative "test_helper"
 
-# The report of `roupe review`, of the files as they are parsed
+# The report of `parfe review`, of the files as they are parsed
 class ReviewTest < Minitest::Test
   def parse(text, name)
-    ::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: name), specification: name.end_with?(".roupe")).program
+    ::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: name), specification: name.end_with?(".parfe")).program
   end
 
   # `Shop::Cart#add`, with the reason where there is one
@@ -19,7 +19,7 @@ class ReviewTest < Minitest::Test
     end
   end
 
-  SPECIFICATION = <<~ROUPE
+  SPECIFICATION = <<~PARFE
     module Shop
       class Cart
         trusted pure def count → Integer
@@ -43,9 +43,9 @@ class ReviewTest < Minitest::Test
     class Basket < Shop::Cart
       redefine def add(item :: Integer) → void
     end
-  ROUPE
+  PARFE
 
-  IMPLEMENTATION = <<~ROUPE
+  IMPLEMENTATION = <<~PARFE
     module Shop
       class Cart
         def add(item)
@@ -70,12 +70,12 @@ class ReviewTest < Minitest::Test
         end
       end
     end
-  ROUPE
+  PARFE
 
   def test_methods_that_the_proofs_trust
-    specification = parse(SPECIFICATION, "shop.roupe")
-    implementation = parse(IMPLEMENTATION, "shop.roupeb")
-    report = ::Roupe::Review.report([specification], [implementation], [], [])
+    specification = parse(SPECIFICATION, "shop.parfe")
+    implementation = parse(IMPLEMENTATION, "shop.parfeb")
+    report = ::Parfe::Review.report([specification], [implementation], [], [])
 
     assert_equal [specification], report.specifications
     assert_equal ["Shop::Cart#count", "Shop::Item#label"], names(report.trusted)
@@ -88,26 +88,26 @@ class ReviewTest < Minitest::Test
   end
 
   def test_files_with_code
-    declarations = parse(<<~ROUPE, "declarations.roupeb")
+    declarations = parse(<<~PARFE, "declarations.parfeb")
       import Shop::{Cart}
       type cents = Integer
       measure twice(n :: Integer) → Integer ≜ n + n
       class Shelf
         Shelf.new
       end
-    ROUPE
-    code = parse(<<~ROUPE, "main.roupeb")
+    PARFE
+    code = parse(<<~PARFE, "main.parfeb")
       class Main
       end
       puts 1
-    ROUPE
-    report = ::Roupe::Review.report([], [declarations, code], [], [])
+    PARFE
+    report = ::Parfe::Review.report([], [declarations, code], [], [])
 
     assert_equal [code], report.unspecified
   end
 
   def test_loops_and_called_methods
-    implementation = parse(<<~ROUPE, "walk.roupeb")
+    implementation = parse(<<~PARFE, "walk.parfeb")
       class Walk
         def step(n :: Integer) → Integer
           var i = 0
@@ -123,12 +123,12 @@ class ReviewTest < Minitest::Test
         decreases trusted
         i += 1
       end
-    ROUPE
+    PARFE
     step = implementation.statements.body.fetch(0).body.body.fetch(0)
     inner = step.body.body.fetch(1).location
     outer = implementation.statements.body.fetch(2).location
-    called = ::Roupe::Review::Called.new(owner: [:Walk], node: step)
-    report = ::Roupe::Review.report([], [implementation], [called], [inner, outer])
+    called = ::Parfe::Review::Called.new(owner: [:Walk], node: step)
+    report = ::Parfe::Review.report([], [implementation], [called], [inner, outer])
 
     assert_equal [inner, outer], report.loops.map { |row| row.location }
     assert_equal ["Walk#step"], names([report.loops.fetch(0).place])
