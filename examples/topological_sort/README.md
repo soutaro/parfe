@@ -1,14 +1,14 @@
 # Topological sort
 
-A topological sort of a graph: `sort` returns its nodes in an order where every edge goes forward, or, where the graph has no such order, a cycle of its edges. The invariants of `Order` and `Cycle` say what they are: that the order has each node of its graph once and nothing else, and that no edge goes from a node of it to the node itself or to one before it, and that an edge goes from each node of the cycle to the next, and the cycle ends where it begins. `roupe check` proves them of each value that `new` makes.
+A topological sort of a graph: `sort` returns its nodes in an order where every edge goes forward, or, where the graph has no such order, a cycle of its edges. The invariants of `Order` and `Cycle` say what they are: that the order has each node of its graph once and nothing else, and that no edge goes from a node of it to the node itself or to one before it, and that an edge goes from each node of the cycle to the next, and the cycle ends where it begins. `parfe check` proves them of each value that `new` makes.
 
 The specification says what a result is, and not which one: a graph has many such orders, and many cycles. The proofs do not need it to say which, as a specification of djinn has to, unless it marks the function as weakly specified, so a body that takes the nodes in another order is proved as well.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/topological_sort.roupe` | a reviewer and the checker | `Edge`, `Graph`, `Order`, and `Cycle` with their invariants, `permutation`, `forward`, `cycle`, and the contract of `sort` |
-| `src/topological_sort.roupeb` | the checker only | the bodies, and the measures and the lemmas that the proofs use |
-| `src/main.roupeb` | the checker only | the program, which sorts clothes in an order to put them on, and prints the order, and the cycle that one more edge makes |
+| `src/topological_sort.parfe` | a reviewer and the checker | `Edge`, `Graph`, `Order`, and `Cycle` with their invariants, `permutation`, `forward`, `cycle`, and the contract of `sort` |
+| `src/topological_sort.parfeb` | the checker only | the bodies, and the measures and the lemmas that the proofs use |
+| `src/main.parfeb` | the checker only | the program, which sorts clothes in an order to put them on, and prints the order, and the cycle that one more edge makes |
 
 What the specification says:
 
@@ -42,14 +42,14 @@ What the checker proves and what it does not, of what was tried:
 - A loop that calls `<<` of an array forgets what is known of every object with a method `<<`, a set too, as the checker finds what a call changes by the name of the method. So the postconditions of `next_node` read `remaining.elements′`, which is the set where it returns, `closed` takes a frozen copy of the walk, `walk.dup`, and the loop of `next_node` changes no set, and says that `remaining - at.keys` is smaller, not a set of the nodes that it has not passed.
 
 ```bash
-bundle exec exe/roupe check examples/topological_sort/roupe.yml
-bundle exec exe/roupe build examples/topological_sort/roupe.yml
+bundle exec exe/parfe check examples/topological_sort/parfe.yml
+bundle exec exe/parfe build examples/topological_sort/parfe.yml
 ruby examples/topological_sort/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `topological_sort.roupeb`, and "Rejected by" is the clause of the first error that `roupe check` reports, or "accepted" of a change that sorts in another order. `test/examples_test.rb` checks every row.
+Each row is one change of `topological_sort.parfeb`, and "Rejected by" is the clause of the first error that `parfe check` reports, or "accepted" of a change that sorts in another order. `test/examples_test.rb` checks every row.
 
 | Change | Rejected by |
 | --- | --- |

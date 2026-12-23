@@ -1,0 +1,150 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # The calls of the methods of the program in the bodies of the methods: which methods call each other, and where.
+    #
+    # A call in a method, or in a block of a call there, which runs while the method does, is of the method. It calls
+    # the method that it reads, and the methods of the program that take its place where the class of the receiver
+    # chooses: the overrides, the implementations of an interface, and the methods of a class that redefines it. The
+    # methods that call each other are a group, those of one rank of `CallGroups` that has a call, and each call in a
+    # group is where `decreases` of the method that makes it is proved to decrease. A lambda and an escaping block call
+    # only `pure` methods, which do not call a lambda or an escaping block, so no group goes through them.
+    #
+    # The checker proves `decreases` where it reads a call, before the groups are known, and the errors of the proof
+    # are reported when the call is in a group. The body of each method is checked by a checker of its own, which
+    # reads its calls, and the groups are of the calls of all of them, which one `MethodCalls` reads from the others.
+    class MethodCalls
+      let @numbers :: own Hash⟨[frozen String, Integer], Integer⟩
+      let @methods :: own Array⟨MethodDefinition⟩
+      let @identities :: own Array⟨[frozen String, Integer]⟩
+      let @edges :: own Array⟨own Array⟨Integer⟩⟩
+      let @sites :: own Array⟨Site⟩
+      let @made :: own Array⟨own Array⟨Integer⟩⟩
+      let @callees :: own Array⟨Integer⟩
+
+      # A call of the method `callee` in the body of the method `caller`, with the errors of the proof that `decreases`
+      # decreases there
+      data Site(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: frozen Array⟨Diagnostic⟩ | nil)
+      end
+
+      # What is read of the bodies: the methods, in the order they are read, and the calls
+      data Calls(methods :: frozen Array⟨MethodDefinition⟩, sites :: frozen Array⟨Site⟩)
+      end
+
+      def initialize → void
+        # The numbers of the methods, in the order they are read, by the keys of their declarations
+        @numbers = new Hash()
+        @methods = new Array()
+        @identities = new Array()
+        # The numbers of the methods that each method calls
+        @edges = new Array()
+        @sites = new Array()
+        # The numbers of the calls that each method makes, and the number of the method of each call
+        @made = new Array()
+        @callees = new Array()
+      end
+
+      # The methods are the same where their declarations are, as a definition and its outline, and its copies in
+      # other Ractors
+      pure def self.identity(method :: MethodDefinition) → [frozen String, Integer]
+        let node = method.node
+        unless node
+          raise "a method without a declaration has no calls"
+        end
+        AST.key(node)
+      end
+
+      # Whether the method says `decreases trusted`: that it ends is not proved, and the calls through it do not make the
+      # methods call each other
+      pure def self.trusted_end?(method :: MethodDefinition) → bool
+        let node = method.node
+        let found = node ? node.contract.find { |clause| clause.is_a?(AST::DecreasesNode) } : nil
+        found.is_a?(AST::DecreasesNode) ? found.trusted : false
+      end
+
+      # Whether the method says `diverges`
+      pure def self.diverges?(method :: MethodDefinition) → bool
+        let node = method.node
+        node ? node.contract.any? { |clause| clause.is_a?(AST::DivergesNode) } : false
+      end
+
+      # The method has a body, whose calls are read: its number
+      def enter(method :: MethodDefinition) → Integer
+        let identity = MethodCalls.identity(method)
+        let found = @numbers[identity]
+        if found
+          return found
+        end
+        let number = @methods.size
+        @numbers[identity] = number
+        @methods << method
+        @identities << identity
+        @edges << new Array⟨Integer⟩()
+        @made << new Array⟨Integer⟩()
+        number
+      end
+
+      def add(caller :: MethodDefinition, callee :: MethodDefinition, diagnostics :: frozen Array⟨Diagnostic⟩?) → void
+        let from = enter(caller)
+        let to = enter(callee)
+        unless @edges.fetch(from).include?(to)
+          @edges.fetch(from) << to
+        end
+        @made.fetch(from) << @sites.size
+        @callees << to
+        @sites << new Site(caller: caller, callee: callee, diagnostics: diagnostics)
+      end
+
+      # The methods and the calls that are read
+      pure def calls → Calls
+        new Calls(methods: @methods.dup, sites: @sites.dup)
+      end
+
+      # Reads the methods and the calls that another has read, after its own
+      def read(calls :: Calls) → void
+        calls.methods.each { |method| enter(method) }
+        calls.sites.each { |site| add(site.caller, site.callee, site.diagnostics) }
+      end
+
+      # The groups of the methods that call each other, each in the order the methods are read, in the order of their
+      # first methods, and the methods that are in no group. The methods of `left_out`, and the calls of them and in
+      # them, are not read: a method that says `decreases trusted` is taken to end, so the methods that call each other
+      # only through it do not.
+      def groups(left_out = [] :: frozen Array⟨MethodDefinition⟩) → [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
+        let left = new Hash⟨[frozen String, Integer], bool⟩()
+        left_out.each { |method| left[MethodCalls.identity(method)] = true }
+        let calls = new Set⟨CallGroups::Call⟩()
+        (0...@methods.size).each do |number|
+          unless left.key?(@identities.fetch(number))
+            @edges.fetch(number).each do |callee|
+              unless left.key?(@identities.fetch(callee))
+                calls << new CallGroups::Call(caller: number, callee: callee)
+              end
+            end
+          end
+        end
+        let grouped = MeasureCalls.recursive_groups(@methods.size, calls.dup)
+        let members = new Hash⟨Integer, bool⟩()
+        grouped.each { |group| group.each { |number| members[number] = true } }
+        let alone = (0...@methods.size).to_a.reject { |number| members.key?(number) || left.key?(@identities.fetch(number)) }
+        let groups = grouped.map { |group| group.map { |number| @methods.fetch(number) }.freeze }
+        let others = alone.map { |number| @methods.fetch(number) }
+        [groups.freeze, others.freeze] :: [frozen Array⟨frozen Array⟨MethodDefinition⟩⟩, frozen Array⟨MethodDefinition⟩]
+      end
+
+      # The calls between the methods of the group, in the order they are read
+      pure def sites(group :: view Array⟨MethodDefinition⟩) → fresh Array⟨Site⟩
+        let members = new Hash⟨Integer, bool⟩()
+        group.each do |method|
+          let number = @numbers[MethodCalls.identity(method)]
+          if number
+            members[number] = true
+          end
+        end
+        let indexes = members.keys.flat_map { |number| @made.fetch(number).select { |index| members.key?(@callees.fetch(index)) } }
+        indexes.sort.map { |index| @sites.fetch(index) }
+      end
+    end
+  end
+end

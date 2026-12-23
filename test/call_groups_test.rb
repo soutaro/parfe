@@ -3,11 +3,11 @@ require_relative "test_helper"
 # The ranks of the numbers that call each other
 class CallGroupsTest < Minitest::Test
   def calls(pairs)
-    Set.new(pairs.map { |caller, callee| ::Roupe::CallGroups::Call.new(caller: caller, callee: callee) })
+    Set.new(pairs.map { |caller, callee| ::Parfe::CallGroups::Call.new(caller: caller, callee: callee) })
   end
 
   def groups(count, pairs)
-    ::Roupe::CallGroups.of(count, calls(pairs))
+    ::Parfe::CallGroups.of(count, calls(pairs))
   end
 
   def test_no_calls
@@ -103,7 +103,7 @@ class CallGroupsTest < Minitest::Test
   end
 
   def test_the_groups_of_the_numbers
-    found = ::Roupe::TypeChecker::MeasureCalls.recursive_groups(6, calls([[4, 1], [1, 4], [0, 4], [3, 3], [5, 2], [2, 5], [2, 0]]))
+    found = ::Parfe::TypeChecker::MeasureCalls.recursive_groups(6, calls([[4, 1], [1, 4], [0, 4], [3, 3], [5, 2], [2, 5], [2, 0]]))
     assert_equal [[1, 4], [2, 5], [3]], found
   end
 end

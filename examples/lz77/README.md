@@ -1,12 +1,12 @@
 # LZ77
 
-LZ77 with optimal parsing, the example `example/lz77` of [rust-djinn](https://github.com/shenniger/rust-djinn), which translates `lz77.spec` of the Djinnlang paper: bytes are written as tokens, each a byte as it is or a copy of bytes before it, as DEFLATE has them, and `compress` writes the fewest tokens that decode to its bytes. `roupe check` proves that `compress` writes the tokens of `parse`, an algorithm that the specification says, that those decode to the bytes and that no tokens that decode to them are fewer, and that `decompress` writes the bytes that tokens decode to.
+LZ77 with optimal parsing, the example `example/lz77` of [rust-djinn](https://github.com/shenniger/rust-djinn), which translates `lz77.spec` of the Djinnlang paper: bytes are written as tokens, each a byte as it is or a copy of bytes before it, as DEFLATE has them, and `compress` writes the fewest tokens that decode to its bytes. `parfe check` proves that `compress` writes the tokens of `parse`, an algorithm that the specification says, that those decode to the bytes and that no tokens that decode to them are fewer, and that `decompress` writes the bytes that tokens decode to.
 
 | File | Read by | What it has |
 | --- | --- | --- |
-| `src/lz77.roupe` | a reviewer and the checker | `Literal`, `Copy`, `copied`, `decoded`, `parse`, the lemmas `parsed` and `fewest` of it, and the contracts of `compress` and `decompress` |
-| `src/lz77.roupeb` | the checker only | the bodies, and the lemmas that the proofs use |
-| `src/main.roupeb` | the checker only | the program, which compresses a text, and prints the tokens and the text that they decode to |
+| `src/lz77.parfe` | a reviewer and the checker | `Literal`, `Copy`, `copied`, `decoded`, `parse`, the lemmas `parsed` and `fewest` of it, and the contracts of `compress` and `decompress` |
+| `src/lz77.parfeb` | the checker only | the bodies, and the lemmas that the proofs use |
+| `src/main.parfeb` | the checker only | the program, which compresses a text, and prints the tokens and the text that they decode to |
 
 What the specification says:
 
@@ -38,14 +38,14 @@ What proves it:
 `parse` was compared with a computation of the fewest tokens of each prefix, from the first byte, on 300 random texts of up to 60 bytes of 1 to 4 letters: the numbers of the tokens that `compress` writes are the same, and `decompress` gives the texts back.
 
 ```bash
-bundle exec exe/roupe check examples/lz77/roupe.yml
-bundle exec exe/roupe build examples/lz77/roupe.yml
+bundle exec exe/parfe check examples/lz77/parfe.yml
+bundle exec exe/parfe build examples/lz77/parfe.yml
 ruby examples/lz77/build/loader.rb
 ```
 
 ## Changes of the bodies
 
-Each row is one change of `lz77.roupeb`, and "Rejected by" is the clause of the first error that `roupe check` reports. `test/examples_test.rb` checks every row.
+Each row is one change of `lz77.parfeb`, and "Rejected by" is the clause of the first error that `parfe check` reports. `test/examples_test.rb` checks every row.
 
 | Change | Rejected by |
 | --- | --- |

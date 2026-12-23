@@ -2,7 +2,7 @@ require_relative "test_helper"
 
 class FormatterTest < Minitest::Test
   def format_source(text)
-    ::Roupe::Formatter.format(::Roupe::Parser.parse(::Roupe::Source.from_string(text, name: "test.roupe")))
+    ::Parfe::Formatter.format(::Parfe::Parser.parse(::Parfe::Source.from_string(text, name: "test.parfe")))
   end
 
   # Formats `input` into `expected`, and checks that formatting `expected` keeps it
@@ -114,64 +114,64 @@ class FormatterTest < Minitest::Test
   end
 
   def test_long_lines
-    assert_format(<<~ROUPE, "foo(aaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccccc, ddddddddddddddddddddddddd)")
+    assert_format(<<~PARFE, "foo(aaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccccc, ddddddddddddddddddddddddd)")
       foo(
         aaaaaaaaaaaaaaaaaaaa,
         bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,
         cccccccccccccccccccccccccccc,
         ddddddddddddddddddddddddd
       )
-    ROUPE
+    PARFE
 
     # The elements of a keyword hash have their own lines
-    assert_format(<<~ROUPE, "x = Context.new(method_context: method_context, block_context: block_context, break_context: break_context)")
+    assert_format(<<~PARFE, "x = Context.new(method_context: method_context, block_context: block_context, break_context: break_context)")
       x = Context.new(
         method_context: method_context,
         block_context: block_context,
         break_context: break_context
       )
-    ROUPE
+    PARFE
 
-    assert_format(<<~ROUPE, "def long_method_name(argument_number_one :: String, argument_number_two :: Integer) → Hash⟨String, Integer⟩\n  1\nend")
+    assert_format(<<~PARFE, "def long_method_name(argument_number_one :: String, argument_number_two :: Integer) → Hash⟨String, Integer⟩\n  1\nend")
       def long_method_name(
         argument_number_one :: String,
         argument_number_two :: Integer
       ) → Hash⟨String, Integer⟩
         1
       end
-    ROUPE
+    PARFE
   end
 
   def test_blocks
     assert_format "xs.map { |x| x * 2 }\n", "xs.map do |x| x * 2 end"
-    assert_format(<<~ROUPE, "xs.each { |x|\n  puts x\n  puts x * 2\n}")
+    assert_format(<<~PARFE, "xs.each { |x|\n  puts x\n  puts x * 2\n}")
       xs.each do |x|
         puts x
         puts x * 2
       end
-    ROUPE
+    PARFE
     assert_format "z = [1, 2].map { |x| x }.sum\n", "z = [1, 2].map do |x|\n  x\nend.sum"
     assert_formatted "xs.each {}\n"
     assert_formatted "f = ->(x :: Integer) { x + 1 }\n"
     assert_formatted "r = ractor [n, xs] { n + xs.size }\n"
     assert_format "r = ractor [] { 1 }\n", "r = ractor [ ] do 1 end"
     assert_format "r = ractor [n, xs] { 1 }\n", "r = ractor [\n  n,\n  xs\n] { 1 }"
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       r = ractor [n] do
         puts n
         n + 1
       end
-    ROUPE
+    PARFE
 
     # `do` in the condition of `while` would be the `do` of `while`
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       while xs.any? { |x|
         foo(x)
         bar(x)
       }
         step
       end
-    ROUPE
+    PARFE
   end
 
   def test_modifiers
@@ -182,11 +182,11 @@ class FormatterTest < Minitest::Test
     assert_format "y = (a if b)\n", "y = (if b then a end)"
 
     # The body would not fit in the line
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       if condition
         foo(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)
       end
-    ROUPE
+    PARFE
 
     # Moving the body across the assignment would change what `x` is in the body
     assert_formatted "process(x) while x = queue.pop\n"
@@ -196,7 +196,7 @@ class FormatterTest < Minitest::Test
   def test_if
     assert_format "y = a ? b : c\n", "y = if a then b else c end"
     assert_format "if a\n  b\nelse\n  c\nend\n", "a ? b : c"
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       if a
         b
       elsif c
@@ -204,18 +204,18 @@ class FormatterTest < Minitest::Test
       else
         e
       end
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       unless c
         x
       else
         y
       end
-    ROUPE
+    PARFE
   end
 
   def test_case
-    assert_format(<<~ROUPE, "case s\nwhen Circle then \"circle \#{s.r}\"\nwhen Rect, Square\n  \"rect\"\n  x\nelse \"?\"\nend")
+    assert_format(<<~PARFE, "case s\nwhen Circle then \"circle \#{s.r}\"\nwhen Rect, Square\n  \"rect\"\n  x\nelse \"?\"\nend")
       case s
       when Circle then "circle \#{s.r}"
       when Rect, Square
@@ -224,11 +224,11 @@ class FormatterTest < Minitest::Test
       else
         "?"
       end
-    ROUPE
+    PARFE
   end
 
   def test_begin
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       begin
         foo
       rescue IOError, *errors => e
@@ -238,7 +238,7 @@ class FormatterTest < Minitest::Test
       ensure
         bar
       end
-    ROUPE
+    PARFE
   end
 
   def test_assignments
@@ -254,7 +254,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_comments
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       # leading comment
       class Box⟨out T⟩ < Base⟨T⟩ # trailing
         let @value :: T
@@ -265,16 +265,16 @@ class FormatterTest < Minitest::Test
         end
         # end of class
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       items.each do |item| # block
         # comment
         puts item
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       if a # condition
         b
       elsif c # elsif
@@ -282,18 +282,18 @@ class FormatterTest < Minitest::Test
       else # else
         e
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       begin
         foo
       rescue IOError => e # rescue
         e
       end
-    ROUPE
+    PARFE
 
     # The comments after `else` and `ensure` stay in their clauses
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       if a
         b
         # the end of then
@@ -301,80 +301,80 @@ class FormatterTest < Minitest::Test
         # the start of else
         c
       end
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       begin
         foo
       ensure # ensure
         bar
       end
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       case x
       when 1 # one
         a
       else # else
         b
       end
-    ROUPE
+    PARFE
 
     assert_formatted "class Foo\n  # only a comment\nend\n"
     assert_format "x = 1 # one\n", "x = 1          # one"
   end
 
   def test_comments_in_lists
-    assert_format(<<~ROUPE, "foo(1, # one\n    2)")
+    assert_format(<<~PARFE, "foo(1, # one\n    2)")
       foo(
         1, # one
         2
       )
-    ROUPE
+    PARFE
 
-    assert_format(<<~ROUPE, "a = [\n  1, # one\n  # before two\n  2,\n  # at the end\n]")
+    assert_format(<<~PARFE, "a = [\n  1, # one\n  # before two\n  2,\n  # at the end\n]")
       a = [
         1, # one
         # before two
         2
         # at the end
       ]
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       h = {
         # leading
         a: 1, # one
         b: 2
       }
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       x = Context.new(
         method_context: method_context,
         self_type: self_type, # steep:ignore ArgumentTypeMismatch
         type_env: type_env
       )
-    ROUPE
+    PARFE
 
-    assert_format(<<~ROUPE, "def foo(a, # the first\n        b :: Integer) → Integer # header\n  a\nend")
+    assert_format(<<~PARFE, "def foo(a, # the first\n        b :: Integer) → Integer # header\n  a\nend")
       def foo(
         a, # the first
         b :: Integer
       ) → Integer # header
         a
       end
-    ROUPE
+    PARFE
 
-    assert_format(<<~ROUPE, "data Point(x :: Integer, # x\n  y :: Integer) # header\nend")
+    assert_format(<<~PARFE, "data Point(x :: Integer, # x\n  y :: Integer) # header\nend")
       data Point(
         x :: Integer, # x
         y :: Integer
       ) # header
       end
-    ROUPE
+    PARFE
   end
 
   def test_def
-    assert_format(<<~ROUPE, "private overridable def add⟨U⟩(sku :: String, count = 1 :: Integer, *tags :: Array<String>, note: nil :: String?, key: :: Symbol, **opts :: Hash<Symbol, String>, escaping &blk :: ^() -> void) -> Integer\n  raises Errno::ENOENT, ParseError\n  count\nend")
+    assert_format(<<~PARFE, "private overridable def add⟨U⟩(sku :: String, count = 1 :: Integer, *tags :: Array<String>, note: nil :: String?, key: :: Symbol, **opts :: Hash<Symbol, String>, escaping &blk :: ^() -> void) -> Integer\n  raises Errno::ENOENT, ParseError\n  count\nend")
       private overridable def add⟨U⟩(
         sku :: String,
         count = 1 :: Integer,
@@ -387,7 +387,7 @@ class FormatterTest < Minitest::Test
         raises Errno::ENOENT, ParseError
         count
       end
-    ROUPE
+    PARFE
 
     assert_format "def foo → Integer\n  1\nend\n", "def foo() -> Integer\n  1\nend"
     assert_format "def foo\n  1\nend\n", "def foo = 1"
@@ -397,7 +397,7 @@ class FormatterTest < Minitest::Test
 
   def test_declarations
     assert_formatted("unchecked class Bug < StandardError\nend\n")
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       module Shop
         self :: Base
         mix Enumerable⟨Item⟩
@@ -405,34 +405,34 @@ class FormatterTest < Minitest::Test
         import Shop::Base::{Item, Order as O}
         import Shop::Item
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       interface Each⟨T⟩
         abstract def each(&blk :: λ(T) → void) → void
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       data Point(x :: Integer, private y :: Integer)
         private new
         def sum → Integer
           x + y
         end
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       class Order
         let @id :: Integer
         var @note :: String?
         VERSION :: String
       end
-    ROUPE
+    PARFE
   end
 
   def test_extern
-    assert_format(<<~ROUPE, "extern \"json\"\n  module JSON\n    def self.parse(source :: String) -> unknown\n      raises ParserError\n    pure def size -> Integer\n  end\nend")
+    assert_format(<<~PARFE, "extern \"json\"\n  module JSON\n    def self.parse(source :: String) -> unknown\n      raises ParserError\n    pure def size -> Integer\n  end\nend")
       extern "json"
         module JSON
           def self.parse(source :: String) → unknown
@@ -440,13 +440,13 @@ class FormatterTest < Minitest::Test
           pure def size → Integer
         end
       end
-    ROUPE
+    PARFE
 
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       extern class Array⟨T⟩
         def first → T?
       end
-    ROUPE
+    PARFE
   end
 
   def test_type_aliases
@@ -480,7 +480,7 @@ class FormatterTest < Minitest::Test
 
   def test_contracts
     # The keywords of the clauses are aligned, and an empty line before the body is kept
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       def withdraw(amount :: Integer) → Integer
         requires amount > 0 ∧ amount ≤ @balance
         modifies @balance, from.@balance
@@ -490,7 +490,7 @@ class FormatterTest < Minitest::Test
 
         @balance -= amount
       end
-    ROUPE
+    PARFE
       def withdraw(amount :: Integer) -> Integer
         requires amount > 0 && amount <= @balance
         modifies @balance, from.@balance
@@ -501,7 +501,7 @@ class FormatterTest < Minitest::Test
         @balance -= amount
       end
     INPUT
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       abstract def foo → Integer # a
         # b
         ensures result > 0 # c
@@ -512,21 +512,21 @@ class FormatterTest < Minitest::Test
           y
         end
       end
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       def foo → void
         requires x
         x
       rescue
         y
       end
-    ROUPE
-    assert_format(<<~ROUPE, <<~INPUT)
+    PARFE
+    assert_format(<<~PARFE, <<~INPUT)
       def add(item :: Integer) → void
         ensures items′ = items + [item, 1]
         ensures [item][0] = item ∧ [] ≠ [item] ∧ item ∈ [item]
       end
-    ROUPE
+    PARFE
       def add(item :: Integer) → void
         ensures items′ = items + [ item,1 ]
         ensures [item][0] = item ∧ [  ] ≠ [
@@ -534,7 +534,7 @@ class FormatterTest < Minitest::Test
         ] ∧ item ∈ [item]
       end
     INPUT
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       import Ledger::{Entry, signed as amount_of}
 
       measure signed(entry :: Entry, sign :: Integer) → Integer ≜ if sign > 0 then entry.amount else 0
@@ -543,7 +543,7 @@ class FormatterTest < Minitest::Test
 
       measure long_name_of_a_measure(first_parameter :: Integer, second_parameter :: Integer) → Integer ≜
         if first_parameter > second_parameter then first_parameter else second_parameter
-    ROUPE
+    PARFE
       import Ledger::{Entry,signed as amount_of}
 
       measure signed(entry  ::  Entry,sign :: Integer) → Integer ≜
@@ -553,7 +553,7 @@ class FormatterTest < Minitest::Test
 
       measure long_name_of_a_measure(first_parameter :: Integer, second_parameter :: Integer) → Integer ≜ if first_parameter > second_parameter then first_parameter else second_parameter
     INPUT
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Cart
         model items :: Array⟨String⟩
         model items = @items
@@ -562,7 +562,7 @@ class FormatterTest < Minitest::Test
           modifies items, cart.state
         end
       end
-    ROUPE
+    PARFE
       class Cart
         model  items  ::  Array⟨String⟩
         model items=@items
@@ -572,7 +572,7 @@ class FormatterTest < Minitest::Test
         end
       end
     INPUT
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Account
         invariant @balance ≥ 0
 
@@ -586,7 +586,7 @@ class FormatterTest < Minitest::Test
           check! @balance ≥ 0 if i == 0
         end
       end
-    ROUPE
+    PARFE
       class Account
         invariant @balance >= 0
 
@@ -604,7 +604,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_ownership
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       class Definitions
         let @classes :: Hash⟨Symbol, own ClassDefinition⟩
 
@@ -625,7 +625,7 @@ class FormatterTest < Minitest::Test
           items
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_formulas
@@ -649,25 +649,25 @@ class FormatterTest < Minitest::Test
     assert_formatted "assert (Σ entry :: Entry ∈ entries. entry.amount) = [x | x :: frozen Array⟨AST::node?⟩ ∈ s].size\n"
     assert_formatted "assert x = \"a\" ∧ y = false ∧ self ≠ nil\n"
     # A long formula breaks after the operators
-    assert_format(<<~ROUPE, "assert some_long_predicate_name(x) && another_long_predicate_name(x, x) && yet_another_one(x) && the_last(x)")
+    assert_format(<<~PARFE, "assert some_long_predicate_name(x) && another_long_predicate_name(x, x) && yet_another_one(x) && the_last(x)")
       assert some_long_predicate_name(x) ∧
         another_long_predicate_name(x, x) ∧
         yet_another_one(x) ∧
         the_last(x)
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       assert ∀ i ∈ 0...xs.size.
         ∃ j ∈ 0...xs.size. some_long_predicate_name(xs[i], xs[j]) ∧ another_long_predicate_name(xs[j])
-    ROUPE
-    assert_formatted(<<~ROUPE)
+    PARFE
+    assert_formatted(<<~PARFE)
       measure signed_sum(entries :: seq⟨Entry⟩) → Integer ≜
         Σ entry ∈ entries. if entry.kind = :deposit then entry.amount else -entry.amount
-    ROUPE
+    PARFE
   end
 
   # Formatting the memo's example keeps it, except the alignment of the comments and a short block
   def test_example
-    assert_formatted(<<~ROUPE)
+    assert_formatted(<<~PARFE)
       class Inventory
         var @stock :: Hash⟨String, Integer⟩
 
@@ -688,11 +688,11 @@ class FormatterTest < Minitest::Test
           sku.strip.upcase
         end
       end
-    ROUPE
+    PARFE
   end
 
   def test_raises_when
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Account
         def withdraw(amount :: Integer, memo :: String) → void
           modifies entries
@@ -708,7 +708,7 @@ class FormatterTest < Minitest::Test
           @closed = true
         end
       end
-    ROUPE
+    PARFE
       class Account
         def withdraw(amount :: Integer, memo :: String) → void
           modifies entries
@@ -729,7 +729,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_data_values
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       module Ledger
         measure opening(memo :: String) → Entry ≜ Entry(:deposit, 0, memo)
 
@@ -756,7 +756,7 @@ class FormatterTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
       module Ledger
         measure opening(memo :: String) → Entry ≜ Entry( :deposit , 0,memo )
 
@@ -782,7 +782,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_methods_with_formulas
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Account
         pure def balance → Integer ≜ signed_sum(entries)
           @balance
@@ -806,7 +806,7 @@ class FormatterTest < Minitest::Test
           @balance
         end
       end
-    ROUPE
+    PARFE
       class Account
         pure def balance  →  Integer  ≜  signed_sum( entries )
           @balance
@@ -834,14 +834,14 @@ class FormatterTest < Minitest::Test
   end
 
   def test_constraints
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Journal
         model lines :: seq⟨Integer⟩
 
         invariant lines.size ≥ 0
         constraint lines ⊑ lines′ ∧ (lines + [1] ⊑ lines′ ∨ lines′ = lines)
       end
-    ROUPE
+    PARFE
       class Journal
         model lines :: seq⟨Integer⟩
 
@@ -853,7 +853,7 @@ class FormatterTest < Minitest::Test
 
   # `diverges` is a clause of one word, which the others are aligned with
   def test_decreases_trusted
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Parser
         def parse(n :: Integer) → Integer
           requires  n ≥ 0
@@ -867,7 +867,7 @@ class FormatterTest < Minitest::Test
           parse(i)
         end
       end
-    ROUPE
+    PARFE
       class Parser
         def parse(n :: Integer) → Integer
           requires n ≥ 0
@@ -885,7 +885,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_diverges
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Server
         def self.serve(port :: Integer) → void
           requires port > 0
@@ -896,7 +896,7 @@ class FormatterTest < Minitest::Test
           end
         end
       end
-    ROUPE
+    PARFE
       class Server
         def self.serve(port :: Integer) → void
           requires port > 0
@@ -912,7 +912,7 @@ class FormatterTest < Minitest::Test
 
   # `blk keeps self` begins with the name of the block, and is not padded with the keywords of the other clauses
   def test_keeps
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Bag
         def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
           blk keeps self, xs
@@ -920,7 +920,7 @@ class FormatterTest < Minitest::Test
           xs.each { |x| yield x }
         end
       end
-    ROUPE
+    PARFE
       class Bag
         def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
           blk   keeps self,
@@ -934,7 +934,7 @@ class FormatterTest < Minitest::Test
 
   # `blk takes elements` begins with the name of the block too
   def test_takes
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       extern
         class Bag⟨T⟩
           pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
@@ -943,7 +943,7 @@ class FormatterTest < Minitest::Test
             ensures result = object
         end
       end
-    ROUPE
+    PARFE
       extern
         class Bag⟨T⟩
           pure def each_with_object⟨U⟩(object :: U, items :: Array⟨T⟩, &blk :: λ(T, U) → void) → U
@@ -957,7 +957,7 @@ class FormatterTest < Minitest::Test
   end
 
   def test_calls_clauses
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       extern
         class Bag⟨T⟩
           model elements :: seq⟨T⟩
@@ -972,7 +972,7 @@ class FormatterTest < Minitest::Test
             calls inspect of Array⟨T⟩?
         end
       end
-    ROUPE
+    PARFE
       extern
         class Bag⟨T⟩
           model elements :: seq⟨T⟩
@@ -993,7 +993,7 @@ class FormatterTest < Minitest::Test
   # `decreases` of a measure is in the line after its term
   def test_decreases_of_measures
     assert_formatted "measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n\n  decreases n\n"
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       module Steps
         measure steps(a :: Integer, b :: Integer) → Integer ≜
           if a ≤ 0 then b else if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1
@@ -1003,7 +1003,7 @@ class FormatterTest < Minitest::Test
         measure count(s :: seq⟨Integer⟩) → Integer ≜ if s = [] then 0 else count(s.last(s.size - 1)) + 1
           decreases s.size
       end
-    ROUPE
+    PARFE
       module Steps
         measure steps(a :: Integer, b :: Integer) → Integer ≜ if a ≤ 0 then b else (if b ≤ 0 then steps(a - 1, 3) else steps(a, b - 1) + 1)
 
@@ -1018,7 +1018,7 @@ class FormatterTest < Minitest::Test
 
   # A least predicate has its rules in the lines after it, each after `|`
   def test_least_predicates
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       # Names and what they mean
       least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
         # Declared
@@ -1038,7 +1038,7 @@ class FormatterTest < Minitest::Test
           # Longer
           | size(s) ≠ nil ⟹ size(s + [x]) = size(s) + 1
       end
-    ROUPE
+    PARFE
       # Names and what they mean
       least predicate   means( d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol )
         # Declared
@@ -1062,7 +1062,7 @@ class FormatterTest < Minitest::Test
 
   # A lemma has its clauses after the line of its name, and the statements of its proof
   def test_lemmas
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       # Sums are not negative
       lemma sum_to_nonnegative(n :: Integer where n ≥ 0)
         requires  n ≥ 0
@@ -1087,7 +1087,7 @@ class FormatterTest < Minitest::Test
             by sum_to_nonnegative(n)
         end
       end
-    ROUPE
+    PARFE
       # Sums are not negative
       lemma   sum_to_nonnegative( n :: Integer where n≥0 )
           requires n >= 0
@@ -1114,13 +1114,13 @@ class FormatterTest < Minitest::Test
       end
     INPUT
     specification = "lemma sum_to_nonnegative(n :: Integer)\n  requires n ≥ 0\n  ensures  sum_to(n) ≥ 0\n\nlemma none\n"
-    parsed = ::Roupe::Parser.parse(::Roupe::Source.from_string(specification, name: "sums.roupe"), specification: true)
-    assert_equal specification, ::Roupe::Formatter.format(parsed)
+    parsed = ::Parfe::Parser.parse(::Parfe::Source.from_string(specification, name: "sums.parfe"), specification: true)
+    assert_equal specification, ::Parfe::Formatter.format(parsed)
   end
 
   # `case` of a proof has the clauses at its column, and a long chain of `show` has a line for each of its steps
   def test_cases_of_proofs
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       lemma sum_at_least_size(s :: seq⟨Integer⟩)
         ensures   (Σ a ∈ s. a) ≥ s.size
         decreases s.size
@@ -1142,7 +1142,7 @@ class FormatterTest < Minitest::Test
           0
           by total_append(first_sequence, second_sequence)
       end
-    ROUPE
+    PARFE
       lemma sum_at_least_size(s :: seq⟨Integer⟩)
         ensures (Σ a ∈ s. a) >= s.size
         decreases s.size
@@ -1166,12 +1166,12 @@ class FormatterTest < Minitest::Test
 
   # A map is written with `=>` between its keys and their values
   def test_maps
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m + {k => 1, :a => 2})[k] = 1
         ensures k ∉ {} ∧ {}[k] = nil
       end
-    ROUPE
+    PARFE
       lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
         ensures (m+{ k=>1 , :a=>2 })[k]=1
         ensures k ∉ { } ∧ {}[k]=nil
@@ -1181,12 +1181,12 @@ class FormatterTest < Minitest::Test
 
   # A set is written with its elements in braces, and the empty one as `∅`
   def test_sets
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
         ensures {k, :a} ∪ s ∩ ∅ ⊆ s - {k}
         ensures ∀ j ∈ m. (m - {k}).keys = m.keys - {k}
       end
-    ROUPE
+    PARFE
       lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
         ensures { k,:a }∪s∩∅ ⊆ s-{ k }
         ensures ∀ j ∈ m. (m-{k}).keys = m.keys-{k}
@@ -1206,7 +1206,7 @@ class FormatterTest < Minitest::Test
       "def take(count :: Integer where count ≥ 0, other :: { n :: Integer where n ≥ 0 }) → void\nend\n",
       "def take(count :: { count :: Integer where count >= 0 }, other :: { n :: Integer where n >= 0 }) -> void\nend"
     )
-    assert_format(<<~ROUPE, <<~INPUT)
+    assert_format(<<~PARFE, <<~INPUT)
       class Window
         pure def scaled(
           left :: Integer where left ≥ 0,
@@ -1218,7 +1218,7 @@ class FormatterTest < Minitest::Test
           left
         end
       end
-    ROUPE
+    PARFE
       class Window
         pure def scaled(left :: Integer where left >= 0, by = 2 :: Integer where by > 0, offset: 0 :: Integer where offset >= 0, limit: :: Integer where limit > 0) -> Integer
           ensures result >= 0

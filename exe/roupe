@@ -1,5 +1,0 @@
-#!/usr/bin/env ruby
-
-require_relative "../lib/roupe"
-
-exit ::Roupe::CLI.new(stdout: ::STDOUT, stderr: ::STDERR, cache: ::Roupe::CLI.cache_directory(::ENV)).run(::ARGV)

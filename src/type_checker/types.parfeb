@@ -1,0 +1,545 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # The types the checker works on: the data in this module. The names of classes, interfaces, and type aliases are
+    # absolute paths.
+    module Types
+      class ClassInstance
+        def to_s
+          decreases self
+          let ownership_text = ownership ? "#{ownership == :freezing ? :frozen : ownership} " : ""
+          "#{ownership_text}#{Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })}"
+        end
+      end
+
+      class ClassSingleton
+        def to_s
+          "singleton(#{name.join("::")})"
+        end
+      end
+
+      class Interface
+        def to_s
+          decreases self
+          Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })
+        end
+      end
+
+      class Alias
+        def to_s
+          decreases self
+          if name == DIFFERENCE
+            # The texts are written in a block of the arguments, which are smaller than the alias
+            let texts = arguments.map { |argument| argument.is_a?(Union) || argument.is_a?(Function) ? "(#{argument})" : argument.to_s }
+            let removed_text = Types.difference?(arguments.fetch(1)) ? "(#{texts.fetch(1)})" : texts.fetch(1)
+            return "#{texts.fetch(0)} ∖ #{removed_text}"
+          end
+          Types.name_with_arguments(name, arguments.map { |argument| argument.to_s })
+        end
+      end
+
+      # The name of the aliases of differences, which no alias of a program has
+      DIFFERENCE = [:"∖"].freeze :: frozen Array⟨Symbol⟩
+
+      def self.difference(ty, removed)
+        new Alias(name: DIFFERENCE, arguments: [ty, removed])
+      end
+
+      def self.difference?(subject)
+        subject.is_a?(Alias) && subject.name == DIFFERENCE
+      end
+
+      def self.literal_class(literal)
+        let value = literal.value
+        let name =
+          case value
+          when Integer then :Integer
+          when String then :String
+          when Symbol then :Symbol
+          when true then :TrueClass
+          else :FalseClass
+          end
+        new ClassInstance(name: [name], arguments: [], ownership: name == :String ? :frozen : nil)
+      end
+
+      class Union
+        def to_s
+          decreases self
+          types.map { |member| member.is_a?(Function) ? "(#{member})" : member.to_s }.join(" | ")
+        end
+      end
+
+      class Tuple
+        def to_s
+          decreases self
+          "[#{types.map { |member| member.to_s }.join(", ")}]"
+        end
+      end
+
+      class Record
+        def to_s
+          decreases self
+          "{ #{fields.map { |field| "#{field.name}: #{field.type}" }.join(", ")} }"
+        end
+
+        def field(name)
+          fields.each do |field|
+            if field.name == name
+              return field.type
+            end
+          end
+          nil
+        end
+
+        def names
+          fields.map { |field| field.name }
+        end
+
+        def types
+          fields.map { |field| field.type }
+        end
+      end
+
+      class Refinement
+        def to_s
+          decreases self
+          "{ #{name} :: #{base} where #{formula.location.text.gsub(/\s+/, " ")} }"
+        end
+      end
+
+      class Function
+        def to_s
+          decreases self
+          let binding = self_type ? " [self: #{self_type}]" : ""
+          let exceptions = self.raises.empty? ? "" : " raises #{self.raises.map { |exception| exception.to_s }.join(" | ")}"
+          "λ(#{parameters.map { |parameter| parameter.to_s }.join(", ")})#{binding} → #{return_type}#{exceptions}"
+        end
+      end
+
+      class Literal
+        def to_s
+          value.inspect
+        end
+      end
+
+      class Variable
+        def to_s
+          ownership ? "#{ownership} #{name}" : name.to_s
+        end
+      end
+
+      class Nil
+        def to_s
+          "nil"
+        end
+      end
+
+      class Bool
+        def to_s
+          "bool"
+        end
+      end
+
+      class Void
+        def to_s
+          "void"
+        end
+      end
+
+      class Unknown
+        def to_s
+          "unknown"
+        end
+      end
+
+      class Bottom
+        def to_s
+          "bottom"
+        end
+      end
+
+      class Invalid
+        def to_s
+          "unknown"
+        end
+      end
+
+      class SelfType
+        def to_s
+          "self"
+        end
+      end
+
+      class InstanceType
+        def to_s
+          "instance"
+        end
+      end
+
+      def self.name_with_arguments(name, arguments)
+        let path = name.join("::")
+        arguments.empty? ? path : "#{path}⟨#{arguments.join(", ")}⟩"
+      end
+
+      def self.union(types)
+        let parts = new Array⟨member⟩()
+        # A union can have a hundred members, as that of the nodes of the syntax tree, which a table finds faster
+        let large = types.sum { |each_type| each_type.is_a?(Union) ? each_type.types.size : 1 } > 8
+        let seen = new Hash⟨ty, bool⟩()
+        var erroneous = false
+        var absorbed = false
+        let count = types.size
+        var index = 0
+        while index < count
+          invariant 0 ≤ index ≤ count
+          invariant erroneous ⇔ ∃ i ∈ 0...index. types.elements[i] is Invalid
+          invariant absorbed ⇔ ∃ i ∈ 0...index. types.elements[i] is Unknown
+          invariant parts.size = 0 ⇔
+            ∀ i ∈ 0...index. types.elements[i] is Bottom ∨ types.elements[i] is Invalid ∨ types.elements[i] is Unknown
+          decreases count - index
+          let current = types.fetch(index)
+          case current
+          when Union
+            let inner = current.types
+            let inner_count = inner.size
+            var at = 0
+            while at < inner_count
+              invariant 0 ≤ at ≤ inner_count
+              invariant at > 0 ⇒ parts.size > 0
+              decreases inner_count - at
+              let part = inner.fetch(at)
+              unless known?(parts, seen, large, part)
+                if large
+                  seen[part] = true
+                end
+                parts << part
+              end
+              at += 1
+            end
+          when Invalid
+            erroneous = true
+          when Unknown
+            absorbed = true
+          when Bottom
+            # `bottom` disappears
+            nil
+          else
+            unless known?(parts, seen, large, current)
+              if large
+                seen[current] = true
+              end
+              parts << current
+            end
+          end
+          index += 1
+        end
+        if erroneous
+          return new Invalid()
+        end
+        if absorbed
+          return new Unknown()
+        end
+        let size = parts.size
+        if size == 0
+          new Bottom()
+        elsif size == 1
+          parts.fetch(0)
+        else
+          new Union(types: parts.dup)
+        end
+      end
+
+      # Whether the members have one that is equal to the type, which the table has where there are many
+      private pure def self.known?(parts :: view Array⟨member⟩, seen :: view Hash⟨ty, bool⟩, large :: bool, part :: member) → bool
+        ensures parts.size = 0 ⇒ ¬result
+        if parts.size == 0
+          return false
+        end
+        large ? seen.key?(part) : parts.include?(part)
+      end
+
+      def self.instance(subject)
+        unless subject.is_a?(ClassInstance)
+          raise "#{subject} is not of a class"
+        end
+        subject
+      end
+
+      def self.content_key(subject)
+        unless subject.is_a?(ClassInstance) && (subject.ownership == :frozen || subject.ownership == :freezing)
+          return nil
+        end
+        let element = plain_elements(subject)
+        element ? new ClassInstance(name: [:seq], arguments: [element]) : nil
+      end
+
+      def self.plain_elements(subject)
+        unless subject.is_a?(ClassInstance) && subject.name == [:Array]
+          return nil
+        end
+        let element = subject.arguments[0]
+        unless element
+          return nil
+        end
+        let plain = (element.is_a?(Union) ? element.types : ([element] :: frozen Array⟨ty⟩)).all? do |member|
+          (member.is_a?(ClassInstance) && (member.name == [:Symbol] || member.name == [:Integer]) && member.arguments.empty?) ||
+            (member.is_a?(Literal) && (member.value.is_a?(Symbol) || member.value.is_a?(Integer)))
+        end
+        plain ? element : nil
+      end
+
+      def self.optional(subject)
+        union([subject, new Nil()])
+      end
+
+      def self.substitute(subject, mapping)
+        decreases subject
+        if mapping.empty?
+          return subject
+        end
+        case subject
+        when Variable
+          let argument = mapping[subject.name]
+          if argument.nil?
+            subject
+          else
+            subject.ownership == :view ? viewed(argument) : argument
+          end
+        when ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute(argument, mapping) })
+        when Union
+          union(subject.types.map { |member| substitute(member, mapping) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| substitute(member, mapping) })
+        when Record
+          subject.with(fields: subject.fields.map { |field| field.with(type: substitute(field.type, mapping)) })
+        when Refinement
+          subject.with(base: substitute(subject.base, mapping))
+        when Function
+          let binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute(parameter, mapping) },
+            self_type: binding ? substitute(binding, mapping) : nil,
+            return_type: substitute(subject.return_type, mapping),
+            raises: subject.raises.map { |exception| instance(substitute(exception, mapping)) }
+          )
+        else
+          subject
+        end
+      end
+
+      def self.viewed(subject)
+        decreases subject
+        case subject
+        when ClassInstance, Variable
+          subject.with(ownership: :view)
+        when Union
+          union(subject.types.map { |member| viewed(member) })
+        when Refinement
+          subject.with(base: viewed(subject.base))
+        else
+          subject
+        end
+      end
+
+      def self.freezing(subject)
+        decreases subject
+        case subject
+        when ClassInstance
+          subject.ownership == :frozen ? subject.with(ownership: :freezing) : subject
+        when Union
+          union(subject.types.map { |member| freezing(member) })
+        when Refinement
+          subject.with(base: freezing(subject.base))
+        else
+          subject
+        end
+      end
+
+      def self.adapt(subject, from, to)
+        decreases subject
+        case subject
+        when ClassInstance
+          let arguments = subject.arguments.map { |argument| adapt(argument, from, to) }
+          let ownership = (subject.ownership == from ? to : subject.ownership) :: ownership
+          subject.with(arguments: arguments, ownership: ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| adapt(argument, from, to) })
+        when Union
+          union(subject.types.map { |member| adapt(member, from, to) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| adapt(member, from, to) })
+        when Record
+          subject.with(fields: subject.fields.map { |field| field.with(type: adapt(field.type, from, to)) })
+        when Refinement
+          subject.with(base: adapt(subject.base, from, to))
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| adapt(parameter, from, to) },
+            return_type: adapt(subject.return_type, from, to)
+          )
+        else
+          subject
+        end
+      end
+
+      def self.read(subject)
+        decreases subject
+        case subject
+        when ClassInstance
+          let arguments = subject.arguments.map { |argument| read(argument) }
+          var ownership = subject.ownership :: ownership
+          if ownership == :own || (ownership.nil? && arguments != subject.arguments)
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| read(argument) })
+        when Union
+          union(subject.types.map { |member| read(member) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| read(member) })
+        when Record
+          subject.with(fields: subject.fields.map { |field| field.with(type: read(field.type)) })
+        when Refinement
+          subject.with(base: read(subject.base))
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| read(parameter) },
+            return_type: read(subject.return_type)
+          )
+        else
+          subject
+        end
+      end
+
+      def self.substitute_read(subject, mapping, kept)
+        decreases subject
+        case subject
+        when Variable
+          let argument = substitute(subject, mapping)
+          kept.include?(subject.name) ? argument : read(argument)
+        when ClassInstance
+          let arguments = subject.arguments.map { |argument| substitute_read(argument, mapping, kept) }
+          var ownership = subject.ownership :: ownership
+          if (ownership.nil? || ownership == :own) && arguments != subject.arguments.map { |argument| substitute(argument, mapping) }
+            ownership = :view
+          end
+          subject.with(arguments: arguments, ownership: ownership)
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| substitute_read(argument, mapping, kept) })
+        when Union
+          union(subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| substitute_read(member, mapping, kept) })
+        when Record
+          subject.with(fields: subject.fields.map { |field| field.with(type: substitute_read(field.type, mapping, kept)) })
+        when Refinement
+          subject.with(base: substitute_read(subject.base, mapping, kept))
+        when Function
+          let binding = subject.self_type
+          subject.with(
+            parameters: subject.parameters.map { |parameter| substitute_read(parameter, mapping, kept) },
+            self_type: binding ? substitute_read(binding, mapping, kept) : nil,
+            return_type: substitute_read(subject.return_type, mapping, kept),
+            raises: subject.raises.map { |exception| instance(substitute_read(exception, mapping, kept)) }
+          )
+        else
+          subject
+        end
+      end
+
+      def self.bind_self(subject, receiver, instance_type)
+        decreases subject
+        case subject
+        when SelfType
+          receiver
+        when InstanceType
+          instance_type
+        when ClassInstance
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Interface
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Alias
+          subject.with(arguments: subject.arguments.map { |argument| bind_self(argument, receiver, instance_type) })
+        when Union
+          union(subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when Tuple
+          subject.with(types: subject.types.map { |member| bind_self(member, receiver, instance_type) })
+        when Refinement
+          subject.with(base: bind_self(subject.base, receiver, instance_type))
+        when Function
+          subject.with(
+            parameters: subject.parameters.map { |parameter| bind_self(parameter, receiver, instance_type) },
+            return_type: bind_self(subject.return_type, receiver, instance_type)
+          )
+        else
+          subject
+        end
+      end
+
+      def self.names(subject)
+        decreases subject
+        case subject
+        when ClassInstance
+          [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
+        when Interface
+          [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
+        when Alias
+          [subject.name] + subject.arguments.flat_map { |argument| names(argument) }
+        when ClassSingleton
+          [subject.name].dup
+        when Union
+          subject.types.flat_map { |member| names(member) }
+        when Tuple
+          subject.types.flat_map { |member| names(member) }
+        when Record
+          subject.fields.flat_map { |field| names(field.type) }
+        when Refinement
+          names(subject.base)
+        when Function
+          subject.parameters.flat_map { |parameter| names(parameter) } + names(subject.return_type)
+        else
+          new Array⟨frozen Array⟨Symbol⟩⟩()
+        end
+      end
+
+      def self.variables(subject)
+        decreases subject
+        case subject
+        when Variable
+          [subject.name].dup
+        when ClassInstance
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when Interface
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when Alias
+          subject.arguments.flat_map { |argument| variables(argument) }
+        when Union
+          subject.types.flat_map { |member| variables(member) }
+        when Tuple
+          subject.types.flat_map { |member| variables(member) }
+        when Record
+          subject.fields.flat_map { |field| variables(field.type) }
+        when Refinement
+          variables(subject.base)
+        when Function
+          subject.parameters.flat_map { |parameter| variables(parameter) } + variables(subject.return_type)
+        else
+          new Array⟨Symbol⟩()
+        end
+      end
+    end
+  end
+end

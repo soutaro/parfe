@@ -1,0 +1,146 @@
+# shareable_constant_value: literal
+
+module Parfe
+  module TypeChecker
+    # What the elements of a sequence that is written as others joined are: `(seq.nth (seq.++ s t) i)` is `(seq.nth s i)`
+    # of an index within `s`, and `(seq.nth t (- i (seq.len s)))` of one after it.
+    #
+    # Z3 knows it, but it takes seconds to find it among the facts of a loop that adds an element in each round, whose
+    # invariant is of every element: the ones before the added one are elements of the sequence that it had. So it is
+    # written of the elements of a query, and of those that this writes, `ROUNDS` times.
+    #
+    # Each of the facts is true of all sequences, so they change no answer.
+    class Joins
+      # The sequences joined that a value is equal to in the assertions, `(= v (v.seq (seq.++ s t)))`, by the value
+      let @joined :: own Hash⟨SMT::term, own Array⟨SMT::Apply⟩⟩
+      # The elements of the assertions, and those that are written, by their texts
+      let @elements :: own Hash⟨frozen String, SMT::Apply⟩
+      let @visited :: own Hash⟨SMT::term, bool⟩
+      let @origins :: own Array⟨[frozen String, frozen String]⟩
+
+      ROUNDS = 2 :: Integer
+
+      # The most elements that the facts are written of
+      LIMIT = 1000 :: Integer
+
+      def initialize → void
+        @joined = new Hash()
+        @elements = new Hash()
+        @visited = new Hash()
+        @origins = new Array()
+      end
+
+      # The elements `(seq.nth s i)` that were written for others, as pairs of the two terms in SMT-LIB: the new one and
+      # the one it is written for
+      attr_reader :origins
+
+      # What the elements of the assertions are, of the sequences that are written as others joined
+      def facts(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+        assertions.dup.freeze.each { |assertion| collect(assertion) }
+        let facts = new Array⟨SMT::term⟩()
+        var pending = @elements.values.freeze :: frozen Array⟨SMT::Apply⟩
+        var round = 0
+        let rounds = ROUNDS
+        while !pending.empty? && round < rounds
+          decreases rounds - round
+          let found = pending.flat_map { |element| parts(element) }.freeze
+          facts.concat(found.map { |part| part.fact })
+          let added = new Array⟨SMT::Apply⟩()
+          found.each do |part|
+            let written = part.element
+            if written && @elements.size < LIMIT
+              let key = written.to_s.freeze
+              unless @elements.key?(key)
+                @elements[key] = written
+                added << written
+              end
+              @origins << [key, part.origin]
+            end
+          end
+          pending = added.dup.freeze
+          round += 1
+        end
+        facts
+      end
+
+      # What an element is of one of the sequences joined, with the element of it, which is nil of a sequence that is
+      # written with the value of its element, and the text of the element that the fact is of
+      data Part(fact :: SMT::term, element :: SMT::Apply?, origin :: frozen String)
+      end
+
+      private pure def parts(element :: SMT::Apply) → fresh Array⟨Part⟩
+        let sequence = element.arguments.fetch(0)
+        let index = element.arguments.fetch(1)
+        let parts = new Array⟨Part⟩()
+        if sequence.is_a?(SMT::Apply) && sequence.function == "seq.++"
+          parts.concat(parts_of(element, index, sequence, SMT.truth))
+        elsif sequence.is_a?(SMT::Apply) && sequence.function == "seq.of"
+          let value = sequence.arguments.fetch(0)
+          let joined = @joined[value]
+          if joined
+            joined.each { |written| parts.concat(parts_of(element, index, written, SMT.equality(value, SMT.sequence(written)))) }
+          end
+        end
+        parts
+      end
+
+      # What the element at the index is of the sequences `written` joined, where the condition holds
+      private pure def parts_of(element :: SMT::Apply, index :: SMT::term, written :: SMT::Apply, condition :: SMT::term) → fresh Array⟨Part⟩
+        let parts = new Array⟨Part⟩()
+        let sizes = new Array⟨SMT::term⟩()
+        let origin = element.to_s.freeze
+        written.arguments.each do |sequence|
+          let place = sizes.empty? ? index : SMT.apply("-", [index] + sizes)
+          if sequence.is_a?(SMT::Apply) && sequence.function == "seq.unit"
+            let fact = SMT.implication(SMT.conjunction([condition, SMT.equality(place, SMT.number(0))]), SMT.equality(element, sequence.arguments.fetch(0)))
+            parts << new Part(fact: fact, element: nil, origin: origin)
+            sizes << SMT.number(1)
+          else
+            let size = SMT.apply("seq.len", [sequence])
+            let part = SMT.apply("seq.nth", [sequence, place])
+            let within = SMT.conjunction([condition, SMT.apply("<=", [SMT.number(0), place]), SMT.apply("<", [place, size])])
+            parts << new Part(fact: SMT.implication(within, SMT.equality(element, part)), element: part, origin: origin)
+            sizes << size
+          end
+        end
+        parts
+      end
+
+      private def collect(subject :: SMT::term) → void
+        decreases subject
+        unless subject.is_a?(SMT::Apply)
+          return
+        end
+        if @visited[subject]
+          return
+        end
+        @visited[subject] = true
+        if subject.function == "seq.nth" && @elements.size < LIMIT
+          @elements[subject.to_s.freeze] = subject
+        elsif subject.function == "="
+          keep_joined(subject.arguments[0], subject.arguments[1])
+          keep_joined(subject.arguments[1], subject.arguments[0])
+        end
+        subject.arguments.each { |argument| collect(argument) }
+      end
+
+      # Keeps the sequences joined that the value is equal to
+      private def keep_joined(value :: SMT::term?, sequence :: SMT::term?) → void
+        unless value && sequence.is_a?(SMT::Apply) && sequence.function == "v.seq"
+          return
+        end
+        let written = sequence.arguments.fetch(0)
+        if written.is_a?(SMT::Apply) && written.function == "seq.++"
+          let known = @joined[value]
+          if known
+            known << written
+          else
+            let found = new Array⟨SMT::Apply⟩()
+            found << written
+            @joined[value] = found
+          end
+        end
+      end
+    end
+  end
+end
