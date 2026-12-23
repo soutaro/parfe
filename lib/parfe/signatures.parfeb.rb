@@ -261,13 +261,14 @@ module Parfe
       changed = fields.map { |field| concat("?#{field.name}: ", type(field.type, false, inner)) }
       created = instance(node.name, inner)
       last_line = node.fields_location.end_line
+      # `with` creates an object as `new` does, so it is private where `new` is
       new_visibility = node.new_visibility == :public ? "".freeze : "private ".freeze
       items << ::Parfe::Signatures::Item.new(
         doc: concat("#{new_visibility}def self.new: ", method_parameters(inner), list("(".freeze, taken, ")".freeze), " -> ".freeze, type(created, true, inner)),
         first_line: last_line + 2, last_line: last_line + 2
       )
       unless changed.empty?
-        items << ::Parfe::Signatures::Item.new(doc: concat("def with: ".freeze, list("(".freeze, changed, ")".freeze), " -> self".freeze), first_line: last_line + 4, last_line: last_line + 4)
+        items << ::Parfe::Signatures::Item.new(doc: concat("#{new_visibility}def with: ", list("(".freeze, changed, ")".freeze), " -> self".freeze), first_line: last_line + 4, last_line: last_line + 4)
       end
       members = statements(node.body, inner)
       base = type(::Parfe::TypeChecker::Types::ClassInstance.new(name: [:Data].freeze, arguments: [].freeze), true, context)

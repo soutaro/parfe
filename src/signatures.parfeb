@@ -261,13 +261,14 @@ module Parfe
       let changed = fields.map { |field| concat("?#{field.name}: ", type(field.type, false, inner)) :: Formatter::Doc::doc }
       let created = instance(node.name, inner)
       let last_line = node.fields_location.end_line
+      # `with` creates an object as `new` does, so it is private where `new` is
       let new_visibility = node.new_visibility == :public ? "" : "private "
       items << new Item(
         doc: concat("#{new_visibility}def self.new: ", method_parameters(inner), list("(", taken, ")"), " -> ", type(created, true, inner)),
         first_line: last_line + 2, last_line: last_line + 2
       )
       unless changed.empty?
-        items << new Item(doc: concat("def with: ", list("(", changed, ")"), " -> self"), first_line: last_line + 4, last_line: last_line + 4)
+        items << new Item(doc: concat("#{new_visibility}def with: ", list("(", changed, ")"), " -> self"), first_line: last_line + 4, last_line: last_line + 4)
       end
       let members = statements(node.body, inner)
       let base = type(new TypeChecker::Types::ClassInstance(name: [:Data], arguments: []), true, context)

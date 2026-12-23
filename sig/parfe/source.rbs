@@ -10,7 +10,7 @@ module Parfe
 
     private def self.new: (name: String, content: String, line_starts: Array[Integer]) -> Source
 
-    def with: (?name: String, ?content: String, ?line_starts: Array[Integer]) -> self
+    private def with: (?name: String, ?content: String, ?line_starts: Array[Integer]) -> self
 
     def self.from_string: (String content, name: String) -> Source
 

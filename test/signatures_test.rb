@@ -169,7 +169,7 @@ class SignaturesTest < Minitest::Test
 
           private def self.new: [A, B < Comparable] (first: A, second: B) -> Pair[A, B]
 
-          def with: (?first: A, ?second: B) -> self
+          private def with: (?first: A, ?second: B) -> self
 
           def self.of: (Integer value) -> Pair[Integer, Integer]
         end
