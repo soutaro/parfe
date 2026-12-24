@@ -72,6 +72,8 @@ extern
     # Two values of a `data` with the same fields are one value of the proofs, and can be two objects
     pure def equal?(other :: unknown) → bool
       ensures result ⇒ self = other
+    # The number of the object, which no other object has while it is there
+    pure def __id__ → Integer
   end
   class Object < BasicObject
     mix Kernel
@@ -304,6 +306,10 @@ extern
     pure def strip → fresh String
     pure def rstrip → fresh String
     pure def chomp(suffix = "\n" :: view String) → fresh String
+      ensures result.size ≤ size
+    # Takes the suffix from the end, and gives nil where the string does not end with it
+    def chomp!(suffix = "\n" :: view String) → String?
+      ensures size′ ≤ size
     pure def chars → fresh Array⟨String⟩
     pure def lines → fresh Array⟨String⟩
     pure def split(separator = " " :: view String | Regexp, limit = 0 :: Integer) → fresh Array⟨String⟩

@@ -5271,6 +5271,15 @@ class TypeCheckerTest < Minitest::Test
           table.merge!(other)
           table.store(:a, 1)
         end
+
+        # A line without its end is not longer than the line
+        def self.ends(line :: String) → Integer
+          ensures result ≤ line.size
+          let copy = line.dup
+          let chomped = copy.chomp!
+          let id = line.__id__
+          chomped && id > 0 ? copy.size : line.chomp.size
+        end
       end
     PARFE
   end
