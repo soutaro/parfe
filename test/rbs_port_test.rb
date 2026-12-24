@@ -119,7 +119,7 @@ class RBSPortTest < Minitest::Test
     assert_equal(<<~OUTPUT, run_port(<<~'RUBY'))
       ::Foo:: Set ["::Foo::M", "::Foo::_I"]
       ::Foo::M:: Set ["::Foo::M::t"]
-      true true true
+      RBS::AST::Directives::Base false false false
       false
       ::Foo::M ::Foo::M::t ::Foo::M ::Foo::_I nil nil nil
       ::Foo::_I Top
@@ -139,7 +139,7 @@ class RBSPortTest < Minitest::Test
       # The type names of each namespace but the root, as the sets of the gem
       puts table.children.map { |namespace, names| "#{namespace} #{names.class} #{names.map(&:to_s).sort}" }.sort
 
-      # The directives are made with the keywords of the gem, and are equal by their fields
+      # The directives are made with the keywords of the gem, and are objects of `Base` that are not frozen, as its are
       use = Use.new(
         clauses: [
           Use::SingleClause.new(type_name: name.("Foo::M"), new_name: :FM, location: nil),
@@ -147,7 +147,7 @@ class RBSPortTest < Minitest::Test
         ],
         location: nil
       )
-      puts "#{use.frozen?} #{use.clauses.frozen?} #{use == Use.new(clauses: use.clauses.dup, location: nil)}"
+      puts "#{Use.superclass} #{use.frozen?} #{use.clauses.frozen?} #{use == Use.new(clauses: use.clauses, location: nil)}"
       puts AST::Directives::ResolveTypeNames.new(value: false, location: nil).value
 
       map = Environment::UseMap.new(table: table)

@@ -18,7 +18,7 @@ The compiled Ruby needs `Data`, of Ruby 3.2.
 | `RBS::Namespace` | The names of each result, and whether it is absolute; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, the `new(path:, absolute:)` of the gem, `ascend` without a block, `Marshal` |
 | `RBS::TypeName` | The namespace, the name, and the kind of each result; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, `new` without `kind`, `to_json`, `Marshal` |
 | `RBS::Resolver::TypeNameResolver` | What a name resolves to, by rules of the parts of the name, with the aliases of modules, and that it depends only on the names that `resolve_with_dependencies` gives; not when `resolve_namespace` gives `false` and not nil | The contexts and the aliases of the gem, which are arrays, the results as `[type_name, names]`, the cache, `build` |
-| `RBS::AST::Directives` | The fields of `Use`, of its clauses, and of `ResolveTypeNames`, which are values | Nothing |
+| `RBS::AST::Directives` | The fields of `Use`, of its clauses, and of `ResolveTypeNames`, which are what `new` is given | Nothing |
 | `RBS::Environment::UseMap` | The type name that the clauses of `use` give a name, by rules of its namespace, what each clause adds, and that the type names are absolute; the type names of each namespace of the table | `Table#children` as sets |
 | `RBS::Buffer` | The lines of a text, `Buffer::Lines`, as the offsets where they begin and end, in their order, from 0 and within the text; the line and the column of a position, which are the first line that does not end before it and the position from where that line begins, and the position of a line and a column; that a buffer of lines of another is deeper than it, so the way to the top buffer ends. Not where the lines of a text end, and not what the methods of a buffer give of its lines, as `pos_to_loc`, each of which is one call of a method of `Buffer::Lines` | Nothing |
 
@@ -38,7 +38,6 @@ What those methods compute is in methods that are `pure` without trust, which ar
 - `TypeNameResolver.new` raises `ArgumentError` for an alias of a declared name, or of the name of an interface or a type alias, which `Environment` does not make.
 - `TypeNameResolver` has no `all_names`, `aliases`, and `cache`, which the signature of the gem has as private.
 - `RBS::Resolver` has `Context`, `Alias`, and `Resolution`, which the port reads in the place of the arrays.
-- The directives are values: they are frozen, with the array of the clauses of `Use`, two with the same fields are equal, and they are not of the class `AST::Directives::Base`, which is there.
 - `UseMap::Table` keeps the type names of a namespace as a list, `Table::Children`, which `children_of` gives. `children` makes the sets of the gem at each call, and a change of them is not one of the table.
 - `Buffer` reads the lines of its content where they are first asked for, as the gem does, and keeps them as a `Buffer::Lines`, which `line_table` gives; `depth` is the number of the buffers that its lines are taken through. `ranges` is frozen, and so is the `parent` of a buffer that `sub_buffer` makes.
 - `Buffer.new` without a name and a parent makes a buffer of the content with no name. The gem makes one whose content is nil.

@@ -8,20 +8,53 @@ module RBS
       end
 
       # `use Foo, Foo::Bar as FBar, Foo::Baz::*`, which names the types of other namespaces in the file
-      data Use(clauses :: frozen Array⟨clause⟩, location :: Location?)
+      class Use < Base
         type clause = SingleClause | WildcardClause
 
         # `Foo::Bar`, which is `Bar` in the file, or `Foo::Bar as FBar`, which is `FBar`
-        data SingleClause(type_name :: TypeName, new_name :: Symbol?, location :: Location?)
+        class SingleClause
+          pure def type_name → TypeName
+
+          pure def new_name → Symbol?
+
+          pure def location → Location?
+
+          def initialize(
+            type_name: :: TypeName,
+            new_name: :: Symbol?,
+            location: :: Location?
+          ) → void
+            ensures self.type_name′ = type_name ∧
+              self.new_name′ = new_name ∧
+              self.location′ = location
         end
 
         # `Foo::Baz::*`, each type of the namespace, by its name
-        data WildcardClause(namespace :: Namespace, location :: Location?)
+        class WildcardClause
+          pure def namespace → Namespace
+
+          pure def location → Location?
+
+          def initialize(namespace: :: Namespace, location: :: Location?) → void
+            ensures self.namespace′ = namespace ∧ self.location′ = location
         end
+
+        pure def clauses → Array⟨clause⟩
+
+        pure def location → Location?
+
+        def initialize(clauses: :: Array⟨clause⟩, location: :: Location?) → void
+          ensures self.clauses′ = clauses ∧ self.location′ = location
       end
 
       # `# resolve-type-names: false`, of a file whose type names are written as they are resolved
-      data ResolveTypeNames(value :: bool, location :: Location?)
+      class ResolveTypeNames < Base
+        pure def location → Location?
+
+        pure def value → bool
+
+        def initialize(value: :: bool, location: :: Location?) → void
+          ensures self.value′ = value ∧ self.location′ = location
       end
     end
   end
