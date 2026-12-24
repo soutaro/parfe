@@ -45,11 +45,12 @@ module Parfe
         (∀ n ∈ needs. n.file ∈ rank ⇒ n.needed ∉ remaining ∧ (n.needed ∈ rank ⇒ rank[n.needed] < rank[n.file]))
 
     # A round of the loop of `sort` keeps `kahn`
-    lemma kahn_next(files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩, x :: Integer)
-      requires kahn(files, needs, order, rank, remaining) ∧
-        x ∈ remaining ∧
-        (∀ n ∈ needs. n.file = x ⇒ n.needed ∉ remaining)
-      ensures  kahn(files, needs, order + [x], rank + {x => order.size}, remaining - {x})
+    lemma kahn_next: ∀ files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩,
+        rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩, x :: Integer.
+      kahn(files, needs, order, rank, remaining) ∧
+      x ∈ remaining ∧
+      (∀ n ∈ needs. n.file = x ⇒ n.needed ∉ remaining) ⇒
+        kahn(files, needs, order + [x], rank + {x => order.size}, remaining - {x})
       assert (order + [x]).size = order.size + 1 ∧
         (order + [x])[order.size] = x ∧
         (∀ j ∈ 0...order.size. (order + [x])[j] = order[j])
@@ -58,20 +59,17 @@ module Parfe
     end
 
     # Where `remaining` is empty, `order` is the files in an order where each is after the files that it needs
-    lemma kahn_done(files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩, rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩)
-      requires kahn(files, needs, order, rank, remaining) ∧ (∀ v ∈ remaining. false)
-      ensures  permutation(files, order) ∧ forward(needs, order)
+    lemma kahn_done: ∀ files :: set⟨Integer⟩, needs :: set⟨Need⟩, order :: seq⟨Integer⟩,
+        rank :: map⟨Integer, Integer⟩, remaining :: set⟨Integer⟩.
+      kahn(files, needs, order, rank, remaining) ∧ (∀ v ∈ remaining. false) ⇒
+        permutation(files, order) ∧ forward(needs, order)
     end
 
-    lemma snoc_at(s :: seq⟨Integer⟩, x :: Integer)
-      ensures (s + [x]).size = s.size + 1 ∧
-        (s + [x])[s.size] = x ∧
-        (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
+    lemma snoc_at: ∀ s :: seq⟨Integer⟩, x :: Integer.
+      (s + [x]).size = s.size + 1 ∧ (s + [x])[s.size] = x ∧ (∀ j ∈ 0...s.size. (s + [x])[j] = s[j])
     end
 
-    lemma smaller(s :: set⟨Integer⟩, x :: Integer)
-      requires x ∈ s
-      ensures  s - {x} ⊆ s ∧ s - {x} ≠ s
+    lemma smaller: ∀ s :: set⟨Integer⟩, x :: Integer. x ∈ s ⇒ s - {x} ⊆ s ∧ s - {x} ≠ s
     end
 
     # The files of `order` as an `Order`
@@ -86,14 +84,12 @@ module Parfe
       sorted
     end
 
-    lemma same_permutation(files :: set⟨Integer⟩, a :: seq⟨Integer⟩, b :: seq⟨Integer⟩)
-      requires a = b ∧ permutation(files, a)
-      ensures  permutation(files, b)
+    lemma same_permutation: ∀ files :: set⟨Integer⟩, a, b :: seq⟨Integer⟩.
+      a = b ∧ permutation(files, a) ⇒ permutation(files, b)
     end
 
-    lemma same_forward(needs :: set⟨Need⟩, a :: seq⟨Integer⟩, b :: seq⟨Integer⟩)
-      requires a = b ∧ forward(needs, a)
-      ensures  forward(needs, b)
+    lemma same_forward: ∀ needs :: set⟨Need⟩, a, b :: seq⟨Integer⟩.
+      a = b ∧ forward(needs, a) ⇒ forward(needs, b)
     end
 
     # A file of `remaining` that needs no file of `remaining`, a cycle of files of `remaining`, or nil where `remaining`
@@ -140,12 +136,13 @@ module Parfe
         (∀ i ∈ 0...walk.size - 1. Need(walk[i], walk[i + 1]) ∈ needs)
 
     # A round of the loop of `next_file` keeps `walked`
-    lemma walk_next(needs :: set⟨Need⟩, remaining :: set⟨Integer⟩, walk :: seq⟨Integer⟩, at :: map⟨Integer, Integer⟩, x :: Integer)
-      requires walked(needs, remaining, walk, at) ∧
-        Need(walk[walk.size - 1], x) ∈ needs ∧
-        x ∈ remaining ∧
-        x ∉ at
-      ensures  walked(needs, remaining, walk + [x], at + {x => walk.size})
+    lemma walk_next: ∀ needs :: set⟨Need⟩, remaining :: set⟨Integer⟩, walk :: seq⟨Integer⟩,
+        at :: map⟨Integer, Integer⟩, x :: Integer.
+      walked(needs, remaining, walk, at) ∧
+      Need(walk[walk.size - 1], x) ∈ needs ∧
+      x ∈ remaining ∧
+      x ∉ at ⇒
+        walked(needs, remaining, walk + [x], at + {x => walk.size})
       assert (walk + [x]).size = walk.size + 1 ∧
         (walk + [x])[walk.size] = x ∧
         (∀ j ∈ 0...walk.size. (walk + [x])[j] = walk[j])
@@ -153,9 +150,8 @@ module Parfe
       show walked(needs, remaining, walk + [x], at + {x => walk.size})
     end
 
-    lemma unseen_smaller(s :: set⟨Integer⟩, m :: map⟨Integer, Integer⟩, x :: Integer, n :: Integer)
-      requires x ∈ s ∧ x ∉ m
-      ensures  s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
+    lemma unseen_smaller: ∀ s :: set⟨Integer⟩, m :: map⟨Integer, Integer⟩, x, n :: Integer.
+      x ∈ s ∧ x ∉ m ⇒ s - (m + {x => n}).keys ⊆ s - m.keys ∧ s - (m + {x => n}).keys ≠ s - m.keys
     end
 
     # A member of the set, or nil where it has none
@@ -211,9 +207,9 @@ module Parfe
     measure chain(needs :: set⟨Need⟩, path :: seq⟨Integer⟩) → bool ≜
       ∀ j ∈ 0...path.size - 1. Need(path[j], path[j + 1]) ∈ needs
 
-    lemma chain_next(needs :: set⟨Need⟩, path :: seq⟨Integer⟩, x :: Integer)
-      requires chain(needs, path) ∧ path.size ≥ 1 ∧ Need(path[path.size - 1], x) ∈ needs
-      ensures  chain(needs, path + [x])
+    lemma chain_next: ∀ needs :: set⟨Need⟩, path :: seq⟨Integer⟩, x :: Integer.
+      chain(needs, path) ∧ path.size ≥ 1 ∧ Need(path[path.size - 1], x) ∈ needs ⇒
+        chain(needs, path + [x])
       assert (path + [x]).size = path.size + 1 ∧
         (path + [x])[path.size] = x ∧
         (∀ j ∈ 0...path.size. (path + [x])[j] = path[j])

@@ -5,9 +5,7 @@ class CacheTest < Minitest::Test
     measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
       decreases n
 
-    lemma sum_to_nonnegative(n :: Integer)
-      requires n ≥ 0
-      ensures sum_to(n) ≥ 0
+    lemma sum_to_nonnegative: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
       decreases n
       if n > 0
         assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
@@ -17,9 +15,7 @@ class CacheTest < Minitest::Test
       end
     end
 
-    lemma sum_to_small(n :: Integer)
-      requires n ≥ 0
-      ensures sum_to(n) ≥ 0
+    lemma sum_to_small: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
       show sum_to(n) ≥ 0 by sum_to_nonnegative(n)
     end
 
@@ -124,7 +120,7 @@ class CacheTest < Minitest::Test
   def test_errors
     ::Dir.mktmpdir do |dir|
       text = changed(PROGRAM, "    @count * 2\n", "    @count * 3\n")
-      expected = ["41:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 84303, @count = 28101"]
+      expected = ["37:4: the postcondition `result = @count * 2` of `twice` does not hold, when result = 84303, @count = 28101"]
 
       assert_checked TASKS, 0, expected, text, dir
       assert_checked TASKS, TASKS - 1, expected, text, dir
@@ -143,7 +139,7 @@ class CacheTest < Minitest::Test
         ["  invariant @count ≥ 0\n", "  invariant @count ≥ -1\n"],
         ["  var @count :: Integer\n", "  var @count :: Integer\n  var @other :: Integer?\n"],
         ["then 0 else sum_to(n - 1) + n\n", "then 0 else n + sum_to(n - 1)\n"],
-        ["lemma sum_to_small(n :: Integer)\n  requires n ≥ 0\n", "lemma sum_to_small(n :: Integer)\n  requires n ≥ 1\n"]
+        ["lemma sum_to_small: ∀ n :: Integer. n ≥ 0 ⇒", "lemma sum_to_small: ∀ n :: Integer. n ≥ 1 ⇒"]
       ].each do |from, to|
         assert_checked TASKS, 0, [], changed(PROGRAM, from, to), dir
       end
@@ -158,7 +154,7 @@ class CacheTest < Minitest::Test
       assert_checked TASKS, 0, [], PROGRAM, dir
       text = changed(PROGRAM, /  if n > 0\n.*?\n  end\n/m, "  show sum_to(n) ≥ 0 by sum_to_small(n)\n")
       expected = [
-        "11:6: `sum_to_small` calls itself through `sum_to_nonnegative`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+        "9:6: `sum_to_small` calls itself through `sum_to_nonnegative`: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
       ]
 
       assert_checked TASKS, TASKS - 2, expected, text, dir

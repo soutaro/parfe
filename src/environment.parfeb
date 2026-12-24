@@ -213,10 +213,15 @@ module Parfe
     end
 
     # A class whose chain of superclasses stays in `seen`, where none is `ancestor`, does not inherit it
-    lemma cycled(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩, path :: seq⟨Symbol⟩, ancestor :: seq⟨Symbol⟩)
-      requires path ∈ seen
-      requires ∀ other ∈ seen. other ≠ ancestor ∧ superclass(declared, superclasses, other) ≠ nil ∧ superclass(declared, superclasses, other) ∈ seen
-      ensures ¬inherits(declared, superclasses, path, ancestor)
+    lemma cycled: ∀ declared :: map⟨seq⟨Symbol⟩, Declaration⟩,
+        superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩,
+        path, ancestor :: seq⟨Symbol⟩.
+      path ∈ seen ∧
+      (∀ other ∈ seen.
+        other ≠ ancestor ∧
+          superclass(declared, superclasses, other) ≠ nil ∧
+          superclass(declared, superclasses, other) ∈ seen) ⇒
+        ¬inherits(declared, superclasses, path, ancestor)
       if inherits(declared, superclasses, path, ancestor)
         show false by cycle(declared, superclasses, seen, path, ancestor)
       else
@@ -225,11 +230,16 @@ module Parfe
     end
 
     # No derivation of `inherits` stays in `seen`
-    lemma cycle(declared :: map⟨seq⟨Symbol⟩, Declaration⟩, superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩, path :: seq⟨Symbol⟩, ancestor :: seq⟨Symbol⟩)
-      requires inherits(declared, superclasses, path, ancestor)
-      requires path ∈ seen
-      requires ∀ other ∈ seen. other ≠ ancestor ∧ superclass(declared, superclasses, other) ≠ nil ∧ superclass(declared, superclasses, other) ∈ seen
-      ensures false
+    lemma cycle: ∀ declared :: map⟨seq⟨Symbol⟩, Declaration⟩,
+        superclasses :: map⟨seq⟨Symbol⟩, Superclass⟩, seen :: map⟨seq⟨Symbol⟩, bool⟩,
+        path, ancestor :: seq⟨Symbol⟩.
+      inherits(declared, superclasses, path, ancestor) ∧
+      path ∈ seen ∧
+      (∀ other ∈ seen.
+        other ≠ ancestor ∧
+          superclass(declared, superclasses, other) ≠ nil ∧
+          superclass(declared, superclasses, other) ∈ seen) ⇒
+        false
       decreases inherits(declared, superclasses, path, ancestor)
       let parent = superclass(declared, superclasses, path)
       if parent ≠ nil

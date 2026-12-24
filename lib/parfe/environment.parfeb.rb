@@ -224,7 +224,17 @@ module Parfe
 
 
 
+
+
+
+
+
     # No derivation of `inherits` stays in `seen`
+
+
+
+
+
 
 
 

@@ -1106,13 +1106,11 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
-  # A lemma has its clauses after the line of its name, and the statements of its proof
+  # A lemma has `decreases` after its statement, and the statements of its proof
   def test_lemmas
     assert_format(<<~PARFE, <<~INPUT)
       # Sums are not negative
-      lemma sum_to_nonnegative(n :: Integer where n ≥ 0)
-        requires  n ≥ 0
-        ensures   sum_to(n) ≥ 0
+      lemma sum_to_nonnegative: ∀ n :: Integer where n ≥ 0. n ≥ 0 ⇒ sum_to(n) ≥ 0
         decreases n
         # The base case
         if n > 0
@@ -1135,9 +1133,9 @@ class FormatterTest < Minitest::Test
       end
     PARFE
       # Sums are not negative
-      lemma   sum_to_nonnegative( n :: Integer where n≥0 )
-          requires n >= 0
-        ensures sum_to(n)>=0
+      lemma   sum_to_nonnegative:   forall n :: Integer where n≥0.
+          n >= 0 ==>
+            sum_to(n)>=0
             decreases n
         # The base case
         if n>0 then
@@ -1159,16 +1157,76 @@ class FormatterTest < Minitest::Test
         end
       end
     INPUT
-    specification = "lemma sum_to_nonnegative(n :: Integer)\n  requires n ≥ 0\n  ensures  sum_to(n) ≥ 0\n\nlemma none\n"
+    # The proof of a lemma of a specification has the names of its variables
+    assert_format "lemma total(s, n)\n  decreases n\n  show n = n\nend\n", "lemma total( s,n )\n  decreases n\n  show n=n\nend\n"
+    assert_format "lemma none\nend\n", "lemma none()\nend\n"
+    specification = "lemma sum_to_nonnegative: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0 # of any `n`\n  # The sums before it\n  decreases n\n\nlemma none: sum_to(0) = 0\n"
     parsed = ::Parfe::Parser.parse(::Parfe::Source.from_string(specification, name: "sums.parfe"), specification: true)
     assert_equal specification, ::Parfe::Formatter.format(parsed)
+  end
+
+  # The statement of a lemma is in the line of its name, or breaks its lines after the variables, after `⇒`, and then
+  # after `∧`, with what the lemma requires in one column and what it shows in another
+  def test_statements_of_lemmas
+    assert_format(<<~PARFE, <<~INPUT)
+      lemma parsed: ∀ s :: seq⟨Integer⟩. decoded(parse(s, 0)) = s
+      end
+
+      lemma fewest: ∀ edits :: seq⟨edit⟩, a, b :: seq⟨text⟩.
+        patched(edits, a) = b ⇒ distance(a, b, 0, 0) ≤ changes(edits)
+      end
+
+      lemma applied: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer where i ≥ 0,
+          made :: seq⟨text⟩, other :: map⟨Symbol, Integer⟩.
+        0 ≤ j < edits.size ∧
+        i = taken(edits.first(j)) ∧
+        patched(edits.first(j), a.first(i)) = made ∧
+        (edits[j] is Insert ∨ i < a.size ∧ a[i] = edits[j].line.text) ⇒
+          taken(edits.first(j + 1)) = i + (if edits[j] is Insert then 0 else 1) ∧
+          (patched(edits.first(j + 1), a.first(taken(edits.first(j + 1)))) = nil ⇒ other = {})
+      end
+
+      lemma chained: ∀ n :: Integer. n > 2 ⇒ n > 1 ⇒ n > 0
+      end
+
+      # The `∀` after the name of a lemma is of its variables
+      lemma small: (∀ i ∈ 0...3. weights[i] ≥ 0)
+      end
+
+      lemma small_of: ∀ weights :: seq⟨Integer⟩. ∀ i ∈ 0...3. weights[i] = weights[i]
+      end
+    PARFE
+      lemma parsed:
+        ∀ s :: seq⟨Integer⟩.
+        (decoded( parse(s,0) ) = s)
+      end
+
+      lemma fewest: ∀ edits :: seq⟨edit⟩,
+        a,
+        b :: seq⟨text⟩. (patched(edits, a) = b) ⇒ distance(a, b, 0, 0) ≤ changes(edits)
+      end
+
+      lemma applied: ∀ edits :: seq⟨edit⟩, a :: seq⟨text⟩, j :: Integer, i :: Integer where i ≥ 0, made :: seq⟨text⟩, other :: map⟨Symbol, Integer⟩.
+        0 ≤ j < edits.size ∧ i = taken(edits.first(j)) ∧ patched(edits.first(j), a.first(i)) = made ∧ (edits[j] is Insert ∨ (i < a.size ∧ a[i] = edits[j].line.text)) ⇒
+        (taken(edits.first(j + 1)) = i + (if edits[j] is Insert then 0 else 1) ∧ (patched(edits.first(j + 1), a.first(taken(edits.first(j + 1)))) = nil ⇒ other = {}))
+      end
+
+      lemma chained: ∀ n :: Integer. n > 2 ⇒ (n > 1 ⇒ n > 0)
+      end
+
+      # The `∀` after the name of a lemma is of its variables
+      lemma small: (∀ i ∈ 0...3. weights[i] ≥ 0)
+      end
+
+      lemma small_of: ∀ weights :: seq⟨Integer⟩. (∀ i ∈ 0...3. weights[i] = weights[i])
+      end
+    INPUT
   end
 
   # `case` of a proof has the clauses at its column, and a long chain of `show` has a line for each of its steps
   def test_cases_of_proofs
     assert_format(<<~PARFE, <<~INPUT)
-      lemma sum_at_least_size(s :: seq⟨Integer⟩)
-        ensures   (Σ a ∈ s. a) ≥ s.size
+      lemma sum_at_least_size: ∀ s :: seq⟨Integer⟩. (Σ a ∈ s. a) ≥ s.size
         decreases s.size
         # The shapes of `s`
         case s # a sequence
@@ -1189,8 +1247,7 @@ class FormatterTest < Minitest::Test
           by total_append(first_sequence, second_sequence)
       end
     PARFE
-      lemma sum_at_least_size(s :: seq⟨Integer⟩)
-        ensures (Σ a ∈ s. a) >= s.size
+      lemma sum_at_least_size: ∀ s :: seq⟨Integer⟩. (Σ a ∈ s. a) ≥ s.size
         decreases s.size
         # The shapes of `s`
         case   s   # a sequence
@@ -1213,14 +1270,12 @@ class FormatterTest < Minitest::Test
   # A map is written with `=>` between its keys and their values
   def test_maps
     assert_format(<<~PARFE, <<~INPUT)
-      lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
-        ensures (m + {k => 1, :a => 2})[k] = 1
-        ensures k ∉ {} ∧ {}[k] = nil
+      lemma update: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol.
+        (m + {k => 1, :a => 2})[k] = 1 ∧ k ∉ {} ∧ {}[k] = nil
       end
     PARFE
-      lemma update(m :: map⟨Symbol, Integer⟩, k :: Symbol)
-        ensures (m+{ k=>1 , :a=>2 })[k]=1
-        ensures k ∉ { } ∧ {}[k]=nil
+      lemma update: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol.
+        (m+{ k=>1 , :a=>2 })[k]=1 ∧ k ∉ { } ∧ {}[k]=nil
       end
     INPUT
   end
@@ -1228,14 +1283,12 @@ class FormatterTest < Minitest::Test
   # A set is written with its elements in braces, and the empty one as `∅`
   def test_sets
     assert_format(<<~PARFE, <<~INPUT)
-      lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
-        ensures {k, :a} ∪ s ∩ ∅ ⊆ s - {k}
-        ensures ∀ j ∈ m. (m - {k}).keys = m.keys - {k}
+      lemma members: ∀ s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩.
+        {k, :a} ∪ s ∩ ∅ ⊆ s - {k} ∧ (∀ j ∈ m. (m - {k}).keys = m.keys - {k})
       end
     PARFE
-      lemma members(s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩)
-        ensures { k,:a }∪s∩∅ ⊆ s-{ k }
-        ensures ∀ j ∈ m. (m-{k}).keys = m.keys-{k}
+      lemma members: ∀ s :: set⟨Symbol⟩, k :: Symbol, m :: map⟨Symbol, Integer⟩.
+        { k,:a }∪s∩∅ ⊆ s-{ k } ∧ ∀ j ∈ m. (m-{k}).keys = m.keys-{k}
       end
     INPUT
   end
