@@ -177,7 +177,8 @@ module Parfe
     # A class, a module, a data, or an interface, collected from its declarations, which make a new value with what
     # each of them adds. A class with a `redefine` method `redefines`, and is not a subtype of its superclass, and a data
     # with `private new` has `private_new`, and is created only in its own methods. `fields` are those of a data, in
-    # the order of its declaration.
+    # the order of its declaration. `mixer` is the type of the objects that mix a module in, `self :: T` of its body, as
+    # `Definitions#check_self_types` leaves it: it has no alias, no `nil`, and no module whose `mixer` has the module.
     data ClassDefinition(
       name :: frozen Array⟨Symbol⟩,
       kind :: :class | :data | :interface | :module,
@@ -193,7 +194,8 @@ module Parfe
       invariants = [] :: frozen Array⟨Invariant⟩,
       constraints = [] :: frozen Array⟨Constraint⟩,
       models = {} :: frozen Hash⟨Symbol, Model⟩,
-      fields = [] :: frozen Array⟨FieldDefinition⟩
+      fields = [] :: frozen Array⟨FieldDefinition⟩,
+      mixer = nil :: Types::ty?
     )
       # With a method of `def`, which is an overload of the method before it in `extern`
       def with_method(method :: MethodDefinition, node :: AST::DefNode) → ClassDefinition
@@ -225,6 +227,13 @@ module Parfe
       # The instance type with its own type parameters
       def self_type → Types::ClassInstance
         new Types::ClassInstance(name: name, arguments: type_parameters.map { |parameter| new Types::Variable(name: parameter.name) })
+      end
+
+      # The class or the module whose instance variables and models the objects have too: the superclass of a class, and
+      # `T` of a module that says `self :: T`, where `T` is one
+      def source → Types::ClassInstance?
+        let mixing = mixer
+        superclass || (mixing.is_a?(Types::ClassInstance) ? mixing : nil)
       end
 
       # The class as it is declared, with its methods without their bodies
@@ -309,6 +318,7 @@ module Parfe
       let @alias_types :: Shared::Table⟨frozen Array⟨Symbol⟩, Types::ty⟩
       let @diagnostics :: Shared::Log⟨Diagnostic⟩
       let @differences :: Shared::Log⟨[Types::Alias, Location]⟩
+      let @self_types :: Shared::Log⟨[frozen Array⟨Symbol⟩, Location]⟩
       let @supertype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @subtype_names :: Shared::Table⟨frozen Array⟨Symbol⟩, frozen Array⟨frozen Array⟨Symbol⟩⟩⟩
       let @memos :: Memos
@@ -333,6 +343,7 @@ module Parfe
         definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_differences
+        definitions.check_self_types
         definitions
       end
 
@@ -354,6 +365,8 @@ module Parfe
         @diagnostics = new Shared::Log⟨Diagnostic⟩()
         # The differences of the declarations with their locations, which are checked once the classes are known
         @differences = new Shared::Log⟨[Types::Alias, Location]⟩()
+        # The modules with `self :: T`, with the locations of the types, which are checked once the classes are known
+        @self_types = new Shared::Log⟨[frozen Array⟨Symbol⟩, Location]⟩()
         @supertype_names = tables.supertype_names
         @subtype_names = tables.subtype_names
         @memos = tables.memos
@@ -493,8 +506,8 @@ module Parfe
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, which are of the declarations, the ancestors of the classes that the differences read, and the memos of
-      # the checks
+      # aliases, which are of the declarations, the modules whose `self ::` is checked, as their classes have the types,
+      # the ancestors of the classes that the differences read, and the memos of the checks
       def contents → frozen Array⟨unknown⟩
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers]
       end
@@ -921,6 +934,15 @@ module Parfe
             else
               error("only a module can be mixed: `#{mixed}`", statement.type.location)
             end
+          when AST::SelfTypeNode
+            let definition = @classes.fetch(name)
+            # The checker reports one that is not in a module
+            if definition.kind == :module && definition.mixer
+              error("`self ::` is already written of `#{name.join("::")}`", statement.location)
+            elsif definition.kind == :module
+              @classes[name] = definition.with(mixer: resolve(statement.type, context))
+              @self_types << [name, statement.type.location]
+            end
           when AST::ImplementsNode
             let implemented = resolve(statement.type, context)
             if implemented.is_a?(Types::Interface)
@@ -974,6 +996,54 @@ module Parfe
         @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
 
+      # The types of the objects that mix the modules in, which read the aliases and the differences, are checked once
+      # the classes are known: they are classes, modules, and interfaces, and none is of the module itself. A module
+      # whose type is an error has none.
+      def check_self_types → void
+        let declared = @self_types.truncate(0)
+        declared.each do |name, location|
+          let definition = @classes.fetch(name)
+          let mixer = definition.mixer
+          let found = mixer ? members(mixer).freeze : ([] :: frozen Array⟨Types::ty⟩)
+          let other = found.find do |member|
+            !(member.is_a?(Types::ClassInstance) && member.ownership.nil?) && !member.is_a?(Types::Interface) && !member.is_a?(Types::Invalid)
+          end
+          if other
+            error("`self ::` takes the classes, the modules, and the interfaces of the objects that mix the module in, not `#{other}`", location)
+          end
+          let read = !other && found.none? { |member| member.is_a?(Types::Invalid) }
+          @classes[name] = definition.with(mixer: read ? Types.union(found) : nil)
+        end
+        let circular = declared.select { |name, _location| mixes_itself?(name) }
+        circular.each do |name, location|
+          error("the objects that mix `#{name.join("::")}` in are of `#{name.join("::")}` itself", location)
+          @classes[name] = @classes.fetch(name).with(mixer: nil)
+        end
+      end
+
+      # Whether the module is one of the modules of the type of its `self ::`, through theirs too
+      private def mixes_itself?(name :: frozen Array⟨Symbol⟩) → bool
+        var reached = [name] :: frozen Array⟨frozen Array⟨Symbol⟩⟩
+        let seen = new Array⟨frozen Array⟨Symbol⟩⟩()
+        # Each round but the last reaches another module
+        var rounds = @classes.size
+        while !reached.empty? && rounds > 0
+          decreases rounds
+          rounds -= 1
+          let nexts = reached.flat_map do |path|
+            let definition = @classes[path]
+            let mixer = definition ? definition.mixer : nil
+            mixer ? members(mixer).filter_map { |member| member.is_a?(Types::ClassInstance) ? member.name : nil } : new Array⟨frozen Array⟨Symbol⟩⟩()
+          end
+          if nexts.include?(name)
+            return true
+          end
+          reached = nexts.uniq.reject { |path| seen.include?(path) }.freeze
+          seen.concat(reached)
+        end
+        false
+      end
+
       private def check_difference(difference :: Types::Alias, location :: Location) → void
         let message = difference(difference, [difference], DEPTH).message
         if message
@@ -985,6 +1055,22 @@ module Parfe
       # class with a `redefine` method is not a subtype of its superclass, but it is an `Object`
       def supertype_names(name :: view Array⟨Symbol⟩) → view Array⟨frozen Array⟨Symbol⟩⟩
         @supertype_names[name] || collect_supertype_names(name, DEPTH)
+      end
+
+      # Whether no value of the `data` is of the module: no class inherits a `data`, so its values are of the modules that it
+      # has. It is not said of a module that no class mixes in yet, which has no objects at all: its methods would be
+      # proved whatever they do.
+      def apart?(data_name :: view Array⟨Symbol⟩, module_name :: view Array⟨Symbol⟩) → bool
+        let data_definition = @classes[data_name]
+        let module_definition = @classes[module_name]
+        unless data_definition && module_definition && data_definition.kind == :data && module_definition.kind == :module
+          return false
+        end
+        let below = @subtype_names[module_name] || ([] :: frozen Array⟨frozen Array⟨Symbol⟩⟩)
+        !below.include?(data_name) && below.any? do |name|
+          let definition = @classes[name]
+          definition ? definition.kind == :class || definition.kind == :data : false
+        end
       end
 
       # A class that inherits itself, which is an error of its declaration, has the names that are found as deep as
@@ -1287,7 +1373,7 @@ module Parfe
           if declared_model
             return declared_model.variable
           end
-          let superclass = definition.superclass
+          let superclass = definition.source
           definition = superclass ? @classes[superclass.name] : nil
           depth -= 1
         end

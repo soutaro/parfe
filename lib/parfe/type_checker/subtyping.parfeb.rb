@@ -152,6 +152,42 @@ module Parfe
         collect_ancestors(subject, subtyping, depth).reject { |ancestor| found.any? { |existing| existing.name == ancestor.name } }
       end
 
+      # The type of the objects of a module that says it by `self :: T`, with the type arguments of the module: each of
+      # them is of a class that mixes the module in, which `mix` checks to be a subtype of it. An object that is only
+      # read, or of the representation, is so as one of the type. It is nil of a class, of a module that does not say
+      # it, and of an object with an owner that can be of an interface, whose objects are shared. The `data` of the type
+      # that do not mix the module in, whose values are not of it, are left out, but where `declared_only` asks for the type
+      # as it is written.
+      def mixer(subject, declared_only = false)
+        definition = @definitions.class_definition(subject.name)
+        declared = definition ? definition.mixer : nil
+        unless definition && declared
+          return nil
+        end
+        mapping = mapping(definition.type_parameters, subject.arguments)
+        found = @definitions.members(::Parfe::TypeChecker::Types.substitute(declared, mapping)).freeze
+        if found.any? { |member| member.is_a?(::Parfe::TypeChecker::Types::Interface) } && !ownership_subtype?(subject.ownership, nil)
+          return nil
+        end
+        possible = found.reject { |member| !declared_only && member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && @definitions.apart?(member.name, subject.name) }
+        ::Parfe::TypeChecker::Types.union(possible.map do |member|
+          member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && !immutable?(member.name) ? member.with(ownership: subject.ownership) : member
+        end)
+      end
+
+      # The members of the type, where a module that says the type of its objects by `self :: T` is the members of `T`
+      def opened(subject, depth = ::Parfe::TypeChecker::Subtyping::DEPTH)
+
+        found = @definitions.members(subject, true)
+        if depth <= 0
+          return found
+        end
+        found.flat_map do |member|
+          mixing = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? mixer(member) : nil
+          mixing ? opened(mixing, depth - 1) : ([member].freeze).dup
+        end
+      end
+
       private def substitute_class(subject, mapping)
         substituted = ::Parfe::TypeChecker::Types.substitute(subject, mapping)
         substituted.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? substituted : subject
@@ -208,6 +244,10 @@ module Parfe
           # A type parameter is a subtype of what its upper bound is, and of a union with the parameter
           bound = @bounds[sub.name]
           (bound ? subtype_within?(sub.ownership == :view ? ::Parfe::TypeChecker::Types.viewed(bound) : bound, sup, depth - 1) : false) || subtype_of_members?(sub, sup, depth - 1)
+        when ::Parfe::TypeChecker::Types::ClassInstance
+          # An object of a module is of the type that the module says by `self :: T`
+          mixing = mixer(sub)
+          subtype_of_members?(sub, sup, depth - 1) || (mixing ? subtype_within?(mixing, sup, depth - 1) : false)
         else
           subtype_of_members?(sub, sup, depth - 1)
         end

@@ -134,6 +134,7 @@ module Parfe
     # The members that the users of a class read, which are in its specification
 
 
+
     # The methods that `attr_reader` and `attr_accessor` define are declared
 
 

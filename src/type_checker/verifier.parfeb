@@ -335,7 +335,11 @@ module Parfe
             instance_of(@subtyping.literal_class(member).name, value)
           end
         when Types::ClassInstance
-          SMT.conjunction([instance_of(member.name, value), data_invariants_fact(member, value, quantified)])
+          let mixer = @subtyping.mixer(member)
+          SMT.conjunction([
+            instance_of(member.name, value), data_invariants_fact(member, value, quantified),
+            mixer ? type_fact(value, mixer, quantified) : SMT.truth
+          ])
         when Types::Refinement
           let fact = refinement_fact(member, value)
           let written = fact && (quantified || !(SMT.quantified?(fact) || SMT.summed?(fact))) ? fact : SMT.truth
@@ -520,8 +524,8 @@ module Parfe
 
       # --- Fields
 
-      # The field of an instance variable of the class
-      # The field of an instance variable of the objects of the class, which the class or a superclass declares
+      # The field of an instance variable of the objects of the class, which the class or a superclass declares, or, of a
+      # module that says `self :: T`, the class `T`
       def instance_family(path :: view Array⟨Symbol⟩, name :: Symbol) → frozen String | nil
         var owner = path :: view Array⟨Symbol⟩ | nil
         var definition = @definitions.class_definition(path)
@@ -530,7 +534,7 @@ module Parfe
         while definition && variable.nil? && steps > 0
           decreases steps
           steps -= 1
-          let superclass = definition.superclass
+          let superclass = definition.source
           owner = superclass ? superclass.name : nil
           definition = owner ? @definitions.class_definition(owner) : nil
           variable = definition ? definition.instance_variables[name] : nil
@@ -731,7 +735,9 @@ module Parfe
             return new Accessor(family: family, type: value_type)
           end
         end
-        nil
+        # An object of a module has the fields of the class that the module says by `self :: T`
+        let mixer = @subtyping.mixer(receiver_type)
+        mixer ? accessor_of(mixer, name, modelled, depth - 1) : nil
       end
 
       # The condition that an `Array` or a `String` has an element at the index, which counts from the first or, when
@@ -1169,7 +1175,11 @@ module Parfe
             # A name that is not a variable is a model or a reader of `self`, as `size` in the contracts of `Array`
             let reader = variable.nil? && receiver ? own_accessor(receiver.type, node.name) : nil
             let defined = variable.nil? && receiver && reader.nil? ? defined_method(receiver.type, node.name) : nil
-            if receiver && reader
+            # `self` of a module that says `self :: A | B` has what each of the two has
+            let common = variable.nil? && receiver && reader.nil? && defined.nil? ? own_common(receiver, node, scope) : nil
+            if common
+              common
+            elsif receiver && reader
               if reader.model
                 @ghost_reads += 1
               end
@@ -1436,7 +1446,7 @@ module Parfe
       # The model that each class of a union has, of the object in the state, or nil where one does not have it
       private def common_model(subject :: Types::ty, name :: Symbol, locals :: Locals, object :: SMT::term) → Bound?
         modifies self
-        let all = plain_members(subject)
+        let all = having(subject, name)
         let classes = all.filter_map { |member| member.is_a?(Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
@@ -1450,6 +1460,38 @@ module Parfe
           found << new Bound(term: read.read(locals, object), type: read.type)
         end
         chosen(classes, found.freeze, object)
+      end
+
+      # What the name alone reads of `self` where its class is one of some: the model or the reader that each has
+      private def own_common(receiver :: Bound, node :: AST::Spec::Variable, scope :: SpecScope) → Bound?
+        modifies self
+        let read = common_model(receiver.type, node.name, scope.state, receiver.term)
+        if read
+          @ghost_reads += 1
+        end
+        read || common_read(receiver.type, node.name, scope.state, receiver.term, node.location)
+      end
+
+      # The members of the type, where a module that does not have the name, and says the type of its objects by
+      # `self :: T`, is the members of `T`
+      private def having(subject :: Types::ty, name :: Symbol, depth = DEPTH :: Integer) → fresh Array⟨Types::ty⟩
+        decreases depth
+        let found = plain_members(subject)
+        if depth <= 0
+          return found
+        end
+        found.flat_map do |member|
+          let mixer = member.is_a?(Types::ClassInstance) && !names?(member, name) ? @subtyping.mixer(member) : nil
+          mixer ? having(mixer, name, depth - 1) : ([member] :: frozen Array⟨Types::ty⟩).dup
+        end
+      end
+
+      # Whether the class or one of its ancestors has a method or a model of the name
+      private def names?(subject :: Types::ClassInstance, name :: Symbol) → bool
+        @subtyping.ancestors(subject).any? do |ancestor|
+          let definition = @definitions.class_definition(ancestor.name)
+          definition ? definition.methods.key?(name) || definition.models.key?(name) : false
+        end
       end
 
       # The value that is of the class of the object, of those of the classes
@@ -1471,7 +1513,7 @@ module Parfe
       # `location` in a specification.
       def common_read(subject :: Types::ty, name :: Symbol, locals :: Locals, object :: SMT::term, location :: Location) → Bound?
         modifies self
-        let all = plain_members(subject)
+        let all = having(subject, name)
         let classes = all.filter_map { |member| member.is_a?(Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
@@ -2905,7 +2947,7 @@ module Parfe
 
       # Whether the values of the type are values of `data`, or nil
       private def data_values?(subject :: Types::ty) → bool
-        let found = members(subject).reject { |member| member.is_a?(Types::Nil) }
+        let found = @subtyping.opened(subject).reject { |member| member.is_a?(Types::Nil) }
         !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && data_path?(member.name) }
       end
 
@@ -2955,15 +2997,30 @@ module Parfe
           if ranked_array?(array)
             facts << SMT.implication(SMT.conjunction(within), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [array])]))
           end
-          let application = array.is_a?(SMT::Apply) && array.arguments.size == 1 ? array : nil
-          let owner = application ? data_field(application) : nil
-          unless application && owner
-            next
-          end
-          let object = application.arguments.fetch(0)
-          facts << SMT.implication(SMT.conjunction([instance_of(owner, object)] + within), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [object])]))
+          array_facts(array, element, within, facts)
         end
         facts.dup
+      end
+
+      # That the element of the array is smaller than the value of the `data` whose field the array is, with what
+      # holds where it is an element. A field that each class of a union has is `ite` of those of the classes.
+      private def array_facts(array :: SMT::term, element :: SMT::Apply, holding :: frozen Array⟨SMT::term⟩, facts :: Array⟨SMT::term⟩) → void
+        modifies facts
+        decreases array
+        unless array.is_a?(SMT::Apply)
+          return
+        end
+        let parts = array.arguments
+        if array.function == "ite" && parts.size == 3
+          array_facts(parts.fetch(1), element, holding + [parts.fetch(0)], facts)
+          array_facts(parts.fetch(2), element, holding + [SMT.negation(parts.fetch(0))], facts)
+          return
+        end
+        let owner = parts.size == 1 ? data_field(array) : nil
+        if owner
+          let object = parts.fetch(0)
+          facts << SMT.implication(SMT.conjunction(holding + [instance_of(owner, object)]), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [object])]))
+        end
       end
 
       # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
@@ -3012,7 +3069,7 @@ module Parfe
 
       # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
       private def ranked_values?(subject :: Types::ty) → bool
-        let found = members(subject).reject { |member| member.is_a?(Types::Nil) }
+        let found = @subtyping.opened(subject).reject { |member| member.is_a?(Types::Nil) }
         !found.empty? && found.all? do |member|
           member.is_a?(Types::ClassInstance) &&
             (data_path?(member.name) || (member.name == [:Array] && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))))
@@ -4254,7 +4311,8 @@ module Parfe
             return node && node.formula && node.body ? new Defined(method: method, ancestor: ancestor, definition: definition) : nil
           end
         end
-        nil
+        let mixer = @subtyping.mixer(receiver_type)
+        mixer ? defined_method(mixer, name, depth - 1) : nil
       end
 
       # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
@@ -6260,9 +6318,9 @@ module Parfe
         end
       end
 
-      # Which classes the constants are, and how the classes of the values are related
-      # The classes of the constants, and what the modules say: which constants are of them, and that an object of a
-      # class or a module that has a module is of the module. The intervals say the rest about the classes.
+      # The classes of the constants, and what the modules say: which constants are of them, that an object of a class or
+      # a module that has a module is of the module, and that a value of a `data` that does not have it, which no class
+      # inherits, is not (`Definitions#apart?`). The intervals say the rest about the classes.
       private def class_facts(paths :: view Array⟨frozen Array⟨Symbol⟩⟩, constants :: view Array⟨frozen String⟩, terms :: view Array⟨SMT::term⟩, intervals :: view Hash⟨frozen String, [Integer, Integer]⟩) → fresh Array⟨SMT::term⟩
         modifies self
         let facts = new Array⟨SMT::term⟩()
@@ -6290,6 +6348,8 @@ module Parfe
           paths.dup.freeze.each do |sub|
             if sub != path && ancestor?(sub, path)
               terms.each { |value| facts << SMT.implication(instance_of(sub, value), instance_of(path, value)) }
+            elsif @definitions.apart?(sub, path)
+              terms.each { |value| facts << SMT.implication(instance_of(sub, value), SMT.negation(instance_of(path, value))) }
             end
           end
         end

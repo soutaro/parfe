@@ -335,7 +335,11 @@ module Parfe
             instance_of(@subtyping.literal_class(member).name, value)
           end
         when ::Parfe::TypeChecker::Types::ClassInstance
-          ::Parfe::TypeChecker::SMT.conjunction([instance_of(member.name, value), data_invariants_fact(member, value, quantified)].freeze)
+          mixer = @subtyping.mixer(member)
+          ::Parfe::TypeChecker::SMT.conjunction([
+            instance_of(member.name, value), data_invariants_fact(member, value, quantified),
+            mixer ? type_fact(value, mixer, quantified) : ::Parfe::TypeChecker::SMT.truth
+          ].freeze)
         when ::Parfe::TypeChecker::Types::Refinement
           fact = refinement_fact(member, value)
           written = fact && (quantified || !(::Parfe::TypeChecker::SMT.quantified?(fact) || ::Parfe::TypeChecker::SMT.summed?(fact))) ? fact : ::Parfe::TypeChecker::SMT.truth
@@ -520,8 +524,8 @@ module Parfe
 
       # --- Fields
 
-      # The field of an instance variable of the class
-      # The field of an instance variable of the objects of the class, which the class or a superclass declares
+      # The field of an instance variable of the objects of the class, which the class or a superclass declares, or, of a
+      # module that says `self :: T`, the class `T`
       def instance_family(path, name)
         owner = path
         definition = @definitions.class_definition(path)
@@ -530,7 +534,7 @@ module Parfe
         while definition && variable.nil? && steps > 0
 
           steps -= 1
-          superclass = definition.superclass
+          superclass = definition.source
           owner = superclass ? superclass.name : nil
           definition = owner ? @definitions.class_definition(owner) : nil
           variable = definition ? definition.instance_variables[name] : nil
@@ -731,7 +735,9 @@ module Parfe
             return ::Parfe::TypeChecker::Accessor.new(family: family, type: value_type)
           end
         end
-        nil
+        # An object of a module has the fields of the class that the module says by `self :: T`
+        mixer = @subtyping.mixer(receiver_type)
+        mixer ? accessor_of(mixer, name, modelled, depth - 1) : nil
       end
 
       # The condition that an `Array` or a `String` has an element at the index, which counts from the first or, when
@@ -1169,7 +1175,11 @@ module Parfe
             # A name that is not a variable is a model or a reader of `self`, as `size` in the contracts of `Array`
             reader = variable.nil? && receiver ? own_accessor(receiver.type, node.name) : nil
             defined = variable.nil? && receiver && reader.nil? ? defined_method(receiver.type, node.name) : nil
-            if receiver && reader
+            # `self` of a module that says `self :: A | B` has what each of the two has
+            common = variable.nil? && receiver && reader.nil? && defined.nil? ? own_common(receiver, node, scope) : nil
+            if common
+              common
+            elsif receiver && reader
               if reader.model
                 @ghost_reads += 1
               end
@@ -1436,7 +1446,7 @@ module Parfe
       # The model that each class of a union has, of the object in the state, or nil where one does not have it
       private def common_model(subject, name, locals, object)
 
-        all = plain_members(subject)
+        all = having(subject, name)
         classes = all.filter_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
@@ -1450,6 +1460,38 @@ module Parfe
           found << ::Parfe::TypeChecker::Bound.new(term: read.read(locals, object), type: read.type)
         end
         chosen(classes, found.freeze, object)
+      end
+
+      # What the name alone reads of `self` where its class is one of some: the model or the reader that each has
+      private def own_common(receiver, node, scope)
+
+        read = common_model(receiver.type, node.name, scope.state, receiver.term)
+        if read
+          @ghost_reads += 1
+        end
+        read || common_read(receiver.type, node.name, scope.state, receiver.term, node.location)
+      end
+
+      # The members of the type, where a module that does not have the name, and says the type of its objects by
+      # `self :: T`, is the members of `T`
+      private def having(subject, name, depth = ::Parfe::TypeChecker::Verifier::DEPTH)
+
+        found = plain_members(subject)
+        if depth <= 0
+          return found
+        end
+        found.flat_map do |member|
+          mixer = member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && !names?(member, name) ? @subtyping.mixer(member) : nil
+          mixer ? having(mixer, name, depth - 1) : ([member].freeze).dup
+        end
+      end
+
+      # Whether the class or one of its ancestors has a method or a model of the name
+      private def names?(subject, name)
+        @subtyping.ancestors(subject).any? do |ancestor|
+          definition = @definitions.class_definition(ancestor.name)
+          definition ? definition.methods.key?(name) || definition.models.key?(name) : false
+        end
       end
 
       # The value that is of the class of the object, of those of the classes
@@ -1471,7 +1513,7 @@ module Parfe
       # `location` in a specification.
       def common_read(subject, name, locals, object, location)
 
-        all = plain_members(subject)
+        all = having(subject, name)
         classes = all.filter_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member : nil }.freeze
         unless classes.size > 1 && classes.size == all.size
           return nil
@@ -2905,7 +2947,7 @@ module Parfe
 
       # Whether the values of the type are values of `data`, or nil
       private def data_values?(subject)
-        found = members(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
+        found = @subtyping.opened(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
         !found.empty? && found.all? { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && data_path?(member.name) }
       end
 
@@ -2955,15 +2997,30 @@ module Parfe
           if ranked_array?(array)
             facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction(within), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [array].freeze)].freeze))
           end
-          application = array.is_a?(::Parfe::TypeChecker::SMT::Apply) && array.arguments.size == 1 ? array : nil
-          owner = application ? data_field(application) : nil
-          unless application && owner
-            next
-          end
-          object = application.arguments.fetch(0)
-          facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction([instance_of(owner, object)].freeze + within), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
+          array_facts(array, element, within, facts)
         end
         facts.dup
+      end
+
+      # That the element of the array is smaller than the value of the `data` whose field the array is, with what
+      # holds where it is an element. A field that each class of a union has is `ite` of those of the classes.
+      private def array_facts(array, element, holding, facts); holding.freeze
+
+
+        unless array.is_a?(::Parfe::TypeChecker::SMT::Apply)
+          return
+        end
+        parts = array.arguments
+        if array.function == "ite".freeze && parts.size == 3
+          array_facts(parts.fetch(1), element, holding + [parts.fetch(0)].freeze, facts)
+          array_facts(parts.fetch(2), element, holding + [::Parfe::TypeChecker::SMT.negation(parts.fetch(0))].freeze, facts)
+          return
+        end
+        owner = parts.size == 1 ? data_field(array) : nil
+        if owner
+          object = parts.fetch(0)
+          facts << ::Parfe::TypeChecker::SMT.implication(::Parfe::TypeChecker::SMT.conjunction(holding + [instance_of(owner, object)].freeze), ::Parfe::TypeChecker::SMT.apply("<".freeze, [::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [element].freeze), ::Parfe::TypeChecker::SMT.apply("rank.of".freeze, [object].freeze)].freeze))
+        end
       end
 
       # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
@@ -3012,7 +3069,7 @@ module Parfe
 
       # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
       private def ranked_values?(subject)
-        found = members(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
+        found = @subtyping.opened(subject).reject { |member| member.is_a?(::Parfe::TypeChecker::Types::Nil) }
         !found.empty? && found.all? do |member|
           member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) &&
             (data_path?(member.name) || (member.name == [:Array].freeze && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))))
@@ -4254,7 +4311,8 @@ module Parfe
             return node && node.formula && node.body ? ::Parfe::TypeChecker::Defined.new(method: method, ancestor: ancestor, definition: definition) : nil
           end
         end
-        nil
+        mixer = @subtyping.mixer(receiver_type)
+        mixer ? defined_method(mixer, name, depth - 1) : nil
       end
 
       # `result = t` of a method whose formula is `t`, and `result ⇔ φ` of one of `bool`: what its contract says of
@@ -6260,9 +6318,9 @@ module Parfe
         end
       end
 
-      # Which classes the constants are, and how the classes of the values are related
-      # The classes of the constants, and what the modules say: which constants are of them, and that an object of a
-      # class or a module that has a module is of the module. The intervals say the rest about the classes.
+      # The classes of the constants, and what the modules say: which constants are of them, that an object of a class or
+      # a module that has a module is of the module, and that a value of a `data` that does not have it, which no class
+      # inherits, is not (`Definitions#apart?`). The intervals say the rest about the classes.
       private def class_facts(paths, constants, terms, intervals)
 
         facts = ::Array.new()
@@ -6290,6 +6348,8 @@ module Parfe
           paths.dup.freeze.each do |sub|
             if sub != path && ancestor?(sub, path)
               terms.each { |value| facts << ::Parfe::TypeChecker::SMT.implication(instance_of(sub, value), instance_of(path, value)) }
+            elsif @definitions.apart?(sub, path)
+              terms.each { |value| facts << ::Parfe::TypeChecker::SMT.implication(instance_of(sub, value), ::Parfe::TypeChecker::SMT.negation(instance_of(path, value))) }
             end
           end
         end

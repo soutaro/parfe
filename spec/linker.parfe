@@ -132,7 +132,8 @@ module Parfe
       (node is AST::ClassNode ⇒ node.superclass = nil ∧ node.type_parameters.size = 0) ∧ (node is AST::ModuleNode ⇒ node.type_parameters.size = 0)
 
     # The members that the users of a class read, which are in its specification
-    measure shown(node :: AST::node) → bool ≜ node is AST::MixNode ∨ node is AST::ImplementsNode ∨ node is AST::ModelNode
+    measure shown(node :: AST::node) → bool ≜
+      node is AST::MixNode ∨ node is AST::ImplementsNode ∨ node is AST::SelfTypeNode ∨ node is AST::ModelNode
 
     # The methods that `attr_reader` and `attr_accessor` define are declared
     measure reads_declared(node :: AST::CallNode, namespace :: seq⟨Symbol⟩, declared :: map⟨seq⟨Symbol⟩, AST::node⟩) → bool ≜

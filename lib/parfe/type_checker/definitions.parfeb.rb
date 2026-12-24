@@ -177,8 +177,10 @@ module Parfe
     # A class, a module, a data, or an interface, collected from its declarations, which make a new value with what
     # each of them adds. A class with a `redefine` method `redefines`, and is not a subtype of its superclass, and a data
     # with `private new` has `private_new`, and is created only in its own methods. `fields` are those of a data, in
-    # the order of its declaration.
-    ::Parfe::TypeChecker::ClassDefinition = ::Data.define(:name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods, :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields); class ::Parfe::TypeChecker::ClassDefinition; def initialize(name:, kind:, type_parameters: [].freeze, superclass: nil, mixins: [].freeze, implements: [].freeze, methods: {}.freeze, singleton_methods: {}.freeze, instance_variables: {}.freeze, redefines: false, private_new: false, invariants: [].freeze, constraints: [].freeze, models: {}.freeze, fields: [].freeze) = super(name: name.freeze, kind: kind, type_parameters: type_parameters.freeze, superclass: superclass, mixins: mixins.freeze, implements: implements.freeze, methods: methods.freeze, singleton_methods: singleton_methods.freeze, instance_variables: instance_variables.freeze, redefines: redefines, private_new: private_new, invariants: invariants.freeze, constraints: constraints.freeze, models: models.freeze, fields: fields.freeze)
+    # the order of its declaration. `mixer` is the type of the objects that mix a module in, `self :: T` of its body, as
+    # `Definitions#check_self_types` leaves it: it has no alias, no `nil`, and no module whose `mixer` has the module.
+    ::Parfe::TypeChecker::ClassDefinition = ::Data.define(:name, :kind, :type_parameters, :superclass, :mixins, :implements, :methods, :singleton_methods, :instance_variables, :redefines, :private_new, :invariants, :constraints, :models, :fields, :mixer); class ::Parfe::TypeChecker::ClassDefinition; def initialize(name:, kind:, type_parameters: [].freeze, superclass: nil, mixins: [].freeze, implements: [].freeze, methods: {}.freeze, singleton_methods: {}.freeze, instance_variables: {}.freeze, redefines: false, private_new: false, invariants: [].freeze, constraints: [].freeze, models: {}.freeze, fields: [].freeze, mixer: nil) = super(name: name.freeze, kind: kind, type_parameters: type_parameters.freeze, superclass: superclass, mixins: mixins.freeze, implements: implements.freeze, methods: methods.freeze, singleton_methods: singleton_methods.freeze, instance_variables: instance_variables.freeze, redefines: redefines, private_new: private_new, invariants: invariants.freeze, constraints: constraints.freeze, models: models.freeze, fields: fields.freeze, mixer: mixer)
+
 
 
 
@@ -225,6 +227,13 @@ module Parfe
       # The instance type with its own type parameters
       def self_type
         ::Parfe::TypeChecker::Types::ClassInstance.new(name: name, arguments: type_parameters.map { |parameter| ::Parfe::TypeChecker::Types::Variable.new(name: parameter.name) })
+      end
+
+      # The class or the module whose instance variables and models the objects have too: the superclass of a class, and
+      # `T` of a module that says `self :: T`, where `T` is one
+      def source
+        mixing = mixer
+        superclass || (mixing.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? mixing : nil)
       end
 
       # The class as it is declared, with its methods without their bodies
@@ -314,6 +323,7 @@ module Parfe
 
 
 
+
       # How deep the types of the aliases and the ancestors of the classes are read
       DEPTH = 1000
 
@@ -333,6 +343,7 @@ module Parfe
         definitions.resolve_aliases
         programs.each { |program| definitions.define(program.statements, definitions.top_scopes) }
         definitions.check_differences
+        definitions.check_self_types
         definitions
       end
 
@@ -354,6 +365,8 @@ module Parfe
         @diagnostics = ::Parfe::Shared::Log.new()
         # The differences of the declarations with their locations, which are checked once the classes are known
         @differences = ::Parfe::Shared::Log.new()
+        # The modules with `self :: T`, with the locations of the types, which are checked once the classes are known
+        @self_types = ::Parfe::Shared::Log.new()
         @supertype_names = tables.supertype_names
         @subtype_names = tables.subtype_names
         @memos = tables.memos
@@ -493,8 +506,8 @@ module Parfe
 
       # All that the definitions have of the declarations, for a digest of them: not the links, which the definitions
       # of the declarations only do not have, and not what is found when they are read, as the errors, the types of the
-      # aliases, which are of the declarations, the ancestors of the classes that the differences read, and the memos of
-      # the checks
+      # aliases, which are of the declarations, the modules whose `self ::` is checked, as their classes have the types,
+      # the ancestors of the classes that the differences read, and the memos of the checks
       def contents
         [@environment, @classes, @aliases, @measures, @lemmas, @constants, @private_types, @self_givers].freeze
       end
@@ -921,6 +934,15 @@ module Parfe
             else
               error("only a module can be mixed: `#{mixed}`", statement.type.location)
             end
+          when ::Parfe::AST::SelfTypeNode
+            definition = @classes.fetch(name)
+            # The checker reports one that is not in a module
+            if definition.kind == :module && definition.mixer
+              error("`self ::` is already written of `#{name.join("::".freeze)}`", statement.location)
+            elsif definition.kind == :module
+              @classes[name] = definition.with(mixer: resolve(statement.type, context))
+              @self_types << [name, statement.type.location].freeze
+            end
           when ::Parfe::AST::ImplementsNode
             implemented = resolve(statement.type, context)
             if implemented.is_a?(::Parfe::TypeChecker::Types::Interface)
@@ -974,6 +996,54 @@ module Parfe
         @differences.truncate(0).each { |difference, location| check_difference(difference, location) }
       end
 
+      # The types of the objects that mix the modules in, which read the aliases and the differences, are checked once
+      # the classes are known: they are classes, modules, and interfaces, and none is of the module itself. A module
+      # whose type is an error has none.
+      def check_self_types
+        declared = @self_types.truncate(0)
+        declared.each do |name, location|
+          definition = @classes.fetch(name)
+          mixer = definition.mixer
+          found = mixer ? members(mixer).freeze : ([].freeze)
+          other = found.find do |member|
+            !(member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.ownership.nil?) && !member.is_a?(::Parfe::TypeChecker::Types::Interface) && !member.is_a?(::Parfe::TypeChecker::Types::Invalid)
+          end
+          if other
+            error("`self ::` takes the classes, the modules, and the interfaces of the objects that mix the module in, not `#{other}`", location)
+          end
+          read = !other && found.none? { |member| member.is_a?(::Parfe::TypeChecker::Types::Invalid) }
+          @classes[name] = definition.with(mixer: read ? ::Parfe::TypeChecker::Types.union(found) : nil)
+        end
+        circular = declared.select { |name, _location| mixes_itself?(name) }
+        circular.each do |name, location|
+          error("the objects that mix `#{name.join("::".freeze)}` in are of `#{name.join("::".freeze)}` itself", location)
+          @classes[name] = @classes.fetch(name).with(mixer: nil)
+        end
+      end
+
+      # Whether the module is one of the modules of the type of its `self ::`, through theirs too
+      private def mixes_itself?(name); name.freeze
+        reached = [name].freeze
+        seen = ::Array.new()
+        # Each round but the last reaches another module
+        rounds = @classes.size
+        while !reached.empty? && rounds > 0
+
+          rounds -= 1
+          nexts = reached.flat_map do |path|
+            definition = @classes[path]
+            mixer = definition ? definition.mixer : nil
+            mixer ? members(mixer).filter_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member.name : nil } : ::Array.new()
+          end
+          if nexts.include?(name)
+            return true
+          end
+          reached = nexts.uniq.reject { |path| seen.include?(path) }.freeze
+          seen.concat(reached)
+        end
+        false
+      end
+
       private def check_difference(difference, location)
         message = difference(difference, [difference].freeze, ::Parfe::TypeChecker::Definitions::DEPTH).message
         if message
@@ -985,6 +1055,22 @@ module Parfe
       # class with a `redefine` method is not a subtype of its superclass, but it is an `Object`
       def supertype_names(name)
         @supertype_names[name] || collect_supertype_names(name, ::Parfe::TypeChecker::Definitions::DEPTH)
+      end
+
+      # Whether no value of the `data` is of the module: no class inherits a `data`, so its values are of the modules that it
+      # has. It is not said of a module that no class mixes in yet, which has no objects at all: its methods would be
+      # proved whatever they do.
+      def apart?(data_name, module_name)
+        data_definition = @classes[data_name]
+        module_definition = @classes[module_name]
+        unless data_definition && module_definition && data_definition.kind == :data && module_definition.kind == :module
+          return false
+        end
+        below = @subtype_names[module_name] || ([].freeze)
+        !below.include?(data_name) && below.any? do |name|
+          definition = @classes[name]
+          definition ? definition.kind == :class || definition.kind == :data : false
+        end
       end
 
       # A class that inherits itself, which is an error of its declaration, has the names that are found as deep as
@@ -1287,7 +1373,7 @@ module Parfe
           if declared_model
             return declared_model.variable
           end
-          superclass = definition.superclass
+          superclass = definition.source
           definition = superclass ? @classes[superclass.name] : nil
           depth -= 1
         end
