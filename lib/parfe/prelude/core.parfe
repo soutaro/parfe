@@ -281,6 +281,9 @@ extern
     pure def -@ → frozen String
       ensures result->text = text
       ensures result->coding = coding
+    def clear → self
+      ensures size′ = 0
+      ensures text′ = ""
     pure def size → Integer
       ensures result ≥ 0
       ensures result = text.size
@@ -328,6 +331,8 @@ extern
     def chomp!(suffix = "\n" :: view String) → String?
       ensures size′ ≤ size
     pure def chars → fresh Array⟨String⟩
+      ensures result.size = size
+      ensures ∀ i ∈ 0...result.size. result->elements[i]->text = text[i]
     # The lines of the string, each with its end, which have its characters: none of an empty string
     pure def lines → fresh Array⟨String⟩
       ensures result.size = 0 ⇔ size = 0
@@ -336,6 +341,7 @@ extern
     pure def start_with?(*prefixes :: Array⟨view String⟩) → bool
     pure def end_with?(*suffixes :: Array⟨view String⟩) → bool
     pure def include?(substring :: view String) → bool
+      ensures substring->text.size = text.size ⇒ (result ⇔ text = substring->text)
     pure def index(substring :: view String | Regexp, offset = 0 :: Integer) → Integer?
     # The text before the last match of the separator, the match, and the text after it, or two empty strings and the
     # string where it does not match

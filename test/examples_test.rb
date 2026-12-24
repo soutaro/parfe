@@ -178,6 +178,41 @@ class ExamplesTest < Minitest::Test
 
   LEADS = "the loop invariant `leads(bytes->elements, i, choice, length - 1)` does not hold at the end of the loop"
 
+  # The changes of the bodies that write a table, of those of `src/csv.parfeb` that the README of `examples/csv` lists: a
+  # change of `decode` takes Z3 to its limits
+  CSV_CHANGES = [
+    Change.new(
+      name: "quoted writes a quote once",
+      from: "      out << \"\\\"\" if found == :quote\n",
+      to: "",
+      error: "the loop invariant `out->text = doubled(cell->text.first(i))` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "quoted writes nothing of an empty field",
+      from: "if bare && !cell.empty?",
+      to: "if bare",
+      error: "the postcondition `result->text = field(cell->text)` of `quoted` does not hold"
+    ),
+    Change.new(
+      name: "mark takes a carriage return for another character",
+      from: "    return :return if same?(c, \"\\r\")\n",
+      to: "",
+      error: "the postcondition `result = :return ⇔ c->text = \"\\r\"` of `mark` does not hold"
+    ),
+    Change.new(
+      name: "line writes a comma before the first field too",
+      from: "out << \",\" if i > 0",
+      to: "out << \",\"",
+      error: "the loop invariant `out->text = fields(texts(row->elements.first(i)))` does not hold at the end of the loop"
+    ),
+    Change.new(
+      name: "encode leaves out the last newline",
+      from: "out << \"\\n\"",
+      to: "out << \"\\n\" if i < rows.size - 1",
+      error: "the loop invariant `out->text = written(table(rows->elements.first(i)))` does not hold at the end of the loop"
+    )
+  ]
+
   # The changes of `src/lz77.parfeb` that the README of `examples/lz77` lists
   LZ77_CHANGES = [
     Change.new(
@@ -667,6 +702,25 @@ class ExamplesTest < Minitest::Test
   def test_lz77_rejects_the_changes_of_the_bodies
     errors = errors_of_changed_example("lz77", "src/lz77.parfeb", LZ77_CHANGES)
     assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_csv
+    assert_equal(<<~OUTPUT, run_example("csv"))
+      not a table: the quotes of a field are not closed
+      name,memo
+      "pen, red","a ""fine"" one"
+      "two
+      lines",""
+      ""
+
+      [["name", "memo"], ["pen, red", "a \\"fine\\" one"], ["two\\nlines", ""], [""], []]
+    OUTPUT
+  end
+
+  # The specification of the tables rejects the bodies that write another text
+  def test_csv_rejects_the_changes_of_the_bodies
+    errors = errors_of_changed_example("csv", "src/csv.parfeb", CSV_CHANGES)
+    assert_equal(CSV_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   def test_topological_sort

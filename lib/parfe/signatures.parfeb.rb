@@ -5,10 +5,10 @@ module Parfe
   #
   # RBS has the classes, the modules, the interfaces, the type aliases, the constants, and the types of the methods.
   # What only the proofs read is left out: the contracts, the formulas, the models, the invariants, the measures, and the
-  # lemmas, with `raises`, `own`, `view`, `fresh`, `unique`, and `frozen`, and the type aliases of the types of the
-  # specifications, as `seq⟨T⟩`. So are `extern`, whose classes have RBS of their own, and `implements`, as an interface of
-  # RBS is of any class with its methods. A type that RBS does not have is a wider one: `{ n :: Integer where n > 0 }`
-  # is `Integer`, and `unknown`, whose values are narrowed before they are used, is `top`.
+  # lemmas, with `raises`, `own`, `view`, `fresh`, `unique`, and `frozen`, and the type aliases and the `data` of the types
+  # of the specifications, as `seq⟨T⟩`. So are `extern`, whose classes have RBS of their own, and `implements`, as an
+  # interface of RBS is of any class with its methods. A type that RBS does not have is a wider one: `{ n :: Integer
+  # where n > 0 }` is `Integer`, and `unknown`, whose values are narrowed before they are used, is `top`.
   class Signatures
 
 
@@ -245,6 +245,9 @@ module Parfe
 
       inner = inner_context(node.name, context)
       fields = node.fields.map { |field| ::Parfe::TypeChecker::Types::RecordField.new(name: field.name, type: @definitions.resolve(field.type, inner)) }
+      if fields.any? { |field| specification?(field.type) }
+        return nil
+      end
       items = ::Array.new()
       index = 0
       while index < node.fields.size
@@ -293,7 +296,7 @@ module Parfe
       variables = node.type_parameters.map { |parameter| parameter.name }.freeze
       inner = context.with(variables: variables)
       ty = @definitions.resolve(node.type, inner)
-      if specification?(ty, ::Parfe::Signatures::DEPTH)
+      if specification?(ty)
         return nil
       end
       if !node.name.to_s.match?(::Parfe::Signatures::ALIAS_NAME) || ::Parfe::Signatures::KEYWORDS.include?(node.name)
@@ -561,21 +564,37 @@ module Parfe
       end
     end
 
-    # Whether the type has a type of the specifications in it, as `seq⟨T⟩`, itself or through its aliases
-    private def specification?(ty, depth)
+    # Whether the type has a type of the specifications in it, as `seq⟨T⟩`, itself, through its aliases, or in a field
+    # of a `data`, whose values only the contracts write then
+    private def specification?(ty)
+      specified?(ty, ::Hash.new(), ::Parfe::Signatures::DEPTH)
+    end
+
+    # The same, without the types whose names are `read`, which it adds those that it reads to
+    private def specified?(ty, read, depth)
+
 
       if depth <= 0
         return false
       end
-      ::Parfe::TypeChecker::Types.names(ty).any? do |name|
-        definition = @definitions.alias_definition(name)
-        if definition
-          context = ::Parfe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: definition.type_parameters)
-          specification?(@definitions.resolve(definition.node.type, context), depth - 1)
+      found = false
+      ::Parfe::TypeChecker::Types.names(ty).freeze.each do |name|
+        if read.key?(name)
+          next
+        end
+        read[name] = true
+        aliased = @definitions.alias_definition(name)
+        definition = @definitions.class_definition(name)
+        if aliased
+          context = ::Parfe::TypeChecker::TypeContext.new(scopes: aliased.scopes, variables: aliased.type_parameters)
+          found ||= specified?(@definitions.resolve(aliased.node.type, context), read, depth - 1)
+        elsif definition && definition.kind == :data
+          definition.fields.each { |field| found ||= specified?(field.type, read, depth - 1) }
         else
-          name.size == 1 && ::Parfe::Parser::SPEC_TYPES.include?(name.fetch(0).to_s)
+          found ||= name.size == 1 && ::Parfe::Parser::SPEC_TYPES.include?(name.fetch(0).to_s)
         end
       end
+      found
     end
 
     # --- Names

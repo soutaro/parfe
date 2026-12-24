@@ -1366,7 +1366,7 @@ module Parfe
           return map_call(node, object, entries, scope, labels)
         end
         if text?(object.type)
-          return text_call(node, object)
+          return text_call(node, object, scope, labels)
         end
         if node.name == :to_s && node.arguments.empty? && @subtyping.subtype?(object.type, new Types::ClassInstance(name: [:Integer], arguments: []))
           @ghost_reads += 1
@@ -1829,7 +1829,7 @@ module Parfe
             return nil
           end
           let term = SMT.apply("seq.nth", [sequence, position])
-          @elements[term.to_s] = elements
+          element_of(term, elements)
           new Bound(term: term, type: elements)
         when :first, :last
           let argument = node.arguments.size == 1 ? node.arguments[0] : nil
@@ -1849,6 +1849,14 @@ module Parfe
           error("`#{node.name}` is not of a sequence, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
           nil
         end
+      end
+
+      # Keeps the type of an element `(seq.nth s i)` that a formula reads. The variables of two quantifiers can have the
+      # same name, so an element of them, as `r[0]` of `∀ r ∈ s. r[0] = 1`, can be of two types: it is of one of them.
+      private def element_of(element :: SMT::Apply, ty :: Types::ty) → void
+        let written = element.to_s
+        let known = SMT.bound?(element) ? @elements[written] : nil
+        @elements[written] = known ? Types.union([known, ty]) : ty
       end
 
       # --- Maps
@@ -2094,8 +2102,9 @@ module Parfe
 
       # --- Texts
       #
-      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, and `n.to_s`,
-      # the digits of an integer. The text of a `String` is one, `memo.text`, which is of its state.
+      # A text of the specifications, `text`, is a value that does not change: `"a"`, `s + t`, `s.size`, `s[i]`,
+      # `s.first(n)`, `s.last(n)`, and `n.to_s`, the digits of an integer. The text of a `String` is one, `memo.text`,
+      # which is of its state.
 
       # Whether the type is of the texts
       pure def text?(subject :: Types::ty) → bool
@@ -2143,21 +2152,46 @@ module Parfe
         SMT.text(SMT.apply("str.++", texts.map { |text| SMT.text_of(text) }))
       end
 
-      # `s.size`
-      private def text_call(node :: AST::Spec::Call, object :: Bound) → Bound?
+      # `t.size`, and the parts of a text, which are texts: `t[i]`, the character at `i`, or `""` where `i` is not
+      # within the size, and the first and the last characters, `t.first(n)` and `t.last(n)` of an `n` that is not
+      # negative
+      private def text_call(node :: AST::Spec::Call, object :: Bound, scope :: SpecScope, labels :: Shared::Table⟨frozen String, SMT::term⟩) → Bound?
         modifies self
         @ghost_reads += 1
-        unless node.name == :size || node.name == :length
-          error("`#{node.name}` is not of a text, which has `size`", node.name_location)
-          return nil
+        let characters = SMT.text_of(object.term)
+        let size = SMT.apply("str.len", [characters])
+        case node.name
+        when :size, :length
+          unless node.arguments.empty?
+            error("`#{node.name}` of a text takes no arguments", node.name_location)
+            return nil
+          end
+          new Bound(term: SMT.integer(size), type: new Types::ClassInstance(name: [:Integer], arguments: []))
+        when :[]
+          let index = node.arguments[0]
+          let position = index ? number(index, scope, labels) : nil
+          unless position
+            return nil
+          end
+          new Bound(term: SMT.text(SMT.apply("str.at", [characters, position])), type: text_type)
+        when :first, :last
+          let argument = node.arguments.size == 1 ? node.arguments[0] : nil
+          unless argument
+            error("`#{node.name}` of a text takes the number of the characters, as `t.#{node.name}(2)`", node.name_location)
+            return nil
+          end
+          let count = number(argument, scope, labels)
+          unless count
+            return nil
+          end
+          # The characters from where `count` of them are left, or from the first when the text has fewer
+          let rest = SMT.apply("-", [size, count])
+          let start = node.name == :first ? SMT.number(0) : SMT.condition(SMT.apply(">=", [rest, SMT.number(0)]), rest, SMT.number(0))
+          new Bound(term: SMT.text(SMT.apply("str.substr", [characters, start, count])), type: text_type)
+        else
+          error("`#{node.name}` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`", node.name_location)
+          nil
         end
-        unless node.arguments.empty?
-          error("`#{node.name}` of a text takes no arguments", node.name_location)
-          return nil
-        end
-        new Bound(
-          term: SMT.integer(SMT.apply("str.len", [SMT.text_of(object.term)])), type: new Types::ClassInstance(name: [:Integer], arguments: [])
-        )
       end
 
       # How the text of a value that is not one is written: `memo->text` of a `String`, and `n.to_s` of an integer
@@ -2374,7 +2408,7 @@ module Parfe
           let low = SMT.number(0)
           let high = SMT.apply("seq.len", [terms])
           let element = SMT.apply("seq.nth", [terms, variable])
-          @elements[element.to_s] = elements
+          element_of(element, elements)
           let bound = new Bound(term: element, type: binder_type(binder, elements, "elements", scope))
         end
         @binding += 1
@@ -2617,7 +2651,7 @@ module Parfe
         let variables = new Hash⟨Symbol, Bound⟩()
         let parameters = new Array⟨frozen String⟩()
         definition.node.parameters.each_with_index do |parameter, index|
-          let parameter_name = "?r.#{index}".freeze
+          let parameter_name = "?r.#{definition.name.join("::")}.#{index}".freeze
           parameters << parameter_name
           variables[parameter.name] = new Bound(term: SMT.named(parameter_name), type: @definitions.resolve(parameter.type, context))
         end
@@ -4743,7 +4777,7 @@ module Parfe
         var shown = wanted.map { |term| sums.replace(term) }.freeze
         (recursion.origins + described.origins + quantifiers.origins + joins.origins + sums.origins).each do |written, original|
           let element_type = @elements[original]
-          if element_type
+          if element_type && !@elements.key?(written)
             @elements[written] = element_type
           end
         end
@@ -4954,10 +4988,12 @@ module Parfe
           collect_sets(assertion, sets)
           SMT.functions(assertion, used)
         end
-        # The values shown are asked for their numbers and their characters
+        # The values shown are asked for their numbers and their characters, which can be of a sequence that no assertion
+        # reads, as the size of one in a field of a `data`
         shown.each do |term|
           collect_integers(term, integers)
           collect_texts(term, texts)
+          SMT.functions(term, used)
         end
         let numbered = !integers.empty? || used.key?("int.of")
         let sequenced = !sequences.empty? || used.key?("seq.of")
