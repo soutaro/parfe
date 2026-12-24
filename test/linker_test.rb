@@ -679,6 +679,10 @@ class LinkerTest < Minitest::Test
       ],
       check(files(implementation: implementation))
     )
+    assert_equal(
+      ["src/counted.parfeb:2:2: `self :: Object` is written in the specification of `Counted`"],
+      check({ "counted.parfe" => "module Counted\nend\n", "counted.parfeb" => "module Counted\n  self :: Object\nend\n" })
+    )
   end
 
   # The contract reads the names of the parameters, and the callers the default values
