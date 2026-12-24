@@ -371,6 +371,81 @@ class ExamplesTest < Minitest::Test
     )
   ]
 
+  USE = "        use(key)\n        assert keys.last(capacity) = keys\n"
+  USED = "the postcondition `keys′ = used(keys, key) ∧ (keys′).size = keys.size` of `use` does not hold"
+  WRITTEN = "the postcondition `keys′ = used(keys, key).last(capacity)` of `write` does not hold"
+  FETCHED = "the postcondition `keys′ = used(keys, key).last(capacity)` of `fetch` does not hold"
+
+  # The changes of `src/lru.parfeb` that the README of `examples/lru_cache` lists: those whose error is nil change what
+  # the block of `shrink` is given, which the specification does not say
+  LRU_CACHE_CHANGES = [
+    Change.new(
+      name: "initialize takes one key more",
+      from: "@capacity = capacity\n",
+      to: "@capacity = capacity + 1\n",
+      error: "the postcondition `self.capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}` of `initialize` does not hold"
+    ),
+    Change.new(
+      name: "read does not use the key",
+      from: "      use(key) if value\n",
+      to: "",
+      error: "the postcondition `keys′ = (if key ∈ values then used(keys, key) else keys)` of `read` does not hold"
+    ),
+    Change.new(name: "write does not use a key that is there", from: USE, to: "", error: WRITTEN),
+    Change.new(
+      name: "write leaves the value of a key that is there",
+      from: USE,
+      to: "#{USE}        return\n",
+      error: "the postcondition `(values′)[key] = value ∧ (values′).keys = members(keys′)` of `write` does not hold"
+    ),
+    Change.new(
+      name: "write takes a key out one write late",
+      from: "evict if @keys.size == @capacity",
+      to: "evict if @keys.size > @capacity",
+      error: WRITTEN
+    ),
+    Change.new(
+      name: "write takes a key out of a cache that is not full",
+      from: "evict if @keys.size == @capacity",
+      to: "evict",
+      error: "the precondition `keys.size > 0` of `evict` does not hold"
+    ),
+    Change.new(
+      name: "evict takes the key out that was used last",
+      from: "@keys.shift",
+      to: "@keys.pop",
+      error: "the postcondition `keys′ = keys.last(keys.size - 1)` of `evict` does not hold"
+    ),
+    Change.new(
+      name: "evict keeps the value",
+      from: "      @values.delete(key) if key\n",
+      to: "",
+      error: "the postcondition `values′ = values - {keys[0]}` of `evict` does not hold"
+    ),
+    Change.new(name: "use takes the first key out", from: "@keys.delete_at(index)", to: "@keys.delete_at(0)", error: USED),
+    Change.new(
+      name: "fetch makes the value of a key that is there",
+      from: "return found",
+      to: "return yield",
+      error: "the postcondition `key ∈ values ⇒ result = values[key]` of `fetch` does not hold"
+    ),
+    Change.new(name: "fetch does not keep the value", from: "      write(key, value)\n", to: "", error: FETCHED),
+    Change.new(
+      name: "shrink leaves one key more",
+      from: "@keys.size <= count",
+      to: "@keys.size <= count + 1",
+      error: "the postcondition `keys′ = keys.last(count)` of `shrink` does not hold"
+    ),
+    Change.new(name: "shrink gives the block nothing", from: "      yield key, value\n", to: "", error: nil),
+    Change.new(name: "shrink gives the block another value", from: "yield key, value", to: "yield key, \"\"", error: nil),
+    Change.new(
+      name: "shrink gives the block a key that is still there",
+      from: "      evict\n      yield key, value\n",
+      to: "      yield key, value\n      evict\n",
+      error: nil
+    )
+  ]
+
   # Checks the example, builds it in a temporary directory, and returns what it prints
   def run_example(name)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
@@ -396,9 +471,28 @@ class ExamplesTest < Minitest::Test
     OUTPUT
   end
 
+  # The first error of each change of the file of the example, by the name of the change. The changes are checked at the
+  # same time, and the proofs that a change leaves as they are, which are most, are read from a cache.
+  def errors_of_changed_example(name, file, changes)
+    queue = ::Queue.new(changes).close
+    ::Dir.mktmpdir do |directory|
+      cache = ::Parfe::TypeChecker::Cache.new(directory)
+      threads = ::Array.new(JOBS) do
+        ::Thread.new do
+          errors = {}
+          while (change = queue.pop)
+            errors[change.name] = first_error_of_changed_example(name, file, change, cache)
+          end
+          errors
+        end
+      end
+      threads.map(&:value).reduce(:merge)
+    end
+  end
+
   # Checks the example with the change of the file, and returns what the type checker says first of it, without the
   # place and the values that it shows, or nil of a change that has no errors
-  def first_error_of_changed_example(name, file, change)
+  def first_error_of_changed_example(name, file, change, cache)
     project = ::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))
     ::Dir.mktmpdir do |dir|
       directories = [project.spec, project.body]
@@ -411,9 +505,9 @@ class ExamplesTest < Minitest::Test
       changed = project.with(root: dir, spec: spec, body: body)
       loaded = ::Parfe::Builder.new(changed).load
       assert_equal [], loaded.diagnostics.map { |diagnostic| diagnostic.to_s }
-      diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS)
+      diagnostics = ::Parfe::TypeChecker.check(loaded.environment, loaded.programs, loaded.sources, loaded.linkage, cache: cache)
       first = diagnostics.first
-      first && first.to_s.delete_prefix("#{file}:").sub(/\A\d+:\d+: /, "").sub(/, when .*\z/m, "")
+      first && first.to_s.delete_prefix("#{file}:").sub(/\A\d+:\d+: /, "").sub(/(, when .*|: Z3 cannot decide it)\z/m, "")
     end
   end
 
@@ -444,9 +538,7 @@ class ExamplesTest < Minitest::Test
 
   # The rules of what a name means reject the bodies that resolve it otherwise
   def test_rbs_type_names_rejects_the_changes_of_the_bodies
-    errors = RBS_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.parfeb", change)]
-    end
+    errors = errors_of_changed_example("rbs_type_names", "src/rbs/type_name_resolver.parfeb", RBS_CHANGES)
     assert_equal(RBS_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
@@ -460,7 +552,7 @@ class ExamplesTest < Minitest::Test
   # The specification of LZ77 rejects the bodies that write other tokens or bytes, the fewest tokens that `parse` does
   # not write too
   def test_lz77_rejects_the_changes_of_the_bodies
-    errors = LZ77_CHANGES.to_h { |change| [change.name, first_error_of_changed_example("lz77", "src/lz77.parfeb", change)] }
+    errors = errors_of_changed_example("lz77", "src/lz77.parfeb", LZ77_CHANGES)
     assert_equal(LZ77_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
@@ -474,9 +566,7 @@ class ExamplesTest < Minitest::Test
   # The specification of the sort rejects the bodies that sort the nodes in an order where an edge goes back, or find a
   # cycle that is not one, and accepts those that take another node first
   def test_topological_sort_rejects_the_changes_of_the_bodies
-    errors = TOPOLOGICAL_SORT_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("topological_sort", "src/topological_sort.parfeb", change)]
-    end
+    errors = errors_of_changed_example("topological_sort", "src/topological_sort.parfeb", TOPOLOGICAL_SORT_CHANGES)
     assert_equal(TOPOLOGICAL_SORT_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
@@ -489,17 +579,37 @@ class ExamplesTest < Minitest::Test
 
   # The specification of the client rejects the bodies that send something else, or that do not wait for the server
   def test_meter_rejects_the_changes_of_the_bodies
-    errors = METER_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("meter", "src/meter/client.parfeb", change)]
-    end
+    errors = errors_of_changed_example("meter", "src/meter/client.parfeb", METER_CHANGES)
     assert_equal(METER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
+  end
+
+  def test_lru_cache
+    assert_equal(<<~OUTPUT, run_example("lru_cache"))
+      home, news, about
+      Home
+      about, home, contact
+      -
+      News again, News again
+      home, contact, news
+      no shop: home, contact, news
+      forgets home, Home
+      forgets contact, Contact
+      news
+      cannot store home: about
+      1
+    OUTPUT
+  end
+
+  # The specification of the cache rejects the bodies that keep other keys or other values, and accepts those that give
+  # the block of `shrink` something else
+  def test_lru_cache_rejects_the_changes_of_the_bodies
+    errors = errors_of_changed_example("lru_cache", "src/lru.parfeb", LRU_CACHE_CHANGES)
+    assert_equal(LRU_CACHE_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 
   # The specification of the account rejects the bodies that do something else
   def test_ledger_rejects_the_changes_of_the_bodies
-    errors = LEDGER_CHANGES.to_h do |change|
-      [change.name, first_error_of_changed_example("ledger", "src/ledger/account.parfeb", change)]
-    end
+    errors = errors_of_changed_example("ledger", "src/ledger/account.parfeb", LEDGER_CHANGES)
     assert_equal(LEDGER_CHANGES.to_h { |change| [change.name, change.error] }, errors)
   end
 end

@@ -1,0 +1,92 @@
+module LRU
+  # The set of the keys
+  measure members(keys :: seq⟨Symbol⟩) → set⟨Symbol⟩ ≜
+    if keys = [] then ∅ else members(keys.first(keys.size - 1)) ∪ {keys[keys.size - 1]}
+    decreases keys.size
+
+  # No key is there twice
+  measure distinct(keys :: seq⟨Symbol⟩) → bool ≜
+    if keys = []
+      then true
+      else distinct(keys.first(keys.size - 1)) ∧
+        keys[keys.size - 1] ∉ members(keys.first(keys.size - 1))
+    decreases keys.size
+
+  # The keys of `keys` without `key`, in their order
+  measure without(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜
+    if keys = []
+      then []
+      else without(keys.first(keys.size - 1), key) + (if keys[keys.size - 1] = key
+        then []
+        else [keys[keys.size - 1]])
+    decreases keys.size
+
+  # The keys after a use of `key`: it is the last, and the others keep their order
+  measure used(keys :: seq⟨Symbol⟩, key :: Symbol) → seq⟨Symbol⟩ ≜ without(keys, key) + [key]
+
+  # All the keys of the uses, in the order of the last use of each
+  measure order(uses :: seq⟨Symbol⟩) → seq⟨Symbol⟩ ≜
+    if uses = [] then [] else used(order(uses.first(uses.size - 1)), uses[uses.size - 1])
+    decreases uses.size
+
+  # The keys that a cache of `capacity` has after the uses, as the methods of `Cache` say of each use
+  measure kept(uses :: seq⟨Symbol⟩, capacity :: Integer) → seq⟨Symbol⟩ ≜
+    if uses = []
+      then []
+      else used(kept(uses.first(uses.size - 1), capacity), uses[uses.size - 1]).last(capacity)
+    decreases uses.size
+
+  # The cache has the `capacity` keys that were used last, of all that were ever used
+  lemma recently_used(uses :: seq⟨Symbol⟩, capacity :: Integer)
+    requires capacity ≥ 1
+    ensures  kept(uses, capacity) = order(uses).last(capacity)
+
+  # A cache of strings by symbols, which keeps the `capacity` keys that were used last
+  class Cache
+    model capacity :: Integer
+    model keys :: seq⟨Symbol⟩ # the key that was used last is the last
+    model values :: map⟨Symbol, frozen String⟩
+
+    invariant 1 ≤ capacity ∧ keys.size ≤ capacity
+    invariant distinct(keys) ∧ members(keys) = values.keys
+
+    def initialize(capacity :: Integer where capacity ≥ 1) → void
+      ensures self.capacity′ = capacity ∧ keys′ = [] ∧ values′ = {}
+
+    pure def size → Integer ≜ keys.size
+
+    # The keys, from the one that was used least recently
+    pure def to_a → fresh Array⟨Symbol⟩ ≜ keys
+
+    # The value of the key, or nil. A key that is found is used.
+    def read(key :: Symbol) → frozen String?
+      modifies keys
+      ensures  result = values[key] ∧ values′ = values
+      ensures  keys′ = (if key ∈ values then used(keys, key) else keys)
+
+    # Gives the key the value, and takes the key that was used least recently out of a full cache
+    def write(key :: Symbol, value :: frozen String) → void
+      modifies keys, values
+      ensures  keys′ = used(keys, key).last(capacity)
+      ensures  (values′)[key] = value ∧ (values′).keys = members(keys′)
+      ensures  ∀ k ∈ values′. k ≠ key ⇒ (values′)[k] = values[k]
+
+    # The value of the key, which the block makes where the cache does not have it. The block does not change the cache.
+    def fetch(key :: Symbol, &blk :: λ() → frozen String) → frozen String
+      blk keeps self
+      modifies keys, values
+      ensures  key ∈ values ⇒ result = values[key]
+      ensures  keys′ = used(keys, key).last(capacity)
+      ensures  (values′)[key] = result ∧ (values′).keys = members(keys′)
+      ensures  ∀ k ∈ values′. k ≠ key ⇒ (values′)[k] = values[k]
+
+    # Takes the keys out that were used least recently, until `count` are left. The block is given each with its value,
+    # after the cache is without it.
+    def shrink(count :: Integer where count ≥ 0, &blk :: λ(Symbol, frozen String) → void) → void
+      blk keeps self
+      modifies keys, values
+      ensures  keys′ = keys.last(count)
+      ensures  (values′).keys = members(keys′)
+      ensures  ∀ k ∈ values′. (values′)[k] = values[k]
+  end
+end
