@@ -14,6 +14,13 @@ module RBS
         else names(namespace.outer) + [namespace.last]
       decreases namespace
 
+    # The name of the class or the module that the namespace is of, `::Foo::Bar` of `::Foo::Bar::`, or nil of an empty
+    # one. A namespace is of a class or a module, whatever the first letter of its last name is.
+    measure module_name(namespace :: Namespace) → TypeName? ≜
+      if namespace.outer ≠ nil ∧ namespace.last ≠ nil
+        then TypeName(namespace.outer, namespace.last, :class)
+        else nil
+
     # A namespace is its names and whether it is absolute, as it is in RBS
     lemma same(a :: Namespace, b :: Namespace)
       requires names(a) = names(b) ∧ a.absolute = b.absolute
@@ -63,9 +70,10 @@ module RBS
     pure def split → [Namespace, Symbol] | nil
       ensures result = nil ⇔ empty?
 
-    # The type name whose last name is that of the namespace. An empty one stops the program.
+    # The name of the class or the module of the namespace. An empty one stops the program, and so does one whose last
+    # name is not the name of a class or a module, as `foo` of `::foo::`, which RBS does not write.
     pure def to_type_name → TypeName
-      ensures result.namespace = outer ∧ result.name = last
+      ensures result = module_name(self)
 
     override pure def to_s → fresh String
 

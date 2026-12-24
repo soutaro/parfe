@@ -38,9 +38,14 @@ run = lambda do |options|
 end
 
 # The results are the same too where the files of the port are not those that the tests load
-where = 'require "rbs"; print RBS::Namespace.instance_method(:append).source_location.first'
+where = <<~RUBY
+  require "rbs"
+  puts RBS::Namespace.instance_method(:append).source_location.first
+  puts RBS::Resolver::TypeNameResolver.instance_method(:resolve).super_method&.source_location&.first
+RUBY
 loaded, = Open3.capture2e(RbConfig.ruby, "-I#{PORT}", "-Ilib", "-e", where)
-abort "the port is not loaded: #{loaded}" unless loaded.start_with?(File.expand_path("../build", __dir__))
+build = File.expand_path("../build", __dir__)
+abort "the port is not loaded: #{loaded}" unless loaded.lines.size == 2 && loaded.lines.all? { |line| line.start_with?(build) }
 
 gem = run.call([])
 port = run.call(["-I#{PORT}"])

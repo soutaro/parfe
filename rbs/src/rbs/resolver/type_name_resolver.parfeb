@@ -1,0 +1,606 @@
+module RBS
+  module Resolver
+    import Namespace::{names, module_name}
+
+    class TypeNameResolver
+      let @all_names :: own Set⟨TypeName⟩
+      let @aliases :: own Hash⟨TypeName, Alias⟩
+      model declared = @all_names
+      model aliases = @aliases
+
+      def initialize(names, module_aliases)
+        @all_names = names
+        @aliases = module_aliases
+      end
+
+      def resolve(type_name, context:)
+        return type_name if type_name.namespace.absolute && @all_names.include?(type_name)
+        resolve0(type_name, context).type_name
+      end
+
+      def resolve_with_dependencies(type_name, context:)
+        if type_name.namespace.absolute && @all_names.include?(type_name)
+          let names = new Set⟨TypeName⟩
+          names << type_name
+          return new Resolution(type_name: type_name, names: names)
+        end
+        resolve0(type_name, context)
+      end
+
+      def resolve_namespace(type_name, context:)
+        return type_name if type_name.namespace.absolute && @all_names.include?(type_name)
+        raise "Type name must be a class name: #{type_name}" unless type_name.class?
+        let resolved = resolve_namespace0(type_name, context, new Set⟨TypeName⟩, new Set⟨TypeName⟩)
+        assert resolved.type_name = means(declared, aliases, type_name, context)
+          by unvisited(declared, aliases, type_name, context)
+        let name = resolved.type_name
+        return name if name
+        if resolved.cyclic
+          false
+        else
+          nil
+        end
+      end
+
+      # What a name that is not a declared absolute one means: a class or a module through the aliases, and an interface
+      # or a type alias in the module that its namespace means, or where it is found. The names that it looks up have
+      # the name itself where it is absolute, which the callers look up before.
+      private pure def resolve0(type_name :: TypeName, context :: Context?) → Resolution
+        requires ¬(type_name.namespace.absolute ∧ type_name ∈ declared)
+        ensures  result.type_name = means(declared, aliases, type_name, context)
+        ensures  means_within(declared, aliases, result.names.elements′, type_name, context, ∅)
+        ensures  type_name.namespace.absolute ⇒ type_name ∈ result.names.elements′
+        let names = new Set⟨TypeName⟩
+        names << type_name if type_name.namespace.absolute
+        if type_name.kind == :class
+          let resolved = resolve_namespace0(type_name, context, new Set⟨TypeName⟩, names)
+          assert resolved.type_name = means(declared, aliases, type_name, context)
+            by unvisited(declared, aliases, type_name, context)
+          return resolved
+        end
+        unless type_name.namespace.empty?
+          let namespace = type_name.namespace.to_type_name
+          let outer = resolve_namespace0(namespace, context, new Set⟨TypeName⟩, names)
+          assert outer.type_name = means(declared, aliases, namespace, context)
+            by unvisited(declared, aliases, namespace, context)
+          let outer_name = outer.type_name
+          return outer if outer_name == nil
+          let full = new TypeName(
+            namespace: outer_name.to_namespace,
+            name: type_name.name,
+            kind: type_name.kind
+          )
+          let looked = outer.names.dup
+          looked << full
+          assert means_within(declared, aliases, looked.elements, namespace, context, ∅)
+            by means_more(
+              declared,
+              aliases,
+              outer.names.elements,
+              looked.elements,
+              namespace,
+              context,
+              ∅
+            )
+          return new Resolution(type_name: full, names: looked) if @all_names.include?(full)
+          return new Resolution(type_name: nil, names: looked)
+        end
+        # An absolute name at the root is not declared
+        return new Resolution(type_name: nil, names: names) if type_name.namespace.absolute
+        resolve_type_name(type_name.name, type_name.kind, context, names)
+      end
+
+      # The module that the name means, through the aliases that are not visited: the namespace first, and the name in
+      # the module that it means, or the first word of the name, in the context. An alias leads to what its old name
+      # means in its context. The names that it looks up are added to `names`.
+      private pure def resolve_namespace0(
+        type_name :: TypeName,
+        context :: Context?,
+        visited :: Set⟨TypeName⟩,
+        names :: Set⟨TypeName⟩
+      ) → Resolution
+        ensures   result.type_name = means_from(
+          declared,
+          aliases,
+          type_name,
+          context,
+          visited.elements
+        )
+        ensures   means_within(
+          declared,
+          aliases,
+          result.names.elements′,
+          type_name,
+          context,
+          visited.elements
+        )
+        ensures   names.elements ⊆ result.names.elements′
+        decreases aliases.keys - visited.elements, 1, names(type_name.namespace).size
+        unless type_name.namespace.empty?
+          let namespace = type_name.namespace.to_type_name
+          let outer = resolve_namespace0(namespace, context, visited, names)
+          let outer_name = outer.type_name
+          return outer if outer_name == nil
+          let full = new TypeName(
+            namespace: outer_name.to_namespace,
+            name: type_name.name,
+            kind: type_name.kind
+          )
+          let looked = outer.names.dup
+          looked << full
+          assert means_within(
+            declared,
+            aliases,
+            looked.elements,
+            namespace,
+            context,
+            visited.elements
+          )
+            by means_more(
+              declared,
+              aliases,
+              outer.names.elements,
+              looked.elements,
+              namespace,
+              context,
+              visited.elements
+            )
+          return new Resolution(type_name: full, names: looked) if @all_names.include?(full)
+          let entry = @aliases[full]
+          return new Resolution(type_name: nil, names: looked) if entry == nil
+          let normalized = normalize_namespace(full, entry.old_name, entry.context, visited, looked)
+          assert means_within(
+            declared,
+            aliases,
+            normalized.names.elements,
+            namespace,
+            context,
+            visited.elements
+          )
+            by means_more(
+              declared,
+              aliases,
+              looked.elements,
+              normalized.names.elements,
+              namespace,
+              context,
+              visited.elements
+            )
+          return normalized
+        end
+        # An absolute name is looked up at the root, as a relative one is without a context
+        let head = resolve_head_namespace(
+          type_name.name,
+          type_name.kind,
+          type_name.namespace.absolute ? nil : context,
+          names
+        )
+        let head_name = head.type_name
+        if head_name
+          let entry = @aliases[head_name]
+          if entry
+            let normalized = normalize_namespace(
+              head_name,
+              entry.old_name,
+              entry.context,
+              visited,
+              head.names
+            )
+            unless type_name.namespace.absolute
+              assert found_within(
+                declared,
+                aliases,
+                normalized.names.elements,
+                context,
+                type_name.name,
+                type_name.kind
+              )
+                by found_more(
+                  declared,
+                  aliases,
+                  head.names.elements,
+                  normalized.names.elements,
+                  context,
+                  type_name.name,
+                  type_name.kind
+                )
+            end
+            return normalized
+          end
+        end
+        head
+      end
+
+      # What the old name of the alias means in the context of the alias, or nil where the alias is visited, which is a
+      # cycle
+      private pure def normalize_namespace(
+        type_name :: TypeName,
+        rhs :: TypeName,
+        context :: Context?,
+        visited :: Set⟨TypeName⟩,
+        names :: Set⟨TypeName⟩
+      ) → Resolution
+        requires  aliases[type_name] = Alias(rhs, context) ∧ type_name ∉ declared
+        ensures   result.type_name = (if type_name ∈ visited.elements
+          then nil
+          else means_from(declared, aliases, rhs, context, visited.elements ∪ {type_name}))
+        ensures   type_name ∉ visited.elements ⇒
+          means_within(
+            declared,
+            aliases,
+            result.names.elements′,
+            rhs,
+            context,
+            visited.elements ∪ {type_name}
+          )
+        ensures   names.elements ⊆ result.names.elements′
+        decreases aliases.keys - visited.elements, 0, names(type_name.namespace).size
+        if visited.include?(type_name)
+          return new Resolution(type_name: nil, names: names, cyclic: true)
+        end
+        let added = visited.dup
+        added << type_name
+        resolve_namespace0(rhs, context, added, names)
+      end
+
+      # The first module of the context, from the innermost, that declares the name of an interface or a type alias, or
+      # the root. RBS looks up the modules of the context too, which it expects to be declared.
+      private pure def resolve_type_name(
+        name :: Symbol,
+        kind :: name_kind,
+        context :: Context?,
+        names :: Set⟨TypeName⟩
+      ) → Resolution
+        requires  kind ≠ :class
+        ensures   result.type_name = found(declared, aliases, context, name, kind)
+        ensures   result.type_name ≠ nil ⇒
+          result.type_name ∈ declared ∧ result.type_name ∈ result.names.elements′
+        ensures   found_within(declared, aliases, result.names.elements′, context, name, kind)
+        ensures   names.elements ⊆ result.names.elements′
+        decreases context
+        if context
+          let inner = context.module_name
+          if inner
+            raise "Context must be normalized: #{inner.inspect}" unless @all_names.include?(inner)
+            let type_name = new TypeName(namespace: inner.to_namespace, name: name, kind: kind)
+            let looked = names.dup
+            looked << inner
+            looked << type_name
+            if @all_names.include?(type_name)
+              return new Resolution(type_name: type_name, names: looked)
+            end
+            return resolve_type_name(name, kind, context.outer, looked)
+          end
+          return resolve_type_name(name, kind, context.outer, names)
+        end
+        let root_name = new TypeName(namespace: Namespace.root, name: name, kind: kind)
+        let looked = names.dup
+        looked << root_name
+        return new Resolution(type_name: root_name, names: looked) if @all_names.include?(root_name)
+        new Resolution(type_name: nil, names: looked)
+      end
+
+      # The first module of the context, from the innermost, that has the name or an alias of it, or the root
+      private pure def resolve_head_namespace(
+        head :: Symbol,
+        kind :: name_kind,
+        context :: Context?,
+        names :: Set⟨TypeName⟩
+      ) → Resolution
+        ensures   result.type_name = found(declared, aliases, context, head, kind)
+        ensures   result.type_name ≠ nil ⇒
+          (result.type_name ∈ declared ∨ result.type_name ∈ aliases) ∧
+            result.type_name ∈ result.names.elements′
+        ensures   found_within(declared, aliases, result.names.elements′, context, head, kind)
+        ensures   names.elements ⊆ result.names.elements′
+        decreases context
+        if context
+          let inner = context.module_name
+          if inner
+            raise "Context must be normalized: #{inner.inspect}" unless @all_names.include?(inner)
+            let type_name = new TypeName(namespace: inner.to_namespace, name: head, kind: kind)
+            let looked = names.dup
+            looked << inner
+            looked << type_name
+            if @all_names.include?(type_name) || @aliases[type_name] != nil
+              return new Resolution(type_name: type_name, names: looked)
+            end
+            return resolve_head_namespace(head, kind, context.outer, looked)
+          end
+          return resolve_head_namespace(head, kind, context.outer, names)
+        end
+        let root_name = new TypeName(namespace: Namespace.root, name: head, kind: kind)
+        let looked = names.dup
+        looked << root_name
+        if @all_names.include?(root_name) || @aliases[root_name] != nil
+          return new Resolution(type_name: root_name, names: looked)
+        end
+        new Resolution(type_name: nil, names: looked)
+      end
+
+      # The resolution of the name goes through the alias `x`: where the name is, in the old name of the alias there, or
+      # in the namespace
+      least predicate reaches(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, x :: TypeName)
+        | placed(d, a, name, ctx) = x ∧ x ∉ d ∧ x ∈ a ⟹ reaches(d, a, name, ctx, x)
+        | placed(d, a, name, ctx) = full ∧
+            full ∉ d ∧
+            a[full] = Alias(old, actx) ∧
+            reaches(d, a, old, actx, x) ⟹
+          reaches(d, a, name, ctx, x)
+        | module_name(space) = ns ∧ ns ≠ nil ∧ reaches(d, a, ns, ctx, x) ⟹
+          reaches(d, a, TypeName(space, y, k), ctx, x)
+
+      # Not visiting an alias again leaves out no module: `resolve_namespace0` with no visited aliases is `means`
+      lemma unvisited(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?)
+        ensures means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+        if means(d, a, name, ctx) ≠ nil
+          show means_from(d, a, name, ctx, ∅) = means(d, a, name, ctx)
+            by means_complete(d, a, name, ctx, ∅)
+        elsif means_from(d, a, name, ctx, ∅) ≠ nil
+          show means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
+            by means_sound(d, a, name, ctx, ∅)
+        else
+          show means_from(d, a, name, ctx, ∅) = nil = means(d, a, name, ctx)
+        end
+      end
+
+      # What a name means without the aliases of `v` is what it means
+      lemma means_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means_from(d, a, name, ctx, v) ≠ nil
+        ensures   means(d, a, name, ctx) = means_from(d, a, name, ctx, v)
+        decreases means_from(d, a, name, ctx, v)
+        assert placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+          by placed_sound(d, a, name, ctx, v)
+        let full = placed_from(d, a, name, ctx, v)
+        if full ≠ nil ∧ full ∉ d ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert means(d, a, old, actx) = means_from(d, a, old, actx, v ∪ {full})
+            by means_sound(d, a, old, actx, v ∪ {full})
+          show means(d, a, name, ctx) =
+            means(d, a, old, actx) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means_from(d, a, name, ctx, v)
+        else
+          show means(d, a, name, ctx) = full = means_from(d, a, name, ctx, v)
+        end
+      end
+
+      lemma placed_sound(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed_from(d, a, name, ctx, v) ≠ nil
+        ensures   placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+        decreases placed_from(d, a, name, ctx, v)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil
+          assert means(d, a, ns, ctx) = means_from(d, a, ns, ctx, v)
+            by means_sound(d, a, ns, ctx, v)
+          show placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+        else
+          show placed(d, a, name, ctx) = placed_from(d, a, name, ctx, v)
+        end
+      end
+
+      # A name that means a module does not go through an alias whose old name goes through it again: that derivation
+      # would be in its own
+      lemma no_cycle(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, x :: TypeName)
+        requires  means(d, a, name, ctx) ≠ nil ∧ reaches(d, a, name, ctx, x)
+        ensures   x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+        decreases means(d, a, name, ctx)
+        let full = placed(d, a, name, ctx)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil ∧ reaches(d, a, ns, ctx, x)
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x) by no_cycle(d, a, ns, ctx, x)
+        elsif full ≠ nil ∧ full ∉ d ∧ full ∈ a ∧ reaches(d, a, a[full].old_name, a[full].context, x)
+          let old = a[full].old_name
+          let actx = a[full].context
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+            by no_cycle(d, a, old, actx, x)
+        elsif x ∈ a ∧ reaches(d, a, a[x].old_name, a[x].context, x)
+          show false by no_cycle(d, a, a[x].old_name, a[x].context, x)
+        else
+          show x ∈ a ∧ ¬reaches(d, a, a[x].old_name, a[x].context, x)
+        end
+      end
+
+      # A name that means a module, and does not go through the aliases of `v`, means it without them
+      lemma means_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means(d, a, name, ctx) ≠ nil
+        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
+        ensures   means_from(d, a, name, ctx, v) = means(d, a, name, ctx)
+        decreases means(d, a, name, ctx)
+        assert placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+          by placed_complete(d, a, name, ctx, v)
+        let full = placed(d, a, name, ctx)
+        if full ≠ nil ∧ full ∉ d ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert ¬reaches(d, a, old, actx, full) by no_cycle(d, a, name, ctx, full)
+          assert means_from(d, a, old, actx, v ∪ {full}) = means(d, a, old, actx)
+            by means_complete(d, a, old, actx, v ∪ {full})
+          show means_from(d, a, name, ctx, v) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means(d, a, old, actx) =
+            means(d, a, name, ctx)
+        else
+          show means_from(d, a, name, ctx, v) = full = means(d, a, name, ctx)
+        end
+      end
+
+      lemma placed_complete(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed(d, a, name, ctx) ≠ nil
+        requires  ∀ x ∈ v. ¬reaches(d, a, name, ctx, x)
+        ensures   placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+        decreases placed(d, a, name, ctx)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil
+          assert means_from(d, a, ns, ctx, v) = means(d, a, ns, ctx)
+            by means_complete(d, a, ns, ctx, v)
+          show placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+        else
+          show placed_from(d, a, name, ctx, v) = placed(d, a, name, ctx)
+        end
+      end
+
+      # What a name resolves to depends only on the names that `depends_only` has: those that RBS looks up resolve the
+      # same in both, as RBS goes through the same aliases
+      lemma unchanged(d, a, d2, a2, s, name, ctx)
+        assert name.namespace.absolute ⇒ (name ∈ d ⇔ name ∈ d2)
+        if name.namespace.absolute ∧ name ∈ d
+          show resolved(d2, a2, name, ctx) = name = resolved(d, a, name, ctx)
+        else
+          assert means_from(d2, a2, name, ctx, ∅) = means_from(d, a, name, ctx, ∅)
+            by means_same(d, a, d2, a2, s, name, ctx, ∅)
+          assert means(d, a, name, ctx) = means_from(d, a, name, ctx, ∅)
+            by unvisited(d, a, name, ctx)
+          assert means(d2, a2, name, ctx) = means_from(d2, a2, name, ctx, ∅)
+            by unvisited(d2, a2, name, ctx)
+          show resolved(d2, a2, name, ctx) =
+            means(d2, a2, name, ctx) =
+            means(d, a, name, ctx) =
+            resolved(d, a, name, ctx)
+        end
+      end
+
+      lemma found_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
+        requires  found_within(d, a, s, ctx, x, k)
+        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
+        ensures   found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
+        decreases found_within(d, a, s, ctx, x, k)
+        case ctx
+        when nil
+          let root = TypeName(Namespace(nil, nil, true), x, k)
+          assert (root ∈ d ⇔ root ∈ d2) ∧ a[root] = a2[root]
+          show found(d2, a2, ctx, x, k) = found(d, a, ctx, x, k)
+        when Context(outer, m)
+          if m ≠ nil
+            let here = TypeName(m.to_namespace, x, k)
+            assert (here ∈ d ⇔ here ∈ d2) ∧ a[here] = a2[here]
+            if known(d, a, here)
+              show found(d2, a2, ctx, x, k) = here = found(d, a, ctx, x, k)
+            else
+              assert found(d2, a2, outer, x, k) = found(d, a, outer, x, k)
+                by found_same(d, a, d2, a2, s, outer, x, k)
+              show found(d2, a2, ctx, x, k) =
+                found(d2, a2, outer, x, k) =
+                found(d, a, outer, x, k) =
+                found(d, a, ctx, x, k)
+            end
+          else
+            assert found(d2, a2, outer, x, k) = found(d, a, outer, x, k)
+              by found_same(d, a, d2, a2, s, outer, x, k)
+            show found(d2, a2, ctx, x, k) =
+              found(d2, a2, outer, x, k) =
+              found(d, a, outer, x, k) =
+              found(d, a, ctx, x, k)
+          end
+        end
+      end
+
+      lemma placed_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed_within(d, a, s, name, ctx, v)
+        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
+        ensures   placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
+        decreases placed_within(d, a, s, name, ctx, v)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil
+          assert means_from(d2, a2, ns, ctx, v) = means_from(d, a, ns, ctx, v)
+            by means_same(d, a, d2, a2, s, ns, ctx, v)
+          show placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
+        else
+          if name.namespace.absolute
+            show placed_from(d2, a2, name, ctx, v) =
+              TypeName(Namespace(nil, nil, true), name.name, name.kind) =
+              placed_from(d, a, name, ctx, v)
+          else
+            assert found(d2, a2, ctx, name.name, name.kind) = found(d, a, ctx, name.name, name.kind)
+              by found_same(d, a, d2, a2, s, ctx, name.name, name.kind)
+            show placed_from(d2, a2, name, ctx, v) =
+              found(d2, a2, ctx, name.name, name.kind) =
+              found(d, a, ctx, name.name, name.kind) =
+              placed_from(d, a, name, ctx, v)
+          end
+        end
+      end
+
+      lemma means_same(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, d2 :: set⟨TypeName⟩, a2 :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means_within(d, a, s, name, ctx, v)
+        requires  ∀ y ∈ s. (y ∈ d ⇔ y ∈ d2) ∧ a[y] = a2[y]
+        ensures   means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
+        decreases means_within(d, a, s, name, ctx, v)
+        assert placed_from(d2, a2, name, ctx, v) = placed_from(d, a, name, ctx, v)
+          by placed_same(d, a, d2, a2, s, name, ctx, v)
+        let full = placed_from(d, a, name, ctx, v)
+        if full ≠ nil
+          assert full ∈ s
+          assert (full ∈ d ⇔ full ∈ d2) ∧ a[full] = a2[full]
+        end
+        if full ≠ nil ∧ full ∉ d ∧ full ∉ v ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert means_from(d2, a2, old, actx, v ∪ {full}) = means_from(d, a, old, actx, v ∪ {full})
+            by means_same(d, a, d2, a2, s, old, actx, v ∪ {full})
+          show means_from(d2, a2, name, ctx, v) =
+            means_from(d2, a2, old, actx, v ∪ {full}) =
+            means_from(d, a, old, actx, v ∪ {full}) =
+            means_from(d, a, name, ctx, v)
+        else
+          show means_from(d2, a2, name, ctx, v) = means_from(d, a, name, ctx, v)
+        end
+      end
+
+      # The names that a resolution looks up are in any set that has them
+      lemma found_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, ctx :: Context?, x :: Symbol, k :: name_kind)
+        requires  found_within(d, a, s, ctx, x, k) ∧ s ⊆ t
+        ensures   found_within(d, a, t, ctx, x, k)
+        decreases found_within(d, a, s, ctx, x, k)
+        case ctx
+        when nil
+          show found_within(d, a, t, ctx, x, k)
+        when Context(outer, m)
+          if m ≠ nil ∧ known(d, a, TypeName(m.to_namespace, x, k))
+            show found_within(d, a, t, ctx, x, k)
+          else
+            assert found_within(d, a, t, outer, x, k) by found_more(d, a, s, t, outer, x, k)
+            show found_within(d, a, t, ctx, x, k)
+          end
+        end
+      end
+
+      lemma placed_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  placed_within(d, a, s, name, ctx, v) ∧ s ⊆ t
+        ensures   placed_within(d, a, t, name, ctx, v)
+        decreases placed_within(d, a, s, name, ctx, v)
+        let ns = module_name(name.namespace)
+        if ns ≠ nil
+          assert means_within(d, a, t, ns, ctx, v) by means_more(d, a, s, t, ns, ctx, v)
+          show placed_within(d, a, t, name, ctx, v)
+        else
+          if name.namespace.absolute
+            show placed_within(d, a, t, name, ctx, v)
+          else
+            assert found_within(d, a, t, ctx, name.name, name.kind)
+              by found_more(d, a, s, t, ctx, name.name, name.kind)
+            show placed_within(d, a, t, name, ctx, v)
+          end
+        end
+      end
+
+      lemma means_more(d :: set⟨TypeName⟩, a :: map⟨TypeName, Alias⟩, s :: set⟨TypeName⟩, t :: set⟨TypeName⟩, name :: TypeName, ctx :: Context?, v :: set⟨TypeName⟩)
+        requires  means_within(d, a, s, name, ctx, v) ∧ s ⊆ t
+        ensures   means_within(d, a, t, name, ctx, v)
+        decreases means_within(d, a, s, name, ctx, v)
+        assert placed_within(d, a, t, name, ctx, v) by placed_more(d, a, s, t, name, ctx, v)
+        let full = placed_from(d, a, name, ctx, v)
+        if full ≠ nil ∧ full ∉ d ∧ full ∉ v ∧ full ∈ a
+          let old = a[full].old_name
+          let actx = a[full].context
+          assert means_within(d, a, t, old, actx, v ∪ {full})
+            by means_more(d, a, s, t, old, actx, v ∪ {full})
+          show means_within(d, a, t, name, ctx, v)
+        else
+          show means_within(d, a, t, name, ctx, v)
+        end
+      end
+    end
+  end
+end

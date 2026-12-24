@@ -98,7 +98,9 @@ module RBS
       let outer = self.outer
       let last = self.last
       raise "The empty namespace has no type name" if outer == nil || last == nil
-      TypeName[outer, last]
+      let name = TypeName[outer, last]
+      raise "The namespace is not of a class or a module: #{self}" unless name.class?
+      name
     end
 
     def to_s

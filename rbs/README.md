@@ -16,8 +16,20 @@ The compiled Ruby needs `Data`, of Ruby 3.2.
 | --- | --- | --- |
 | `RBS::Namespace` | The names of each result, and whether it is absolute; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, the `new(path:, absolute:)` of the gem, `ascend` without a block, `Marshal` |
 | `RBS::TypeName` | The namespace, the name, and the kind of each result; not what `parse` reads and `to_s` writes | Interning, `==` and `hash` that are computed once, `new` without `kind`, `to_json`, `Marshal` |
+| `RBS::Resolver::TypeNameResolver` | What a name resolves to, by rules of the parts of the name, with the aliases of modules, and that it depends only on the names that `resolve_with_dependencies` gives; not when `resolve_namespace` gives `false` and not nil | The contexts and the aliases of the gem, which are arrays, the results as `[type_name, names]`, the cache, `build` |
 
 A namespace is the one around it and its last name, and not the array of its names, as in the gem: a proof knows the entries of a `Hash` whose keys are compared by identity, as such a `data` is, and type names are the keys of most of the tables of the gem.
+
+What a type name names is read from the first letter of its name, which a formula does not say. A namespace is of a class or a module, so the specifications say that the type name of a namespace names one, and `Namespace#to_type_name` stops the program for another name.
+
+## What differs from the gem
+
+- `Namespace#to_type_name` raises for a namespace whose last name is not the name of a class or a module, as `::foo::`, and so does `TypeNameResolver` for a name in such a namespace, as `foo::Bar`. The gem gives the name of a type alias `::foo`, and resolves `foo::Bar` to nothing. The parser reads no such name.
+- `TypeNameResolver#resolve_namespace` gives `false` for an alias that leads to itself, as its signature says. The gem gives nil where `resolve` or `resolve_with_dependencies` of the name in the context is in its cache.
+- `TypeNameResolver#resolve_with_dependencies` gives the names without duplicates, in the order that the gem looks them up, and the result is frozen for a declared absolute name too.
+- `TypeNameResolver.new` raises `ArgumentError` for an alias of a declared name, or of the name of an interface or a type alias, which `Environment` does not make.
+- `TypeNameResolver` has no `all_names`, `aliases`, and `cache`, which the signature of the gem has as private.
+- `RBS::Resolver` has `Context`, `Alias`, and `Resolution`, which the port reads in the place of the arrays.
 
 ## What is not to be ported
 
