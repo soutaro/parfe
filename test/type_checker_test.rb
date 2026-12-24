@@ -6325,6 +6325,147 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # Any method calls a lambda, which changes no object that was there and is taken to end. The calls that a lambda or an
+  # escaping block writes are of the method around it, which says in `decreases` what they make smaller.
+  def test_calls_of_lambdas
+    assert_errors(
+      [
+        "103:25: a lambda cannot call `bump`, which is not pure",
+        "62:6: `Calls#forever` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "79:17: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
+        "83:6: `Calls#in_escaping` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller"
+      ],
+      <<~PARFE
+        type printer = λ() → void raises IOError | SystemCallError
+
+        class Counter
+          var @count :: Integer
+
+          def initialize → void
+            modifies @count
+            @count = 0
+          end
+
+          attr_reader :count
+
+          def bump → void
+            modifies @count
+            @count += 1
+          end
+        end
+
+        class Calls
+          var @kept :: (λ(Integer) → Integer)?
+
+          def initialize → void
+            @kept = nil
+          end
+
+          pure def twice(f :: λ(Integer) → Integer, x :: Integer) → Integer
+            f.call(f.call(x))
+          end
+
+          pure def by_index(f :: λ(Integer) → Integer, x :: Integer) → Integer
+            f[x]
+          end
+
+          pure def given(f :: λ(Integer) → Integer, xs :: Array⟨Integer⟩) → fresh Array⟨Integer⟩
+            xs.map(&f)
+          end
+
+          pure def matched(f :: λ(Integer) → bool, x :: Integer) → Integer
+            case x
+            when f then 1
+            else 0
+            end
+          end
+
+          pure def composed(f :: λ(Integer) → Integer, g :: λ(Integer) → Integer) → λ(Integer) → Integer
+            ->(x :: Integer) { f.call(g.call(x)) }
+          end
+
+          pure def later(escaping &blk :: λ(Integer) → Integer) → Integer
+            yield 1
+          end
+
+          pure def now(&blk :: λ(Integer) → Integer) → Integer
+            blk.call(1)
+          end
+
+          def print_later → printer
+            -> { puts 1 }
+          end
+
+          # A call that a lambda or an escaping block writes is of the method around it
+          def forever → void
+            let f = -> { forever }
+            f.call
+          end
+
+          def down(n :: Integer) → void
+            decreases n
+            let f = -> {
+              if n > 0
+                down(n - 1)
+              end
+            }
+            f.call
+          end
+
+          def up(n :: Integer) → void
+            decreases n
+            let f = -> { up(n + 1) }
+            f.call
+          end
+
+          def in_escaping(n :: Integer) → Integer
+            later { |x| in_escaping(x) }
+          end
+
+          # A lambda calls a method that changes only what the lambda creates, or nothing
+          def creating → λ() → Integer
+            -> {
+              let counter = new Counter()
+              counter.bump
+              announce(counter)
+              counter.count
+            }
+          end
+
+          private def announce(counter :: Counter) → void
+            let f = -> { counter.count }
+            f.call
+          end
+
+          def captured(counter :: Counter) → void
+            let f = -> { counter.bump }
+            f.call
+          end
+
+          # A lambda that calls itself through a variable is taken to end
+          def through → void
+            var f = -> { nil } :: λ() → void
+            f = -> { f.call }
+            f.call
+          end
+
+          # A lambda changes no object that was there
+          def known(counter :: Counter, f :: λ() → void) → void
+            ensures counter.count′ = counter.count
+            f.call
+          end
+
+          def endless(f :: λ() → void) → void
+            diverges
+            while true
+              f.call
+            end
+          end
+        end
+      PARFE
+    )
+  end
+
   # A `pure` method, a lambda, and an escaping block change the objects that they create, by a method of the object or by
   # one that is given it, and a method that they call on such an object changes no other
   def test_changes_of_objects_that_are_created
@@ -14321,7 +14462,6 @@ class TypeCheckerTest < Minitest::Test
         "110:4: `Kernel#loop` may not end (`diverges`), so `loops`, which calls it, says `diverges` too",
         "124:6: the loop may not end: write `decreases` with what each round makes smaller, as a lambda or an escaping block ends",
         "127:6: `Runner.forever` may not end (`diverges`), and a lambda or an escaping block ends",
-        "127:6: a lambda cannot call `forever`, which is not pure",
         "136:6: the loop may not end: write `decreases` with what each round makes smaller, or say `diverges` of `in_block`",
         "164:15: `step` is not compatible with `Base#step`: it `diverges`, which the parent does not",
         "171:2: `run` is not compatible with `Task`: it `diverges`, which the parent does not",

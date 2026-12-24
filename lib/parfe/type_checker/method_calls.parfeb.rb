@@ -4,12 +4,13 @@ module Parfe
   module TypeChecker
     # The calls of the methods of the program in the bodies of the methods: which methods call each other, and where.
     #
-    # A call in a method, or in a block of a call there, which runs while the method does, is of the method. It calls
-    # the method that it reads, and the methods of the program that take its place where the class of the receiver
+    # A call in a method, or in a block of a call there, which runs while the method does, is of the method, and so is
+    # one in a lambda or an escaping block that the method writes, which runs where it is called. It calls the method that
+    # it reads, and the methods of the program that take its place where the class of the receiver
     # chooses: the overrides, the implementations of an interface, and the methods of a class that redefines it. The
     # methods that call each other are a group, those of one rank of `CallGroups` that has a call, and each call in a
-    # group is where `decreases` of the method that makes it is proved to decrease. A lambda and an escaping block call
-    # only `pure` methods, which do not call a lambda or an escaping block, so no group goes through them.
+    # group is where `decreases` of the method that makes it is proved to decrease. The call of a lambda or of an escaping
+    # block is not among them, as the code that it runs is not known: it is taken to end, which `parfe review` lists.
     #
     # The checker proves `decreases` where it reads a call, before the groups are known, and the errors of the proof
     # are reported when the call is in a group. The body of each method is checked by a checker of its own, which

@@ -297,24 +297,28 @@ module Parfe
       end
       # Z3 did not run: one error says so, after the others
       unavailable = ([around].freeze + outcomes).filter_map { |outcome| outcome.unavailable }.first(1)
-      # A loop is read again where the rounds of a loop around it are
-      loops = ::Array.new()
-      seen = ::Hash.new()
-      ([around].freeze + outcomes).each do |outcome|
-        outcome.loops.each do |location|
-          key = ([location.source.name, location.start_pos].freeze)
-          unless seen.key?(key)
-            seen[key] = true
-            loops << location
-          end
-        end
-      end
-      sorted = loops.sort_by { |location| ([location.source.name, location.start_pos].freeze) }
+      all = [around].freeze + outcomes
+      loops = in_order(all.flat_map { |outcome| outcome.loops })
+      functions = in_order(all.flat_map { |outcome| outcome.functions })
       # An error of a measure or of the formula of a method is read where it is declared and where it is called, and
       # an error of a type by each task that reads the type
       ::Parfe::TypeChecker::Checked.new(
-        diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: sorted, tasks: tasks.size, known: 0
+        diagnostics: (declared + reported + unavailable).uniq, trusted: trusted_methods.values, loops: loops, functions: functions,
+        tasks: tasks.size, known: 0
       )
+    end
+
+    # The places in the order of the files, each once: the code of a loop is read again where the rounds of a loop around
+    # it are
+    private_class_method def self.in_order(locations)
+      found = ::Hash.new()
+      locations.each do |location|
+        key = ([location.source.name, location.start_pos].freeze)
+        unless found.key?(key)
+          found[key] = location
+        end
+      end
+      found.values.sort_by { |location| ([location.source.name, location.start_pos].freeze) }
     end
 
     # The elements of `around` with those of each of `parts` where its task is: `places` are the numbers of the
