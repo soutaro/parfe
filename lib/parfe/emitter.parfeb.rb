@@ -122,6 +122,7 @@ module Parfe
     end
 
     def emit(program)
+
       top = ::Parfe::Environment::Scope.new(namespace: [].freeze, imports: {}.freeze)
       body(program.statements, ::Parfe::Emitter::Context.new(scopes: [top].freeze, singleton: false, load_time: true, frozen_fields: [].freeze))
       ::Parfe::Emitter::Result.new(
@@ -138,6 +139,7 @@ module Parfe
 
     # The statements of a file or a declaration, where `import` adds names for the statements after it
     private def body(statements, context)
+
       current = context
       statements.body.each do |statement|
         if statement.is_a?(::Parfe::AST::ImportNode)
@@ -148,6 +150,7 @@ module Parfe
     end
 
     private def visit(node, context)
+
 
       case node
       when ::Parfe::AST::ConstantReadNode, ::Parfe::AST::ConstantPathNode
@@ -264,6 +267,7 @@ module Parfe
     # checked, as `Psych::Exception` of `RuntimeError`. The code reads a class of the program or of a library only where
     # it is defined: a file does not know whether the program has loaded the files and the libraries that define it.
     private def pass_unchecked(node)
+
       first = node.rescue_clauses.first
       if first
         unchecked = @boundaries.unchecked.map { |path| boundary_class(path) }.join(", ".freeze)
@@ -283,6 +287,7 @@ module Parfe
 
     # `Foo`, `A::B`, and `::A::B` are written by their absolute paths
     private def constant(node, context)
+
       names = ::Array.new()
       current = node
       while current.is_a?(::Parfe::AST::ConstantPathNode)
@@ -308,6 +313,7 @@ module Parfe
 
     # `new C(...)` is `::C.new(...)`, and `new self(...)` is `self.class.new(...)`, or `self.new(...)` in `def self.foo`
     private def new_instance(node, context)
+
       ty = node.type
       replacement =
         case ty
@@ -328,6 +334,7 @@ module Parfe
     end
 
     private def method_definition(node, context)
+
       # An abstract method and a method of `extern` have no body
       if node.body.nil?
         erase_lines(node.location.start_pos, node.location.end_pos)
@@ -394,6 +401,7 @@ module Parfe
 
     # Freezes the value of the expression, which is not a jump: `(e).freeze`, but a literal, which is frozen
     private def freeze_value(node)
+
       if literal?(node)
         return
       end
@@ -417,6 +425,7 @@ module Parfe
     # Visits what a literal has, without the strings that are parts of it: the literal parts of an interpolation, and
     # the words of `%w[a b]`, which `words_freeze` freezes
     private def literal_parts(node, context)
+
       case node
       when ::Parfe::AST::ArrayNode
         words = words?(node)
@@ -534,6 +543,7 @@ module Parfe
     # or a `case` there, and of the body and the `rescue` clauses of a `begin`. A jump gives none.
     private def freeze_values(node)
 
+
       case node
       when nil, ::Parfe::AST::ReturnNode, ::Parfe::AST::BreakNode, ::Parfe::AST::NextNode, ::Parfe::AST::WhileNode,
            ::Parfe::AST::UntilNode, ::Parfe::AST::AssertNode
@@ -568,6 +578,7 @@ module Parfe
     # Freezes the values of the `return`s of the method, which its blocks have too, but not its lambdas
     private def freeze_returns(node)
 
+
       case node
       when ::Parfe::AST::ReturnNode
         value = node.value
@@ -589,6 +600,7 @@ module Parfe
 
     # The type of a parameter is erased from the end of its name or its default value
     private def visit_parameters(node, context)
+
       node.requireds.each do |parameter|
         if parameter.is_a?(::Parfe::AST::RequiredParameterNode)
           erase_annotation(parameter.name_location, parameter.type)
@@ -625,6 +637,7 @@ module Parfe
     end
 
     private def class_definition(node, context)
+
       if node.visibility != :public || node.unchecked
         replace(node.location.start_pos, node.name_location.start_pos, "class ".freeze)
       end
@@ -642,6 +655,7 @@ module Parfe
     end
 
     private def namespace(name, statements, context)
+
       path = (context.scopes.fetch(0).namespace + [name].freeze).freeze
       @namespaces << path
       body(statements, inner_context(path, context))
@@ -657,6 +671,7 @@ module Parfe
     # of the fields and nil of those that can be nil, and freezes the values of the fields of `frozen T`. A default
     # value is a literal, which `initialize` creates for each object, and which keeps its line breaks.
     private def data_definition(node, context)
+
       path = (context.scopes.fetch(0).namespace + [node.name].freeze).freeze
       name = absolute(path)
       header = "#{name} = ::Data.define(#{node.fields.map { |field| ":#{field.name}" }.join(", ".freeze)}); class #{name}"
@@ -711,6 +726,7 @@ module Parfe
 
     # `assert` is erased, unless it is the last statement, whose value is the value of the statements
     private def statements(node, context)
+
       last = node.body.size - 1
       node.body.each_with_index do |statement, index|
         if statement.is_a?(::Parfe::AST::AssertNode) && index < last
@@ -723,6 +739,7 @@ module Parfe
 
     # `check! φ` is `raise "check! failed: φ" unless φ` in Ruby
     private def check(node, context)
+
       condition = ruby_formula(node.formula, context)
       unless condition
         return
@@ -733,6 +750,7 @@ module Parfe
 
     # The Ruby expression of a formula, or nil after reporting an error
     private def ruby_formula(node, context)
+
 
       case node
       when ::Parfe::AST::Spec::Quantifier
@@ -812,6 +830,7 @@ module Parfe
     # `0...n` or a set
     private def ruby_domain(domain, context)
 
+
       unless domain.is_a?(::Parfe::AST::Spec::Range)
         return ruby_formula(domain, context)
       end
@@ -821,6 +840,7 @@ module Parfe
     end
 
     private def ruby_call(node, context)
+
 
       if node.model
         error("`#{node.location.text}` is a model, which cannot be checked when the program runs", node.location)
@@ -846,6 +866,7 @@ module Parfe
 
     # The Ruby of a node with its edits, which are applied to its text here and not to the whole output
     private def emitted_text(node, context)
+
       count = @edits.size
       visit(node, context)
       edits = @edits.slice!(count, @edits.size - count) || ::Array.new()
@@ -866,6 +887,7 @@ module Parfe
     # An exception that leaves the body, which is not checked, stops the program, and not that Ractor only, as another
     # Ractor can wait for its messages, which do not come.
     private def ractor_node(node, context)
+
       list = node.list_location
       replace(node.location.start_pos, list.start_pos + 1, "::Ractor.new(".freeze)
       replace(list.end_pos - 1, list.end_pos, ")".freeze)
@@ -879,6 +901,7 @@ module Parfe
 
     # `import A::B` adds `B` to the innermost scope
     private def import(node, context)
+
       namespace = node.namespace
       names = ::Array.new()
       while namespace.is_a?(::Parfe::AST::ConstantPathNode)
@@ -912,11 +935,13 @@ module Parfe
     # --- Names
 
     private def resolve_type(ty, context)
+
       (resolve(ty.path, ty.absolute, ty.location, context)).freeze
     end
 
     # The absolute path of a constant, which is recorded as a reference, or nil after reporting an error
     private def resolve(names, absolute, location, context)
+
       resolved = @environment.resolve(names, absolute, context.scopes)
       unless resolved
         error("cannot find `#{absolute ? "::".freeze : "".freeze}#{names.join("::".freeze)}`", location)
@@ -940,6 +965,7 @@ module Parfe
     end
 
     private def error(message, location); message.freeze
+
       @diagnostics << ::Parfe::Diagnostic.new(message: message, location: location)
     end
 
@@ -947,15 +973,18 @@ module Parfe
 
     # Replaces the bytes, keeping the line breaks in them after the text
     private def insert(position, text); text.freeze
+
       @edits << ::Parfe::Emitter::Edit.new(start_pos: position, end_pos: position, text: text)
     end
 
     private def replace(start_pos, end_pos, text)
+
       newlines = (@content.byteslice(start_pos, end_pos - start_pos) || "".freeze).count("\n".freeze)
       @edits << ::Parfe::Emitter::Edit.new(start_pos: start_pos, end_pos: end_pos, text: text + "\n".freeze * newlines)
     end
 
     private def erase(start_pos, end_pos)
+
       if start_pos < end_pos
         replace(start_pos, end_pos, "".freeze)
       end
@@ -963,6 +992,7 @@ module Parfe
 
     # Erases the bytes, with the indentation before them and the spaces after them when they are alone in their lines
     private def erase_lines(start_pos, end_pos)
+
       line_start = start_pos
       while line_start > 0 && space?(@content.getbyte(line_start - 1))
 
@@ -982,6 +1012,7 @@ module Parfe
 
     # The lines of the location, which is nil when the source does not have it
     private def erase_location_lines(location)
+
       if location
         erase_lines(location.start_pos, location.end_pos)
       end
@@ -989,6 +1020,7 @@ module Parfe
 
     # The location, such as `⟨T, U⟩` of type parameters, which is nil when the source does not have it
     private def erase_location(location)
+
       if location
         erase(location.start_pos, location.end_pos)
       end
@@ -996,6 +1028,7 @@ module Parfe
 
     # `:: T` after what `before` is the location of
     private def erase_annotation(before, ty)
+
       if ty
         erase(before.end_pos, ty.location.end_pos)
       end

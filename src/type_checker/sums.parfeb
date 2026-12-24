@@ -55,7 +55,7 @@ module Parfe
 
       # The assertions without sums, and what their functions are
       def expand(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
-        modifies @count
+        modifies @count, @defined, @sequences, @origins, @summands
         unless assertions.any? { |assertion| SMT.summed?(assertion) }
           return assertions.dup
         end
@@ -93,6 +93,7 @@ module Parfe
 
       # The term without sums
       def replace(subject :: SMT::term) → SMT::term
+        modifies @summands, @sequences
         decreases subject
         case subject
         when SMT::Sum
@@ -106,6 +107,7 @@ module Parfe
 
       # The name of the function of the term of the sum
       private def function_of(sum :: SMT::Sum) → frozen String
+        modifies @summands, @sequences
         let normalized = normalize(sum, 0)
         unless normalized.is_a?(SMT::Sum)
           raise "a sum is normalized to a sum"
@@ -139,6 +141,7 @@ module Parfe
 
       # What the function is of the sequence, which is written with its elements or its parts
       private def definition(summand :: Summand, sequence :: SMT::term) → SMT::term
+        modifies @origins
         let applied = SMT.apply(summand.function, [sequence])
         unless sequence.is_a?(SMT::Apply)
           return SMT.equality(applied, SMT.number(0))
@@ -153,6 +156,7 @@ module Parfe
 
       # The sequences in the term that are written with their elements or their parts
       private def collect_sequences(subject :: SMT::term) → void
+        modifies @sequences
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return

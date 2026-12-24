@@ -52,6 +52,7 @@ class LinkerTest < Minitest::Test
       end
 
       def deposit(amount, memo: "")
+        modifies @memos
         add(amount)
         @memos << memo
       end
@@ -85,7 +86,7 @@ class LinkerTest < Minitest::Test
     implementation = IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")
     errors = check(files(implementation: implementation))
     assert_equal 1, errors.size
-    assert_match(/\Asrc\/account\.parfeb:16:4: the postcondition `funds′ = funds \+ amount` of `deposit` does not hold, when /, errors[0])
+    assert_match(/\Asrc\/account\.parfeb:17:4: the postcondition `funds′ = funds \+ amount` of `deposit` does not hold, when /, errors[0])
     implementation = IMPLEMENTATION.sub("    @balance\n", "    \"\"\n")
     assert_equal "src/account.parfeb:11:4: expected `Integer`, but `frozen String`", check(files(implementation: implementation))[0]
   end
@@ -197,7 +198,7 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(specification: specification, main: main))
     errors = check(files(specification: specification, implementation: IMPLEMENTATION.sub("add(amount)\n", "add(amount + 1)\n")))
     assert_equal 1, errors.size
-    assert_match(/\Asrc\/account\.parfeb:16:4: the postcondition `funds′ = after\(funds, amount\)` of `deposit` does not hold, when /, errors[0])
+    assert_match(/\Asrc\/account\.parfeb:17:4: the postcondition `funds′ = after\(funds, amount\)` of `deposit` does not hold, when /, errors[0])
 
     specification = SPECIFICATION.sub("ensures  funds′ = funds + amount", "ensures  funds′ = after(funds, amount)")
     assert_equal(
@@ -208,20 +209,20 @@ class LinkerTest < Minitest::Test
     assert_equal [], check(files(implementation: implementation))
   end
 
-  # The specification says what a method changes. The implementation adds `modifies` of the `var` instance variables
-  # that no model is, which no contract reads, and of what the specification names, and of nothing else, which the
-  # callers would read and the reader of the specification would not.
+  # The specification says what a method changes. The implementation adds `modifies` of the instance variables that no
+  # model is, which no contract reads, those that are `var` and those whose objects `self` owns, and of what the
+  # specification names, and of nothing else, which the callers would read and the reader of the specification would not.
   def test_modifies_of_an_implementation
     counted = IMPLEMENTATION
       .sub("  let @memos :: own Array⟨frozen String⟩\n", "  let @memos :: own Array⟨frozen String⟩\n  var @deposits :: Integer\n")
       .sub("    @balance = 0\n", "    @balance = 0\n    @deposits = 0\n")
-      .sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies @deposits, @balance, funds\n    @deposits += 1\n")
+      .sub("    modifies @memos\n", "    modifies @memos, @deposits, @balance, funds\n    @deposits += 1\n")
     assert_equal [], check(files(implementation: counted))
-    implementation = IMPLEMENTATION.sub("  def deposit(amount, memo: \"\")\n", "  def deposit(amount, memo: \"\")\n    modifies self, memo\n")
+    implementation = IMPLEMENTATION.sub("    modifies @memos\n", "    modifies self, memo\n")
     assert_equal(
       [
-        "src/account.parfeb:15:13: `modifies self` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is",
-        "src/account.parfeb:15:19: `modifies memo` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the `var` instance variables that no model is"
+        "src/account.parfeb:15:13: `modifies self` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the instance variables that no model is, and only those that are `var` or that `self` owns",
+        "src/account.parfeb:15:19: `modifies memo` of `Account#deposit` is not in its specification, which says what it changes: the implementation adds only the instance variables that no model is, and only those that are `var` or that `self` owns"
       ],
       check(files(implementation: implementation))
     )
@@ -241,6 +242,7 @@ class LinkerTest < Minitest::Test
           ensures lines′ = []
 
         def add(line :: Integer) → void
+          modifies lines
           ensures lines′ = lines + [line]
 
         pure def last → Integer?
@@ -293,6 +295,7 @@ class LinkerTest < Minitest::Test
           ensures lines′ = []
 
         def add(line :: Integer) → void
+          modifies lines
           ensures lines′ = lines + [line]
 
         pure def sum → Integer
@@ -341,7 +344,7 @@ class LinkerTest < Minitest::Test
       check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("sum = 3", "sum = 4") })
     )
     assert_equal(
-      ["spec/log.parfe:13:34: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:14:34: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("ensures result = total(lines)", "ensures result = (Σ line ∈ @lines. line)"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
   end
@@ -356,6 +359,7 @@ class LinkerTest < Minitest::Test
           ensures lines′ = []
 
         def add(line :: Integer) → void
+          modifies lines
           ensures lines′ = lines + [line]
 
         pure def doubled → fresh Array⟨Integer⟩ ≜ [line * 2 | line ∈ lines]
@@ -398,11 +402,11 @@ class LinkerTest < Minitest::Test
       check({ "log.parfe" => specification, "log.parfeb" => implementation, "main.parfeb" => main.sub("[2, 4]", "[2, 5]") })
     )
     assert_equal(
-      ["spec/log.parfe:10:73: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:11:73: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("line ∈ lines]", "line ∈ @lines]"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
     assert_equal(
-      ["spec/log.parfe:10:60: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
+      ["spec/log.parfe:11:60: a specification does not read `@lines`, which is of the implementation: declare a `model`"],
       check({ "log.parfe" => specification.sub("[line * 2 |", "[line * @lines.size |"), "log.parfeb" => implementation, "main.parfeb" => main })
     )
   end
@@ -639,7 +643,7 @@ class LinkerTest < Minitest::Test
   def test_public_method_without_specification
     implementation = IMPLEMENTATION.sub("private def add", "def add")
     assert_equal(
-      ["src/account.parfeb:19:6: `Account#add` is not in the specification of `Account`: declare it there, or make it `private`"],
+      ["src/account.parfeb:20:6: `Account#add` is not in the specification of `Account`: declare it there, or make it `private`"],
       check(files(implementation: implementation))
     )
     implementation = IMPLEMENTATION.sub("  def initialize\n", "  attr_reader :memos\n  def initialize\n")
@@ -694,7 +698,7 @@ class LinkerTest < Minitest::Test
   def test_trusted
     implementation = IMPLEMENTATION.sub("private def add(amount :: Integer) → void", "private trusted pure def add(amount :: Integer) → void")
     assert_equal(
-      ["src/account.parfeb:19:27: `trusted` is written in a specification, a `.parfe` file"],
+      ["src/account.parfeb:20:27: `trusted` is written in a specification, a `.parfe` file"],
       check(files(implementation: implementation))
     )
     assert_equal(
@@ -907,6 +911,7 @@ class LinkerTest < Minitest::Test
         pure def empty? → bool ≜ lines.size = 0
 
         def add(line :: Integer) → void
+          modifies lines
           ensures sum′ = sum + line ∧ ¬empty?′
       end
     PARFE

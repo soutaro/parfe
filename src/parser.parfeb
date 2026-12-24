@@ -48,6 +48,7 @@ module Parfe
       end
 
       def declare(name :: Symbol) → void
+        modifies @names
         @names[name] = true
       end
 
@@ -376,11 +377,13 @@ module Parfe
     # Opens a scope of local variables, which `close_scope` closes. A syntax error ends the parse, so no clause closes
     # the scopes that it leaves.
     private def open_scope(isolated :: bool) → void
+      modifies @scopes
       ensures remaining′ = remaining
       @scopes << new ::Parfe::Parser::Scope(isolated)
     end
 
     private def close_scope → void
+      modifies @scopes
       ensures remaining′ = remaining
       @scopes.pop
     end

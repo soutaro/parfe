@@ -296,6 +296,7 @@ module Parfe
 
     private def skip_space
 
+
       skipped = false
       start = @scanner.pos
       pos = start
@@ -321,6 +322,7 @@ module Parfe
     end
 
     private def skip_comment
+
       start = @scanner.pos
       unless @scanner.skip(/#[^\n]*/)
         return false
@@ -401,6 +403,7 @@ module Parfe
     end
 
     private def lex_quote(mode, start, space)
+
       if @scanner.skip(/"/)
         push_literal(start, "\"".freeze, true, false, false)
         return :string_begin
@@ -423,6 +426,7 @@ module Parfe
     end
 
     private def lex_colon(mode, start)
+
       if mode == :spec && @scanner.skip(/:=/)
         return :"≜"
       end
@@ -455,6 +459,7 @@ module Parfe
 
     private def lex_operator(mode, start)
 
+
       unicode = @scanner.scan(::Parfe::Lexer::UNICODE_SYMBOL)
       if unicode
         return bracket(unicode.to_sym, start)
@@ -484,6 +489,7 @@ module Parfe
 
     # Keeps track of `{ }` inside string interpolation and of `⟦ ⟧`
     private def bracket(ty, start)
+
       frame = @frames.last
 
       case ty
@@ -511,6 +517,7 @@ module Parfe
     end
 
     private def lex_percent_start(start)
+
 
       unless @scanner.scan(::Parfe::Lexer::PERCENT_START)
         return nil
@@ -563,6 +570,7 @@ module Parfe
     end
 
     private def push_literal(start, opener, interpolate, regexp, words); opener.freeze
+
       terminator = ::Parfe::Lexer::PERCENT_PAIRS[opener] || opener
 
       excluded = "\\\\".freeze + ::Regexp.escape(terminator)
@@ -604,6 +612,7 @@ module Parfe
 
     private def lex_literal_part(frame)
 
+
       start = @scanner.pos
       if frame.words && @scanner.skip(/\s+/)
         check_heredoc_line(start, @scanner.pos)
@@ -643,6 +652,7 @@ module Parfe
     end
 
     private def lex_interpolation_begin
+
 
       start = @scanner.pos
       if @scanner.skip(/#\{/)

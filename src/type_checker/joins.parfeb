@@ -36,6 +36,7 @@ module Parfe
 
       # What the elements of the assertions are, of the sequences that are written as others joined
       def facts(assertions :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
+        modifies @elements, @origins, @visited, @joined
         assertions.dup.freeze.each { |assertion| collect(assertion) }
         let facts = new Array⟨SMT::term⟩()
         var pending = @elements.values.freeze :: frozen Array⟨SMT::Apply⟩
@@ -107,6 +108,7 @@ module Parfe
       end
 
       private def collect(subject :: SMT::term) → void
+        modifies @visited, @elements, @joined, @origins
         decreases subject
         unless subject.is_a?(SMT::Apply)
           return
@@ -126,6 +128,7 @@ module Parfe
 
       # Keeps the sequences joined that the value is equal to
       private def keep_joined(value :: SMT::term?, sequence :: SMT::term?) → void
+        modifies @joined, @origins
         unless value && sequence.is_a?(SMT::Apply) && sequence.function == "v.seq"
           return
         end

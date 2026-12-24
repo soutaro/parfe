@@ -194,6 +194,7 @@ module Parfe
       # of the visits to it: each visit on the path is of a vertex that was not visited, so it is more than 0 where a
       # visit is of a vertex that was not visited.
       def visit(vertex :: Integer, fuel :: Integer) → void
+        modifies @index, @low, @stack, @on_stack, @components
         decreases fuel
         if @index.key?(vertex)
           return

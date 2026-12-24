@@ -70,6 +70,7 @@ module Parfe
       # term are of one function where their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements
       # are of one of them.
       def function(variable :: SMT::Name, body :: SMT::term, elements :: Types::ty, ty :: Types::ty) → frozen String
+        modifies @functions, @named
         let written = SMT.substituted(body, variable.name, SMT.named(VARIABLE))
         let term = written.term
         let key = term.to_s.freeze

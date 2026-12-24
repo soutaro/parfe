@@ -1328,8 +1328,8 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "9:23: expected `view String`, but `Integer`",
-        "31:14: expected `T`, but `view T`",
-        "36:11: `T` is `out`, but `has?` takes a value of it"
+        "32:14: expected `T`, but `view T`",
+        "37:11: `T` is `out`, but `has?` takes a value of it"
       ],
       <<~PARFE
         class Table
@@ -1362,6 +1362,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def put(item :: view T) → void
+            modifies @items
             @items << item
           end
         end
@@ -2529,12 +2530,12 @@ class TypeCheckerTest < Minitest::Test
   def test_ownership
     assert_errors(
       [
-        "30:4: expected `Counter`, but `own Counter`",
-        "34:17: expected `unique Counter`, but `Counter`",
-        "40:9: expected `Counter`, but `own Counter`",
-        "51:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
-        "52:4: `peek` is `pure`, and cannot assign `@total`",
-        "69:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "31:4: expected `Counter`, but `own Counter`",
+        "36:17: expected `unique Counter`, but `Counter`",
+        "43:9: expected `Counter`, but `own Counter`",
+        "54:11: `peek` is `pure`, and cannot call `increment`, which is not pure",
+        "55:4: `peek` is `pure`, and cannot assign `@total`",
+        "72:16: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -2562,6 +2563,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def next_number → Integer
+            modifies @first
             @first.increment
           end
 
@@ -2570,10 +2572,12 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def adopt(counter :: Counter) → void
+            modifies @counters
             @counters << counter
           end
 
           def adopt_new → void
+            modifies @counters
             let counter = new Counter
             @counters << counter
             keep(counter)
@@ -2617,7 +2621,7 @@ class TypeCheckerTest < Minitest::Test
   end
 
   def test_fresh_objects_and_data
-    assert_errors(["24:4: expected `fresh Counter`, but `own Counter`"], <<~PARFE)
+    assert_errors(["25:4: expected `fresh Counter`, but `own Counter`"], <<~PARFE)
       class Counter
         def self.build → fresh Counter
           new Counter
@@ -2639,6 +2643,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def make → fresh Counter
+          modifies @counters
           let counter = new Counter
           @counters << counter
           counter
@@ -2649,6 +2654,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def share(point :: Point) → Point
+          modifies @points
           @points << point
           point.with(x: 2)
         end
@@ -2817,7 +2823,7 @@ class TypeCheckerTest < Minitest::Test
 
           def withdraw(amount :: Integer) → Integer
             requires 0 < amount ≤ @balance
-            modifies @balance
+            modifies @balance, @history
             @balance -= amount
             @history << amount
             @balance
@@ -2902,13 +2908,13 @@ class TypeCheckerTest < Minitest::Test
   def test_observers
     assert_errors(
       [
-        "19:4: the invariant `@items.size ≤ 3` does not hold when `overfill` returns, when @items.size = 4",
-        "34:4: `note` changes `@log`, which is not in the `modifies` of `quietly`",
-        "38:9: `<<` changes `@log`, which is not in the `modifies` of `forget`",
-        "70:7: `<<` changes `xs`, which is not in the `modifies` of `fill_quietly`",
-        "95:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
-        "100:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
-        "105:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
+        "21:4: the invariant `@items.size ≤ 3` does not hold when `overfill` returns, when @items.size = 4",
+        "36:4: `note` changes `@log`, which is not in the `modifies` of `quietly`",
+        "40:9: `<<` changes `@log`, which is not in the `modifies` of `forget`",
+        "72:7: `<<` changes `xs`, which is not in the `modifies` of `fill_quietly`",
+        "97:9: `<<` is not pure, and cannot be called on `frozen String`, which does not change",
+        "102:7: `peek` is `pure`, and cannot call `<<`, which is not pure",
+        "107:14: `<<` is not pure, and cannot be called on `view Array⟨Integer⟩`, which is only read"
       ],
       <<~PARFE
         class Box
@@ -2923,12 +2929,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items
             requires @items.size < 3
             ensures @items.size′ = @items.size + 1
             @items << item
           end
 
           def overfill(item :: Integer) → void
+            modifies @items
             @items << item
           end
 
@@ -3025,9 +3033,9 @@ class TypeCheckerTest < Minitest::Test
   def test_ownership_frames
     assert_errors(
       [
-        "89:4: cannot prove `@history.size > 0`, when @history.size = 0",
-        "98:4: cannot prove `@history.size > 0`, when @history.size = 0",
-        "105:4: cannot prove `leaky.count ≠ 1`, when leaky.count = 1"
+        "93:4: cannot prove `@history.size > 0`, when @history.size = 0",
+        "102:4: cannot prove `@history.size > 0`, when @history.size = 0",
+        "110:4: cannot prove `leaky.count ≠ 1`, when leaky.count = 1"
       ],
       <<~PARFE
         class Counter
@@ -3076,6 +3084,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items, @counter, @leaky
             @items << item
             @counter.increment
             @leaky.increment
@@ -3097,6 +3106,7 @@ class TypeCheckerTest < Minitest::Test
 
           # The cart changes what it owns: not the shared objects, and not the other objects that the shop owns
           def checkout(xs :: Array⟨Integer⟩, other :: Counter, item :: Integer) → void
+            modifies @cart
             requires xs.size > 0 ∧ @log.size > 0 ∧ @history.size > 0
             requires other.count = 0 ∧ @mine.count = 0
             let ys = [1, 2]
@@ -3110,11 +3120,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def refill → void
+            modifies @history
             @history.clear
           end
 
           # A call on `self` changes what `self` owns
           def again → void
+            modifies @history
             requires @history.size > 0 ∧ @log.size > 0
             refill
             assert @log.size > 0
@@ -3132,6 +3144,7 @@ class TypeCheckerTest < Minitest::Test
 
           # A shared object of a class that gives `self` can be owned by the cart
           def leaked(leaky :: Leaky) → void
+            modifies @cart
             requires leaky.count = 0
             @cart.add(1)
             assert leaky.count ≠ 1
@@ -3144,13 +3157,13 @@ class TypeCheckerTest < Minitest::Test
   def test_new_objects_given
     assert_errors(
       [
-        "33:38: expected `unique Counter`, but `Counter`",
-        "42:18: expected `unique Counter`, but `Counter`",
-        "50:10: expected `own Counter`, but `Counter`",
-        "57:10: expected `own Counter`, but `Counter`",
-        "71:16: expected `unique Counter`, but `Counter`",
-        "78:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "96:12: expected `own Counter`, but `view Counter`"
+        "34:38: expected `unique Counter`, but `Counter`",
+        "43:18: expected `unique Counter`, but `Counter`",
+        "52:10: expected `own Counter`, but `Counter`",
+        "59:10: expected `own Counter`, but `Counter`",
+        "73:16: expected `unique Counter`, but `Counter`",
+        "80:6: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "98:12: expected `own Counter`, but `view Counter`"
       ],
       <<~PARFE
         class Counter
@@ -3176,6 +3189,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def adopt(counter :: own Counter) → void
+            modifies counter
             counter.increment
           end
 
@@ -3183,13 +3197,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def looped(other :: Owner, counts :: Array⟨Integer⟩) → void
-            modifies other
+            modifies other, @first, @all
             let c = new Counter
             counts.each { |count| other.adopt(c) }
           end
 
           def whiled(other :: Owner, count :: Integer) → void
-            modifies other
+            modifies other, @first, @all
             let c = new Counter
             var index = 0
             while index < count
@@ -3200,13 +3214,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def lambda_taken → void
+            modifies @first, @all
             let c = new Counter
             let taken = -> { c }
             adopt(c)
           end
 
           def generic(counters :: Array⟨Counter⟩) → void
-            modifies counters
+            modifies counters, @first, @all
             let c = new Counter
             counters << c
             adopt(c)
@@ -3220,21 +3235,21 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def aliased(other :: Owner) → void
-            modifies other
+            modifies other, @first, @all
             let a = new Counter
             let b = a
             other.adopt(a)
           end
 
           def given(other :: Owner) → void
-            modifies other
+            modifies other, @first, @all
             let c = new Counter
             other.adopt(c)
             c.increment
           end
 
           def moved(other :: Owner) → void
-            modifies other
+            modifies other, @first, @all
             var c = new Counter
             let d = new Counter
             c = d
@@ -3242,7 +3257,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def rescued(other :: Owner) → void
-            modifies other
+            modifies other, @first, @all
             let c = new Counter
             begin
               other.adopt(c)
@@ -3259,16 +3274,16 @@ class TypeCheckerTest < Minitest::Test
   def test_effects_of_calls
     assert_errors(
       [
-        "43:10: `bump` changes what `@shop` owns, which is not in the `modifies` of `run`",
-        "54:9: `bump` changes what `shop` owns, which is not in the `modifies` of `undeclared`",
-        "62:4: cannot prove `another.counter.count ≠ 1`, when another.counter.count = 1",
-        "69:4: cannot prove `sub.counter.count ≠ 1`, when sub.counter.count = 1",
-        "73:11: `declared` changes what a shared object owns, which is not in the `modifies` of `through`",
-        "99:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
-        "105:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
-        "111:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
-        "129:9: a lambda cannot call `bump`, which is not pure",
-        "135:4: cannot prove `@count ≠ 1`, when @count = 1"
+        "44:10: `bump` changes what `@shop` owns, which is not in the `modifies` of `run`",
+        "55:9: `bump` changes what `shop` owns, which is not in the `modifies` of `undeclared`",
+        "63:4: cannot prove `another.counter.count ≠ 1`, when another.counter.count = 1",
+        "70:4: cannot prove `sub.counter.count ≠ 1`, when sub.counter.count = 1",
+        "74:11: `declared` changes what a shared object owns, which is not in the `modifies` of `through`",
+        "102:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "109:4: cannot prove `@shop.counter.count ≠ 1`, when @shop.counter.count = 1",
+        "116:4: cannot prove `@history.size ≠ 1`, when @history.size = 1",
+        "134:9: a lambda cannot call `bump`, which is not pure",
+        "140:4: cannot prove `@count ≠ 1`, when @count = 1"
       ],
       <<~PARFE
         class Counter
@@ -3297,6 +3312,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def bump → void
+            modifies @counter, @history
             @counter.increment
             @history << 1
           end
@@ -3358,10 +3374,12 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def refill → void
+            modifies @history
             @history << 1
           end
 
           def looped(count :: Integer) → void
+            modifies @shop
             requires @shop.counter.count = 0
             var index = 0
             while index < count
@@ -3373,12 +3391,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def blocked(xs :: Array⟨Integer⟩) → void
+            modifies @shop
             requires @shop.counter.count = 0
             xs.each { |x| @shop.bump }
             assert @shop.counter.count ≠ 1
           end
 
           def self_blocked(xs :: Array⟨Integer⟩) → void
+            modifies @history
             requires @history.size = 0
             xs.each { |x| refill }
             assert @history.size ≠ 1
@@ -3757,13 +3777,13 @@ class TypeCheckerTest < Minitest::Test
   def test_literals_are_frozen
     assert_errors(
       [
-        "19:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
-        "20:9: `[]=` is not pure, and cannot be called on `frozen Hash⟨Symbol, Integer⟩`, which does not change",
-        "38:4: the postcondition `result->elements = [1, 3]` of `changing_wrong` does not hold",
-        "43:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
+        "20:7: `<<` is not pure, and cannot be called on `frozen Array⟨Integer⟩`, which does not change",
+        "21:9: `[]=` is not pure, and cannot be called on `frozen Hash⟨Symbol, Integer⟩`, which does not change",
+        "39:4: the postcondition `result->elements = [1, 3]` of `changing_wrong` does not hold",
         "44:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
-        "46:15: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
-        "48:17: expected `Hash⟨Symbol, Integer⟩`, but `frozen Hash⟨Symbol, Integer⟩`: a literal is frozen, so write `new Hash⟨Symbol, Integer⟩()` for a hash that changes"
+        "45:14: expected `Array⟨Integer⟩`, but `frozen Array⟨Integer⟩`: a literal is frozen, so write `new Array⟨Integer⟩()` for an array that changes",
+        "47:15: the type of an empty array needs an annotation: `[] :: frozen Array⟨T⟩`, or `new Array⟨T⟩()` for one that changes",
+        "49:17: expected `Hash⟨Symbol, Integer⟩`, but `frozen Hash⟨Symbol, Integer⟩`: a literal is frozen, so write `new Hash⟨Symbol, Integer⟩()` for a hash that changes"
       ],
       <<~PARFE
         class Log
@@ -3778,6 +3798,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def literal → Integer
+            modifies @lines, @counts
             ensures result = 2
             let xs = [1, 2]
             let table = { a: 1 }
@@ -4333,15 +4354,15 @@ class TypeCheckerTest < Minitest::Test
   def test_tests_of_classes_keep_who_changes_the_objects
     assert_errors(
       [
-        "60:13: expected `Integer`, but `own Base`",
-        "80:14: expected `Base | nil`, but `view Base`",
-        "89:14: expected `Base | nil`, but `view Sub`",
-        "98:11: `setup` is not pure, and cannot be called on `view Base`, which is only read",
-        "109:6: cannot prove `inner.count = before`",
-        "123:14: expected `frozen String`, but `unique Sub`",
-        "137:13: expected `frozen String`, but `view Sub`",
-        "145:13: expected `frozen String`, but `frozen Array⟨Integer⟩`",
-        "161:13: expected `Named | nil`, but `view Named`"
+        "62:13: expected `Integer`, but `own Base`",
+        "82:14: expected `Base | nil`, but `view Base`",
+        "91:14: expected `Base | nil`, but `view Sub`",
+        "100:11: `setup` is not pure, and cannot be called on `view Base`, which is only read",
+        "111:6: cannot prove `inner.count = before`",
+        "125:14: expected `frozen String`, but `unique Sub`",
+        "139:13: expected `frozen String`, but `view Sub`",
+        "147:13: expected `frozen String`, but `frozen Array⟨Integer⟩`",
+        "163:13: expected `Named | nil`, but `view Named`"
       ],
       <<~PARFE
         class Base
@@ -4389,11 +4410,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def poke → void
+            modifies @inner
             @inner.setup
           end
 
           # An object of the representation that is a `Sub` is of the representation
           def poke_sub → void
+            modifies @inner
             let inner = @inner
             if inner.is_a?(Sub)
               inner.setup
@@ -4535,12 +4558,12 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "53:4: expected `Shape`, but `own Square`",
-        "65:13: expected `Square | nil`, but `view Square`",
-        "89:13: expected `Integer`, but `Point`",
-        "107:4: expected `Object`, but `T`",
-        "118:13: expected `Square | nil`, but `view Square`",
-        "132:4: expected `Shape`, but `view Square`",
-        "151:4: the type parameter `S` of `same` is `view Square`, which is not `Shape`"
+        "66:13: expected `Square | nil`, but `view Square`",
+        "90:13: expected `Integer`, but `Point`",
+        "108:4: expected `Object`, but `T`",
+        "119:13: expected `Square | nil`, but `view Square`",
+        "133:4: expected `Shape`, but `view Square`",
+        "152:4: the type parameter `S` of `same` is `view Square`, which is not `Shape`"
       ],
       <<~PARFE
         interface Shape
@@ -4599,6 +4622,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def poke → void
+            modifies @inner
             @inner.scale(2)
           end
         end
@@ -5109,18 +5133,18 @@ class TypeCheckerTest < Minitest::Test
   def test_elements_within_the_size
     assert_errors(
       [
-        "46:13: expected `view String`, but `String | nil`",
-        "58:14: expected `view String`, but `String | nil`",
-        "68:4: expected `frozen String`, but `String | nil`",
-        "72:46: expected `view String`, but `String | nil`",
-        "72:55: expected `view String`, but `String | nil`",
-        "77:6: expected `frozen String`, but `String | nil`",
-        "114:13: expected `Integer`, but `Integer | nil`",
-        "125:12: expected `view String`, but `String | nil`",
-        "134:6: expected `view String`, but `String | nil`",
-        "146:21: expected `view String`, but `String | nil`",
-        "159:11: expected `frozen String`, but `String | nil`",
-        "168:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
+        "49:13: expected `view String`, but `String | nil`",
+        "61:14: expected `view String`, but `String | nil`",
+        "71:4: expected `frozen String`, but `String | nil`",
+        "75:46: expected `view String`, but `String | nil`",
+        "75:55: expected `view String`, but `String | nil`",
+        "80:6: expected `frozen String`, but `String | nil`",
+        "117:13: expected `Integer`, but `Integer | nil`",
+        "128:12: expected `view String`, but `String | nil`",
+        "137:6: expected `view String`, but `String | nil`",
+        "149:21: expected `view String`, but `String | nil`",
+        "162:11: expected `frozen String`, but `String | nil`",
+        "171:13: `add` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -5151,6 +5175,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def first → Integer
+            modifies @counters
             if @counters.size > 0
               let counter = @counters[0]
               counter.add
@@ -5161,10 +5186,12 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def clear → void
+            modifies @names
             @names.clear
           end
 
           def name → frozen String
+            modifies @names
             if @names.size == 1
               let name = @names[0]
               clear
@@ -5597,6 +5624,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def add(item :: frozen String) → void
+          modifies @items
           requires state = :open
           ensures  items.size′ = items.size + 1
           @items << item
@@ -5953,26 +5981,359 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  # `modifies` says all that a method changes of what was there before it, also what `self` owns: the object in an
+  # instance variable of `own T` or `unique T`, an element of one, and a parameter of `own T`. An object that the method
+  # creates is not said.
+  def test_modifies_of_what_self_owns
+    assert_errors(
+      [
+        "37:11: `<<` changes what `self` owns: add `modifies @items` to `add_quietly`",
+        "47:4: `add` changes what `self` owns: add `modifies @items` to `through`",
+        "56:23: `bump` changes what `self` owns: add `modifies @counters` to `element`",
+        "60:39: `bump` changes what `self` owns: add `modifies @counters, @first` to `elements`",
+        "64:11: `bump` changes what `self` owns: add `modifies @first` to `alias`",
+        "68:12: `<<` changes what `self` owns: add `modifies @tokens` to `push`",
+        "72:12: `bump` changes what `self` owns: add `modifies counter` to `take`",
+        "102:8: `add` changes what `bag` owns, which is not in the `modifies` of `quietly`"
+      ],
+      <<~PARFE
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def bump → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        type held = own Counter
+
+        class Bag
+          let @items :: own Array⟨Integer⟩
+          let @counters :: own Array⟨own Counter⟩
+          let @first :: held
+          var @tokens :: unique Array⟨Integer⟩
+
+          def initialize → void
+            @items = new Array⟨Integer⟩()
+            @counters = new Array⟨own Counter⟩()
+            @first = new Counter
+            @tokens = new Array⟨Integer⟩()
+            @items << 1
+            @first.bump
+          end
+
+          pure def size → Integer ≜ @items.size
+            @items.size
+          end
+
+          def add_quietly → void
+            @items << 1
+          end
+
+          def add → void
+            modifies @items
+            ensures size′ = size + 1
+            @items << 1
+          end
+
+          def through → void
+            add
+          end
+
+          def through_as_said → void
+            modifies @items
+            add
+          end
+
+          def element → void
+            @counters.fetch(0).bump
+          end
+
+          def elements → void
+            @counters.each { |counter| counter.bump }
+          end
+
+          def alias → void
+            @first.bump
+          end
+
+          def push → void
+            @tokens << 1
+          end
+
+          def take(counter :: own Counter) → void
+            counter.bump
+          end
+
+          def all → void
+            modifies self
+            add
+            @counters.each { |counter| counter.bump }
+            @first.bump
+            @tokens << 1
+          end
+
+          def created → Integer
+            let counter = new Counter
+            counter.bump
+            let counters = new Array⟨own Counter⟩()
+            counters << new Counter
+            counters.fetch(0).bump
+            counters.size
+          end
+        end
+
+        module Main
+          def self.said(bag :: Bag) → void
+            modifies bag
+            ensures bag.size′ = bag.size + 1
+            bag.add
+          end
+
+          # The caller owns nothing of the bag, and says that it changes it as a whole
+          def self.quietly(bag :: Bag) → void
+            bag.add
+          end
+
+          def self.made → void
+            let bag = new Bag
+            bag.add
+          end
+        end
+      PARFE
+    )
+  end
+
+  # What an object owns is found behind a type alias, a refinement, and a record too
+  def test_objects_owned_by_type_aliases
+    assert_errors(
+      ["50:4: cannot prove `mall.shop.counter.count = before`"],
+      <<~PARFE
+        type held = own Counter
+
+        class Counter
+          var @count :: Integer
+          attr_reader :count
+
+          def initialize → void
+            @count = 0
+          end
+
+          def bump → void
+            modifies @count
+            @count = @count + 1
+          end
+        end
+
+        class Shop
+          let @counter :: held
+          attr_reader :counter
+
+          def initialize → void
+            @counter = new Counter
+          end
+
+          def bump → void
+            modifies @counter
+            @counter.bump
+          end
+        end
+
+        class Mall
+          let @shop :: own Shop
+          attr_reader :shop
+
+          def initialize → void
+            @shop = new Shop
+          end
+
+          def work → void
+            modifies @shop
+            @shop.bump
+          end
+        end
+
+        module Main
+          def self.work(mall :: Mall) → void
+            modifies mall
+            let before = mall.shop.counter.count
+            mall.work
+            assert mall.shop.counter.count = before
+          end
+        end
+      PARFE
+    )
+  end
+
+  # An override, and a method that implements one of an interface, changes what the object owns only where the method
+  # that it takes the place of says `modifies self`, or names it, as the callers of that method read
+  def test_overrides_that_modify_what_self_owns
+    assert_errors(
+      [
+        "9:2: `poke` is not compatible with `Shape`: it modifies `@marks`, which the parent does not",
+        "43:15: `quiet` is not compatible with `Base#quiet`: it modifies `@more`, which the parent does not"
+      ],
+      <<~PARFE
+        interface Shape
+          abstract def poke → void
+
+          abstract def scale → void
+            modifies self
+        end
+
+        class Square
+          implements Shape
+          let @marks :: own Array⟨Integer⟩
+
+          def initialize → void
+            @marks = new Array⟨Integer⟩()
+          end
+
+          def poke → void
+            modifies @marks
+            @marks << 1
+          end
+
+          def scale → void
+            modifies @marks
+            @marks << 1
+          end
+        end
+
+        class Base
+          overridable def quiet → void
+          end
+
+          overridable def grow → void
+            modifies self
+          end
+        end
+
+        class Sub < Base
+          let @more :: own Array⟨Integer⟩
+
+          def initialize → void
+            @more = new Array⟨Integer⟩()
+          end
+
+          override def quiet → void
+            modifies @more
+            @more << 1
+          end
+
+          override def grow → void
+            modifies @more
+            @more << 1
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A method of `extern` says in `modifies` that it changes the state of its object, by `self` or by a model: without
+  # it, the callers know the state as it was, so a contract that says another state is an error
+  def test_modifies_of_extern
+    errors = check(<<~PARFE)
+      extern
+        class Wire
+          model sent :: seq⟨Integer⟩
+          model open :: bool
+
+          def unsaid(value :: Integer) → void
+            ensures sent′ = sent + [value]
+
+          def unsaid_error → void
+            raises IOError ensures sent ⊑ sent′
+
+          def misnamed → void
+            modifies nothing
+
+          def write(value :: Integer) → void
+            modifies sent
+            ensures sent′ = sent + [value]
+
+          def reset → void
+            modifies self
+
+          def copy(other :: Wire) → void
+            modifies other
+            ensures other->sent′ = sent
+
+          def flush → void
+
+          pure def count → Integer
+            ensures result = sent.size
+        end
+      end
+
+      class Holder
+        let @wire :: Wire
+
+        def initialize(wire :: Wire) → void
+          @wire = wire
+        end
+
+        def flush → void
+          ensures @wire->sent′ = @wire->sent
+          @wire.flush
+        end
+
+        def write → void
+          modifies @wire
+          ensures @wire->sent′ = @wire->sent + [1]
+          @wire.write(1)
+        end
+
+        def write_quietly → void
+          @wire.write(1)
+        end
+
+        def reset → void
+          modifies @wire
+          ensures @wire->sent′ = @wire->sent
+          @wire.reset
+        end
+      end
+    PARFE
+    assert_equal(
+      [
+        "52:10: `write` changes `@wire`, which is not in the `modifies` of `write_quietly`",
+        "58:4: the postcondition `@wire->sent′ = @wire->sent` of `reset` does not hold",
+        "7:14: `sent′` is the state after `unsaid`, which has no `modifies` of `self` or of a model",
+        "10:38: `sent′` is the state after `unsaid_error`, which has no `modifies` of `self` or of a model",
+        "13:15: `nothing` is not a parameter, or a model of `Wire`"
+      ],
+      errors.map { |error| error.sub(/, when .*\z/, "") }
+    )
+  end
+
   # The models of a class of `extern` are of the states of its objects, as `elements` of an `Array`: a method that is
   # not `pure` changes the state, and what it does to it is what its contract says. A method of a class that the class
   # inherits, and that says nothing of the models, changes it too, also where the object is given as one of that class.
   def test_models_of_extern
     assert_errors(
       [
-        "62:4: the postcondition `recorder->lines′ = recorder->lines` of `clear` does not hold",
-        "68:4: the postcondition `recorder->lines′ = recorder->lines` of `reset` does not hold",
-        "74:4: the postcondition `recorder->lines′ = recorder->lines` of `reset_device` does not hold",
-        "80:4: the postcondition `recorder->lines′ = recorder->lines` of `copy` does not hold",
-        "86:4: the postcondition `other->lines′ = other->lines` of `other` does not hold",
-        "93:4: the postcondition `recorder->lines′ = recorder->lines` of `loop` does not hold",
-        "103:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
-        "107:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
-        "111:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
+        "65:4: the postcondition `recorder->lines′ = recorder->lines` of `clear` does not hold",
+        "71:4: the postcondition `recorder->lines′ = recorder->lines` of `reset` does not hold",
+        "77:4: the postcondition `recorder->lines′ = recorder->lines` of `reset_device` does not hold",
+        "83:4: the postcondition `recorder->lines′ = recorder->lines` of `copy` does not hold",
+        "89:4: the postcondition `other->lines′ = other->lines` of `other` does not hold",
+        "96:4: the postcondition `recorder->lines′ = recorder->lines` of `loop` does not hold",
+        "106:13: `add` changes `recorder`, which is not in the `modifies` of `add`",
+        "110:11: `reset` changes `device`, which is not in the `modifies` of `reset`",
+        "114:13: `clear` is `pure`, and cannot call `clear`, which is not pure"
       ],
       <<~PARFE
         extern
           class Device
             def reset → void
+              modifies self
           end
 
           class Recorder < Device
@@ -5982,12 +6343,14 @@ class TypeCheckerTest < Minitest::Test
               ensures lines′ = []
 
             def add(line :: Integer) → void
+              modifies lines
               ensures lines′ = lines + [line]
 
             pure def count → Integer
               ensures result = lines.size
 
             def clear → void
+              modifies self
           end
 
           module Copier
@@ -6137,8 +6500,8 @@ class TypeCheckerTest < Minitest::Test
   def test_raises_that_leave_with_what_a_call_says
     assert_errors(
       [
-        "28:9: the postcondition `wire->sent ⊑ wire->sent′` of `send_or_fail` does not hold when it raises `SystemCallError`",
-        "56:4: the postcondition `@count′ = @count + 1` of `fail_later` does not hold when it raises `Failed`, when @count′ = 2438, @count = 2436"
+        "29:9: the postcondition `wire->sent ⊑ wire->sent′` of `send_or_fail` does not hold when it raises `SystemCallError`",
+        "57:4: the postcondition `@count′ = @count + 1` of `fail_later` does not hold when it raises `Failed`, when @count′ = 2438, @count = 2436"
       ],
       <<~PARFE
         extern
@@ -6146,6 +6509,7 @@ class TypeCheckerTest < Minitest::Test
             model sent :: seq⟨Integer⟩
 
             def write(value :: Integer) → void
+              modifies sent
               raises  IOError ensures sent ⊑ sent′
               raises  SystemCallError
               ensures sent′ = sent + [value]
@@ -6783,6 +7147,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def add(item :: Integer) → void
+          modifies @items
           ensures items′ = items + [item]
           @items << item
         end
@@ -6830,11 +7195,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def add(item :: Integer) → void
+          modifies @items
           ensures items′ = items + [item]
           @items.unshift(item)
         end
 
         def other(item :: Integer, other :: Integer) → void
+          modifies @items
           ensures items′ = items + [item]
           @items << other
         end
@@ -6847,9 +7214,9 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_equal 4, errors.size
     assert_match(/\A8:4: the postcondition `items′ = \[\]` of `initialize` does not hold/, errors[0])
-    assert_match(/\A13:4: the postcondition `items′ = items \+ \[item\]` of `add` does not hold/, errors[1])
-    assert_match(/\A18:4: the postcondition `items′ = items \+ \[item\]` of `other` does not hold/, errors[2])
-    assert_match(/\A23:4: the postcondition `items.size > 0 ⇒ result = items\[items.size - 1\]` of `newest` does not hold/, errors[3])
+    assert_match(/\A14:4: the postcondition `items′ = items \+ \[item\]` of `add` does not hold/, errors[1])
+    assert_match(/\A20:4: the postcondition `items′ = items \+ \[item\]` of `other` does not hold/, errors[2])
+    assert_match(/\A25:4: the postcondition `items.size > 0 ⇒ result = items\[items.size - 1\]` of `newest` does not hold/, errors[3])
     assert_errors(
       ["2:8: the model `items` is `seq⟨Integer⟩`, and `@items` is `own Array⟨String⟩`"],
       <<~PARFE
@@ -7296,6 +7663,7 @@ class TypeCheckerTest < Minitest::Test
         attr_reader :kept
 
         def push(n :: Integer) → void
+          modifies @first
           ensures @second.size′ = @second.size
           @first << n
         end
@@ -7329,6 +7697,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def fields → void
+          modifies @second
           ensures @first.size′ = @first.size
           let ys = [2].dup
           ys << 1
@@ -7484,16 +7853,16 @@ class TypeCheckerTest < Minitest::Test
   def test_values_of_instance_variables_in_initialize
     assert_errors(
       [
-        "22:17: `self` is used before `initialize` assigns `@count`, `@total`",
-        "23:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
-        "24:16: `@count` is read before `initialize` assigns it",
-        "25:13: `@total` is read before `initialize` assigns it",
-        "48:6: `initialize` returns before it assigns `@b`",
-        "60:4: `initialize` returns before it assigns `@c`",
-        "85:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
-        "111:4: `initialize` returns before it calls `super`",
-        "116:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
-        "125:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
+        "23:17: `self` is used before `initialize` assigns `@count`, `@total`",
+        "24:16: `size` is called on `self` before `initialize` assigns `@count`, `@total`",
+        "25:16: `@count` is read before `initialize` assigns it",
+        "26:13: `@total` is read before `initialize` assigns it",
+        "49:6: `initialize` returns before it assigns `@b`",
+        "61:4: `initialize` returns before it assigns `@c`",
+        "86:6: `super` is called before `initialize` assigns `@y`, which `describe` can read when the superclass calls it",
+        "112:4: `initialize` returns before it calls `super`",
+        "117:2: `@a` has no value: `Bare` has no `initialize` that assigns it",
+        "126:2: `@w` has no value: `Inherited` has no `initialize` that assigns it"
       ],
       <<~PARFE
         class Registry
@@ -7504,6 +7873,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(holder :: Holder) → void
+            modifies @holders
             @holders << holder
           end
         end
@@ -7878,9 +8248,9 @@ class TypeCheckerTest < Minitest::Test
   def test_objects_of_superclass_instance_variables
     assert_errors(
       [
-        "48:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
-        "56:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
-        "94:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
+        "49:4: `note` changes `@log`, which is not in the `modifies` of `unsaid`",
+        "57:4: the postcondition `lines′ = lines + [line]` of `wrong` does not hold, when line = 7",
+        "96:4: `restock` changes what `@shop` owns, which is not in the `modifies` of `unsaid`"
       ],
       <<~PARFE
         class Journal
@@ -7921,6 +8291,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def plain(line :: Integer) → void
+            modifies @lines
             add(line)
           end
 
@@ -7950,6 +8321,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items
             @items << item
           end
         end
@@ -8039,7 +8411,7 @@ class TypeCheckerTest < Minitest::Test
           attr_writer :second
 
           def created → void
-            modifies @second, @third
+            modifies @second, @third, @first, @all
             let made = [1].dup
             @second = made
             made << 2
@@ -8058,7 +8430,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def elements → void
-            modifies @second
+            modifies @second, @all
             let made = [1].dup
             @all << made
             @second = made
@@ -8134,12 +8506,13 @@ class TypeCheckerTest < Minitest::Test
         attr_reader :first, :left
 
         def push(n :: Integer) → void
+          modifies @first
           ensures @second.size′ = @second.size
           @first << n
         end
 
         def replace → void
-          modifies @third
+          modifies @third, @first, @second, @all
           ensures  @second.size′ = @second.size
           let made = [1].dup
           @third = made
@@ -8147,6 +8520,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def third(n :: Integer) → void
+          modifies @third
           ensures @first.size′ = @first.size
           let third = @third
           if third
@@ -8155,28 +8529,33 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def counters → void
+          modifies @left
           ensures @right.count′ = @right.count
           @left.increment
         end
 
         def other(box :: Box, n :: Integer) → void
+          modifies @first
           requires box ≠ self
           ensures  box.first.size′ = box.first.size
           @first << n
         end
 
         def other_counter(box :: Box) → void
+          modifies @left
           requires box ≠ self
           ensures  box.left.count′ = box.left.count
           @left.increment
         end
 
         def same(box :: Box, n :: Integer) → void
+          modifies @first
           ensures box.first.size′ = box.first.size
           @first << n
         end
 
         def element → void
+          modifies @left
           requires @all.size > 0
           let counter = @all.fetch(0)
           let before = counter.count
@@ -8185,6 +8564,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def parameter(counter :: own Counter) → void
+          modifies @left
           let before = counter.count
           @left.increment
           assert counter.count = before
@@ -8192,9 +8572,9 @@ class TypeCheckerTest < Minitest::Test
       end
     PARFE
     assert_equal 3, errors.size
-    assert_match(/\A76:4: the postcondition `box.first.size′ = box.first.size` of `same` does not hold/, errors[0])
-    assert_match(/\A84:4: cannot prove `counter.count = before`/, errors[1])
-    assert_match(/\A90:4: cannot prove `counter.count = before`/, errors[2])
+    assert_match(/\A82:4: the postcondition `box.first.size′ = box.first.size` of `same` does not hold/, errors[0])
+    assert_match(/\A91:4: cannot prove `counter.count = before`/, errors[1])
+    assert_match(/\A98:4: cannot prove `counter.count = before`/, errors[2])
   end
 
   def test_default_values_of_parameters
@@ -8442,7 +8822,7 @@ class TypeCheckerTest < Minitest::Test
 
           def accepted(names :: Array⟨String⟩, counts :: Hash⟨Symbol, Integer⟩, counter :: Counter) → Integer
             requires names.size > 0
-            modifies names, counts, counter, @names, @total
+            modifies names, counts, counter, @names, @total, @items
             names[0] += "y"
             names[1] ||= "y".dup
             @names[0] ||= "y".dup
@@ -8534,48 +8914,48 @@ class TypeCheckerTest < Minitest::Test
   def test_new_objects_of_own_elements
     assert_errors(
       [
-        "81:12: expected `unique Counter`, but `own Counter`",
-        "82:14: expected `unique Counter`, but `own Counter`",
-        "82:21: expected `unique Counter`, but `own Counter`",
-        "83:17: expected `unique Counter`, but `own Counter`",
-        "84:19: expected `unique Counter`, but `own Counter`",
-        "85:14: expected `unique Counter`, but `own Counter`",
-        "86:16: expected `unique Counter`, but `own Counter`",
-        "87:20: expected `unique Counter`, but `own Counter`",
-        "88:12: expected `unique Counter`, but `own Counter`",
-        "93:12: expected `unique Counter`, but `own Counter`",
-        "94:16: expected `view Array⟨unique Counter⟩`, but `own Array⟨own Counter⟩`",
-        "95:14: expected `unique Counter`, but `own Counter`",
-        "96:35: expected `unique Counter`, but `own Counter`",
-        "97:59: expected `unique Counter`, but `own Counter`",
-        "98:13: expected `unique Counter`, but `own Counter`",
-        "103:12: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "82:12: expected `unique Counter`, but `own Counter`",
+        "83:14: expected `unique Counter`, but `own Counter`",
+        "83:21: expected `unique Counter`, but `own Counter`",
+        "84:17: expected `unique Counter`, but `own Counter`",
+        "85:19: expected `unique Counter`, but `own Counter`",
+        "86:14: expected `unique Counter`, but `own Counter`",
+        "87:16: expected `unique Counter`, but `own Counter`",
+        "88:20: expected `unique Counter`, but `own Counter`",
+        "89:12: expected `unique Counter`, but `own Counter`",
+        "94:12: expected `unique Counter`, but `own Counter`",
+        "95:16: expected `view Array⟨unique Counter⟩`, but `own Array⟨own Counter⟩`",
+        "96:14: expected `unique Counter`, but `own Counter`",
+        "97:35: expected `unique Counter`, but `own Counter`",
+        "98:59: expected `unique Counter`, but `own Counter`",
+        "99:13: expected `unique Counter`, but `own Counter`",
         "104:12: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
-        "105:33: expected `unique Counter`, but `own Counter`",
-        "107:22: expected `(λ(own Counter) → unique Counter) | nil`, but `λ(view Counter) → own Counter`",
-        "108:11: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
-        "109:13: expected `unique Counter`, but `own Counter`",
-        "109:12: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
-        "114:12: expected `unique Counter`, but `own Counter`",
-        "114:11: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
-        "115:21: expected `unique Counter`, but `own Counter`",
-        "115:13: expected `unique Hash⟨Symbol, own Counter⟩`, but `frozen Hash⟨Symbol, own Counter⟩`: a literal is frozen, so write `new Hash⟨Symbol, own Counter⟩()` for a hash that changes",
-        "116:13: expected `unique Counter`, but `own Counter`",
-        "116:20: expected `unique Counter`, but `own Counter`",
-        "118:12: expected `[unique Counter, unique Counter]`, but `[own Counter, own Counter]`",
-        "120:13: expected `{ left: unique Counter }`, but `{ left: own Counter }`",
-        "125:36: expected `unique Counter`, but `own Counter`",
-        "126:13: expected `unique Counter`, but `own Counter`",
-        "127:17: expected `unique Counter`, but `own Counter`",
-        "128:14: expected `Box⟨unique Counter⟩`, but `own Box⟨own Counter⟩`",
-        "129:13: expected `unique Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
-        "134:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "105:12: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "106:33: expected `unique Counter`, but `own Counter`",
+        "108:22: expected `(λ(own Counter) → unique Counter) | nil`, but `λ(view Counter) → own Counter`",
+        "109:11: expected `unique Array⟨own Counter⟩`, but `fresh Array⟨view Counter⟩`",
+        "110:13: expected `unique Counter`, but `own Counter`",
+        "110:12: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
+        "115:12: expected `unique Counter`, but `own Counter`",
+        "115:11: expected `unique Array⟨own Counter⟩`, but `frozen Array⟨own Counter⟩`: a literal is frozen, so write `new Array⟨own Counter⟩()` for an array that changes",
+        "116:21: expected `unique Counter`, but `own Counter`",
+        "116:13: expected `unique Hash⟨Symbol, own Counter⟩`, but `frozen Hash⟨Symbol, own Counter⟩`: a literal is frozen, so write `new Hash⟨Symbol, own Counter⟩()` for a hash that changes",
+        "117:13: expected `unique Counter`, but `own Counter`",
+        "117:20: expected `unique Counter`, but `own Counter`",
+        "119:12: expected `[unique Counter, unique Counter]`, but `[own Counter, own Counter]`",
+        "121:13: expected `{ left: unique Counter }`, but `{ left: own Counter }`",
+        "126:36: expected `unique Counter`, but `own Counter`",
+        "127:13: expected `unique Counter`, but `own Counter`",
+        "128:17: expected `unique Counter`, but `own Counter`",
+        "129:14: expected `Box⟨unique Counter⟩`, but `own Box⟨own Counter⟩`",
+        "130:13: expected `unique Box⟨own Counter⟩`, but `fresh Box⟨view Counter⟩`",
         "135:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
-        "136:12: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
-        "152:22: expected `unique Counter`, but `own Counter`",
-        "187:15: `<<` is not pure, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
-        "188:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
-        "191:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
+        "136:4: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "137:12: the type parameter `T` of `keep` is `own Counter`, which only a `pure` method takes: another can keep its objects in two places",
+        "153:22: expected `unique Counter`, but `own Counter`",
+        "189:15: `<<` is not pure, and cannot be called on `view Array⟨view Counter⟩`, which is only read",
+        "190:24: `increment` is not pure, and cannot be called on `view Counter`, which is only read",
+        "193:11: `increment` is not pure, and cannot be called on `view Counter`, which is only read"
       ],
       <<~PARFE
         class Counter
@@ -8658,6 +9038,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def stored(counter :: own Counter) → void
+            modifies @all, @named
             @all << @left
             @all.push(@left, counter)
             @all.unshift(@left)
@@ -8669,7 +9050,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def moved → void
-            modifies @list
+            modifies @list, @all, @more
             @all << @more.fetch(0)
             @all.concat(@more)
             @all.push(*@more)
@@ -8710,14 +9091,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def generic → void
-            modifies @list
+            modifies @list, @all
             keep(@all, @left)
             keep(@all, new Counter())
             @helper.keep(@list, @left)
           end
 
           def accepted(names :: Array⟨Symbol⟩) → Integer
-            modifies @more, @list
+            modifies @more, @list, @all, @left, @named, @pair, @box, @other, @slots
             @all << new Counter()
             let made = new Counter()
             @all << made
@@ -8751,6 +9132,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           private def keep⟨T⟩(xs :: own Array⟨T⟩, x :: T) → void
+            modifies xs
             xs << x
           end
 
@@ -8837,7 +9219,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def poke(board :: Board, xs :: Array⟨own Counter⟩, named :: Hash⟨Symbol, own Counter⟩) → void
-            modifies board, xs, named, @list
+            modifies board, xs, named, @list, @all
             board.value.increment
             xs.fetch(0).increment
             xs.each { |counter| counter.increment }
@@ -8947,7 +9329,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def replace(items :: unique Array⟨Integer⟩) → void
-            modifies @items
+            modifies @items, items
             @items = items
             items << 1
           end
@@ -8993,7 +9375,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def run(buffer :: Buffer, given :: unique Array⟨Integer⟩, shared :: Array⟨Integer⟩) → void
-            modifies buffer
+            modifies buffer, given, shared
             buffer.replace(given)
             buffer.replace(given)
             buffer.replace(shared)
@@ -9157,15 +9539,15 @@ class TypeCheckerTest < Minitest::Test
       [
         "7:16: `unique Array⟨Token⟩` is the type of a parameter, of a result, of the value of an annotation, or of a `var` instance variable only",
         "8:19: an instance variable of `unique T` has no `own` in its type arguments: `unique Array⟨own Lexer⟩`",
-        "37:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "42:4: `@tokens` has no object when `leak2` returns: a variable took it, so assign `@tokens` before",
-        "48:16: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "56:4: `@tokens` has no object before calling `bump`: a variable took it, so assign `@tokens` before",
-        "56:4: `bump` modifies `@count`: add `modifies @count` to `leak4`",
-        "63:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "38:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "43:4: `@tokens` has no object when `leak2` returns: a variable took it, so assign `@tokens` before",
+        "49:16: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "57:4: `@tokens` has no object before calling `bump`: a variable took it, so assign `@tokens` before",
+        "57:4: `bump` modifies `@count`: add `modifies @count` to `leak4`",
         "64:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
-        "64:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
-        "85:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read"
+        "65:4: `@tokens` has no object: a variable took it, and `@tokens` is not assigned since",
+        "65:4: `@tokens` has no object when `leak5` returns: a variable took it, so assign `@tokens` before",
+        "86:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read"
       ],
       <<~PARFE
         data Token(kind :: Symbol, text :: String)
@@ -9185,6 +9567,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def push(token :: Token) → void
+            modifies @tokens
             ensures @tokens.size′ = @tokens.size + 1
             @tokens << token
           end
@@ -9281,15 +9664,15 @@ class TypeCheckerTest < Minitest::Test
         "124:16: `@tokens` is taken in a body with `rescue` or `ensure`, which can stop before `@tokens` is assigned",
         "133:25: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
         "148:4: only a new object can be frozen, and `@tokens` is `view Array⟨Token⟩`",
-        "152:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "153:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "157:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
-        "162:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "168:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "173:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
-        "184:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
-        "185:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
-        "188:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
+        "153:24: `push` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "154:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "158:4: `dup` gives the copy the object of `@tokens` of `Lexer`, which is `unique`",
+        "163:4: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "169:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "174:15: expected `unique Array⟨Token⟩ | nil`, but `view Array⟨Token⟩`",
+        "185:11: `<<` is not pure, and cannot be called on `view Array⟨Token⟩`, which is only read",
+        "186:14: expected `unique Array⟨Token⟩`, but `view Array⟨Token⟩`",
+        "189:12: `<<` is called on `view Array⟨Token⟩ | nil`, which can be nil"
       ],
       <<~PARFE
         data Token(kind :: Symbol, text :: frozen String)
@@ -9336,7 +9719,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def args_ok → void
-            modifies @count
+            modifies @count, @tokens
             @tokens << bump
             @tokens << new Token(kind: :word, text: @tokens.size.to_s)
           end
@@ -9443,6 +9826,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def chain(token :: Token) → unique Array⟨Token⟩
+            modifies @tokens
             @tokens.push(token).push(token)
             @tokens.push(token)
           end
@@ -9490,23 +9874,23 @@ class TypeCheckerTest < Minitest::Test
   def test_unique_instance_variables_in_use
     assert_errors(
       [
-        "78:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
-        "86:4: `@buffer` can be assigned while `add` changes its object",
-        "87:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
-        "87:4: `@buffer` can be assigned while `update` changes its object",
-        "88:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
-        "89:25: `@buffer` is not read in the block of a method that is changing its object",
-        "90:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
-        "90:4: `@buffer` can be assigned while `update` changes its object",
-        "91:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
-        "91:4: `@buffer` can be assigned while `update` changes its object",
-        "92:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
-        "93:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it: it calls the block of `bad`, which keeps what `bad` says, as `blk keeps self`",
-        "99:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
-        "101:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
-        "102:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
-        "104:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
-        "104:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
+        "80:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
+        "88:4: `@buffer` can be assigned while `add` changes its object",
+        "89:25: `@buffer` is in use before calling `swap_out`: this is the block of a method that is changing its object",
+        "89:4: `@buffer` can be assigned while `update` changes its object",
+        "90:25: `@buffer` is in use before calling `bump`: this is the block of a method that is changing its object",
+        "91:25: `@buffer` is not read in the block of a method that is changing its object",
+        "92:20: `update` changes the object of `@buffer`, and `blk` can assign `@buffer` meanwhile: write the block here",
+        "92:4: `@buffer` can be assigned while `update` changes its object",
+        "93:25: `@buffer` is in use before `yield`: this is the block of a method that is changing its object",
+        "93:4: `@buffer` can be assigned while `update` changes its object",
+        "94:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it",
+        "95:17: the block of `each` can change `@buffer` at the end of the block, and `each` says that its block keeps it: it calls the block of `bad`, which keeps what `bad` says, as `blk keeps self`",
+        "101:8: `@buffer` has no object before calling `add`: a variable took it, so assign `@buffer` before",
+        "103:8: `@buffer` has no object before calling `call`: a variable took it, so assign `@buffer` before",
+        "104:4: `@buffer` has no object before `yield`: a variable took it, so assign `@buffer` before",
+        "106:22: `@buffer` has no object before `new` of `Watcher`, whose `initialize` has `modifies` or takes an object: a variable took it, so assign `@buffer` before",
+        "106:22: `initialize` changes what a shared object owns, which is not in the `modifies` of `taken_calls`"
       ],
       <<~PARFE
         class Buffer
@@ -9517,10 +9901,12 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items
             @items << item
           end
 
           def update(&blk :: λ(Integer) → Integer) → void
+            modifies @items
             var i = 0
             let count = @items.size
             while i < count
@@ -9582,7 +9968,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def ok(xs :: Array⟨Integer⟩) → void
-            modifies @count
+            modifies @count, @buffer
             @buffer.add(1)
             @buffer.add(bump)
             @buffer.update { |x| x + 1 }
@@ -9634,8 +10020,8 @@ class TypeCheckerTest < Minitest::Test
   def test_proofs_with_unique_instance_variables
     assert_errors(
       [
-        "56:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1",
-        "68:4: the postcondition `result = 0` of `moved` does not hold, when result = 1"
+        "62:4: the postcondition `result = 0` of `wrong` does not hold, when result = 1",
+        "74:4: the postcondition `result = 0` of `moved` does not hold, when result = 1"
       ],
       <<~PARFE
         class Lexer
@@ -9652,6 +10038,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def push_all(xs :: Array⟨Integer⟩) → void
+            modifies @tokens
             ensures xs.size′ = xs.size
             ensures @tokens.size′ = @tokens.size + 1
             @tokens << xs.size
@@ -9670,26 +10057,31 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def logged(x :: Integer) → void
+            modifies @tokens
             ensures @log.size′ = @log.size
             @tokens << x
           end
 
           def owned(x :: Integer) → void
+            modifies @tokens
             ensures @owned.size′ = @owned.size
             @tokens << x
           end
 
           def owned2(x :: Integer) → void
+            modifies @owned
             ensures @tokens.size′ = @tokens.size
             @owned << x
           end
 
           def both(x :: Integer) → void
+            modifies @tokens
             ensures @other.size′ = @other.size
             @tokens << x
           end
 
           def wrong(x :: Integer) → Integer
+            modifies @tokens
             ensures result = 0
             let n = @tokens.size
             @tokens << x
@@ -9727,6 +10119,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def copy_all(xs :: Array⟨Integer⟩) → void
+            modifies @tokens
             ensures @tokens.size′ = @tokens.size + xs.size
             var i = 0
             let start = @tokens.size
@@ -9783,14 +10176,14 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "25:4: the postcondition `result = 0` of `given_to_a_method` does not hold, when result = 1",
-        "39:4: the postcondition `result = 0` of `other_object` does not hold, when result = 1",
-        "55:4: the postcondition `result = 0` of `in_loop` does not hold, when result = 1",
-        "67:4: the postcondition `result = 0` of `moved` does not hold, when result = 1",
-        "78:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
-        "90:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
-        "99:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
-        "124:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
-        "133:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
+        "41:4: the postcondition `result = 0` of `other_object` does not hold, when result = 1",
+        "57:4: the postcondition `result = 0` of `in_loop` does not hold, when result = 1",
+        "69:4: the postcondition `result = 0` of `moved` does not hold, when result = 1",
+        "80:4: the postcondition `result = 0` of `taken` does not hold, when result = 1",
+        "92:4: the postcondition `result = 0` of `given_in_branch` does not hold, when result = 1",
+        "101:4: the postcondition `result = 0` of `given` does not hold, when result = 1",
+        "126:4: the postcondition `result = 0` of `viewed` does not hold, when result = 1",
+        "135:4: the postcondition `result = 0` of `handed` does not hold, when result = 1"
       ],
       <<~PARFE
         class Lexer
@@ -9821,6 +10214,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def parameter(xs :: unique Array⟨Integer⟩) → Integer
+            modifies @pending
             ensures result = 0
             let n = xs.size
             @pending << 1
@@ -9828,6 +10222,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def other_object(other :: Lexer) → Integer
+            modifies @tokens
             ensures result = 0
             let n = other.tokens.size
             @tokens << 1
@@ -9935,9 +10330,9 @@ class TypeCheckerTest < Minitest::Test
   def test_objects_handed_over_to_other_places
     assert_errors(
       [
-        "46:4: the postcondition `result = 0` of `run` does not hold, when result = 1",
-        "59:7: `<<` changes an object of `Array`, which is not in the `modifies` of `run`",
-        "60:4: the postcondition `result = 0` of `run` does not hold, when result = 1"
+        "47:4: the postcondition `result = 0` of `run` does not hold, when result = 1",
+        "60:7: `<<` changes an object of `Array`, which is not in the `modifies` of `run`",
+        "61:4: the postcondition `result = 0` of `run` does not hold, when result = 1"
       ],
       <<~PARFE
         class Lexer
@@ -9948,6 +10343,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def push(x :: Integer) → void
+            modifies @tokens
             ensures @tokens.size′ = @tokens.size + 1
             @tokens << x
           end
@@ -9979,7 +10375,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def run → Integer
-            modifies @items
+            modifies @items, @lexer
             ensures result = 0
             @lexer.push(1)
             let ts = @lexer.finish
@@ -10509,14 +10905,14 @@ class TypeCheckerTest < Minitest::Test
   def test_quantifiers_in_invariants
     assert_errors(
       [
-        "43:4: the invariant `∀ counter ∈ @counters->elements. counter.count ≥ 0` does not hold when `drop` returns",
-        "73:4: the invariant `∀ item ∈ items. item > 0` does not hold when `add_any` returns",
-        "83:4: the postcondition `result ≠ nil ⇒ result > 1` of `last` does not hold, when result = 1",
-        "94:23: `xs` is `Array⟨Integer⟩`, which is not a sequence, a set, a map, or a range of integers: write `xs->elements`",
-        "98:37: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
-        "102:27: `xs` is `Array⟨Integer⟩`, which is not an integer",
-        "106:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
-        "112:11: `x` is not a parameter or a variable"
+        "46:4: the invariant `∀ counter ∈ @counters->elements. counter.count ≥ 0` does not hold when `drop` returns",
+        "78:4: the invariant `∀ item ∈ items. item > 0` does not hold when `add_any` returns",
+        "88:4: the postcondition `result ≠ nil ⇒ result > 1` of `last` does not hold, when result = 1",
+        "100:23: `xs` is `Array⟨Integer⟩`, which is not a sequence, a set, a map, or a range of integers: write `xs->elements`",
+        "104:37: `x` is `Integer`, which is not a condition: compare it, as `x ≠ nil`",
+        "108:27: `xs` is `Array⟨Integer⟩`, which is not an integer",
+        "112:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`",
+        "118:11: `x` is not a parameter or a variable"
       ],
       <<~PARFE
         class Counter
@@ -10551,15 +10947,18 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add → void
+            modifies @counters
             @counters << new Counter()
           end
 
           def bump(index :: Integer) → void
+            modifies @counters
             requires 0 ≤ index < @counters.size
             @counters.fetch(index).increment
           end
 
           def drop(index :: Integer) → void
+            modifies @counters
             requires 0 ≤ index < @counters.size
             @counters.fetch(index).decrement
           end
@@ -10584,12 +10983,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items
             requires item > 0
             ensures items′ = items + [item]
             @items << item
           end
 
           def add_any(item :: Integer) → void
+            modifies @items
             ensures items′ = items + [item]
             @items << item
           end
@@ -10605,6 +11006,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def take → Integer?
+            modifies @items
             ensures result ≠ nil ⇒ result > 0
             @items.pop
           end
@@ -10642,11 +11044,11 @@ class TypeCheckerTest < Minitest::Test
   def test_invariants_after_calls_on_self
     assert_errors(
       [
-        "24:4: the invariant `∀ item ∈ items. item > 0` does not hold before calling `add`",
-        "42:12: the invariant `∀ item ∈ items. item > 0` does not hold before the block, which calls `add`",
-        "46:12: the invariant `∀ item ∈ items. item > 0` does not hold at the end of the block",
-        "55:10: the invariant `∀ item ∈ items. item > 0` does not hold before the loop, which calls `add`",
-        "88:4: the invariant `∀ name ∈ known. known[name] ≥ 0` does not hold before calling `add`"
+        "27:4: the invariant `∀ item ∈ items. item > 0` does not hold before calling `add`",
+        "48:12: the invariant `∀ item ∈ items. item > 0` does not hold before the block, which calls `add`",
+        "53:12: the invariant `∀ item ∈ items. item > 0` does not hold at the end of the block",
+        "63:10: the invariant `∀ item ∈ items. item > 0` does not hold before the loop, which calls `add`",
+        "96:4: the invariant `∀ name ∈ known. known[name] ≥ 0` does not hold before calling `add`"
       ],
       <<~PARFE
         class Positives
@@ -10661,25 +11063,30 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(item :: Integer) → void
+            modifies @items
             requires item > 0
             @items << item
           end
 
           def add_two → void
+            modifies @items
             add(1)
             add(2)
           end
 
           def broken → void
+            modifies @items
             @items << 0
             add(1)
           end
 
           def add_all(xs :: frozen Array⟨Integer⟩) → void
+            modifies @items
             xs.each { |x| add(1) }
           end
 
           def add_times(n :: Integer) → void
+            modifies @items
             var i = 0
             while i < n
               decreases n - i
@@ -10689,11 +11096,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def broken_before(xs :: frozen Array⟨Integer⟩) → void
+            modifies @items
             @items << 0
             xs.each { |x| add(1) }
           end
 
           def broken_in_round(xs :: frozen Array⟨Integer⟩) → void
+            modifies @items
             xs.each do |x|
               add(1)
               @items << 0
@@ -10701,6 +11110,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def broken_before_loop(n :: Integer) → void
+            modifies @items
             @items << 0
             var i = 0
             while i < n
@@ -11072,7 +11482,7 @@ class TypeCheckerTest < Minitest::Test
 
           def deposit(amount :: Integer) → void
             requires amount > 0
-            modifies @balance
+            modifies @balance, @entries
             ensures signed_sum(entries′) = signed_sum(entries) + amount
             @entries << new Entry(kind: :deposit, amount: amount)
             @balance = @balance + amount
@@ -11080,7 +11490,7 @@ class TypeCheckerTest < Minitest::Test
 
           def withdraw(amount :: Integer) → void
             requires 0 < amount ≤ signed_sum(entries)
-            modifies @balance
+            modifies @balance, @entries
             ensures signed_sum(entries′) = signed_sum(entries) - amount
             @entries << new Entry(kind: :withdrawal, amount: amount)
             @balance = @balance - amount
@@ -11089,7 +11499,7 @@ class TypeCheckerTest < Minitest::Test
           # The entry is one that takes the amount out
           def refund(amount :: Integer) → void
             requires amount = 5 ∧ entries = []
-            modifies @balance
+            modifies @balance, @entries
             @entries << new Entry(kind: :withdrawal, amount: amount)
             @balance = @balance + amount
           end
@@ -11097,7 +11507,7 @@ class TypeCheckerTest < Minitest::Test
           # The balance is not what the entries add up to
           def forget(amount :: Integer) → void
             requires amount = 5 ∧ entries = []
-            modifies @balance
+            modifies @balance, @entries
             @entries << new Entry(kind: :deposit, amount: amount)
           end
         end
@@ -11127,9 +11537,9 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "42:9: `add` changes what `cart` owns, which is not in the `modifies` of `without`",
-        "55:12: `add` changes what `@shared` owns, which is not in the `modifies` of `held_without`",
-        "65:9: `add` is not pure, and cannot be called on `view Cart`, which is only read",
-        "69:9: `unchanged` is `pure`, and cannot call `add`, which is not pure"
+        "56:12: `add` changes what `@shared` owns, which is not in the `modifies` of `held_without`",
+        "66:9: `add` is not pure, and cannot be called on `view Cart`, which is only read",
+        "70:9: `unchanged` is `pure`, and cannot call `add`, which is not pure"
       ],
       <<~PARFE
         class Cart
@@ -11177,6 +11587,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def own → void
+            modifies @cart
             @cart.add(1)
           end
 
@@ -11279,7 +11690,7 @@ class TypeCheckerTest < Minitest::Test
 
           def deposit(amount :: Integer) → void
             requires amount > 0
-            modifies @balance
+            modifies @balance, @entries
             ensures balance′ = balance + amount
             ensures ¬empty?′
             @entries << new Entry(kind: :deposit, amount: amount)
@@ -11288,7 +11699,7 @@ class TypeCheckerTest < Minitest::Test
 
           def withdraw(amount :: Integer) → void
             requires amount > 0 ∧ covers?(amount)
-            modifies @balance
+            modifies @balance, @entries
             ensures balance′ = balance - amount
             @entries << new Entry(kind: :withdrawal, amount: amount)
             @balance = @balance - amount
@@ -13973,7 +14384,7 @@ class TypeCheckerTest < Minitest::Test
       [
         "26:6: cannot prove `count = 0`, where the `ensure` clause runs after the block of the method leaves it in line 24, when count = 3",
         "37:6: cannot prove `count = 0`, where the `ensure` clause runs after the block of the method leaves it in line 35, when count = 1",
-        "80:11: the block of `each` can change `u` at the end of the block, and `each` says that its block keeps it"
+        "82:11: the block of `each` can change `u` at the end of the block, and `each` says that its block keeps it"
       ],
       <<~PARFE
         class C
@@ -14032,6 +14443,7 @@ class TypeCheckerTest < Minitest::Test
             @xs = new Array⟨Integer⟩()
           end
           def add → void
+            modifies @xs
             @xs << 1
           end
           pure def each(&blk :: λ(Integer) → void) → void
@@ -14044,6 +14456,7 @@ class TypeCheckerTest < Minitest::Test
             @xs = new Array⟨Integer⟩()
           end
           def add → void
+            modifies @xs
             @xs << 1
           end
           pure def each(&blk :: λ(Integer) → void) → void
@@ -14067,9 +14480,9 @@ class TypeCheckerTest < Minitest::Test
   def test_blocks_that_leave_methods_without_bodies
     assert_errors(
       [
-        "31:6: cannot prove `b->items = []`",
-        "10:25: `result` is only in `ensures`",
-        "16:23: `bar` is not a parameter or a variable"
+        "32:6: cannot prove `b->items = []`",
+        "11:25: `result` is only in `ensures`",
+        "17:23: `bar` is not a parameter or a variable"
       ],
       <<~PARFE
         class Missing < StandardError
@@ -14080,6 +14493,7 @@ class TypeCheckerTest < Minitest::Test
             def initialize → void
               ensures items′ = []
             def fill(&blk :: λ() → void) → void
+              modifies items
               blk leaves ensures items′ = items + [1]
               blk leaves ensures result = 3 ∧ foo
           end
@@ -15435,12 +15849,12 @@ class TypeCheckerTest < Minitest::Test
   def test_values_of_data_in_formulas
     assert_errors(
       [
-        "49:4: the postcondition `entries′ = entries + [Entry(:withdrawal, 1, memo)]` of `wrong_kind` does not hold",
-        "55:4: the postcondition `entries′ = entries + [Entry(:deposit, amount, memo)]` of `wrong_amount` does not hold, when amount = 5",
-        "60:4: the postcondition `entries′ = entries + [Entry(:deposit, 1, memo)]` of `wrong_memo` does not hold",
-        "71:4: cannot prove `account->entries[0] = Entry(:deposit, 5, b)`",
-        "81:4: cannot prove `a = b`",
-        "86:4: cannot prove `a = b`"
+        "53:4: the postcondition `entries′ = entries + [Entry(:withdrawal, 1, memo)]` of `wrong_kind` does not hold",
+        "60:4: the postcondition `entries′ = entries + [Entry(:deposit, amount, memo)]` of `wrong_amount` does not hold, when amount = 5",
+        "66:4: the postcondition `entries′ = entries + [Entry(:deposit, 1, memo)]` of `wrong_memo` does not hold",
+        "77:4: cannot prove `account->entries[0] = Entry(:deposit, 5, b)`",
+        "87:4: cannot prove `a = b`",
+        "92:4: cannot prove `a = b`"
       ],
       <<~PARFE
         type amount = { n :: Integer where n > 0 }
@@ -15474,33 +15888,39 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def deposit(amount :: Integer, memo :: String) → void
+            modifies @entries
             ensures entries′ = entries + [Entry(:deposit, amount, memo)]
             @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
           end
 
           def withdraw(amount :: Integer, memo :: String) → void
+            modifies @entries
             ensures entries′ = entries + [Entry(:withdrawal, amount, memo)]
             @entries << new Entry(kind: :withdrawal, amount: amount, memo: memo)
           end
 
           def deposit_twice(amount :: Integer, memo :: String) → void
+            modifies @entries
             ensures entries′ = entries + [deposit(amount, memo), Entry(:deposit, amount, memo)]
             @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
             @entries << new Entry(kind: :deposit, amount: amount, memo: memo)
           end
 
           def wrong_kind(memo :: String) → void
+            modifies @entries
             ensures entries′ = entries + [Entry(:withdrawal, 1, memo)]
             @entries << new Entry(kind: :deposit, amount: 1, memo: memo)
           end
 
           def wrong_amount(amount :: Integer, memo :: String) → void
+            modifies @entries
             requires amount = 5
             ensures entries′ = entries + [Entry(:deposit, amount, memo)]
             @entries << new Entry(kind: :deposit, amount: amount + 1, memo: memo)
           end
 
           def wrong_memo(memo :: String, other :: String) → void
+            modifies @entries
             ensures entries′ = entries + [Entry(:deposit, 1, memo)]
             @entries << new Entry(kind: :deposit, amount: 1, memo: other)
           end
@@ -15938,7 +16358,7 @@ class TypeCheckerTest < Minitest::Test
 
           def noted(amount :: Integer) → void
             requires amount > 0
-            modifies @balance
+            modifies @balance, @notes
             raises Overdraft when amount > @balance
             @notes << amount
             raise new Overdraft("no") if amount > @balance
@@ -19412,15 +19832,15 @@ class TypeCheckerTest < Minitest::Test
   def test_texts_of_strings
     assert_errors(
       [
-        "130:4: cannot prove `false`",
-        "138:4: the postcondition `result->text = \"abc\"` of `literal` does not hold, when result->text = \"abd\"",
-        "144:4: the postcondition `result->text = \"ab\"` of `join` does not hold, when result->text = \"ba\"",
-        "150:4: the postcondition `result->text = \"1\"` of `digits` does not hold, when result->text = \"2\"",
-        "156:4: the postcondition `result->text = a->text` of `copy` does not hold, when result->text = \"a!\", a->text = \"a\"",
-        "164:4: the postcondition `b->text′ = b->text` of `append` does not hold, when b->text′ = \"aa\", b->text = \"a\"",
-        "171:4: the postcondition `result->text = line(entry)` of `show` does not hold, when result->text = \"-5 rent\", line(entry) = \"+5 rent\"",
-        "177:4: the postcondition `result->text = line(entry)` of `spaces` does not hold, when result->text = \"+5  rent\", line(entry) = \"+5 rent\"",
-        "184:4: the postcondition `result->text = a->text + (a->text.size + 1).to_s` of `bumped` does not hold, when result->text = \"ax2\", a->text = \"a\", a->text.size = 1, (a->text.size + 1).to_s = \"2\""
+        "131:4: cannot prove `false`",
+        "139:4: the postcondition `result->text = \"abc\"` of `literal` does not hold, when result->text = \"abd\"",
+        "145:4: the postcondition `result->text = \"ab\"` of `join` does not hold, when result->text = \"ba\"",
+        "151:4: the postcondition `result->text = \"1\"` of `digits` does not hold, when result->text = \"2\"",
+        "157:4: the postcondition `result->text = a->text` of `copy` does not hold, when result->text = \"a!\", a->text = \"a\"",
+        "165:4: the postcondition `b->text′ = b->text` of `append` does not hold, when b->text′ = \"aa\", b->text = \"a\"",
+        "172:4: the postcondition `result->text = line(entry)` of `show` does not hold, when result->text = \"-5 rent\", line(entry) = \"+5 rent\"",
+        "178:4: the postcondition `result->text = line(entry)` of `spaces` does not hold, when result->text = \"+5  rent\", line(entry) = \"+5 rent\"",
+        "185:4: the postcondition `result->text = a->text + (a->text.size + 1).to_s` of `bumped` does not hold, when result->text = \"ax2\", a->text = \"a\", a->text.size = 1, (a->text.size + 1).to_s = \"2\""
       ],
       <<~'PARFE'
         type amount = { n :: Integer where n > 0 }
@@ -19512,6 +19932,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def log(line :: String) → void
+            modifies @log
             ensures @log->text′ = @log->text + line->text + "\n"
             @log << line
             @log << "\n"
@@ -20925,7 +21346,7 @@ class TypeCheckerTest < Minitest::Test
   # A model of a map is the entries of the `Hash` of its instance variable
   def test_map_models
     assert_errors(
-      ["46:8: the entries of `@index` are not known for the model `index`: a hash finds keys of `String` by `eql?` and `hash`, which do not compare them by identity"],
+      ["47:8: the entries of `@index` are not known for the model `index`: a hash finds keys of `String` by `eql?` and `hash`, which do not compare them by identity"],
       <<~PARFE
         data Decl(name :: Symbol, depth :: Integer)
         end
@@ -20941,6 +21362,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(decl :: Decl) → void
+            modifies @known
             ensures known′ = known + {decl.name => decl}
             @known[decl.name] = decl
           end
@@ -21467,11 +21889,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def tag(name :: Symbol) → void
+          modifies @tags
           ensures tags′ = tags ∪ {name}
           @tags << name
         end
 
         def untag(name :: Symbol) → void
+          modifies @tags
           ensures name ∉ tags′
           @tags.delete(name)
         end
@@ -21516,8 +21940,8 @@ class TypeCheckerTest < Minitest::Test
       end
     PARFE
     assert_equal 2, errors.size, errors.join("\n")
-    assert_match(/\A46:4: the postcondition `result ⇔ s ∈ set->elements` of `strings` does not hold/, errors[0])
-    assert_equal "51:8: the members of `@names` are not known for the model `names`: a set finds members of `String` by `eql?` and `hash`, which do not compare them by identity", errors[1]
+    assert_match(/\A48:4: the postcondition `result ⇔ s ∈ set->elements` of `strings` does not hold/, errors[0])
+    assert_equal "53:8: the members of `@names` are not known for the model `names`: a set finds members of `String` by `eql?` and `hash`, which do not compare them by identity", errors[1]
   end
 
   def test_blocks_that_give_strings
@@ -23614,6 +24038,7 @@ class TypeCheckerTest < Minitest::Test
 
         # An element of what an array was where the method begins was there
         def bump_first → view Counter
+          modifies @counters
           requires @counters.size > 0
           ensures result->count′ = result->count + 1
           let first = @counters.fetch(0)
@@ -23622,6 +24047,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def bump_first_wrong → view Counter
+          modifies @counters
           requires @counters.size > 0
           ensures result->count′ = result->count
           let first = @counters.fetch(0)
@@ -23631,6 +24057,7 @@ class TypeCheckerTest < Minitest::Test
 
         # The element that the method adds is the object that it created
         def bump_last → view Counter
+          modifies @counters
           ensures result->count = 1
           ensures result->count′ = 1
           @counters << new Counter()
@@ -23640,6 +24067,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def bump_last_wrong → view Counter
+          modifies @counters
           ensures result->count = 0
           @counters << new Counter()
           let last = @counters.fetch(@counters.size - 1)
@@ -23729,6 +24157,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def reset → void
+          modifies @rows
           @rows.clear
           let row = [1, 2].dup
           row.pop
@@ -23802,12 +24231,12 @@ class TypeCheckerTest < Minitest::Test
         "50:4: the postcondition `result.size ≥ 1` of `either_wrong` does not hold",
         "66:4: the postcondition `∀ counter ∈ result->elements. counter->count = 0` of `counters_wrong` does not hold",
         "81:4: the postcondition `result->count = 0` of `kept_unknown` does not hold: `result->count` without `′` is not known, as its object is not known to be there where `kept_unknown` begins, or to be created by it",
-        "111:4: the postcondition `result->count′ = result->count` of `bump_first_wrong` does not hold",
-        "129:4: the postcondition `result->count = 0` of `bump_last_wrong` does not hold",
-        "182:4: the postcondition `buffered = [1]` of `renew_wrong` does not hold",
-        "199:4: the postcondition `result.size = 0` of `renewed_wrong` does not hold",
-        "247:4: the postcondition `result->count′ = result->count` of `bump_wrong` does not hold",
-        "259:4: the postcondition `items = []` of `initialize` does not hold"
+        "113:4: the postcondition `result->count′ = result->count` of `bump_first_wrong` does not hold",
+        "133:4: the postcondition `result->count = 0` of `bump_last_wrong` does not hold",
+        "186:4: the postcondition `buffered = [1]` of `renew_wrong` does not hold",
+        "203:4: the postcondition `result.size = 0` of `renewed_wrong` does not hold",
+        "252:4: the postcondition `result->count′ = result->count` of `bump_wrong` does not hold",
+        "264:4: the postcondition `items = []` of `initialize` does not hold"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -23863,6 +24292,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def make → fresh Array⟨Integer⟩
+          modifies @log
           ensures result.size = 2
           @log << 1
           [1, 2].dup
@@ -23879,6 +24309,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def counter → fresh Counter
+          modifies @total
           ensures result->count = 1
           @total.bump
           let made = new Counter()
@@ -26667,6 +27098,7 @@ class TypeCheckerTest < Minitest::Test
 
         # An object of the representation changes with `self`
         def inner → void
+          modifies @own, @spare
           @own.add
           @spare.add
         end
@@ -26787,17 +27219,17 @@ class TypeCheckerTest < Minitest::Test
         "55:4: `reset` modifies `self`: add `modifies self` to `clear_none`",
         "63:4: cannot prove `@step = 2`",
         "69:7: `reset` modifies `self`: add `modifies self` to `named`",
-        "85:9: `add` changes `@log`, which is not in the `modifies` of `shared_without`",
-        "95:6: cannot prove `@step = 2`",
-        "109:9: `wipe` modifies `@step`: add `modifies @step` to `handed_without`",
-        "109:9: `wipe` modifies `@spare`: add `modifies @spare` to `handed_without`",
-        "109:9: `wipe` changes what a shared object owns, which is not in the `modifies` of `handed_without`",
-        "114:13: `self` is the class in a method of the class, which `modifies` does not name",
-        "125:4: `reset` modifies `self`: add `modifies self` to `initialize`",
-        "144:12: `reset` changes `counter`, which is not in the `modifies` of `field`",
-        "148:12: `reset` changes `counter`, which is not in the `modifies` of `none`",
-        "155:4: cannot prove `counter.step = before`",
-        "171:4: cannot prove `other.step = before`"
+        "86:9: `add` changes `@log`, which is not in the `modifies` of `shared_without`",
+        "96:6: cannot prove `@step = 2`",
+        "110:9: `wipe` modifies `@step`: add `modifies @step` to `handed_without`",
+        "110:9: `wipe` modifies `@spare`: add `modifies @spare` to `handed_without`",
+        "110:9: `wipe` changes what a shared object owns, which is not in the `modifies` of `handed_without`",
+        "115:13: `self` is the class in a method of the class, which `modifies` does not name",
+        "126:4: `reset` modifies `self`: add `modifies self` to `initialize`",
+        "145:12: `reset` changes `counter`, which is not in the `modifies` of `field`",
+        "149:12: `reset` changes `counter`, which is not in the `modifies` of `none`",
+        "156:4: cannot prove `counter.step = before`",
+        "172:4: cannot prove `other.step = before`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -26836,8 +27268,9 @@ class TypeCheckerTest < Minitest::Test
           @side = @side + factor
         end
 
-        # What the object owns changes without `modifies`
+        # What the object owns, where the interface says none
         def poke → void
+          modifies @marks
           @marks << 1
         end
 
@@ -26976,6 +27409,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def poke → void
+          modifies @inner
           @inner.turn
         end
       end
@@ -27203,25 +27637,26 @@ class TypeCheckerTest < Minitest::Test
     PARFE
     assert_equal(
       [
-        "43:2: `poke` is not compatible with `Shape`: it modifies `@radius`, which the parent does not",
-        "168:4: cannot prove `inner.extra = before`",
-        "189:8: `water` modifies `self`: add `modifies self` to `initialize`",
-        "223:11: `scale` changes `@shape`, which is not in the `modifies` of `grow_without`",
-        "233:4: cannot prove `square.side = before`",
-        "256:4: cannot prove `after = before`",
-        "260:10: `scale` changes `shape`, which is not in the `modifies` of `none`",
-        "264:10: `poke` changes what `shape` owns, which is not in the `modifies` of `owned`",
-        "282:4: cannot prove `square.side = side`",
-        "290:4: cannot prove `after = before`",
-        "298:4: cannot prove `after = before`",
-        "308:6: cannot prove `now = before`",
-        "319:4: cannot prove `base.count = before`",
-        "327:4: cannot prove `after = before`",
-        "334:4: cannot prove `ring.width = before`",
-        "343:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
-        "357:4: cannot prove `sub.count = before`",
-        "370:4: cannot prove `sub.extra = extra`",
-        "386:4: cannot prove `sub.extra = extra`"
+        "11:2: `poke` is not compatible with `Shape`: it modifies `@marks`, which the parent does not",
+        "44:2: `poke` is not compatible with `Shape`: it modifies `@radius`, which the parent does not",
+        "169:4: cannot prove `inner.extra = before`",
+        "191:8: `water` modifies `self`: add `modifies self` to `initialize`",
+        "225:11: `scale` changes `@shape`, which is not in the `modifies` of `grow_without`",
+        "235:4: cannot prove `square.side = before`",
+        "258:4: cannot prove `after = before`",
+        "262:10: `scale` changes `shape`, which is not in the `modifies` of `none`",
+        "266:10: `poke` changes what `shape` owns, which is not in the `modifies` of `owned`",
+        "284:4: cannot prove `square.side = side`",
+        "292:4: cannot prove `after = before`",
+        "300:4: cannot prove `after = before`",
+        "310:6: cannot prove `now = before`",
+        "321:4: cannot prove `base.count = before`",
+        "329:4: cannot prove `after = before`",
+        "336:4: cannot prove `ring.width = before`",
+        "345:10: `scale` changes `shape`, which is not in the `modifies` of `generic_without`",
+        "359:4: cannot prove `sub.count = before`",
+        "372:4: cannot prove `sub.extra = extra`",
+        "388:4: cannot prove `sub.extra = extra`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -27459,14 +27894,14 @@ class TypeCheckerTest < Minitest::Test
 
           # The invariant does not hold at the calls of `[]=` and `<<`
           def add(key :: Symbol, value :: Integer) → void
-            modifies @count
+            modifies @count, @values, @keys
             @count += 1
             @values[key] = value
             @keys << key
           end
 
           def forget → void
-            modifies @count
+            modifies @count, @keys
             @count = 0
             @keys << :a
           end
@@ -27510,14 +27945,14 @@ class TypeCheckerTest < Minitest::Test
           end
 
           def add(key :: Key) → void
-            modifies @count
+            modifies @count, @keys
             @count += 1
             @keys << key
           end
 
           # `delete` calls `==` of the keys, which reads `count`
           def drop(key :: Key) → void
-            modifies @count
+            modifies @count, @keys
             @count = -1
             @keys.delete(key)
             @count = @keys.size
@@ -27640,12 +28075,14 @@ class TypeCheckerTest < Minitest::Test
         end
 
         def add(line :: Integer) → void
+          modifies @lines
           ensures size′ = size + 1
           @lines << line
         end
 
         # The block does not change the log
         def fetch(&blk :: λ() → Integer) → Integer
+          modifies @lines
           blk keeps self
           ensures size′ = size + 1
           let line = yield
@@ -27688,10 +28125,11 @@ class TypeCheckerTest < Minitest::Test
 
     assert_errors(
       [
-        "20:4: the postcondition `size′ = size` of `show` does not hold, when size′ = 1, size = 0"
+        "13:15: `puts` is not compatible with `Kernel#puts`: it modifies `@lines`, which the parent does not",
+        "22:4: the postcondition `size′ = size` of `show` does not hold, when size′ = 1, size = 0"
       ],
       <<~PARFE
-        # `puts` of the class takes the place of that of the core
+        # `puts` of the class takes the place of that of the core, which modifies nothing
         class Loud
           let @lines :: own Array⟨Integer⟩
 
@@ -27704,11 +28142,13 @@ class TypeCheckerTest < Minitest::Test
           end
 
           override def puts(*objects :: Array⟨unknown⟩) → nil
+            modifies @lines
             @lines << 1
             nil
           end
 
           def show → void
+            modifies @lines
             ensures size′ = size
             puts "a log"
           end

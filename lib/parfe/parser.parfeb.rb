@@ -48,6 +48,7 @@ module Parfe
       end
 
       def declare(name)
+
         @names[name] = true
       end
 
@@ -377,10 +378,12 @@ module Parfe
     # the scopes that it leaves.
     private def open_scope(isolated)
 
+
       @scopes << ::Parfe::Parser::Scope.new(isolated)
     end
 
     private def close_scope
+
 
       @scopes.pop
     end

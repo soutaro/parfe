@@ -28,7 +28,7 @@ What the specification does not say, as Parfe cannot:
 
 - What the block of `shrink` is given, and in which order. `blk takes keys` would say that each is one of the keys, but only of a method that calls its block by `yield` alone, and nothing says that the second is the value of the first, or that each key is given once. So the last two changes of the table below are accepted.
 - That a caller knows the invariants. They hold after each call, but the proofs of the caller do not have them, so the methods that change the values say `(values′).keys = members(keys′)` again.
-- That a method changes nothing else that the cache owns. `read` says `modifies keys`, but the checker does not ask for `modifies` of an array or a hash that the object owns, so `values′ = values` is written, and a caller knows no more than that.
+- That a method changes nothing else that the cache owns. `read` says `modifies keys`, which is of the hash that is `values` too, so `values′ = values` is written, and a caller of a method that is not `pure` knows nothing of what the cache owns but the postconditions.
 - A block of `fetch` that uses the cache, as `cache.fetch(:a) { cache.fetch(:b) { … } }`, is rejected by `blk keeps self`.
 - The type of any value. `V` of `Cache⟨V⟩` could be nil, which a map does not have, and no bound leaves nil out.
 - That a use takes constant time. A body that keeps the order in an array, and looks for the key in it, is of the same contracts.

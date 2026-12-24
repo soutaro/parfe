@@ -112,6 +112,7 @@ module Parfe
       # The names of the functions of the measures of a group, by the names of the measures, with the templates of its
       # terms
       def define(templates :: view Array⟨Template⟩) → frozen Hash⟨frozen Array⟨Symbol⟩, frozen String⟩
+        modifies @functions, @groups
         let key = templates.map do |template|
           "#{template.measure.join("::")} #{template.parameters.join(" ")} #{template.body} #{(template.decreases || ([] :: frozen Array⟨SMT::term⟩)).join(" ")} #{template.link}"
         end.join("\n").freeze
