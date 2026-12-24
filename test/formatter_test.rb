@@ -628,6 +628,26 @@ class FormatterTest < Minitest::Test
     PARFE
   end
 
+  # An `if` right after `return` would be its modifier
+  def test_ternaries_of_jumps
+    assert_formatted "return a ? b : c\n"
+    name = "x" * 40
+    assert_format <<~PARFE, "return #{name}a ? #{name}b : #{name}c\n"
+      return (if #{name}a
+        #{name}b
+      else
+        #{name}c
+      end)
+    PARFE
+    assert_formatted <<~PARFE
+      let y = if #{name}a
+        #{name}b
+      else
+        #{name}c
+      end
+    PARFE
+  end
+
   def test_formulas
     assert_format "assert a ⇔ b ⇒ c ⇒ d\n", "assert a <==> b ==> c ==> d"
     assert_formatted "assert (a ⇒ b) ⇒ c\n"
@@ -643,6 +663,8 @@ class FormatterTest < Minitest::Test
     assert_format "assert ⟦price <= limit⟧ ∧ ⟦xs.size⟧ = 1\n", "assert [| price <= limit |] && [|xs.size|] == 1"
     assert_formatted "assert (if x = nil then 0 else x + 1) > 0 ∧ (let y = x in y > 0)\n"
     assert_formatted "assert a ∧ (∃ i ∈ 1..n. i = 2)\n"
+    # `′` ends a term, so what is read of the state after it is after parentheses
+    assert_format "assert (values′)[key] = (keys′).size ∧ keys.size′ = 1\n", "assert (values')[key] == (keys').size && (keys.size)' == 1"
     assert_format "assert total = (Σ x ∈ s + [a], y ∈ x. if y > 0 then y else -y)\n", "assert total == Σ x in s + [a], y in x. (if y > 0 then y else -y)"
     assert_formatted "assert (Σ x ∈ s. x) + 1 = -(Σ x ∈ s. 2 * x)\n"
     assert_format "assert [x + 1 | x ∈ s + [a]] = [(if y > 0 then y else -y) | y ∈ t]\n", "assert [ x+1|x in s + [a] ] == [(if y > 0 then y else -y) | y in t]"

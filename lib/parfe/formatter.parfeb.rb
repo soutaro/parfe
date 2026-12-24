@@ -54,6 +54,7 @@ module Parfe
     SPEC_PRODUCT = 8
     SPEC_NEGATE = 9
     SPEC_POSTFIX = 10
+    SPEC_PRIMARY = 11
 
     SPEC_ARITHMETIC = {
       :+ => 7, :- => 7, :"∪" => 7,
@@ -809,7 +810,8 @@ module Parfe
           when ::Parfe::AST::BreakNode then "break".freeze
           else "next".freeze
           end
-        doc = node.value ? concat(keyword, " ".freeze, expression(node.value, ::Parfe::Formatter::ANNOTATION)) : text(keyword)
+        value = node.value
+        doc = value ? concat(keyword, " ".freeze, jump_value(value)) : text(keyword)
         parenthesize(doc, ::Parfe::Formatter::STATEMENT, min)
       when ::Parfe::AST::RescueModifierNode
         doc = concat(expression(node.expression, ::Parfe::Formatter::ANNOTATION), " rescue ".freeze, condition(node.rescue_expression))
@@ -1125,19 +1127,40 @@ module Parfe
     private def if_expression(node, min)
 
 
-      subsequent = node.subsequent
-      if min <= ::Parfe::Formatter::TERNARY && subsequent.is_a?(::Parfe::AST::ElseNode) &&
-          node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
-        then_node = node.statements.body[0]
-        else_node = subsequent.statements.body[0]
-        ternary = concat(
-          expression(node.predicate, ::Parfe::Formatter::RANGE), " ? ".freeze,
-          expression(then_node, ::Parfe::Formatter::ASSIGNMENT), " : ".freeze,
-          expression(else_node, ::Parfe::Formatter::ASSIGNMENT)
-        )
-        return choice(parenthesize(ternary, ::Parfe::Formatter::TERNARY, min), if_doc(node))
+      ternary = ternary_doc(node, min)
+      ternary ? choice(ternary, if_doc(node)) : if_doc(node)
+    end
+
+    # The value of `return`, `break`, or `next`: an `if` right after it would be its modifier, so a ternary that does not
+    # fit in the line is `return (if … end)`
+    private def jump_value(value)
+
+
+      unless value.is_a?(::Parfe::AST::IfNode)
+        return expression(value, ::Parfe::Formatter::ANNOTATION)
       end
-      if_doc(node)
+      ternary = ternary_doc(value, ::Parfe::Formatter::ANNOTATION)
+      block = concat("(".freeze, if_doc(value), ")".freeze)
+      ternary ? choice(ternary, block) : block
+    end
+
+    # `c ? x : y`, where the branches are one expression each and the place takes it
+    private def ternary_doc(node, min)
+
+
+      subsequent = node.subsequent
+      unless min <= ::Parfe::Formatter::TERNARY && subsequent.is_a?(::Parfe::AST::ElseNode) &&
+          node.statements.body.size == 1 && subsequent.statements.body.size == 1 && !comment_before?(node.location.end_pos)
+        return nil
+      end
+      then_node = node.statements.body[0]
+      else_node = subsequent.statements.body[0]
+      ternary = concat(
+        expression(node.predicate, ::Parfe::Formatter::RANGE), " ? ".freeze,
+        expression(then_node, ::Parfe::Formatter::ASSIGNMENT), " : ".freeze,
+        expression(else_node, ::Parfe::Formatter::ASSIGNMENT)
+      )
+      parenthesize(ternary, ::Parfe::Formatter::TERNARY, min)
     end
 
     private def if_doc(node)
@@ -1517,7 +1540,9 @@ module Parfe
       when ::Parfe::AST::Spec::Call
         spec_call_doc(node)
       when ::Parfe::AST::Spec::Post
-        concat(spec_doc(node.subject, ::Parfe::Formatter::SPEC_POSTFIX), "′".freeze)
+        # `′` ends a term: the state after a call is read in parentheses, as `(items′)[0]` and `(items′).size`
+        doc = concat(spec_doc(node.subject, ::Parfe::Formatter::SPEC_PRIMARY), "′".freeze)
+        parenthesize(doc, ::Parfe::Formatter::SPEC_POSTFIX, min)
       when ::Parfe::AST::Spec::Sequence
         elements = node.elements.map { |element| spec_doc(element, ::Parfe::Formatter::SPEC_SUM) }
         concat("[".freeze, join(elements, ", ".freeze), "]".freeze)
@@ -1660,11 +1685,7 @@ module Parfe
       if receiver.nil?
         return concat(node.name.to_s, list("(".freeze, arguments, ")".freeze))
       end
-      receiver_doc = spec_doc(receiver, ::Parfe::Formatter::SPEC_POSTFIX)
-      # A prime ends a term, so a receiver with one is in parentheses: `(entries′)[key]`
-      if receiver.is_a?(::Parfe::AST::Spec::Post)
-        receiver_doc = concat("(".freeze, receiver_doc, ")".freeze)
-      end
+      receiver_doc = spec_doc(receiver, ::Parfe::Formatter::SPEC_PRIMARY)
       if node.name == :[]
         return concat(receiver_doc, "[".freeze, arguments.fetch(0), "]".freeze)
       end
