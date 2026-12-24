@@ -2736,7 +2736,7 @@ module Parfe
         skip_separators
         contract_start = peek.location.start_pos
         _remaining_before_loop = remaining
-        while ::Parfe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
+        while ::Parfe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || leaves_clause? || calls_clause?
 
 
           contract << parse_method_clause
@@ -3925,6 +3925,8 @@ module Parfe
           parse_keeps_clause
         elsif takes_clause?
           parse_takes_clause
+        elsif leaves_clause?
+          parse_leaves_clause
         else
           parse_calls_clause
         end
@@ -3956,6 +3958,18 @@ module Parfe
         return false
       end
       @lexer.looking_at?(/[ \t]+takes(?![\w?!])/)
+    end
+
+    # Whether the next clause is `blk leaves ensures φ`, whose first word is the name of the block parameter: `leaves`
+    # is a name elsewhere
+    private def leaves_clause?
+
+
+
+      if peek.type != :identifier
+        return false
+      end
+      @lexer.looking_at?(/[ \t]+leaves(?![\w?!])/)
     end
 
     # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
@@ -4044,6 +4058,23 @@ module Parfe
         targets << parse_term
       end
       ::Parfe::AST::TakesNode.new(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
+    end
+
+    # `blk leaves ensures φ`: what holds where the block of the method leaves it
+    private def parse_leaves_clause
+
+
+
+
+      start = peek.location.start_pos
+      block = advance(:spec)
+      advance(:spec)
+      unless peek.type == :ensures
+        raise expected("`ensures`".freeze)
+      end
+      advance(:spec)
+      formula = parse_formula
+      ::Parfe::AST::LeavesNode.new(block: block.value.to_sym, block_location: block.location, formula: formula, location: location_from(start))
     end
 
     private def parse_keeps_target

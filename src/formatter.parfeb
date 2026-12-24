@@ -1402,8 +1402,8 @@ module Parfe
     private pure def clause?(node :: AST::node) → bool
       node.is_a?(::Parfe::AST::RequiresNode) || node.is_a?(::Parfe::AST::EnsuresNode) || node.is_a?(::Parfe::AST::ModifiesNode) ||
         node.is_a?(::Parfe::AST::RaisesNode) || node.is_a?(::Parfe::AST::DecreasesNode) || node.is_a?(::Parfe::AST::DivergesNode) ||
-        node.is_a?(::Parfe::AST::KeepsNode) || node.is_a?(::Parfe::AST::TakesNode) || node.is_a?(::Parfe::AST::CallsNode) ||
-        node.is_a?(::Parfe::AST::InvariantNode)
+        node.is_a?(::Parfe::AST::KeepsNode) || node.is_a?(::Parfe::AST::TakesNode) || node.is_a?(::Parfe::AST::LeavesNode) ||
+        node.is_a?(::Parfe::AST::CallsNode) || node.is_a?(::Parfe::AST::InvariantNode)
     end
 
     private pure def clause_keyword(node :: AST::node) → view String
@@ -1419,11 +1419,12 @@ module Parfe
     end
 
     # The keywords of the clauses are padded to the longest one, so that what follows them starts in one column.
-    # `blk keeps self` and `blk takes elements` begin with the name of the block, and `calls to_s of elements` with a
-    # name, and they are not padded.
+    # `blk keeps self`, `blk takes elements`, and `blk leaves ensures φ` begin with the name of the block, and
+    # `calls to_s of elements` with a name, and they are not padded.
     private pure def clause_width(contract :: frozen Array⟨AST::node⟩) → Integer
       let padded = contract.reject do |clause|
-        clause.is_a?(::Parfe::AST::KeepsNode) || clause.is_a?(::Parfe::AST::TakesNode) || clause.is_a?(::Parfe::AST::CallsNode)
+        clause.is_a?(::Parfe::AST::KeepsNode) || clause.is_a?(::Parfe::AST::TakesNode) || clause.is_a?(::Parfe::AST::LeavesNode) ||
+          clause.is_a?(::Parfe::AST::CallsNode)
       end
       padded.map { |clause| clause_keyword(clause).size }.max || 0
     end
@@ -1440,6 +1441,9 @@ module Parfe
       end
       if node.is_a?(::Parfe::AST::TakesNode)
         return concat("#{node.block} takes ", join(node.targets.map { |target| spec_doc(target, ::Parfe::Formatter::SPEC_QUANTIFIER) }, ", "))
+      end
+      if node.is_a?(::Parfe::AST::LeavesNode)
+        return concat("#{node.block} leaves ensures ", spec_doc(node.formula, ::Parfe::Formatter::SPEC_QUANTIFIER))
       end
       if node.is_a?(::Parfe::AST::CallsNode)
         let ty = node.type

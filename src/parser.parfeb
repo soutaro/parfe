@@ -2736,7 +2736,7 @@ module Parfe
         skip_separators
         let contract_start = peek.location.start_pos
         let _remaining_before_loop = remaining
-        while ::Parfe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || calls_clause?
+        while ::Parfe::Parser::METHOD_CLAUSES.include?(peek.type) || keeps_clause? || takes_clause? || leaves_clause? || calls_clause?
           decreases remaining
           invariant remaining ≤ _remaining_before_loop
           contract << parse_method_clause
@@ -3925,6 +3925,8 @@ module Parfe
           parse_keeps_clause
         elsif takes_clause?
           parse_takes_clause
+        elsif leaves_clause?
+          parse_leaves_clause
         else
           parse_calls_clause
         end
@@ -3956,6 +3958,18 @@ module Parfe
         return false
       end
       @lexer.looking_at?(/[ \t]+takes(?![\w?!])/)
+    end
+
+    # Whether the next clause is `blk leaves ensures φ`, whose first word is the name of the block parameter: `leaves`
+    # is a name elsewhere
+    private def leaves_clause? → bool
+      raises SyntaxError
+      modifies self
+      ensures remaining′ ≤ remaining
+      if peek.type != :identifier
+        return false
+      end
+      @lexer.looking_at?(/[ \t]+leaves(?![\w?!])/)
     end
 
     # Whether the next clause is `calls to_s of elements`: `calls` and `of` are names elsewhere
@@ -4044,6 +4058,23 @@ module Parfe
         targets << parse_term
       end
       new ::Parfe::AST::TakesNode(block: block.value.to_sym, block_location: block.location, targets: targets, location: location_from(start))
+    end
+
+    # `blk leaves ensures φ`: what holds where the block of the method leaves it
+    private def parse_leaves_clause → AST::LeavesNode
+      decreases remaining, 0
+      raises SyntaxError
+      modifies self
+      ensures remaining′ < remaining
+      let start = peek.location.start_pos
+      let block = advance(:spec)
+      advance(:spec)
+      unless peek.type == :ensures
+        raise expected("`ensures`")
+      end
+      advance(:spec)
+      let formula = parse_formula
+      new ::Parfe::AST::LeavesNode(block: block.value.to_sym, block_location: block.location, formula: formula, location: location_from(start))
     end
 
     private def parse_keeps_target → AST::Spec::Self | AST::Spec::Variable

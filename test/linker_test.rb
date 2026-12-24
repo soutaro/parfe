@@ -1254,6 +1254,14 @@ class LinkerTest < Minitest::Test
         "main.parfeb" => main
       })
     )
+    assert_equal(
+      ["src/bag.parfeb:9:4: `blk leaves` of `Bag#each` is written in the specification, which its callers read"],
+      check({
+        "bag.parfe" => specification,
+        "bag.parfeb" => implementation.sub("def each(&blk)\n", "def each(&blk)\n    blk leaves ensures true\n"),
+        "main.parfeb" => main
+      })
+    )
   end
 
   # `calls` says what a method of `extern` calls, and a method with a body is read

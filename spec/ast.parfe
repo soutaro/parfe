@@ -33,7 +33,7 @@ module Parfe
       | ParametersNode | RequiredParameterNode | OptionalParameterNode | RestParameterNode
       | RequiredKeywordParameterNode | OptionalKeywordParameterNode | KeywordRestParameterNode | BlockParameterNode
       | ImportNode | ImportedNameNode | ImplementsNode | MixNode | SelfTypeNode | ExternNode | RequiresNode
-      | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | CallsNode
+      | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode | TakesNode | LeavesNode | CallsNode
       | ModelNode | ModelValueNode | MeasureNode | RuleNode | MeasureParameterNode | LemmaNode | LemmaParameterNode
       | ProofLetNode | ProofIfNode | ProofCaseNode | ProofWhenNode | ShowNode | InvariantNode | ConstraintNode | AssertNode | CheckNode | ElidedNode
 
@@ -42,7 +42,7 @@ module Parfe
 
     # A clause of the contract of a method or of a lemma, in the lines after its signature
     type clause = RequiresNode | EnsuresNode | ModifiesNode | RaisesNode | DecreasesNode | DivergesNode | KeepsNode
-      | TakesNode | CallsNode
+      | TakesNode | LeavesNode | CallsNode
 
     # A statement of the proof of a lemma
     type proof_statement = AssertNode | ShowNode | ProofLetNode | ProofIfNode | ProofCaseNode
@@ -496,7 +496,7 @@ module Parfe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, and `CallsNode`s, and
+    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
@@ -679,6 +679,11 @@ module Parfe
       targets :: frozen Array⟨Spec::node⟩,
       location :: Location
     )
+    end
+
+    # `blk leaves ensures φ` of a method: `formula` holds where its block, `block` the name of the parameter, leaves the
+    # method, by an exception, `break`, or `return` of the caller, after the `ensure` clauses of the method
+    data LeavesNode(block :: Symbol, block_location :: Location, formula :: Spec::node, location :: Location)
     end
 
     # `calls to_s of elements` of a method of `extern`: it calls the methods of `names` of the values of `target`, a
