@@ -10547,7 +10547,7 @@ class TypeCheckerTest < Minitest::Test
           attr_reader :count
 
           def initialize(count :: Integer) → void
-            ensures count′ = count
+            ensures self.count′ = count
             @count = count
           end
 
@@ -22927,7 +22927,7 @@ class TypeCheckerTest < Minitest::Test
         attr_reader :balance
 
         def initialize(balance :: Integer) → void
-          ensures balance′ = balance
+          ensures self.balance′ = balance
           @balance = balance
         end
 
@@ -26757,6 +26757,49 @@ class TypeCheckerTest < Minitest::Test
             modifies xs
             ensures xs.elements′ = xs.elements
             xs.delete_at(-1)
+          end
+        end
+      PARFE
+    )
+  end
+
+  # `′` of a parameter is an error: the parameter does not change, and where it has the name of a model or a reader,
+  # `level′ = level` says nothing of the object
+  def test_states_after_of_parameters
+    assert_errors(
+      [
+        "7:12: `level′` is the variable `level`, which does not change: write `self.level′` for that of `self`",
+        "20:4: the postcondition `self.level′ = level` of `fill_wrongly` does not hold, when self.level′ = 1, level = 0",
+        "24:22: `xs′` is the variable `xs`, which does not change: write `xs`, or `′` after what is read of it, as `xs.size′`",
+        "25:35: `x′` is the variable `x`, which does not change: write `x`, or `′` after what is read of it, as `xs.size′`"
+      ],
+      <<~PARFE
+        class Tank
+          var @level :: Integer
+          attr_reader :level
+
+          # `level` is the parameter in the postcondition
+          def initialize(level :: Integer) → void
+            ensures level′ = level
+            @level = 0
+          end
+
+          def fill(level :: Integer) → void
+            modifies @level
+            ensures self.level′ = level
+            @level = level
+          end
+
+          def fill_wrongly(level :: Integer) → void
+            modifies @level
+            ensures self.level′ = level
+            @level = level + 1
+          end
+
+          pure def self.sizes(xs :: Array⟨Integer⟩) → Integer
+            ensures result = (xs′).size
+            ensures ∀ x ∈ xs.elements. x′ = x
+            xs.size
           end
         end
       PARFE
