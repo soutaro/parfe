@@ -3691,7 +3691,7 @@ module Parfe
         if receiver.is_a?(::Parfe::AST::LocalVariableReadNode)
           local = typed.locals.get(receiver.name)
           if local
-            if node.name == :nil? && node.arguments.empty?
+            if node.name == :nil? && node.arguments.empty? && !node.safe_navigation
               return ::Parfe::TypeChecker::Condition.new(
                 type: typed.type,
                 truthy: base.truthy.narrow(receiver.name, intersect(local.current, nil_type)),
@@ -3948,11 +3948,10 @@ module Parfe
           # The result of a method that returns `self` is the object of the instance variable, which is only read
           result_type = given(result_type, :view)
         end
-        defining = known_receiver ? predicate_fact(node, known_receiver, receiver_type, current, context) : nil
+        # `x&.nil?` of nil is nil, and not what `nil?` says
+        defining = known_receiver && !optional ? predicate_fact(node, known_receiver, context) : nil
         if defining
-          value = @verifier.fresh(node.name.to_s, ::Parfe::TypeChecker::Types::Bool.new())
-          defined = ::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.equality(value, @verifier.true_value), defining)
-          return ::Parfe::TypeChecker::Typed.new(type: result_type, locals: called.locals.assume(defined), value: value)
+          return deciding(called.with(type: result_type), node.name, defining)
         end
         # The result of a method that returns `self` of the variable of a new object is the object of the variable,
         # and not another new object
@@ -4021,9 +4020,14 @@ module Parfe
         ::Parfe::TypeChecker::Typed.new(type: frozen_type, locals: current, value: value)
       end
 
-      # What `x.nil?`, `x.is_a?(C)`, `!x`, `x == y`, and `x != y` say about the values. `==` is of the values that
-      # are compared by identity, where it is `=`.
-      private def predicate_fact(node, receiver, receiver_type, locals, context)
+      # The call, whose value is true where the fact holds, and false where it does not
+      private def deciding(called, name, fact)
+        value = @verifier.fresh(name.to_s, ::Parfe::TypeChecker::Types::Bool.new())
+        ::Parfe::TypeChecker::Typed.new(type: called.type, locals: called.locals.assume(::Parfe::TypeChecker::SMT.equality(::Parfe::TypeChecker::SMT.equality(value, @verifier.true_value), fact)), value: value)
+      end
+
+      # What `x.nil?`, `x.is_a?(C)`, and `!x` say about the value
+      private def predicate_fact(node, receiver, context)
         arguments = node.arguments
         argument = arguments[0]
         if arguments.empty?
@@ -4042,40 +4046,35 @@ module Parfe
           path = class_constant(argument, context)
           return path ? @verifier.instance_of(path, receiver) : nil
         end
-        if node.name == :== || node.name == :!=
-          other = simple_value(argument, locals)
-          unless other
-            return nil
-          end
-          elements = array_equality(receiver, receiver_type, argument, other, locals)
-          if elements
-            return node.name == :== ? elements : ::Parfe::TypeChecker::SMT.negation(elements)
-          end
-          # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects
-          # are equal to no such value
-          constant = argument.is_a?(::Parfe::AST::NilNode) || argument.is_a?(::Parfe::AST::TrueNode) || argument.is_a?(::Parfe::AST::FalseNode) || argument.is_a?(::Parfe::AST::SymbolNode)
-          read = members(receiver_type).all? do |member|
-            compared = equality_of(member)
-            compared == :identity || (constant && compared == :contents)
-          end
-          unless read
-            return nil
-          end
-          equality = ::Parfe::TypeChecker::SMT.equality(receiver, other)
-          return node.name == :== ? equality : ::Parfe::TypeChecker::SMT.negation(equality)
-        end
         nil
       end
 
-      # `xs == ys` of two arrays of integers and symbols, of a local variable, which compares their elements: whether
-      # they have the same elements. It is nil of the other values.
-      private def array_equality(receiver, receiver_type, argument, other, locals)
-        local = argument.is_a?(::Parfe::AST::LocalVariableReadNode) ? locals.get(argument.name) : nil
-        unless local
+      # What `x == y` and `x != y` say about the values, where `==` is `=` of their types, or is whether two arrays have
+      # the same elements. What `==` of two integers says is in its contract. It is nil of the other calls.
+      private def equality_fact(name, receiver, receiver_type, called)
+        other = called.values[0]
+        other_type = called.argument_types[0]
+        unless (name == :== || name == :!=) && other && other_type
           return nil
         end
+        # `x == nil` and `x == :paid` are also of the classes of the core that compare the contents, whose objects are
+        # equal to no such value
+        identical = members(receiver_type).all? { |member| equality_of(member) == :identity } || run_equality(receiver_type, other_type).nil?
+        integers = (members(receiver_type) + members(other_type)).all? { |member| integer?(member) }
+        equality =
+          if identical
+            integers ? nil : ::Parfe::TypeChecker::SMT.equality(receiver, other)
+          else
+            array_equality(receiver, receiver_type, other, other_type, called.locals)
+          end
+        equality && name == :!= ? ::Parfe::TypeChecker::SMT.negation(equality) : equality
+      end
+
+      # `xs == ys` of two arrays of integers and symbols, which compares their elements: whether they have the same
+      # elements. It is nil of the other values.
+      private def array_equality(receiver, receiver_type, other, other_type, locals)
         left = plain_sequence(receiver, receiver_type, locals)
-        right = plain_sequence(other, local.current, locals)
+        right = plain_sequence(other, other_type, locals)
         left && right ? ::Parfe::TypeChecker::SMT.equality(left, right) : nil
       end
 
@@ -4141,10 +4140,13 @@ module Parfe
       private def run_equality(left, right)
         constant = members(left).all? { |member| identity_compared?(member) } || members(right).all? { |member| identity_compared?(member) }
         (members(left) + members(right)).find do |member|
-          integer = (member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:Integer].freeze) || (member.is_a?(::Parfe::TypeChecker::Types::Literal) && member.value.is_a?(::Integer))
           compared = equality_of(member)
-          !(integer || compared == :identity || (constant && compared == :contents))
+          !(integer?(member) || compared == :identity || (constant && compared == :contents))
         end
+      end
+
+      private def integer?(member)
+        (member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:Integer].freeze) || (member.is_a?(::Parfe::TypeChecker::Types::Literal) && member.value.is_a?(::Integer))
       end
 
       private def weakest_equality(equalities)
@@ -4162,8 +4164,7 @@ module Parfe
       # string as a key, and finds an array or a string by its contents, so the entries of a hash of them are not known.
       private def hashed_by_identity?(subject)
         members(subject).all? do |member|
-          integer = (member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) && member.name == [:Integer].freeze) || (member.is_a?(::Parfe::TypeChecker::Types::Literal) && member.value.is_a?(::Integer))
-          integer || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
+          integer?(member) || identity_compared?(member) || (equality_of(member) == :identity && !own_hashing?(member))
         end
       end
 
@@ -4385,6 +4386,7 @@ module Parfe
         end
         typed = ::Parfe::TypeChecker::Typed.new(type: ::Parfe::TypeChecker::Types.union(types), locals: called.locals)
         values = called.values.merge(argument_values)
+        equality = receiver_value ? equality_fact(name, receiver_value, receiver_type, called) : nil
         # The members of a union that differ in their ownership only, as a new object that one branch gave, call one
         # method
         if found.all? { |_, member_found| member_found.method.owner == method.owner && member_found.method.singleton == method.singleton }
@@ -4399,7 +4401,7 @@ module Parfe
           if name == :with && owner && owner.kind == :data && receiver_value
             return copied_data(owner, receiver_value, arguments, values, returned, location)
           end
-          return returned
+          return equality ? deciding(returned, name, equality) : returned
         end
         # The value that `with` makes is proved of the invariants of its `data`, of one `data` at a time
         if name == :with && found.any? { |_, member_found| data_with_invariants?(member_found.method.owner) }
@@ -4422,7 +4424,8 @@ module Parfe
         end
         # A reader that each class has, as a field of `data`, gives the value of the class of the object
         common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location) : nil
-        typed.with(locals: changed.locals, value: common ? common.term : nil)
+        united = typed.with(locals: changed.locals, value: common ? common.term : nil)
+        equality ? deciding(united, name, equality) : united
       end
 
       # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
