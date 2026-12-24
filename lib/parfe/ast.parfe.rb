@@ -496,7 +496,7 @@ module Parfe
     #   `extern`.
     # - `type_parameters_location` is of `⟨ ⟩`.
     # - `contract` are the clauses in the lines after the signature: `RequiresNode`s, `EnsuresNode`s, `ModifiesNode`s,
-    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, and `CallsNode`s, and
+    #   `RaisesNode`s, `DecreasesNode`s, `DivergesNode`s, `KeepsNode`s, `TakesNode`s, `LeavesNode`s, and `CallsNode`s, and
     #   `contract_location` is of their lines.
     # - `body` is nil for abstract and `extern` methods, and a `BeginNode` when the method has `rescue` or `ensure`.
     # - `formula` is the term of `pure def balance → Integer ≜ signed_sum(entries)`, of `Spec`: what the method
@@ -679,6 +679,11 @@ module Parfe
 
 
 
+    end
+
+    # `blk leaves ensures φ` of a method: `formula` holds where its block, `block` the name of the parameter, leaves the
+    # method, by an exception, `break`, or `return` of the caller, after the `ensure` clauses of the method
+    ::Parfe::AST::LeavesNode = ::Data.define(:block, :block_location, :formula, :location); class ::Parfe::AST::LeavesNode
     end
 
     # `calls to_s of elements` of a method of `extern`: it calls the methods of `names` of the values of `target`, a

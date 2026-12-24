@@ -6,7 +6,7 @@ A cache of strings by symbols that has at most `capacity` keys, those that were 
 | --- | --- | --- |
 | `spec/lru.parfe` | a reviewer and the checker | `Cache` with its models, its invariants, and the contracts of its methods, the measures that they use, and the lemma `recently_used` |
 | `src/lru.parfeb` | the checker only | the bodies, and the lemmas that their proofs use |
-| `src/main.parfeb` | the checker only | the program, with what the proofs know of a cache after some calls, and blocks that raise |
+| `src/main.parfeb` | the checker only | the program, with what the proofs know of a cache after some calls, also after a block that raises |
 
 What the specification says:
 
@@ -15,6 +15,7 @@ What the specification says:
 - `used(keys, key)` is the order after a use of `key`: the key is the last, and the others keep their order. The three methods say what they do by it: `keys′ = used(keys, key).last(capacity)`.
 - `lemma recently_used` says what these contracts come to: after any uses, the cache has the last `capacity` of all the keys that were ever used, in the order of the last use of each. A cache that takes another key out, as the one that was written first, has no such lemma.
 - `blk keeps self`: the block of `fetch` and of `shrink` does not change the cache, so a call says what the cache is after it.
+- `blk leaves ensures`: what the cache is where the block leaves the call before it returns, by an exception, `break`, or `return`. That of `fetch` leaves the cache as it was, `keys′ = keys ∧ values′ = values`. That of `shrink` leaves it with fewer keys than before, but at least `count`, and with their values, and does not say which ones or their order. So the `rescue` of a caller knows the cache.
 
 What proves it:
 
@@ -24,8 +25,7 @@ What proves it:
 
 What the specification does not say, as Parfe cannot:
 
-- What the block of `shrink` is given, and in which order. `blk takes keys` would say that each is one of the keys, but only of a method that calls its block by `yield` alone, and nothing says that the second is the value of the first, or that each key is given once. So the last three changes of the table below are accepted.
-- What the cache is where a block raises. `raises … ensures` is of the exceptions that a method declares, and those of the block are of the caller, whose `rescue` knows nothing of the cache. The program shows it: a block of `fetch` that raises leaves the cache as it was, and one of `shrink` leaves it without the key that it was given.
+- What the block of `shrink` is given, and in which order. `blk takes keys` would say that each is one of the keys, but only of a method that calls its block by `yield` alone, and nothing says that the second is the value of the first, or that each key is given once. So the last two changes of the table below are accepted.
 - That a caller knows the invariants. They hold after each call, but the proofs of the caller do not have them, so the methods that change the values say `(values′).keys = members(keys′)` again.
 - That a method changes nothing else that the cache owns. `read` says `modifies keys`, but the checker does not ask for `modifies` of an array or a hash that the object owns, so `values′ = values` is written, and a caller knows no more than that.
 - A block of `fetch` that uses the cache, as `cache.fetch(:a) { cache.fetch(:b) { … } }`, is rejected by `blk keeps self`.
@@ -53,9 +53,10 @@ Each row is one change of `lru.parfeb`, and "Rejected by" is the clause of the f
 | `evict` takes the key out that was used last | `ensures keys′ = keys.last(keys.size - 1)` of `evict` |
 | `evict` keeps the value | `ensures values′ = values - {keys[0]}` of `evict` |
 | `use` takes the first key out | `ensures keys′ = used(keys, key) ∧ (keys′).size = keys.size` of `use` |
-| `fetch` makes the value of a key that is there | `ensures key ∈ values ⇒ result = values[key]` of `fetch` |
+| `fetch` makes the value of a key that is there | `blk leaves ensures keys′ = keys ∧ values′ = values` of `fetch` |
 | `fetch` does not keep the value | `ensures keys′ = used(keys, key).last(capacity)` of `fetch` |
 | `shrink` leaves one key more | `ensures keys′ = keys.last(count)` of `shrink` |
+| `fetch` takes a key out before it makes the value | `blk leaves ensures keys′ = keys ∧ values′ = values` of `fetch` |
+| `shrink` gives the block a key that is still there | `blk leaves ensures count ≤ (keys′).size < keys.size` of `shrink` |
 | `shrink` gives the block nothing | accepted |
 | `shrink` gives the block another value | accepted |
-| `shrink` gives the block a key that is still there | accepted |
