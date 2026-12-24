@@ -4,14 +4,15 @@ module Parfe
   # What a person reads to review a project, which `parfe review` prints: the specifications; what their proofs trust,
   # the methods of `extern` that the bodies of the methods call, with their contracts, the `trusted` methods, whose
   # `pure` is not checked, the `redefine` methods, which the methods that their classes inherit call unchecked, and the
-  # methods and the loops with `decreases trusted`, whose end is not proved; the public methods of the specifications
+  # methods and the loops with `decreases trusted`, and the calls of the lambdas and of the `escaping` blocks, whose end is
+  # not proved; the public methods of the specifications
   # that say nothing of what they return or change; and the code without a specification, at the top of the files.
   #
   # The report leaves out no method of the files that the proofs trust, and no file with code at the top: it has each
   # method that is written so in a class, a module, a `data`, or an interface of the files, as deep as it is, which is
-  # where a method is declared, and nothing else. The methods of `extern` and the loops are those that the type checker
-  # says, and the report has them all. What is `thin` is not said here, and neither is the method of a loop, or that the
-  # lines show what the report has.
+  # where a method is declared, and nothing else. The methods of `extern`, the loops, and the calls of the lambdas are
+  # those that the type checker says, and the report has them all. What is `thin` is not said here, and neither is the
+  # method of a loop or of a call, or that the lines show what the report has.
   module Review
     # Why the proofs trust a method: `:trusted` of a `trusted` method, `:redefine` of a `redefine` method, and
     # `:decreases` of one with `decreases trusted`
@@ -37,12 +38,13 @@ module Parfe
       def with: (?namespace: Namespace?, ?node: AST::DefNode) -> self
     end
 
-    # A loop with `decreases trusted`, and the method whose body has it, or nil of one in the code outside the methods
-    class Loop < Data
+    # A loop with `decreases trusted`, or a call of a lambda or of an `escaping` block, and the method whose body has it, or
+    # nil of one in the code outside the methods
+    class Placed < Data
       attr_reader location: Location
       attr_reader place: Declared?
 
-      def self.new: (location: Location, ?place: Declared?) -> Loop
+      def self.new: (location: Location, ?place: Declared?) -> Placed
 
       def with: (?location: Location, ?place: Declared?) -> self
     end
@@ -60,14 +62,16 @@ module Parfe
 
     # What a person reads: the specifications; the methods of the files that the proofs trust, the `trusted` methods,
     # the `redefine` methods, which are `redefined`, and those with `decreases trusted`, which are `decreasing`, the
-    # loops with it, and the methods of `extern` that the bodies call; the public methods of the specifications that
+    # loops with it, the calls of the lambdas and of the `escaping` blocks, which are `functions`, and the methods of
+    # `extern` that the bodies call; the public methods of the specifications that
     # say nothing, which are `thin`; and the implementations with code at the top
     class Report < Data
       attr_reader specifications: Array[AST::ProgramNode]
       attr_reader trusted: Array[Declared]
       attr_reader redefined: Array[Declared]
       attr_reader decreasing: Array[Declared]
-      attr_reader loops: Array[Loop]
+      attr_reader loops: Array[Placed]
+      attr_reader functions: Array[Placed]
       attr_reader called: Array[Called]
       attr_reader thin: Array[Declared]
       attr_reader unspecified: Array[AST::ProgramNode]
@@ -77,7 +81,8 @@ module Parfe
         trusted: Array[Declared],
         redefined: Array[Declared],
         decreasing: Array[Declared],
-        loops: Array[Loop],
+        loops: Array[Placed],
+        functions: Array[Placed],
         called: Array[Called],
         thin: Array[Declared],
         unspecified: Array[AST::ProgramNode]
@@ -88,7 +93,8 @@ module Parfe
         ?trusted: Array[Declared],
         ?redefined: Array[Declared],
         ?decreasing: Array[Declared],
-        ?loops: Array[Loop],
+        ?loops: Array[Placed],
+        ?functions: Array[Placed],
         ?called: Array[Called],
         ?thin: Array[Declared],
         ?unspecified: Array[AST::ProgramNode]
@@ -96,12 +102,14 @@ module Parfe
     end
 
     # The report of the files. `called` are the methods of `extern` that the bodies of the methods call, and `loops` the
-    # loops with `decreases trusted`, as the type checker gives them.
+    # loops with `decreases trusted` and `functions` the calls of the lambdas and of the `escaping` blocks, as the type
+    # checker gives them.
     def self.report: (
       Array[AST::ProgramNode] specifications,
       Array[AST::ProgramNode] implementations,
       Array[Called] called,
-      Array[Location] loops
+      Array[Location] loops,
+      Array[Location] functions
     ) -> Report
 
     # The lines of the report, with the paths of the files as the project shows them

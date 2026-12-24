@@ -10,7 +10,7 @@ module Parfe
 
     PRELUDE = "prelude".freeze
 
-    def self.report(specifications, implementations, called, loops); specifications.freeze; implementations.freeze; called.freeze; loops.freeze
+    def self.report(specifications, implementations, called, loops, functions); specifications.freeze; implementations.freeze; called.freeze; loops.freeze; functions.freeze
       files = specifications + implementations
       ::Parfe::Review::Report.new(
         specifications: specifications,
@@ -18,6 +18,7 @@ module Parfe
         redefined: trusted_rows(files, files.size, :redefine),
         decreasing: trusted_rows(files, files.size, :decreases),
         loops: placed(loops, files),
+        functions: placed(functions, files),
         called: called,
         thin: thin_methods(specifications),
         unspecified: files_with_code(implementations)
@@ -99,26 +100,26 @@ module Parfe
       false
     end
 
-    # --- The loops
+    # --- The loops and the calls of the lambdas
 
-    # The loops, each with the method of the files whose body has it
-    private_class_method def self.placed(loops, programs); loops.freeze; programs.freeze
+    # The loops or the calls, each with the method of the files whose body has it
+    private_class_method def self.placed(locations, programs); locations.freeze; programs.freeze
 
       rows = ::Array.new()
       index = 0
-      while index < loops.size
+      while index < locations.size
 
 
 
 
-        location = loops.fetch(index)
-        rows << ::Parfe::Review::Loop.new(location: location, place: place_of(location, programs))
+        location = locations.fetch(index)
+        rows << ::Parfe::Review::Placed.new(location: location, place: place_of(location, programs))
         index += 1
       end
       rows
     end
 
-    # The method whose body has the loop, or nil of one in the code outside the methods
+    # The method whose body has the place, or nil of one in the code outside the methods
     private_class_method def self.place_of(location, programs); programs.freeze
       program = programs.find { |candidate| candidate.location.source.name == location.source.name }
       unless program
@@ -242,22 +243,15 @@ module Parfe
 
     # The `trusted` methods of the files, the `redefine` methods: a class with one is not a subtype of its superclass,
     # but the methods that it inherits run with its objects as `self`, and call it, which is not checked; the methods
-    # and the loops with `decreases trusted`; and the methods of `extern` that the proofs called, those of the prelude
+    # and the loops with `decreases trusted`; the calls of the lambdas and of the `escaping` blocks; and the methods of `extern` that the proofs called, those of the prelude
     # after the others
     private_class_method def self.trusted_rows_of(project, report)
       declared = ::Array.new()
       declared.concat(trusted_lines(project, report.trusted, "trusted pure, which is not checked".freeze))
       declared.concat(trusted_lines(project, report.redefined, "redefine, which the methods that the class inherits call unchecked".freeze))
       declared.concat(trusted_lines(project, report.decreasing, "decreases trusted, whose end is not proved".freeze))
-      report.loops.each do |row|
-        file = origin(project, row.location.source.name)
-        place = row.place
-        declared << ::Parfe::Review::Trusted.new(
-          origin: "#{file}:#{row.location.start_line}",
-          name: place ? method_name(names(place.namespace), place.node) : "code outside the methods".freeze.dup,
-          clauses: ["a loop with decreases trusted, whose end is not proved".freeze].freeze
-        )
-      end
+      declared.concat(placed_lines(project, report.loops, "a loop with decreases trusted, whose end is not proved".freeze))
+      declared.concat(placed_lines(project, report.functions, "a call of a lambda or an escaping block, whose end is not proved".freeze))
       called = report.called.map do |method|
         ::Parfe::Review::Trusted.new(
           origin: origin(project, method.node.location.source.name), name: method_name(method.owner, method.node),
@@ -272,6 +266,19 @@ module Parfe
       methods.map do |method|
         ::Parfe::Review::Trusted.new(
           origin: origin(project, method.node.location.source.name), name: method_name(names(method.namespace), method.node), clauses: [clause].freeze
+        )
+      end
+    end
+
+    # The places, with the methods whose bodies have them, and what is trusted of each
+    private_class_method def self.placed_lines(project, rows, clause); rows.freeze; clause.freeze
+      rows.map do |row|
+        file = origin(project, row.location.source.name)
+        place = row.place
+        ::Parfe::Review::Trusted.new(
+          origin: "#{file}:#{row.location.start_line}",
+          name: place ? method_name(names(place.namespace), place.node) : "code outside the methods".freeze.dup,
+          clauses: [clause].freeze
         )
       end
     end

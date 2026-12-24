@@ -194,7 +194,7 @@ module Parfe
       end
       specifications = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::SPECIFICATION) }.map { |unit| unit.program }
       implementations = loaded.units.select { |unit| unit.name.end_with?(::Parfe::Builder::IMPLEMENTATION) }.map { |unit| unit.program }
-      report = ::Parfe::Review.report(specifications, implementations, checked.trusted, checked.loops)
+      report = ::Parfe::Review.report(specifications, implementations, checked.trusted, checked.loops, checked.functions)
       ::Parfe::Review.lines(project, report).each { |line| @stdout.puts line }
       diagnostics.empty? ? 0 : 1
     rescue *((!$!.is_a?(::StandardError) || [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError].include?($!.class.ancestors.find { |ancestor| [::ArgumentError, ::EncodingError, ::FiberError, ::IndexError, *(defined?(::JSON::GeneratorError) ? [::JSON::GeneratorError] : []), ::LocalJumpError, ::Math::DomainError, ::NameError, ::NoMatchingPatternError, ::RangeError, ::RegexpError, ::RuntimeError, ::ThreadError, ::TypeError, ::ZeroDivisionError, *(defined?(::Psych::Exception) ? [::Psych::Exception] : []), ::Ractor::ClosedError].include?(ancestor) })) ? [::Exception] : []); ::Kernel.raise; rescue ::SystemCallError, ::Psych::Exception, ::Parfe::Project::Error => error

@@ -75,7 +75,7 @@ class ReviewTest < Minitest::Test
   def test_methods_that_the_proofs_trust
     specification = parse(SPECIFICATION, "shop.parfe")
     implementation = parse(IMPLEMENTATION, "shop.parfeb")
-    report = ::Parfe::Review.report([specification], [implementation], [], [])
+    report = ::Parfe::Review.report([specification], [implementation], [], [], [])
 
     assert_equal [specification], report.specifications
     assert_equal ["Shop::Cart#count", "Shop::Item#label"], names(report.trusted)
@@ -101,7 +101,7 @@ class ReviewTest < Minitest::Test
       end
       puts 1
     PARFE
-    report = ::Parfe::Review.report([], [declarations, code], [], [])
+    report = ::Parfe::Review.report([], [declarations, code], [], [], [])
 
     assert_equal [code], report.unspecified
   end
@@ -128,11 +128,13 @@ class ReviewTest < Minitest::Test
     inner = step.body.body.fetch(1).location
     outer = implementation.statements.body.fetch(2).location
     called = ::Parfe::Review::Called.new(owner: [:Walk], node: step)
-    report = ::Parfe::Review.report([], [implementation], [called], [inner, outer])
+    report = ::Parfe::Review.report([], [implementation], [called], [inner, outer], [inner])
 
     assert_equal [inner, outer], report.loops.map { |row| row.location }
     assert_equal ["Walk#step"], names([report.loops.fetch(0).place])
     assert_nil report.loops.fetch(1).place
+    assert_equal [inner], report.functions.map { |row| row.location }
+    assert_equal ["Walk#step"], names([report.functions.fetch(0).place])
     assert_equal [called], report.called
   end
 end
