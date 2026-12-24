@@ -574,11 +574,16 @@ class ExamplesTest < Minitest::Test
   end
 
   # The first error of each change of the file of the example, by the name of the change. The changes are checked at the
-  # same time, and the proofs that a change leaves as they are, which are most, are read from a cache.
+  # same time, and the proofs that a change leaves as they are, which are most, are read from a cache, which the check
+  # of the example writes before them.
   def errors_of_changed_example(name, file, changes)
     queue = ::Queue.new(changes).close
     ::Dir.mktmpdir do |directory|
       cache = ::Parfe::TypeChecker::Cache.new(directory)
+      loaded = ::Parfe::Builder.new(::Parfe::Project.load(::File.join(ROOT, "examples", name, "parfe.yml"))).load
+      ::Parfe::TypeChecker.check(
+        loaded.environment, loaded.programs, loaded.sources, loaded.linkage, jobs: JOBS, cache: cache
+      )
       threads = ::Array.new(JOBS) do
         ::Thread.new do
           errors = {}
