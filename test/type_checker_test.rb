@@ -4027,6 +4027,70 @@ class TypeCheckerTest < Minitest::Test
     )
   end
 
+  def test_overrides_take_more_optional_parameters
+    assert_errors(
+      [
+        "26:20: `label` is not compatible with `Base#label`: it does not ensure `result ≥ 0`, which the parent does, when result = -1",
+        "33:20: `label` is not compatible with `Base#label`: the parameters are different",
+        "37:20: `rest` is not compatible with `Base#rest`: the parameters are different"
+      ],
+      <<~PARFE
+        class Base
+          overridable pure def label → Integer
+            ensures result ≥ 0
+            0
+          end
+
+          overridable pure def rest(*xs :: Integer) → Integer
+            0
+          end
+        end
+
+        class Sub < Base
+          override pure def label(level = 0 :: Integer) → Integer
+            ensures result ≥ 0
+            ensures level > 0 ⇒ result = level
+            level > 0 ? level : 0
+          end
+
+          override pure def to_s(level = 0 :: Integer) → view String
+            "sub"
+          end
+        end
+
+        # The postconditions of the parent are proved of any value of the parameter
+        class Loud < Base
+          override pure def label(level = 0 :: Integer) → Integer
+            ensures result = level
+            level
+          end
+        end
+
+        class Needy < Base
+          override pure def label(level :: Integer) → Integer
+            level
+          end
+
+          override pure def rest(first = 0 :: Integer, *xs :: Integer) → Integer
+            first
+          end
+        end
+
+        class Uses
+          pure def self.any(base :: Base) → Integer
+            ensures result ≥ 0
+            base.label
+          end
+
+          pure def self.sub(sub :: Sub) → Integer
+            ensures result = 3
+            sub.label(3)
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_tuples_have_their_members
     assert_errors(
       [

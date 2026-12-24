@@ -6229,7 +6229,9 @@ module Parfe
         let child_parameters = child.parameters
         let parent_positional = parent_parameters.requireds + parent_parameters.optionals
         let child_positional = child_parameters.requireds + child_parameters.optionals
-        if child_parameters.requireds.size != parent_parameters.requireds.size || child_positional.size != parent_positional.size ||
+        # An override can take optional parameters after those of the parent, which the callers of the parent do not give
+        let more = child_positional.size > parent_positional.size && parent_parameters.rest.nil?
+        if child_parameters.requireds.size != parent_parameters.requireds.size || (child_positional.size != parent_positional.size && !more) ||
             child_parameters.rest.nil? != parent_parameters.rest.nil? ||
             child_parameters.required_keywords.keys.sort != parent_parameters.required_keywords.keys.sort
           return "the parameters are different"
