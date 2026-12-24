@@ -14,7 +14,7 @@ module Meter
 
     def initialize(connection :: unique TCPSocket, token :: frozen String) → void
       requires accepted(login(token)) ⊑ connection.history
-      ensures  token′ = token
+      ensures  self.token′ = token
       ensures  socket.history′ = connection.history
 
     # Returns once the server has accepted the value. Where it raises `Refused`, the server has answered something
