@@ -504,7 +504,7 @@ module RBS
       end
 
       def free_variables(set)
-        decreases trusted
+        decreases self
         all_fields.each_value do |pair|
           let ty, required = pair
           ty.free_variables(set) if required
@@ -517,7 +517,7 @@ module RBS
       end
 
       def sub(s)
-        decreases trusted
+        decreases self
         return self if s.empty?
         let fields = all_fields.transform_values do |pair|
           let ty, required = pair
@@ -527,7 +527,7 @@ module RBS
       end
 
       def to_s(level = 0)
-        decreases trusted
+        decreases self
         return "{ }" if all_fields.empty?
         let fields = all_fields.map do |key, pair|
           let ty, required = pair
@@ -569,7 +569,7 @@ module RBS
       end
 
       def map_type_name(&blk)
-        decreases trusted
+        decreases self
         let fields = all_fields.transform_values do |pair|
           let ty, required = pair
           ([ty.map_type_name(&blk), required] :: [t, bool])
@@ -586,27 +586,24 @@ module RBS
       end
 
       def has_self_type?
-        decreases trusted
-        all_fields.any? do |entry|
-          let key, pair = entry
+        decreases self
+        all_fields.any? do |key, pair|
           let ty, required = pair
           ty.has_self_type?
         end
       end
 
       def has_classish_type?
-        decreases trusted
-        all_fields.any? do |entry|
-          let key, pair = entry
+        decreases self
+        all_fields.any? do |key, pair|
           let ty, required = pair
           ty.has_classish_type?
         end
       end
 
       def with_nonreturn_void?
-        decreases trusted
-        all_fields.any? do |entry|
-          let key, pair = entry
+        decreases self
+        all_fields.any? do |key, pair|
           let ty, required = pair
           ty.with_nonreturn_void?
         end
@@ -858,6 +855,7 @@ module RBS
         end
 
         def to_s
+          decreases self
           let name = self.name
           if name
             if name.match?(/\A[a-zA-Z0-9_]+\z/)
@@ -942,7 +940,7 @@ module RBS
       end
 
       def ==(other)
-        decreases trusted
+        decreases self
         case other
         when Function
           required_positionals == other.required_positionals && optional_positionals == other.optional_positionals && rest_positionals == other.rest_positionals && trailing_positionals == other.trailing_positionals && required_keywords == other.required_keywords && optional_keywords == other.optional_keywords && rest_keywords == other.rest_keywords && forwarding == other.forwarding && return_type == other.return_type
@@ -956,13 +954,21 @@ module RBS
       end
 
       def hash
-        decreases trusted
+        decreases self
         Function.hash ^ required_positionals.hash ^ optional_positionals.hash ^ rest_positionals.hash ^ trailing_positionals.hash ^ required_keywords.hash ^ optional_keywords.hash ^ rest_keywords.hash ^ forwarding.hash ^ return_type.hash
       end
 
       def free_variables(set)
-        decreases trusted
-        each_param() { |param| param.type.free_variables(set) }
+        decreases self
+        required_positionals.each { |param| param.type.free_variables(set) }
+        optional_positionals.each { |param| param.type.free_variables(set) }
+        let rest_positionals = self.rest_positionals
+        rest_positionals.type.free_variables(set) if rest_positionals
+        trailing_positionals.each { |param| param.type.free_variables(set) }
+        required_keywords.each_value { |param| param.type.free_variables(set) }
+        optional_keywords.each_value { |param| param.type.free_variables(set) }
+        let rest_keywords = self.rest_keywords
+        rest_keywords.type.free_variables(set) if rest_keywords
         return_type.free_variables(set)
         set
       end
@@ -1000,8 +1006,38 @@ module RBS
       end
 
       def map_type_name(&blk)
-        decreases trusted
-        map_type() { |ty| ty.map_type_name(&blk) }
+        decreases self
+        let rest_positionals = self.rest_positionals
+        let rest_keywords = self.rest_keywords
+        new Function(
+          required_positionals: amap(required_positionals) do |param|
+            param.map_type { |ty| ty.map_type_name(&blk) }
+          end,
+          optional_positionals: amap(optional_positionals) do |param|
+            param.map_type { |ty| ty.map_type_name(&blk) }
+          end,
+          rest_positionals: if rest_positionals
+            rest_positionals.map_type { |ty| ty.map_type_name(&blk) }
+          else
+            nil
+          end,
+          trailing_positionals: amap(trailing_positionals) do |param|
+            param.map_type { |ty| ty.map_type_name(&blk) }
+          end,
+          required_keywords: hmapv(required_keywords) do |param|
+            param.map_type { |ty| ty.map_type_name(&blk) }
+          end,
+          optional_keywords: hmapv(optional_keywords) do |param|
+            param.map_type { |ty| ty.map_type_name(&blk) }
+          end,
+          rest_keywords: if rest_keywords
+            rest_keywords.map_type { |ty| ty.map_type_name(&blk) }
+          else
+            nil
+          end,
+          forwarding: forwarding,
+          return_type: return_type.map_type_name(&blk)
+        )
       end
 
       def each_type(&blk)
@@ -1030,9 +1066,27 @@ module RBS
       end
 
       def sub(s)
-        decreases trusted
+        decreases self
         return self if s.empty?
-        map_type() { |ty| ty.sub(s) }
+        let rest_positionals = self.rest_positionals
+        let rest_keywords = self.rest_keywords
+        new Function(
+          required_positionals: amap(required_positionals) do |param|
+            param.map_type { |ty| ty.sub(s) }
+          end,
+          optional_positionals: amap(optional_positionals) do |param|
+            param.map_type { |ty| ty.sub(s) }
+          end,
+          rest_positionals: rest_positionals ? rest_positionals.map_type { |ty| ty.sub(s) } : nil,
+          trailing_positionals: amap(trailing_positionals) do |param|
+            param.map_type { |ty| ty.sub(s) }
+          end,
+          required_keywords: hmapv(required_keywords) { |param| param.map_type { |ty| ty.sub(s) } },
+          optional_keywords: hmapv(optional_keywords) { |param| param.map_type { |ty| ty.sub(s) } },
+          rest_keywords: rest_keywords ? rest_keywords.map_type { |ty| ty.sub(s) } : nil,
+          forwarding: forwarding,
+          return_type: return_type.sub(s)
+        )
       end
 
       def self.empty(return_type)
@@ -1058,7 +1112,7 @@ module RBS
       end
 
       def param_to_s
-        decreases trusted
+        decreases self
         let params = new Array⟨view String⟩
         required_positionals.each { |param| params << param.to_s }
         let forwarding = self.forwarding
@@ -1079,7 +1133,7 @@ module RBS
       end
 
       def return_to_s
-        decreases trusted
+        decreases self
         return_type.to_s(1)
       end
 
@@ -1110,24 +1164,44 @@ module RBS
       end
 
       def has_self_type?
-        decreases trusted
-        var found = false
-        each_type() { |ty| found = true if ty.has_self_type? }
-        found
+        decreases self
+        return true if required_positionals.any? { |param| param.type.has_self_type? }
+        return true if optional_positionals.any? { |param| param.type.has_self_type? }
+        let rest_positionals = self.rest_positionals
+        return true if rest_positionals && rest_positionals.type.has_self_type?
+        return true if trailing_positionals.any? { |param| param.type.has_self_type? }
+        return true if required_keywords.any? { |name, param| param.type.has_self_type? }
+        return true if optional_keywords.any? { |name, param| param.type.has_self_type? }
+        let rest_keywords = self.rest_keywords
+        return true if rest_keywords && rest_keywords.type.has_self_type?
+        return_type.has_self_type?
       end
 
       def has_classish_type?
-        decreases trusted
-        var found = false
-        each_type() { |ty| found = true if ty.has_classish_type? }
-        found
+        decreases self
+        return true if required_positionals.any? { |param| param.type.has_classish_type? }
+        return true if optional_positionals.any? { |param| param.type.has_classish_type? }
+        let rest_positionals = self.rest_positionals
+        return true if rest_positionals && rest_positionals.type.has_classish_type?
+        return true if trailing_positionals.any? { |param| param.type.has_classish_type? }
+        return true if required_keywords.any? { |name, param| param.type.has_classish_type? }
+        return true if optional_keywords.any? { |name, param| param.type.has_classish_type? }
+        let rest_keywords = self.rest_keywords
+        return true if rest_keywords && rest_keywords.type.has_classish_type?
+        return_type.has_classish_type?
       end
 
       def with_nonreturn_void?
-        decreases trusted
-        var found = false
-        each_param() { |param| found = true if param.type.with_nonreturn_void? }
-        return true if found
+        decreases self
+        return true if required_positionals.any? { |param| param.type.with_nonreturn_void? }
+        return true if optional_positionals.any? { |param| param.type.with_nonreturn_void? }
+        let rest_positionals = self.rest_positionals
+        return true if rest_positionals && rest_positionals.type.with_nonreturn_void?
+        return true if trailing_positionals.any? { |param| param.type.with_nonreturn_void? }
+        return true if required_keywords.any? { |name, param| param.type.with_nonreturn_void? }
+        return true if optional_keywords.any? { |name, param| param.type.with_nonreturn_void? }
+        let rest_keywords = self.rest_keywords
+        return true if rest_keywords && rest_keywords.type.with_nonreturn_void?
         let return_type = self.return_type
         case return_type
         when Bases::Void then false

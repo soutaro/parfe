@@ -510,7 +510,9 @@ module RBS
 
         override def hash → Integer
 
+        # The parameter with what the block gives for its type
         def map_type(&blk :: λ(t) → t) → Param
+          blk takes self.type
 
         override def to_s → view String
       end
@@ -582,11 +584,13 @@ module RBS
 
       # The parameters with what the block gives for each, or the parameters themselves where there is none
       def amap(array :: frozen Array⟨Param⟩, &blk :: λ(Param) → Param) → frozen Array⟨Param⟩
+        blk takes array->elements
 
       def hmapv(
         hash :: frozen Hash⟨Symbol, Param⟩,
         &blk :: λ(Param) → Param
       ) → frozen Hash⟨Symbol, Param⟩
+        blk takes hash->entries
 
       def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Function
 
