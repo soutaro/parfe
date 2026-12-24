@@ -15,7 +15,7 @@ What the specification says:
 - `used(keys, key)` is the order after a use of `key`: the key is the last, and the others keep their order. The three methods say what they do by it: `keys′ = used(keys, key).last(capacity)`.
 - `lemma recently_used` says what these contracts come to: after any uses, the cache has the last `capacity` of all the keys that were ever used, in the order of the last use of each. A cache that takes another key out, as the one that was written first, has no such lemma.
 - `blk keeps self`: the block of `fetch` and of `shrink` does not change the cache, so a call says what the cache is after it.
-- `blk leaves ensures`: what the cache is where the block leaves the call before it returns, by an exception, `break`, or `return`. That of `fetch` leaves the cache as it was, `keys′ = keys ∧ values′ = values`. That of `shrink` leaves it without the keys that were taken out, at least one, which are the first ones, and with the values of the others. So the `rescue` of a caller knows the cache.
+- `blk leaves ensures`: what the cache is where the block leaves the call before it returns, by an exception, `break`, or `return`. That of `fetch` leaves the cache as it was, `keys′ = keys ∧ values′ = values`. That of `shrink` leaves it with fewer keys than before, but at least `count`, and with their values, and does not say which ones or their order. So the `rescue` of a caller knows the cache.
 
 What proves it:
 
@@ -57,6 +57,6 @@ Each row is one change of `lru.parfeb`, and "Rejected by" is the clause of the f
 | `fetch` does not keep the value | `ensures keys′ = used(keys, key).last(capacity)` of `fetch` |
 | `shrink` leaves one key more | `ensures keys′ = keys.last(count)` of `shrink` |
 | `fetch` takes a key out before it makes the value | `blk leaves ensures keys′ = keys ∧ values′ = values` of `fetch` |
-| `shrink` gives the block a key that is still there | `blk leaves ensures count ≤ (keys′).size < keys.size ∧ keys = keys.first(keys.size - (keys′).size) + keys′` of `shrink` |
+| `shrink` gives the block a key that is still there | `blk leaves ensures count ≤ (keys′).size < keys.size` of `shrink` |
 | `shrink` gives the block nothing | accepted |
 | `shrink` gives the block another value | accepted |

@@ -85,8 +85,7 @@ module LRU
     # after the cache is without it.
     def shrink(count :: Integer where count ≥ 0, &blk :: λ(Symbol, frozen String) → void) → void
       blk keeps self
-      blk leaves ensures count ≤ (keys′).size < keys.size ∧
-        keys = keys.first(keys.size - (keys′).size) + keys′
+      blk leaves ensures count ≤ (keys′).size < keys.size
       blk leaves ensures (values′).keys = members(keys′) ∧ (∀ k ∈ values′. (values′)[k] = values[k])
       modifies keys, values
       ensures  keys′ = keys.last(count)

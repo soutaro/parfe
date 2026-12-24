@@ -548,7 +548,7 @@ class ExamplesTest < Minitest::Test
       name: "shrink gives the block a key that is still there",
       from: "      evict\n      yield key, value\n",
       to: "      yield key, value\n      evict\n",
-      error: "`count ≤ (keys′).size < keys.size ∧ keys = keys.first(keys.size - (keys′).size) + keys′` does not hold when the block of `shrink` leaves it"
+      error: "`count ≤ (keys′).size < keys.size` does not hold when the block of `shrink` leaves it"
     ),
     Change.new(name: "shrink gives the block nothing", from: "      yield key, value\n", to: "", error: nil),
     Change.new(name: "shrink gives the block another value", from: "yield key, value", to: "yield key, \"\"", error: nil)
