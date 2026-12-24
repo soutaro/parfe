@@ -3927,6 +3927,208 @@ class TypeCheckerTest < Minitest::Test
   # The contracts read the members of a tuple as the elements of the frozen array that it is: a tuple literal has
   # them, and `let a, b = pair` names them, of a tuple that is not nil. What `fetch` gives of a tuple is not known to
   # be one, as its size is not.
+  # A method with a formula that each class of a union has, with the same parameters, is the one of the class of the
+  # object, in the code and in the contracts
+  def test_formula_methods_of_unions_take_arguments
+    assert_errors(
+      [
+        "33:4: the postcondition `result = scaled(t, 2)` of `other` does not hold, when result = 28884, scaled(t, 2) = 28883"
+      ],
+      <<~PARFE
+        module Trees
+          type t = Leaf | Pair
+
+          measure scaled(t :: t, k :: Integer) → Integer ≜
+            if t is Leaf then t.n + k else if t is Pair then scaled(t.left, k) + scaled(t.right, k) else 0
+            decreases t
+
+          data Leaf(n :: Integer)
+            def weight(k :: Integer) → Integer ≜ scaled(self, k)
+              n + k
+            end
+          end
+
+          data Pair(left :: t, right :: t)
+            def weight(k :: Integer) → Integer ≜ scaled(self, k)
+              decreases self
+              left.weight(k) + right.weight(k)
+            end
+
+            def left_weight(k :: Integer) → Integer
+              ensures result = left.weight(k)
+              scaled_left(k)
+            end
+
+            private def scaled_left(k :: Integer) → Integer
+              ensures result = scaled(left, k)
+              left.weight(k)
+            end
+          end
+
+          def self.other(t :: t) → Integer
+            ensures result = scaled(t, 2)
+            t.weight(3)
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_methods_of_unions_return_what_their_classes_say
+    assert_errors(
+      [
+        "66:4: the postcondition `t is Leaf ⇒ result = t.n + 2` of `wrong` does not hold, when result = 2438, t.n = 2437",
+        "71:6: `touch` modifies `@count` of an object that is not in the `modifies` of `changed`",
+        "71:4: the postcondition `result = 1` of `changed` does not hold, when result = 3",
+        "76:4: the postcondition `t is Leaf ⇒ result = 1` of `made` does not hold, when result = 0"
+      ],
+      <<~PARFE
+        module Trees
+          type t = Leaf | Pair
+
+          data Leaf(n :: Integer)
+            def plain(k :: Integer) → Integer
+              ensures result = n + k
+              n + k
+            end
+
+            def copy → fresh Array⟨Integer⟩
+              ensures result.size = 1
+              [n].dup
+            end
+          end
+
+          data Pair(left :: t, right :: t)
+            def plain(k :: Integer) → Integer
+              ensures result = k
+              k
+            end
+
+            def copy → fresh Array⟨Integer⟩
+              ensures result.size = 0
+              new Array⟨Integer⟩()
+            end
+          end
+
+          class Up
+            var @count :: Integer
+
+            def initialize → void
+              @count = 0
+            end
+
+            def touch → Integer
+              modifies @count
+              ensures result = 1
+              @count = @count + 1
+              1
+            end
+          end
+
+          class Down
+            var @count :: Integer
+
+            def initialize → void
+              @count = 0
+            end
+
+            def touch → Integer
+              modifies @count
+              ensures result = 1
+              @count = @count + 1
+              1
+            end
+          end
+
+          def self.known(t :: t) → Integer
+            ensures t is Leaf ⇒ result = t.n + 1
+            ensures t is Pair ⇒ result = 1
+            t.plain(1)
+          end
+
+          def self.wrong(t :: t) → Integer
+            ensures t is Leaf ⇒ result = t.n + 2
+            t.plain(1)
+          end
+
+          def self.changed(c :: Up | Down) → Integer
+            ensures result = 1
+            c.touch
+          end
+
+          def self.made(t :: t) → Integer
+            ensures t is Leaf ⇒ result = 1
+            t.copy.size
+          end
+        end
+      PARFE
+    )
+  end
+
+  def test_overrides_take_more_optional_parameters
+    assert_errors(
+      [
+        "26:15: `label` is not compatible with `Base#label`: it does not ensure `result ≥ 0`, which the parent does, when result = -1",
+        "33:15: `label` is not compatible with `Base#label`: the parameters are different",
+        "37:15: `rest` is not compatible with `Base#rest`: the parameters are different"
+      ],
+      <<~PARFE
+        class Base
+          overridable def label → Integer
+            ensures result ≥ 0
+            0
+          end
+
+          overridable def rest(*xs :: Integer) → Integer
+            0
+          end
+        end
+
+        class Sub < Base
+          override def label(level = 0 :: Integer) → Integer
+            ensures result ≥ 0
+            ensures level > 0 ⇒ result = level
+            level > 0 ? level : 0
+          end
+
+          override def to_s(level = 0 :: Integer) → view String
+            "sub"
+          end
+        end
+
+        # The postconditions of the parent are proved of any value of the parameter
+        class Loud < Base
+          override def label(level = 0 :: Integer) → Integer
+            ensures result = level
+            level
+          end
+        end
+
+        class Needy < Base
+          override def label(level :: Integer) → Integer
+            level
+          end
+
+          override def rest(first = 0 :: Integer, *xs :: Integer) → Integer
+            first
+          end
+        end
+
+        class Uses
+          def self.any(base :: Base) → Integer
+            ensures result ≥ 0
+            base.label
+          end
+
+          def self.sub(sub :: Sub) → Integer
+            ensures result = 3
+            sub.label(3)
+          end
+        end
+      PARFE
+    )
+  end
+
   def test_tuples_have_their_members
     assert_errors(
       [
@@ -5361,6 +5563,10 @@ class TypeCheckerTest < Minitest::Test
           let group = found ? found[1] : nil
           let escaped = text.gsub(/\\(.)/) { |escape| escape.upcase } + [code].pack("U")
           [text.scrub, group || "", escaped].map { |part| part.to_i(16) }.inject(0) { |sum, value| sum + value }
+        end
+
+        def self.mixed(name :: Symbol, code :: Integer) → Integer
+          name.hash ^ code
         end
 
         def self.tables(table :: Hash⟨Symbol, Integer⟩, other :: Hash⟨Symbol, Integer⟩) → Integer

@@ -1,0 +1,808 @@
+module RBS
+  # The types that a signature writes
+  module Types
+    type t =
+      Bases::Bool
+      | Bases::Void
+      | Bases::Any
+      | Bases::Nil
+      | Bases::Top
+      | Bases::Bottom
+      | Bases::Self
+      | Bases::Instance
+      | Bases::Class
+      | Variable
+      | ClassSingleton
+      | Interface
+      | ClassInstance
+      | Alias
+      | Tuple
+      | Record
+      | Optional
+      | Union
+      | Intersection
+      | Proc
+      | Literal
+
+    type function = Function | UntypedFunction
+
+    # A type without type variables
+    module NoFreeVariables
+      self :: t
+
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        ensures result = set
+    end
+
+    # A type that a substitution does not change, but `instance` and `class`, which have their own `sub`
+    module NoSubst
+      self :: t
+
+      overridable def sub(s :: Substitution) → t
+        ensures ¬(self is Bases::Instance ∨ self is Bases::Class) ⇒ result = self
+    end
+
+    # A type without type names
+    module NoTypeName
+      self :: t
+
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → t
+        ensures result = self
+    end
+
+    # A type that is written with no type
+    module EmptyEachType
+      self :: t
+
+      def each_type(&blk :: λ(t) → void) → void
+
+      def map_type(&blk :: λ(t) → t) → t
+        ensures result = self
+    end
+
+    module Bases
+      # A type that is written with a keyword, as `bool`
+      module Base
+        self :: Bool | Void | Any | Nil | Top | Bottom | Self | Instance | Class
+
+        # Whether the other is a type of the same keyword, wherever they are written
+        def ==(other :: unknown) → bool
+          ensures result ⇔
+            self is Bool ∧ other is Bool ∨
+              self is Void ∧ other is Void ∨
+              self is Any ∧ other is Any ∨
+              self is Nil ∧ other is Nil ∨
+              self is Top ∧ other is Top ∨
+              self is Bottom ∧ other is Bottom ∨
+              self is Self ∧ other is Self ∨
+              self is Instance ∧ other is Instance ∨
+              self is Class ∧ other is Class
+
+        def eql?(other :: unknown) → bool
+          ensures result ⇔
+            self is Bool ∧ other is Bool ∨
+              self is Void ∧ other is Void ∨
+              self is Any ∧ other is Any ∨
+              self is Nil ∧ other is Nil ∨
+              self is Top ∧ other is Top ∨
+              self is Bottom ∧ other is Bottom ∨
+              self is Self ∧ other is Self ∨
+              self is Instance ∧ other is Instance ∨
+              self is Class ∧ other is Class
+
+        def hash → Integer
+
+        overridable def to_s(level = 0 :: Integer) → view String
+
+        def has_self_type? → bool
+          ensures result ⇔ self is Self
+
+        def has_classish_type? → bool
+          ensures result ⇔ self is Instance ∨ self is Class
+
+        def with_nonreturn_void? → bool
+          ensures result ⇔ self is Void
+      end
+
+      data Bool(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Void(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Any(location :: Location?, todo = false :: bool)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+
+        override def to_s(level = 0 :: Integer) → view String
+      end
+
+      data Nil(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Top(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Bottom(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Self(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+      end
+
+      data Instance(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+
+        override def sub(s :: Substitution) → t
+          ensures result = (if s.instance_type ≠ nil then s.instance_type else self)
+      end
+
+      data Class(location :: Location?)
+        mix Base
+        mix NoFreeVariables
+        mix NoSubst
+        mix EmptyEachType
+        mix NoTypeName
+
+        override def sub(s :: Substitution) → t
+          ensures result = (if s.class_type ≠ nil then s.class_type else self)
+      end
+    end
+
+    # A type variable, as `T`
+    data Variable(name :: Symbol, location :: Location?)
+      mix NoTypeName
+      mix EmptyEachType
+
+      # Whether the other is the variable of the name, wherever they are written
+      override def ==(other :: unknown) → bool
+        ensures result ⇔ other is Variable ∧ other.name = name
+
+      override def eql?(other :: unknown) → bool
+        ensures result ⇔ other is Variable ∧ other.name = name
+
+      override def hash → Integer
+
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set ∧ set->elements′ = set->elements ∪ {name}
+
+      def sub(s :: Substitution) → t
+        ensures result = (if name ∈ s->mapping then s->mapping[name] else self)
+
+      # The variable of a name, or those of the names
+      def self.build(v :: Symbol | view Array⟨Symbol⟩) → Variable | Array⟨Variable⟩
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      def has_self_type? → bool
+        ensures ¬result
+
+      def has_classish_type? → bool
+        ensures ¬result
+
+      def with_nonreturn_void? → bool
+        ensures ¬result
+    end
+
+    # A type that is a type name with type arguments
+    module Application
+      self :: ClassSingleton | Interface | ClassInstance | Alias
+
+      overridable def ==(other :: unknown) → bool
+
+      overridable def eql?(other :: unknown) → bool
+
+      overridable def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      overridable def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # The type of a class or a module itself, as `singleton(String)`
+    data ClassSingleton(name :: TypeName, args = [] :: frozen Array⟨t⟩, location :: Location?)
+      mix Application
+
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → ClassSingleton
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → ClassSingleton
+    end
+
+    # The type of the objects of an interface, as `_Each[String]`
+    data Interface(name :: TypeName, args :: frozen Array⟨t⟩, location :: Location?)
+      mix Application
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Interface
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Interface
+    end
+
+    # The type of the objects of a class or a module, as `Array[String]`
+    data ClassInstance(name :: TypeName, args :: frozen Array⟨t⟩, location :: Location?)
+      mix Application
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → ClassInstance
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → ClassInstance
+    end
+
+    # The type that a type alias names, as `string`
+    data Alias(name :: TypeName, args :: frozen Array⟨t⟩, location :: Location?)
+      mix Application
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Alias
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Alias
+    end
+
+    # A tuple, as `[String, Integer]`
+    data Tuple(types :: frozen Array⟨t⟩, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Tuple
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Tuple
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # A record, as `{ name: String, ?age: Integer }`: the type of each key, and whether the key is required
+    data Record(all_fields :: frozen Hash⟨Record::key, [t, bool]⟩, location :: Location?)
+      type key = Symbol | String | Integer | bool
+
+      # The types of the required keys
+      def fields → Hash⟨key, t⟩
+
+      # The types of the optional keys
+      def optional_fields → Hash⟨key, t⟩
+
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Record
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Record
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # An optional type, as `String?`
+    data Optional(type :: t, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Optional
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Optional
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # A union type, as `String | Integer`
+    data Union(types :: frozen Array⟨t⟩, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Union
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Union
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # An intersection type, as `_Each[String] & Comparable`
+    data Intersection(types :: frozen Array⟨t⟩, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Intersection
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Intersection
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # The parameters and the result of a method, a block, or a proc
+    data Function(
+      required_positionals :: frozen Array⟨Function::Param⟩,
+      optional_positionals :: frozen Array⟨Function::Param⟩,
+      rest_positionals :: Function::Param?,
+      trailing_positionals :: frozen Array⟨Function::Param⟩,
+      required_keywords :: frozen Hash⟨Symbol, Function::Param⟩,
+      optional_keywords :: frozen Hash⟨Symbol, Function::Param⟩,
+      rest_keywords :: Function::Param?,
+      return_type :: t,
+      forwarding :: Function::ForwardingParam?
+    )
+      # A parameter, with its name where it has one
+      data Param(type :: t, name :: Symbol?, location :: Location?)
+        override def ==(other :: unknown) → bool
+
+        override def eql?(other :: unknown) → bool
+
+        override def hash → Integer
+
+        def map_type(&blk :: λ(t) → t) → Param
+
+        override def to_s → view String
+      end
+
+      # The parameters `...`
+      data ForwardingParam(location :: Location?)
+        override def ==(other :: unknown) → bool
+          ensures result ⇔ other is ForwardingParam
+
+        override def eql?(other :: unknown) → bool
+          ensures result ⇔ other is ForwardingParam
+
+        override def hash → Integer
+
+        override def to_s → view String
+      end
+
+      # The parameters of a function that is being made, which take more, and its result
+      class Builder
+        def required_positionals → Array⟨Param⟩
+
+        def optional_positionals → Array⟨Param⟩
+
+        def rest_positionals → Param?
+
+        def rest_positionals=(value :: Param?) → Param?
+
+        def trailing_positionals → Array⟨Param⟩
+
+        def required_keywords → Hash⟨Symbol, Param⟩
+
+        def optional_keywords → Hash⟨Symbol, Param⟩
+
+        def rest_keywords → Param?
+
+        def rest_keywords=(value :: Param?) → Param?
+
+        def return_type → t
+
+        # The builder of the function without parameters
+        def initialize(return_type :: t) → void
+          ensures self.return_type′ = return_type ∧
+            self.rest_positionals′ = nil ∧
+            self.rest_keywords′ = nil
+
+        # The function of the parameters, which those that the builder takes after it do not change
+        def to_function → Function
+          ensures result.required_positionals->elements = required_positionals->elements
+          ensures result.optional_positionals->elements = optional_positionals->elements
+          ensures result.rest_positionals = rest_positionals
+          ensures result.trailing_positionals->elements = trailing_positionals->elements
+          ensures result.required_keywords->entries = required_keywords->entries
+          ensures result.optional_keywords->entries = optional_keywords->entries
+          ensures result.rest_keywords = rest_keywords
+          ensures result.return_type = return_type ∧ result.forwarding = nil
+      end
+
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      def map_type(&blk :: λ(t) → t) → Function
+
+      # The parameters with what the block gives for each, or the parameters themselves where there is none
+      def amap(array :: frozen Array⟨Param⟩, &blk :: λ(Param) → Param) → frozen Array⟨Param⟩
+
+      def hmapv(
+        hash :: frozen Hash⟨Symbol, Param⟩,
+        &blk :: λ(Param) → Param
+      ) → frozen Hash⟨Symbol, Param⟩
+
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Function
+
+      # Gives the block the types of the parameters, and then the type of the result
+      def each_type(&blk :: λ(t) → void) → void
+
+      def each_param(&blk :: λ(Param) → void) → void
+
+      def sub(s :: Substitution) → Function
+
+      # The function without parameters
+      def self.empty(return_type :: t) → Function
+
+      def with_return_type(ty :: t) → Function
+
+      # Whether the function has no parameter
+      def empty? → bool
+
+      def param_to_s → view String
+
+      def forwarding? → bool
+        ensures result ⇔ forwarding ≠ nil
+
+      def return_to_s → view String
+
+      # The first positional parameter, and the function without it
+      def drop_head → [Param, Function]
+
+      # The last positional parameter, and the function without it
+      def drop_tail → [Param, Function]
+
+      def has_keyword? → bool
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # The parameters `(?)`, of any arguments, and the result
+    data UntypedFunction(return_type :: t)
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      def map_type(&blk :: λ(t) → t) → UntypedFunction
+
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → UntypedFunction
+
+      def each_type(&blk :: λ(t) → void) → void
+
+      def each_param(&blk :: λ(Function::Param) → void) → void
+
+      def sub(s :: Substitution) → UntypedFunction
+
+      def with_return_type(ty :: t) → UntypedFunction
+        ensures result = UntypedFunction(ty)
+
+      def empty? → bool
+        ensures result
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+        ensures ¬result
+
+      def param_to_s → view String
+
+      def return_to_s → view String
+
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+    end
+
+    # The block of a method or of a proc
+    data Block(type :: function, required :: bool, self_type :: t?, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      def sub(s :: Substitution) → Block
+
+      def map_type(&blk :: λ(t) → t) → Block
+    end
+
+    module SelfTypeBindingHelper
+      # How `[self: T]` is written, or nothing
+      def self.self_type_binding_to_s(t :: t?) → view String
+    end
+
+    # The type of a proc, as `^(Integer) -> String`
+    data Proc(type :: function, block :: Block?, self_type :: t?, location :: Location?)
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      # Adds the names of the type variables of the type to the set
+      def free_variables(set :: Set⟨Symbol⟩) → Set⟨Symbol⟩
+        modifies set
+        ensures  result = set
+
+      # The type with the types of the substitution for its variables, and for `instance` and `class`
+      def sub(s :: Substitution) → t
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      # Gives the block the types that the type is written with, and not those in them
+      def each_type(&blk :: λ(t) → void) → void
+
+      # The type with what the block gives for each type name in it
+      def map_type_name(&blk :: λ(TypeName, Location?, t) → TypeName) → Proc
+
+      # The type with what the block gives for each type that it is written with
+      def map_type(&blk :: λ(t) → t) → Proc
+
+      def has_self_type? → bool
+
+      def has_classish_type? → bool
+
+      def with_nonreturn_void? → bool
+    end
+
+    # The type of a literal, as `:name`
+    data Literal(literal :: Literal::literal, location :: Location?)
+      mix NoFreeVariables
+      mix NoSubst
+      mix EmptyEachType
+      mix NoTypeName
+
+      type literal = Symbol | String | Integer | bool
+
+      override def ==(other :: unknown) → bool
+
+      override def eql?(other :: unknown) → bool
+
+      override def hash → Integer
+
+      override def to_s(level = 0 :: Integer) → view String
+
+      def has_self_type? → bool
+        ensures ¬result
+
+      def has_classish_type? → bool
+        ensures ¬result
+
+      def with_nonreturn_void? → bool
+        ensures ¬result
+    end
+  end
+
+  # The types of the type variables, and of `instance` and `class`
+  class Substitution
+    model mapping :: map⟨Symbol, Types::t⟩
+
+    def instance_type → Types::t?
+
+    def instance_type=(value :: Types::t?) → Types::t?
+      ensures self.instance_type′ = value ∧ result = value
+
+    def class_type → Types::t?
+
+    def class_type=(value :: Types::t?) → Types::t?
+      ensures self.class_type′ = value ∧ result = value
+
+    def initialize → void
+      ensures mapping′ = {} ∧ self.instance_type′ = nil ∧ self.class_type′ = nil
+
+    # Whether the substitution changes no type
+    def empty? → bool
+
+    def add(from: :: Symbol, to: :: Types::t) → void
+      modifies mapping
+      ensures  mapping′ = mapping + {from => to}
+
+    # The substitution of the types for the variables, one by one
+    def self.build(
+      variables :: view Array⟨Symbol⟩,
+      types :: view Array⟨Types::t⟩,
+      instance_type: nil :: Types::t?,
+      class_type: nil :: Types::t?
+    ) → Substitution
+
+    # The type of a variable, of `instance`, or of `class`, or the type itself
+    def apply(ty :: Types::t) → Types::t
+      ensures ty is Types::Variable ⇒ result = (if ty.name ∈ mapping then mapping[ty.name] else ty)
+      ensures ty is Types::Bases::Instance ⇒
+        result = (if instance_type ≠ nil then instance_type else ty)
+      ensures ty is Types::Bases::Class ⇒ result = (if class_type ≠ nil then class_type else ty)
+      ensures ¬(ty is Types::Variable ∨ ty is Types::Bases::Instance ∨ ty is Types::Bases::Class) ⇒
+        result = ty
+
+    def [](ty :: Types::t) → Types::t
+      ensures ty is Types::Variable ⇒ result = (if ty.name ∈ mapping then mapping[ty.name] else ty)
+      ensures ty is Types::Bases::Instance ⇒
+        result = (if instance_type ≠ nil then instance_type else ty)
+      ensures ty is Types::Bases::Class ⇒ result = (if class_type ≠ nil then class_type else ty)
+      ensures ¬(ty is Types::Variable ∨ ty is Types::Bases::Instance ∨ ty is Types::Bases::Class) ⇒
+        result = ty
+
+    # The substitution without the variables
+    def without(*vars :: Symbol) → Substitution
+
+    # The substitution of this one after the other
+    def +(other :: Substitution) → Substitution
+
+    # The types of the variables
+    protected def table → view Hash⟨Symbol, Types::t⟩
+  end
+end

@@ -4763,7 +4763,8 @@ module Parfe
           error("`with` of a `data` with invariants is called on a receiver of the `data` only, and not of `#{receiver_type}`", name_location)
         end
         # A receiver of a union calls one of the methods: the preconditions of all hold before the call, and what any
-        # of them changes is not known after it, as their postconditions are not
+        # of them changes is not known after it, as their postconditions are not, but those of the methods without
+        # `modifies`
         found.each do |member_receiver, member_found|
           let member_bound = new Bound(term: receiver_value || @verifier.fresh("receiver", member_receiver), type: member_receiver)
           check_requires(member_found.method, member_bound, parameter_bounds(member_found.method, arguments, locals, values), called.entry, name_location)
@@ -4779,10 +4780,56 @@ module Parfe
             argument_types: called.argument_types
           )
         end
+        # What `==` says of the two values is the value of the call
+        if equality
+          return deciding(typed.with(locals: changed.locals), name, equality)
+        end
         # A reader that each class has, as a field of `data`, gives the value of the class of the object
-        let common = receiver_value && arguments.empty? && block.nil? ? @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location) : nil
-        let united = typed.with(locals: changed.locals, value: common ? common.term : nil)
-        equality ? deciding(united, name, equality) : united
+        var common = nil :: Bound?
+        if receiver_value && block.nil?
+          if arguments.empty?
+            common = @verifier.common_read(receiver_type, name, changed.locals, receiver_value, name_location)
+          elsif found.all? { |_, member_found| member_found.method.overloads.fetch(0).parameters == method.overloads.fetch(0).parameters }
+            # A method with a formula that each class has, with the same parameters, gives the value of the class of
+            # the object too
+            let variables = new Hash⟨frozen Array⟨Symbol⟩, frozen Hash⟨Symbol, Bound⟩⟩()
+            found.each do |member_receiver, member_found|
+              if member_receiver.is_a?(Types::ClassInstance)
+                variables[member_receiver.name] = parameter_bounds(member_found.method, arguments, locals, values)
+              end
+            end
+            common = @verifier.common_call(receiver_type, name, variables, changed.locals, receiver_value, name_location)
+          end
+        end
+        if common
+          return typed.with(locals: changed.locals, value: common.term)
+        end
+        # A method without `modifies` of a class of the union returns what its postconditions say where the object is
+        # of the class: the method that runs is that of the class of the object, or one that overrides it, which keeps
+        # them
+        let classes = found.filter_map { |member_receiver, member_found| member_receiver.is_a?(Types::ClassInstance) && unchanging_call?(member_found.method, member_receiver) ? member_receiver : nil }.freeze
+        let plain = found.all? do |_, member_found|
+          let declared = member_found.method.overloads.fetch(0).return_type
+          !(declared.is_a?(Types::ClassInstance) && declared.ownership == :fresh)
+        end
+        unless receiver_value && block.nil? && plain && classes.size == found.size && !called.broken
+          return typed.with(locals: changed.locals)
+        end
+        let returned = @verifier.fresh(name.to_s, typed.type)
+        var after = changed.locals
+        found.each_with_index do |pair, index|
+          let member_receiver, member_found = pair
+          if member_receiver.is_a?(Types::ClassInstance)
+            let terms = postcondition_terms(
+              member_found.method, new Bound(term: receiver_value, type: member_receiver), member_receiver,
+              parameter_bounds(member_found.method, arguments, locals, values), called.entry, changed.locals, returned, types.fetch(index), nil, true, context
+            )
+            terms.each do |term|
+              after = after.assume(SMT.implication(@verifier.instance_of(member_receiver.name, receiver_value), term))
+            end
+          end
+        end
+        typed.with(locals: after, value: returned)
       end
 
       # `dup` of `Object` gives the copy the objects of the instance variables, and the object of one of `own T` or of
@@ -6634,7 +6681,9 @@ module Parfe
         let child_parameters = child.parameters
         let parent_positional = parent_parameters.requireds + parent_parameters.optionals
         let child_positional = child_parameters.requireds + child_parameters.optionals
-        if child_parameters.requireds.size != parent_parameters.requireds.size || child_positional.size != parent_positional.size ||
+        # An override can take optional parameters after those of the parent, which the callers of the parent do not give
+        let more = child_positional.size > parent_positional.size && parent_parameters.rest.nil?
+        if child_parameters.requireds.size != parent_parameters.requireds.size || (child_positional.size != parent_positional.size && !more) ||
             child_parameters.rest.nil? != parent_parameters.rest.nil? ||
             child_parameters.required_keywords.keys.sort != parent_parameters.required_keywords.keys.sort
           return "the parameters are different"
@@ -8177,21 +8226,45 @@ module Parfe
         if read
           return typed.with(locals: current, value: read.read(current, object))
         end
-        let node = method.node
-        var postconditions = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause.formula : nil }.freeze : ([] :: frozen Array⟨AST::Spec::node⟩)
-        # The result of a method with a formula is what its formula is
-        let defined = node ? @verifier.result_formula(node, @subtyping.bounded(typed.type)) : nil
-        if defined
-          postconditions = (([defined] :: frozen Array⟨AST::Spec::node⟩) + postconditions).freeze
-        end
-        let type_context = method.type_context
-        if postconditions.empty? || type_context.nil?
+        unless postconditions?(method, typed.type)
           return typed.with(locals: current)
         end
         let returned = @verifier.fresh(method.name.to_s, typed.type)
         current = created_state(method, returned, typed.type, pre, current)
+        postcondition_terms(method, bound, object_type, parameters, pre, current, returned, typed.type, block, reads, context).each do |term|
+          current = current.assume(term)
+        end
+        typed.with(locals: current, value: returned)
+      end
+
+      # The postconditions of the method, with what its formula says of its result
+      private def postconditions(method :: MethodDefinition, result_type :: Types::ty) → frozen Array⟨AST::Spec::node⟩
+        let node = method.node
+        let written = node ? node.contract.filter_map { |clause| clause.is_a?(AST::EnsuresNode) ? clause.formula : nil }.freeze : ([] :: frozen Array⟨AST::Spec::node⟩)
+        # The result of a method with a formula is what its formula is
+        let defined = node ? @verifier.result_formula(node, @subtyping.bounded(result_type)) : nil
+        defined ? (([defined] :: frozen Array⟨AST::Spec::node⟩) + written).freeze : written
+      end
+
+      # Whether a call of the method knows something by its postconditions
+      private def postconditions?(method :: MethodDefinition, result_type :: Types::ty) → bool
+        !method.type_context.nil? && !postconditions(method, result_type).empty?
+      end
+
+      # What the postconditions of the method say of a call whose value is `returned`: of the state where the method
+      # begins, `pre`, and of the state after it, `post`
+      private def postcondition_terms(
+        method :: MethodDefinition, bound :: Bound, object_type :: Types::ClassInstance, parameters :: frozen Hash⟨Symbol, Bound⟩, pre :: Locals, post :: Locals,
+        returned :: SMT::term, result_type :: Types::ty, block :: AST::BlockNode?, reads :: bool, context :: Context
+      ) → Array⟨SMT::term⟩
+        modifies @verifier
+        let terms = new Array⟨SMT::term⟩()
+        let type_context = method.type_context
+        unless type_context
+          return terms
+        end
         let scope = new SpecScope(
-          variables: parameters, receiver: bound, state: pre, post: current, result: new Bound(term: returned, type: @subtyping.bounded(typed.type)),
+          variables: parameters, receiver: bound, state: pre, post: post, result: new Bound(term: returned, type: @subtyping.bounded(result_type)),
           type_context: type_context,
           narrowed: {},
           blocks: block_functions(method, block, reads, pre, context)
@@ -8200,7 +8273,7 @@ module Parfe
         let owner = @subtyping.ancestors(object_type).find { |ancestor| ancestor.name == method.owner }
         let owner_definition = @definitions.class_definition(method.owner)
         let arguments_of = owner && owner_definition ? @subtyping.mapping(owner_definition.type_parameters, owner.arguments) : ({} :: frozen Hash⟨Symbol, Types::ty⟩)
-        postconditions.each do |postcondition|
+        postconditions(method, result_type).each do |postcondition|
           let compared = @verifier.block_compared.size
           let hashed = @verifier.hash_keys.size
           let valued = @verifier.hash_values.size
@@ -8212,10 +8285,10 @@ module Parfe
             (@verifier.hash_keys.drop(hashed).all? { |key| hashed_by_identity?(Types.substitute(key, arguments_of)) } &&
               @verifier.hash_values.drop(valued).all? { |item| !can_be_nil?(Types.substitute(item, arguments_of)) })
           if term && keyed && @verifier.block_compared.drop(compared).none? { |left, right| run_equality(left, right) }
-            current = current.assume(term)
+            terms << term
           end
         end
-        typed.with(locals: current, value: returned)
+        terms
       end
 
       # The state after a call that a `break` in its block can leave, of a method that says what holds there, as

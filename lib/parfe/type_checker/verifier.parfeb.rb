@@ -1409,7 +1409,7 @@ module Parfe
           return method_value(defined, object, node.arguments, node, scope, labels)
         end
         unless node.arguments.empty?
-          return unsupported_value(node)
+          return common_method(object, node, scope, labels) || unsupported_value(node)
         end
         found = accessor(object.type, node.name)
         unless found
@@ -1548,6 +1548,85 @@ module Parfe
           end
         end
         chosen(classes, found.freeze, object)
+      end
+
+      # The classes of a union, where each member is one and it has two or more, and nil of another type
+      private def union_classes(subject)
+        all = plain_members(subject)
+        classes = all.filter_map { |member| member.is_a?(::Parfe::TypeChecker::Types::ClassInstance) ? member : nil }.freeze
+        classes.size > 1 && classes.size == all.size ? (classes).freeze : (nil).freeze
+      end
+
+      # The value of the class of the object, of the values of the classes of a union, one of each
+      private def by_class(classes, found, object); classes.freeze
+        term = found.fetch(-1).term
+        index = classes.size - 2
+        while index >= 0
+
+          term = ::Parfe::TypeChecker::SMT.condition(instance_of(classes.fetch(index).name, object), found.fetch(index).term, term)
+          index -= 1
+        end
+        ::Parfe::TypeChecker::Bound.new(term: term, type: ::Parfe::TypeChecker::Types.union(found.map { |each| each.type }))
+      end
+
+      # A method with a formula that each class of a union has, of the object and the arguments of a contract, as
+      # `t.sub(s)` of `Leaf | Pair`: its value is that of the class of the object. It is nil where a member is not a
+      # class that has it, public and with a formula.
+      private def common_method(object, node, scope, labels)
+
+        classes = union_classes(object.type)
+        unless classes
+          return nil
+        end
+        found = ::Array.new()
+        classes.each do |member|
+          defined = defined_method(member, node.name)
+          declaration = defined ? defined.method.node : nil
+          unless defined && declaration && declaration.formula && defined.method.visibility == :public
+            return nil
+          end
+          value = method_value(defined, ::Parfe::TypeChecker::Bound.new(term: object.term, type: member), node.arguments, node, scope, labels)
+          unless value
+            return nil
+          end
+          found << value
+        end
+        by_class(classes, found, object.term)
+      end
+
+      # The same of a call of the code, whose arguments are the values of the parameters of the method of each class,
+      # by the name of the class. A method takes them as a formula does: by its required parameters only.
+      def common_call(subject, name, variables, locals, object, location)
+
+        classes = union_classes(subject)
+        unless classes
+          return nil
+        end
+        environment = @definitions.environment
+        found = ::Array.new()
+        classes.each do |member|
+          defined = defined_method(member, name)
+          declaration = defined ? defined.method.node : nil
+          term = declaration ? declaration.formula : nil
+          written = declaration ? declaration.parameters : nil
+          declared = defined ? defined.method.overloads.fetch(0) : nil
+          given = variables[member.name]
+          unless defined && term && declared && given && defined.method.visibility == :public && declared.type_parameters.empty?
+            return nil
+          end
+          if written && !(written.optionals.empty? && written.rest.nil? && written.keywords.empty? && written.keyword_rest.nil? && written.block.nil?)
+            return nil
+          end
+          if environment.implementation_source?(term.location.source) && !environment.implementation_source?(location.source)
+            return nil
+          end
+          value = formula_value(defined, ::Parfe::TypeChecker::Bound.new(term: object, type: member), given, locals, location)
+          unless value
+            return nil
+          end
+          found << value
+        end
+        by_class(classes, found, object)
       end
 
       # --- Blocks

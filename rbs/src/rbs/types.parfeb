@@ -1,0 +1,1602 @@
+# shareable_constant_value: literal
+
+module RBS
+  module Types
+    module NoFreeVariables
+      def free_variables(set)
+        set
+      end
+    end
+
+    module NoSubst
+      def sub(s)
+        self
+      end
+    end
+
+    module NoTypeName
+      def map_type_name(&blk)
+        self
+      end
+    end
+
+    module EmptyEachType
+      def each_type(&blk)
+      end
+
+      def map_type(&blk)
+        self
+      end
+    end
+
+    module Application
+      def ==(other)
+        decreases self
+        case other
+        when self.class then name == other.name && args == other.args
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        name.hash ^ args.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        args.each { |arg| arg.free_variables(set) }
+        set
+      end
+
+      def to_s(level = 0)
+        decreases self
+        if args.empty?
+          name.to_s
+        else
+          "#{name}[#{args.join(", ")}]"
+        end
+      end
+
+      def each_type(&blk)
+        args.each { |arg| yield arg }
+      end
+
+      def has_self_type?
+        decreases self
+        args.any? { |ty| ty.has_self_type? }
+      end
+
+      def has_classish_type?
+        decreases self
+        args.any? { |ty| ty.has_classish_type? }
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        args.any? do |ty|
+          case ty
+          when Bases::Void
+            # `void` in immediate generics parameter is allowed
+            false
+          else
+            ty.with_nonreturn_void?
+          end
+        end
+      end
+    end
+
+    module Bases
+      module Base
+        def ==(other)
+          let o = other
+          case self
+          when Bool
+            case o
+            when Bool then true
+            else
+              false
+            end
+          when Void
+            case o
+            when Void then true
+            else
+              false
+            end
+          when Any
+            case o
+            when Any then true
+            else
+              false
+            end
+          when Nil
+            case o
+            when Nil then true
+            else
+              false
+            end
+          when Top
+            case o
+            when Top then true
+            else
+              false
+            end
+          when Bottom
+            case o
+            when Bottom then true
+            else
+              false
+            end
+          when Self
+            case o
+            when Self then true
+            else
+              false
+            end
+          when Instance
+            case o
+            when Instance then true
+            else
+              false
+            end
+          when Class
+            case o
+            when Class then true
+            else
+              false
+            end
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          self.class.hash
+        end
+
+        def to_s(level = 0)
+          case self
+          when Bool then "bool"
+          when Void then "void"
+          when Any then raise
+          when Nil then "nil"
+          when Top then "top"
+          when Bottom then "bot"
+          when Self then "self"
+          when Instance then "instance"
+          when Class then "class"
+          else
+            raise "Unexpected base type"
+          end
+        end
+
+        def has_self_type?
+          case self
+          when Self then true
+          else
+            false
+          end
+        end
+
+        def has_classish_type?
+          case self
+          when Instance, Class then true
+          else
+            false
+          end
+        end
+
+        def with_nonreturn_void?
+          case self
+          when Void then true
+          else
+            false
+          end
+        end
+      end
+
+      class Any
+        def to_s(level = 0)
+          if todo
+            "__todo__"
+          else
+            "untyped"
+          end
+        end
+      end
+
+      class Instance
+        def sub(s)
+          s.apply(self)
+        end
+      end
+
+      class Class
+        def sub(s)
+          s.apply(self)
+        end
+      end
+    end
+
+    class Variable
+      def ==(other)
+        case other
+        when Variable
+          let theirs = other.name
+          let mine = name
+          theirs == mine
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        case other
+        when Variable
+          let theirs = other.name
+          let mine = name
+          theirs == mine
+        else
+          false
+        end
+      end
+
+      def hash
+        Variable.hash ^ name.hash
+      end
+
+      def free_variables(set)
+        set << name
+        set
+      end
+
+      def sub(s)
+        s.apply(self)
+      end
+
+      def self.build(v)
+        case v
+        when Symbol then new Variable(name: v, location: nil)
+        else
+          v.map { |x| new Variable(name: x, location: nil) }
+        end
+      end
+
+      def to_s(level = 0)
+        name.to_s
+      end
+
+      def has_self_type?
+        false
+      end
+
+      def has_classish_type?
+        false
+      end
+
+      def with_nonreturn_void?
+        false
+      end
+    end
+
+    class ClassSingleton
+      def ==(other)
+        decreases self
+        case other
+        when ClassSingleton then name == other.name && args == other.args
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        ClassSingleton.hash ^ name.hash ^ args.hash
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new ClassSingleton(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def to_s(level = 0)
+        decreases self
+        if args.empty?
+          "singleton(#{name})"
+        else
+          "singleton(#{name})[#{args.join(", ")}]"
+        end
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new ClassSingleton(
+          name: yield(name, location, self),
+          args: args.map { |ty| ty.map_type_name(&blk) },
+          location: location
+        )
+      end
+
+      def map_type(&blk)
+        new ClassSingleton(name: name, args: args.map { |ty| yield ty }, location: location)
+      end
+    end
+
+    class Interface
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Interface(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Interface(
+          name: yield(name, location, self),
+          args: args.map { |ty| ty.map_type_name(&blk) },
+          location: location
+        )
+      end
+
+      def map_type(&blk)
+        new Interface(name: name, args: args.map { |ty| yield ty }, location: location)
+      end
+    end
+
+    class ClassInstance
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new ClassInstance(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new ClassInstance(
+          name: yield(name, location, self),
+          args: args.map { |ty| ty.map_type_name(&blk) },
+          location: location
+        )
+      end
+
+      def map_type(&blk)
+        new ClassInstance(name: name, args: args.map { |ty| yield ty }, location: location)
+      end
+    end
+
+    class Alias
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Alias(name: name, args: args.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Alias(
+          name: yield(name, location, self),
+          args: args.map { |ty| ty.map_type_name(&blk) },
+          location: location
+        )
+      end
+
+      def map_type(&blk)
+        new Alias(name: name, args: args.map { |ty| yield ty }, location: location)
+      end
+    end
+
+    class Tuple
+      def ==(other)
+        decreases self
+        case other
+        when Tuple then types == other.types
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Tuple.hash ^ types.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        types.each { |ty| ty.free_variables(set) }
+        set
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Tuple(types: types.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def to_s(level = 0)
+        decreases self
+        if types.empty?
+          "[ ]"
+        else
+          "[ #{types.join(", ")} ]"
+        end
+      end
+
+      def each_type(&blk)
+        types.each { |ty| yield ty }
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Tuple(types: types.map { |ty| ty.map_type_name(&blk) }, location: location)
+      end
+
+      def map_type(&blk)
+        new Tuple(types: types.map { |ty| yield ty }, location: location)
+      end
+
+      def has_self_type?
+        decreases self
+        types.any? { |ty| ty.has_self_type? }
+      end
+
+      def has_classish_type?
+        decreases self
+        types.any? { |ty| ty.has_classish_type? }
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        types.any? { |ty| ty.with_nonreturn_void? }
+      end
+    end
+
+    class Record
+      def fields
+        let fields = new Hash⟨key, t⟩
+        all_fields.each do |key, pair|
+          let ty, required = pair
+          fields[key] = ty if required
+        end
+        fields
+      end
+
+      def optional_fields
+        let fields = new Hash⟨key, t⟩
+        all_fields.each do |key, pair|
+          let ty, required = pair
+          fields[key] = ty unless required
+        end
+        fields
+      end
+
+      def ==(other)
+        case other
+        when Record then all_fields == other.all_fields
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        Record.hash ^ all_fields.hash
+      end
+
+      def free_variables(set)
+        decreases trusted
+        all_fields.each_value do |pair|
+          let ty, required = pair
+          ty.free_variables(set) if required
+        end
+        all_fields.each_value do |pair|
+          let ty, required = pair
+          ty.free_variables(set) unless required
+        end
+        set
+      end
+
+      def sub(s)
+        decreases trusted
+        return self if s.empty?
+        let fields = all_fields.transform_values do |pair|
+          let ty, required = pair
+          ([ty.sub(s), required] :: [t, bool])
+        end
+        new Record(all_fields: fields, location: location)
+      end
+
+      def to_s(level = 0)
+        decreases trusted
+        return "{ }" if all_fields.empty?
+        let fields = all_fields.map do |key, pair|
+          let ty, required = pair
+          let field = if key.is_a?(Symbol) && key.match?(/\A[A-Za-z_][A-Za-z_0-9]*\z/)
+            "#{key}: #{ty}"
+          else
+            "#{written(key)} => #{ty}"
+          end
+          if required
+            field
+          else
+            "?#{field}"
+          end
+        end
+        "{ #{fields.join(", ")} }"
+      end
+
+      # How a key is written
+      private def written(key :: key) → view String
+        case key
+        when Symbol then key.inspect
+        when String then key.inspect
+        when Integer then key.inspect
+        when true then "true"
+        else
+          "false"
+        end
+      end
+
+      def each_type(&blk)
+        all_fields.each_value do |pair|
+          let ty, required = pair
+          yield ty if required
+        end
+        all_fields.each_value do |pair|
+          let ty, required = pair
+          yield ty unless required
+        end
+      end
+
+      def map_type_name(&blk)
+        decreases trusted
+        let fields = all_fields.transform_values do |pair|
+          let ty, required = pair
+          ([ty.map_type_name(&blk), required] :: [t, bool])
+        end
+        new Record(all_fields: fields, location: location)
+      end
+
+      def map_type(&blk)
+        let fields = all_fields.transform_values do |pair|
+          let ty, required = pair
+          ([yield(ty), required] :: [t, bool])
+        end
+        new Record(all_fields: fields, location: location)
+      end
+
+      def has_self_type?
+        decreases trusted
+        all_fields.any? do |entry|
+          let key, pair = entry
+          let ty, required = pair
+          ty.has_self_type?
+        end
+      end
+
+      def has_classish_type?
+        decreases trusted
+        all_fields.any? do |entry|
+          let key, pair = entry
+          let ty, required = pair
+          ty.has_classish_type?
+        end
+      end
+
+      def with_nonreturn_void?
+        decreases trusted
+        all_fields.any? do |entry|
+          let key, pair = entry
+          let ty, required = pair
+          ty.with_nonreturn_void?
+        end
+      end
+    end
+
+    class Optional
+      def ==(other)
+        decreases self
+        case other
+        when Optional then self.type == other.type
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Optional.hash ^ self.type.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        self.type.free_variables(set)
+        set
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Optional(type: self.type.sub(s), location: location)
+      end
+
+      def to_s(level = 0)
+        decreases self
+        let t = self.type
+        case t
+        when Literal
+          let literal = t.literal
+          case literal
+          when Symbol then return "#{t.to_s(1)} ?"
+          end
+        when Proc then return "(#{t.to_s(1)})?"
+        end
+        "#{t.to_s(1)}?"
+      end
+
+      def each_type(&blk)
+        yield self.type
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Optional(type: self.type.map_type_name(&blk), location: location)
+      end
+
+      def map_type(&blk)
+        new Optional(type: yield(self.type), location: location)
+      end
+
+      def has_self_type?
+        decreases self
+        self.type.has_self_type?
+      end
+
+      def has_classish_type?
+        decreases self
+        self.type.has_classish_type?
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        self.type.with_nonreturn_void?
+      end
+    end
+
+    class Union
+      def ==(other)
+        decreases self
+        case other
+        when Union then types == other.types
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Union.hash ^ types.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        types.each { |ty| ty.free_variables(set) }
+        set
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Union(types: types.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def to_s(level = 0)
+        decreases self
+        let strs = types.map do |ty|
+          case ty
+          when Intersection then ty.to_s(level > 1 ? level : 1)
+          else
+            ty.to_s
+          end
+        end
+        if level > 0
+          "(#{strs.join(" | ")})"
+        else
+          strs.join(" | ")
+        end
+      end
+
+      def each_type(&blk)
+        types.each { |ty| yield ty }
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Union(types: types.map { |ty| ty.map_type_name(&blk) }, location: location)
+      end
+
+      def map_type(&blk)
+        new Union(types: types.map { |ty| yield ty }, location: location)
+      end
+
+      def has_self_type?
+        decreases self
+        types.any? { |ty| ty.has_self_type? }
+      end
+
+      def has_classish_type?
+        decreases self
+        types.any? { |ty| ty.has_classish_type? }
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        types.any? { |ty| ty.with_nonreturn_void? }
+      end
+    end
+
+    class Intersection
+      def ==(other)
+        decreases self
+        case other
+        when Intersection then types == other.types
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Intersection.hash ^ types.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        types.each { |ty| ty.free_variables(set) }
+        set
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new Intersection(types: types.map { |ty| ty.sub(s) }, location: location)
+      end
+
+      def to_s(level = 0)
+        decreases self
+        let strs = types.map { |ty| ty.to_s(2) }
+        if level > 0
+          "(#{strs.join(" & ")})"
+        else
+          strs.join(" & ")
+        end
+      end
+
+      def each_type(&blk)
+        types.each { |ty| yield ty }
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new Intersection(types: types.map { |ty| ty.map_type_name(&blk) }, location: location)
+      end
+
+      def map_type(&blk)
+        new Intersection(types: types.map { |ty| yield ty }, location: location)
+      end
+
+      def has_self_type?
+        decreases self
+        types.any? { |ty| ty.has_self_type? }
+      end
+
+      def has_classish_type?
+        decreases self
+        types.any? { |ty| ty.has_classish_type? }
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        types.any? { |ty| ty.with_nonreturn_void? }
+      end
+    end
+
+    class Function
+      class Param
+        def ==(other)
+          decreases self
+          case other
+          when Param then self.type == other.type && name == other.name
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          self == other
+        end
+
+        def hash
+          decreases self
+          Param.hash ^ self.type.hash ^ name.hash
+        end
+
+        def map_type(&blk)
+          new Param(name: name, type: yield(self.type), location: location)
+        end
+
+        def to_s
+          let name = self.name
+          if name
+            if name.match?(/\A[a-zA-Z0-9_]+\z/)
+              "#{self.type} #{name}"
+            else
+              "#{self.type} `#{name}`"
+            end
+          else
+            "#{self.type}"
+          end
+        end
+      end
+
+      class ForwardingParam
+        def ==(other)
+          case other
+          when ForwardingParam then true
+          else
+            false
+          end
+        end
+
+        def eql?(other)
+          case other
+          when ForwardingParam then true
+          else
+            false
+          end
+        end
+
+        def hash
+          ForwardingParam.hash
+        end
+
+        def to_s
+          "..."
+        end
+      end
+
+      class Builder
+        let @required_positionals :: Array⟨Param⟩
+        let @optional_positionals :: Array⟨Param⟩
+        var @rest_positionals :: Param?
+        let @trailing_positionals :: Array⟨Param⟩
+        let @required_keywords :: Hash⟨Symbol, Param⟩
+        let @optional_keywords :: Hash⟨Symbol, Param⟩
+        var @rest_keywords :: Param?
+        let @return_type :: t
+
+        attr_reader :required_positionals,
+          :optional_positionals,
+          :trailing_positionals,
+          :required_keywords,
+          :optional_keywords,
+          :return_type
+        attr_accessor :rest_positionals, :rest_keywords
+
+        def initialize(return_type)
+          @required_positionals = new Array⟨Param⟩
+          @optional_positionals = new Array⟨Param⟩
+          @rest_positionals = nil
+          @trailing_positionals = new Array⟨Param⟩
+          @required_keywords = new Hash⟨Symbol, Param⟩
+          @optional_keywords = new Hash⟨Symbol, Param⟩
+          @rest_keywords = nil
+          @return_type = return_type
+        end
+
+        def to_function
+          new Function(
+            required_positionals: @required_positionals.dup,
+            optional_positionals: @optional_positionals.dup,
+            rest_positionals: @rest_positionals,
+            trailing_positionals: @trailing_positionals.dup,
+            required_keywords: @required_keywords.dup,
+            optional_keywords: @optional_keywords.dup,
+            rest_keywords: @rest_keywords,
+            return_type: @return_type,
+            forwarding: nil
+          )
+        end
+      end
+
+      def ==(other)
+        decreases trusted
+        case other
+        when Function
+          required_positionals == other.required_positionals && optional_positionals == other.optional_positionals && rest_positionals == other.rest_positionals && trailing_positionals == other.trailing_positionals && required_keywords == other.required_keywords && optional_keywords == other.optional_keywords && rest_keywords == other.rest_keywords && forwarding == other.forwarding && return_type == other.return_type
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases trusted
+        Function.hash ^ required_positionals.hash ^ optional_positionals.hash ^ rest_positionals.hash ^ trailing_positionals.hash ^ required_keywords.hash ^ optional_keywords.hash ^ rest_keywords.hash ^ forwarding.hash ^ return_type.hash
+      end
+
+      def free_variables(set)
+        decreases trusted
+        each_param() { |param| param.type.free_variables(set) }
+        return_type.free_variables(set)
+        set
+      end
+
+      def map_type(&blk)
+        let rest_positionals = self.rest_positionals
+        let rest_keywords = self.rest_keywords
+        new Function(
+          required_positionals: amap(required_positionals) { |param| param.map_type(&blk) },
+          optional_positionals: amap(optional_positionals) { |param| param.map_type(&blk) },
+          rest_positionals: rest_positionals ? rest_positionals.map_type(&blk) : nil,
+          trailing_positionals: amap(trailing_positionals) { |param| param.map_type(&blk) },
+          required_keywords: hmapv(required_keywords) { |param| param.map_type(&blk) },
+          optional_keywords: hmapv(optional_keywords) { |param| param.map_type(&blk) },
+          rest_keywords: rest_keywords ? rest_keywords.map_type(&blk) : nil,
+          forwarding: forwarding,
+          return_type: yield(return_type)
+        )
+      end
+
+      def amap(array, &blk)
+        if array.empty?
+          array
+        else
+          array.map { |param| yield param }
+        end
+      end
+
+      def hmapv(hash, &blk)
+        if hash.empty?
+          hash
+        else
+          hash.transform_values { |param| yield param }
+        end
+      end
+
+      def map_type_name(&blk)
+        decreases trusted
+        map_type() { |ty| ty.map_type_name(&blk) }
+      end
+
+      def each_type(&blk)
+        required_positionals.each { |param| yield param.type }
+        optional_positionals.each { |param| yield param.type }
+        let rest_positionals = self.rest_positionals
+        yield rest_positionals.type if rest_positionals
+        trailing_positionals.each { |param| yield param.type }
+        required_keywords.each_value { |param| yield param.type }
+        optional_keywords.each_value { |param| yield param.type }
+        let rest_keywords = self.rest_keywords
+        yield rest_keywords.type if rest_keywords
+        yield return_type
+      end
+
+      def each_param(&blk)
+        required_positionals.each { |param| yield param }
+        optional_positionals.each { |param| yield param }
+        let rest_positionals = self.rest_positionals
+        yield rest_positionals if rest_positionals
+        trailing_positionals.each { |param| yield param }
+        required_keywords.each_value { |param| yield param }
+        optional_keywords.each_value { |param| yield param }
+        let rest_keywords = self.rest_keywords
+        yield rest_keywords if rest_keywords
+      end
+
+      def sub(s)
+        decreases trusted
+        return self if s.empty?
+        map_type() { |ty| ty.sub(s) }
+      end
+
+      def self.empty(return_type)
+        new Function(
+          required_positionals: [],
+          optional_positionals: [],
+          rest_positionals: nil,
+          trailing_positionals: [],
+          required_keywords: {},
+          optional_keywords: {},
+          rest_keywords: nil,
+          forwarding: nil,
+          return_type: return_type
+        )
+      end
+
+      def with_return_type(ty)
+        with(return_type: ty)
+      end
+
+      def empty?
+        required_positionals.empty? && optional_positionals.empty? && rest_positionals.nil? && trailing_positionals.empty? && required_keywords.empty? && optional_keywords.empty? && !forwarding? && rest_keywords.nil?
+      end
+
+      def param_to_s
+        decreases trusted
+        let params = new Array⟨view String⟩
+        required_positionals.each { |param| params << param.to_s }
+        let forwarding = self.forwarding
+        params << forwarding.to_s if forwarding
+        optional_positionals.each { |param| params << "?#{param}" }
+        let rest_positionals = self.rest_positionals
+        params << "*#{rest_positionals}" if rest_positionals
+        trailing_positionals.each { |param| params << param.to_s }
+        required_keywords.each { |name, param| params << "#{name}: #{param}" }
+        optional_keywords.each { |name, param| params << "?#{name}: #{param}" }
+        let rest_keywords = self.rest_keywords
+        params << "**#{rest_keywords}" if rest_keywords
+        params.join(", ")
+      end
+
+      def forwarding?
+        !forwarding.nil?
+      end
+
+      def return_to_s
+        decreases trusted
+        return_type.to_s(1)
+      end
+
+      def drop_head
+        if !required_positionals.empty?
+          [required_positionals.fetch(0), with(required_positionals: required_positionals.drop(1))]
+        elsif !optional_positionals.empty?
+          [optional_positionals.fetch(0), with(optional_positionals: optional_positionals.drop(1))]
+        else
+          raise "Cannot #drop_head"
+        end
+      end
+
+      def drop_tail
+        if !trailing_positionals.empty?
+          let last = trailing_positionals.fetch(trailing_positionals.size - 1)
+          [
+            last,
+            with(trailing_positionals: trailing_positionals.take(trailing_positionals.size - 1))
+          ]
+        else
+          raise "Cannot #drop_tail"
+        end
+      end
+
+      def has_keyword?
+        !required_keywords.empty? || !optional_keywords.empty? || !rest_keywords.nil?
+      end
+
+      def has_self_type?
+        decreases trusted
+        var found = false
+        each_type() { |ty| found = true if ty.has_self_type? }
+        found
+      end
+
+      def has_classish_type?
+        decreases trusted
+        var found = false
+        each_type() { |ty| found = true if ty.has_classish_type? }
+        found
+      end
+
+      def with_nonreturn_void?
+        decreases trusted
+        var found = false
+        each_param() { |param| found = true if param.type.with_nonreturn_void? }
+        return true if found
+        let return_type = self.return_type
+        case return_type
+        when Bases::Void then false
+        else
+          return_type.with_nonreturn_void?
+        end
+      end
+    end
+
+    class UntypedFunction
+      def free_variables(set)
+        decreases self
+        return_type.free_variables(set)
+        set
+      end
+
+      def map_type(&blk)
+        new UntypedFunction(return_type: yield(return_type))
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        new UntypedFunction(return_type: return_type.map_type_name(&blk))
+      end
+
+      def each_type(&blk)
+        yield return_type
+      end
+
+      def each_param(&blk)
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        new UntypedFunction(return_type: return_type.sub(s))
+      end
+
+      def with_return_type(ty)
+        new UntypedFunction(return_type: ty)
+      end
+
+      def empty?
+        true
+      end
+
+      def has_self_type?
+        decreases self
+        return_type.has_self_type?
+      end
+
+      def has_classish_type?
+        decreases self
+        return_type.has_classish_type?
+      end
+
+      def with_nonreturn_void?
+        false
+      end
+
+      def param_to_s
+        "?"
+      end
+
+      def return_to_s
+        decreases self
+        return_type.to_s(1)
+      end
+
+      def ==(other)
+        decreases self
+        case other
+        when UntypedFunction then return_type == other.return_type
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        UntypedFunction.hash ^ return_type.hash
+      end
+    end
+
+    class Block
+      def ==(other)
+        decreases self
+        case other
+        when Block
+          self.type == other.type && (if required
+            other.required
+          else
+            !other.required
+          end) && self_type == other.self_type
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Block.hash ^ self.type.hash ^ (if required
+          1
+        else
+          0
+        end) ^ self_type.hash
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        let self_type = self.self_type
+        new Block(
+          type: self.type.sub(s),
+          required: required,
+          self_type: self_type ? self_type.sub(s) : nil
+        )
+      end
+
+      def map_type(&blk)
+        let self_type = self.self_type
+        new Block(
+          required: required,
+          type: self.type.map_type(&blk),
+          self_type: self_type ? yield(self_type) : nil
+        )
+      end
+    end
+
+    module SelfTypeBindingHelper
+      def self.self_type_binding_to_s(t)
+        if t
+          "[self: #{t}] "
+        else
+          ""
+        end
+      end
+    end
+
+    class Proc
+      def ==(other)
+        decreases self
+        case other
+        when Proc
+          self.type == other.type && block == other.block && self_type == other.self_type
+        else
+          false
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        decreases self
+        Proc.hash ^ self.type.hash ^ block.hash ^ self_type.hash
+      end
+
+      def free_variables(set)
+        decreases self
+        self.type.free_variables(set)
+        let block = self.block
+        block.type.free_variables(set) if block
+        let self_type = self.self_type
+        self_type.free_variables(set) if self_type
+        set
+      end
+
+      def sub(s)
+        decreases self
+        return self if s.empty?
+        let block = self.block
+        let self_type = self.self_type
+        new Proc(
+          type: self.type.sub(s),
+          block: block ? block.sub(s) : nil,
+          self_type: self_type ? self_type.sub(s) : nil,
+          location: location
+        )
+      end
+
+      def to_s(level = 0)
+        decreases self
+        let self_type = self.self_type
+        let self_binding = self_type ? "[self: #{self_type}] " : ""
+        let b = block
+        if b
+          let block_self_type = b.self_type
+          let block_self_binding = block_self_type ? "[self: #{block_self_type}] " : ""
+          if b.required
+            "^(#{self.type.param_to_s}) #{self_binding}{ (#{b.type.param_to_s}) #{block_self_binding}-> #{b.type.return_to_s} } -> #{self.type.return_to_s}"
+          else
+            "^(#{self.type.param_to_s}) #{self_binding}?{ (#{b.type.param_to_s}) #{block_self_binding}-> #{b.type.return_to_s} } -> #{self.type.return_to_s}"
+          end
+        else
+          "^(#{self.type.param_to_s}) #{self_binding}-> #{self.type.return_to_s}"
+        end
+      end
+
+      def each_type(&blk)
+        self.type.each_type { |ty| yield ty }
+        let self_type = self.self_type
+        yield self_type if self_type
+        let block = self.block
+        if block
+          block.type.each_type { |ty| yield ty }
+          let block_self_type = block.self_type
+          yield block_self_type if block_self_type
+        end
+      end
+
+      def map_type_name(&blk)
+        decreases self
+        let block = self.block
+        let self_type = self.self_type
+        var renamed = nil :: Block?
+        if block
+          let block_self_type = block.self_type
+          renamed = new Block(
+            required: block.required,
+            type: block.type.map_type_name(&blk),
+            self_type: block_self_type ? block_self_type.map_type_name(&blk) : nil
+          )
+        end
+        new Proc(
+          type: self.type.map_type_name(&blk),
+          block: renamed,
+          self_type: self_type ? self_type.map_type_name(&blk) : nil,
+          location: location
+        )
+      end
+
+      def map_type(&blk)
+        let block = self.block
+        let self_type = self.self_type
+        new Proc(
+          type: self.type.map_type(&blk),
+          block: block ? block.map_type(&blk) : nil,
+          self_type: self_type ? yield(self_type) : nil,
+          location: location
+        )
+      end
+
+      def has_self_type?
+        decreases self
+        let self_type = self.self_type
+        if self.type.has_self_type? || (!self_type.nil? && self_type.has_self_type?)
+          true
+        else
+          let block = self.block
+          if block
+            let block_self_type = block.self_type
+            block.type.has_self_type? || (!block_self_type.nil? && block_self_type.has_self_type?)
+          else
+            false
+          end
+        end
+      end
+
+      def has_classish_type?
+        decreases self
+        let self_type = self.self_type
+        if self.type.has_classish_type? || (!self_type.nil? && self_type.has_classish_type?)
+          true
+        else
+          let block = self.block
+          if block
+            let block_self_type = block.self_type
+            block.type.has_classish_type? || (!block_self_type.nil? && block_self_type.has_classish_type?)
+          else
+            false
+          end
+        end
+      end
+
+      def with_nonreturn_void?
+        decreases self
+        let self_type = self.self_type
+        if self.type.with_nonreturn_void? || (!self_type.nil? && self_type.with_nonreturn_void?)
+          true
+        else
+          let block = self.block
+          if block
+            let block_self_type = block.self_type
+            block.type.with_nonreturn_void? || (!block_self_type.nil? && block_self_type.with_nonreturn_void?)
+          else
+            false
+          end
+        end
+      end
+    end
+
+    class Literal
+      def ==(other)
+        case other
+        when Literal then same?(literal, other.literal)
+        else
+          false
+        end
+      end
+
+      # Whether the two literals are equal, as `==` says
+      private def same?(mine :: literal, theirs :: literal) → bool
+        case mine
+        when Symbol
+          case theirs
+          when Symbol then mine == theirs
+          else
+            false
+          end
+        when String
+          case theirs
+          when String then mine == theirs
+          else
+            false
+          end
+        when Integer
+          case theirs
+          when Integer then mine == theirs
+          else
+            false
+          end
+        when true
+          case theirs
+          when true then true
+          else
+            false
+          end
+        else
+          case theirs
+          when false then true
+          else
+            false
+          end
+        end
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        Literal.hash ^ literal.hash
+      end
+
+      def to_s(level = 0)
+        written(literal)
+      end
+
+      # How a literal is written
+      private def written(literal :: literal) → view String
+        case literal
+        when Symbol then literal.inspect
+        when String then literal.inspect
+        when Integer then literal.inspect
+        when true then "true"
+        else
+          "false"
+        end
+      end
+
+      def has_self_type?
+        false
+      end
+
+      def has_classish_type?
+        false
+      end
+
+      def with_nonreturn_void?
+        false
+      end
+    end
+  end
+
+  class Substitution
+    let @mapping :: own Hash⟨Symbol, Types::t⟩
+    var @instance_type :: Types::t?
+    var @class_type :: Types::t?
+
+    model mapping = @mapping
+
+    attr_reader :instance_type, :class_type
+
+    def instance_type=(value)
+      modifies @instance_type
+      @instance_type = value
+    end
+
+    def class_type=(value)
+      modifies @class_type
+      @class_type = value
+    end
+
+    def initialize
+      @mapping = new Hash⟨Symbol, Types::t⟩
+      @instance_type = nil
+      @class_type = nil
+    end
+
+    def empty?
+      @mapping.empty? && @instance_type.nil? && @class_type.nil?
+    end
+
+    def add(from:, to:)
+      @mapping[from] = to
+    end
+
+    def self.build(variables, types, instance_type: nil, class_type: nil)
+      unless variables.size == types.size
+        raise "Broken substitution: variables=#{variables}, types=#{types}"
+      end
+      let subst = new Substitution
+      variables.each_with_index do |variable, index|
+        subst.add(from: variable, to: types.fetch(index))
+      end
+      subst.instance_type = instance_type
+      subst.class_type = class_type
+      subst
+    end
+
+    def apply(ty)
+      case ty
+      when Types::Variable then @mapping[ty.name] || ty
+      when Types::Bases::Instance then @instance_type || ty
+      when Types::Bases::Class then @class_type || ty
+      else
+        ty
+      end
+    end
+
+    def [](ty)
+      apply(ty)
+    end
+
+    def without(*vars)
+      let subst = new Substitution
+      @mapping.each do |variable, ty|
+        subst.add(from: variable, to: ty) unless vars.include?(variable)
+      end
+      subst.instance_type = @instance_type
+      subst.class_type = @class_type
+      subst
+    end
+
+    def +(other)
+      return self if other.empty?
+      return other if empty?
+      let subst = new Substitution
+      @mapping.each { |variable, ty| subst.add(from: variable, to: ty) }
+      other.table.each { |variable, ty| subst.add(from: variable, to: ty.sub(self)) }
+      let instance_type = other.instance_type
+      subst.instance_type = instance_type ? instance_type.sub(self) : @instance_type
+      let class_type = other.class_type
+      subst.class_type = class_type ? class_type.sub(self) : @class_type
+      subst
+    end
+
+    def table
+      @mapping
+    end
+  end
+end
