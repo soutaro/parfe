@@ -954,6 +954,28 @@ class FormatterTest < Minitest::Test
     INPUT
   end
 
+  # `blk leaves ensures φ` begins with the name of the block, as `blk keeps self` does
+  def test_leaves
+    assert_format(<<~PARFE, <<~INPUT)
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk leaves ensures xs.size′ = xs.size ∧ (∀ x ∈ xs.elements. x > 0)
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    PARFE
+      class Bag
+        def visit(xs :: Array⟨Integer⟩, &blk :: λ(Integer) → void) → void
+          blk   leaves   ensures xs.size′ = xs.size  ∧
+            (∀ x ∈ xs.elements. x > 0)
+          requires xs.size > 0
+          xs.each { |x| yield x }
+        end
+      end
+    INPUT
+  end
+
   # `blk takes elements` begins with the name of the block too
   def test_takes
     assert_format(<<~PARFE, <<~INPUT)

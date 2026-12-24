@@ -74,6 +74,7 @@ module LRU
     # The value of the key, which the block makes where the cache does not have it. The block does not change the cache.
     def fetch(key :: Symbol, &blk :: λ() → frozen String) → frozen String
       blk keeps self
+      blk leaves ensures keys′ = keys ∧ values′ = values
       modifies keys, values
       ensures  key ∈ values ⇒ result = values[key]
       ensures  keys′ = used(keys, key).last(capacity)
@@ -84,6 +85,9 @@ module LRU
     # after the cache is without it.
     def shrink(count :: Integer where count ≥ 0, &blk :: λ(Symbol, frozen String) → void) → void
       blk keeps self
+      blk leaves ensures count ≤ (keys′).size < keys.size ∧
+        keys = keys.first(keys.size - (keys′).size) + keys′
+      blk leaves ensures (values′).keys = members(keys′) ∧ (∀ k ∈ values′. (values′)[k] = values[k])
       modifies keys, values
       ensures  keys′ = keys.last(count)
       ensures  (values′).keys = members(keys′)

@@ -16,6 +16,14 @@ assert small.keys = [:a, :c]
 assert :b ∉ members(small.keys)
 assert :b ∉ small.values
 
+# A block of `fetch` that raises leaves the cache as it was, which the clause of `rescue` knows
+begin
+  small.fetch(:d) { raise new Missing("no d") }
+rescue Missing
+  assert small.keys = [:a, :c]
+  assert :c ∈ small.values
+end
+
 let cache = new Cache(3)
 cache.write(:home, "Home")
 cache.write(:news, "News")
