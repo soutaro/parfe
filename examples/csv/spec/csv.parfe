@@ -98,8 +98,7 @@ module Csv
   measure read(t :: text) → seq⟨seq⟨text⟩⟩? ≜ whole(after(t))
 
   # A table that is written is read back as it was
-  lemma round_trip(rows :: seq⟨seq⟨text⟩⟩)
-    ensures read(written(rows)) = rows
+  lemma round_trip: ∀ rows :: seq⟨seq⟨text⟩⟩. read(written(rows)) = rows
 
   # The texts of the fields of a row
   measure texts(fields :: seq⟨frozen String⟩) → seq⟨text⟩ ≜

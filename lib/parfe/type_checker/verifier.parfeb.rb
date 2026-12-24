@@ -3514,7 +3514,7 @@ module Parfe
       ::Parfe::TypeChecker::Verifier::Derivation = ::Data.define(:predicate, :arguments, :height); class ::Parfe::TypeChecker::Verifier::Derivation; def initialize(predicate:, arguments:, height: nil) = super(predicate: predicate, arguments: arguments.freeze, height: height)
       end
 
-      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, the `EnsuresNode`s with their
+      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, their formulas with their
       # terms. `types` has what the cases around it say of the types of the values, with which `φ` of `show φ` is read, as
       # `t.length` where `t` is a `Copy`. `location` is where the proof or the case is written.
       ::Parfe::TypeChecker::Verifier::Conclusion = ::Data.define(:lemma, :postconditions, :types, :location); class ::Parfe::TypeChecker::Verifier::Conclusion; def initialize(lemma:, postconditions:, types:, location:) = super(lemma: lemma, postconditions: postconditions.freeze, types: types.freeze, location: location)
@@ -3526,7 +3526,7 @@ module Parfe
       end
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
-      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the terms of
+      # that they are of them, its preconditions with their terms, the terms of its postconditions, and the terms of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
       ::Parfe::TypeChecker::Verifier::Stated = ::Data.define(:definition, :refined, :requires, :ensures, :terms, :derivation); class ::Parfe::TypeChecker::Verifier::Stated; def initialize(definition:, refined:, requires:, ensures:, terms: nil, derivation: nil) = super(definition: definition, refined: refined.freeze, requires: requires.freeze, ensures: ensures.freeze, terms: terms.freeze, derivation: derivation)
 
@@ -3538,6 +3538,16 @@ module Parfe
 
       end
 
+      # The preconditions of a lemma, the formulas that `∧` joins on the left of the `⇒` of its statement, and its
+      # postconditions, those on the right, or of the statement without `⇒`
+      private def preconditions(statement)
+        (::Parfe::TypeChecker::MeasureCalls.conjuncts(statement.is_a?(::Parfe::AST::Spec::Binary) && statement.operator == :"⇒" ? statement.left : nil)).freeze
+      end
+
+      private def postconditions(statement)
+        (::Parfe::TypeChecker::MeasureCalls.conjuncts(statement.is_a?(::Parfe::AST::Spec::Binary) && statement.operator == :"⇒" ? statement.right : statement)).freeze
+      end
+
       # Reports the errors of a lemma and of its proof, whose statements are written in `scopes`. `group` is the names
       # of the lemmas that call each other with it in their proofs, in the order they are declared, or nil of a lemma
       # that does not call itself.
@@ -3545,38 +3555,45 @@ module Parfe
 
         node = definition.node
         name = node.name
+        statement = node.statement
+        unless statement
+          error("`#{name}` is not a lemma of the specification: one that only the implementation has is stated here, as `lemma #{name}: ∀ n :: Integer. φ`", node.name_location)
+          return
+        end
         context = ::Parfe::TypeChecker::TypeContext.new(scopes: definition.scopes, variables: [].freeze)
         variables = ::Hash.new()
         node.parameters.each do |parameter|
           if variables.key?(parameter.name)
-            error("the parameter `#{parameter.name}` is already declared", parameter.location)
+            error("the variable `#{parameter.name}` is already declared", parameter.location)
           end
           ty = parameter.type
           unless ty
-            error("the parameter `#{parameter.name}` of `#{name}` has no type", parameter.location)
-            return
+            raise "a variable of the statement of a lemma has a type".freeze
           end
           declared = @definitions.resolve(ty, context)
           variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: fresh(parameter.name.to_s, declared), type: declared)
         end
+        # Each of the formulas narrows the types of those after it, as the left of `∧` and of `⇒` does
         scope = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: ::Parfe::TypeChecker::Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {}.freeze)
         labels = ::Parfe::Shared::Table.new()
         variables.each { |variable, bound| labels[variable.to_s] = bound.term }
         facts = ::Array.new()
-        postconditions = ::Array.new()
-        node.contract.each do |clause|
-          case clause
-          when ::Parfe::AST::RequiresNode
-            term = formula(clause.formula, scope, labels)
-            if term
-              facts << term
-            end
-          when ::Parfe::AST::EnsuresNode
-            term = formula(clause.formula, scope, labels)
-            if term
-              postconditions << [clause, term].freeze
-            end
+        preconditions(statement).each do |precondition|
+          term = formula(precondition, scope, labels)
+          if term
+            facts << term
           end
+          scope = narrow(precondition, true, scope, labels)
+        end
+        shown = ::Array.new()
+        # The proof is of the scope of the preconditions, as it shows the postconditions
+        stated = scope
+        postconditions(statement).each do |postcondition|
+          term = formula(postcondition, stated, labels)
+          if term
+            shown << [postcondition, term].freeze
+          end
+          stated = narrow(postcondition, true, stated, labels)
         end
         proving = lemma_proving(definition, scope, facts, labels, group)
         derivation = proving && proving.derivation
@@ -3598,13 +3615,13 @@ module Parfe
           end
         unless statements.empty?
           # A proof that is written says what it concludes, by `show`
-          conclusion = ::Parfe::TypeChecker::Verifier::Conclusion.new(lemma: name, postconditions: postconditions, types: [].freeze, location: node.name_location)
+          conclusion = ::Parfe::TypeChecker::Verifier::Conclusion.new(lemma: name, postconditions: shown, types: [].freeze, location: node.name_location)
           proof(statements, scope.with(type_context: ::Parfe::TypeChecker::TypeContext.new(scopes: scopes, variables: [].freeze)), facts, labels, proving, conclusion)
           return
         end
         # The errors are of the proof, which is where the lemma is written with its body
-        postconditions.each do |clause, term|
-          message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ".freeze)}`"
+        shown.each do |postcondition, term|
+          message = "the proof of `#{name}` does not show `#{postcondition.location.text.gsub(/\s+/, " ".freeze)}`"
           report(prove(facts, term, labels), message, node.name_location, labels)
         end
       end
@@ -3614,11 +3631,7 @@ module Parfe
       private def lemma_proving(definition, scope, facts, labels, group); group.freeze
 
         node = definition.node
-        clauses = node.contract.filter_map { |clause| clause.is_a?(::Parfe::AST::DecreasesNode) ? clause : nil }
-        if clauses.size > 1
-          error("a lemma has one `decreases`".freeze, clauses.fetch(1).location)
-        end
-        decreasing = clauses[0]
+        decreasing = node.decreases
         unless group
           if decreasing
             error("`#{node.name}` does not call itself, and has no `decreases`", decreasing.location)
@@ -3895,11 +3908,11 @@ module Parfe
       private def conclude(node, term, conclusion, labels)
 
         shown = ::Parfe::TypeChecker::SMT.conjuncts(term)
-        conclusion.postconditions.each do |clause, postcondition|
+        conclusion.postconditions.each do |formula, postcondition|
           if ::Parfe::TypeChecker::SMT.conjuncts(postcondition).all? { |conjunct| shown.include?(conjunct) }
             next
           end
-          message = "`#{clause.formula.location.text.gsub(/\s+/, " ".freeze)}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
+          message = "`#{formula.location.text.gsub(/\s+/, " ".freeze)}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
           report(prove(conclusion.types + [term].freeze, postcondition, labels), message, node.location, labels)
         end
       end
@@ -4003,8 +4016,8 @@ module Parfe
           text = argument.location.text.gsub(/\s+/, " ".freeze)
           report(prove(facts, term, labels), "`#{text}` may not be `#{declared}`", argument.location, labels)
         end
-        stated.requires.each do |clause, term|
-          message = "the precondition `#{clause.formula.location.text.gsub(/\s+/, " ".freeze)}` of `#{name}` does not hold"
+        stated.requires.each do |precondition, term|
+          message = "the precondition `#{precondition.location.text.gsub(/\s+/, " ".freeze)}` of `#{name}` does not hold"
           report(prove(facts, term, labels), message, location, labels)
         end
         if proving && proving.group.include?(stated.definition.name) && (proving.derivation || stated.derivation)
@@ -4049,8 +4062,8 @@ module Parfe
 
       # The terms of `decreases` of the lemma, as they are written
       private def decreases_text(definition)
-        clause = definition.node.contract.filter_map { |each| each.is_a?(::Parfe::AST::DecreasesNode) ? each : nil }.first
-        clause ? clause.terms.map { |term| term.location.text }.join(", ".freeze) : "".freeze.dup
+        decreasing = definition.node.decreases
+        decreasing ? decreasing.terms.map { |term| term.location.text }.join(", ".freeze) : "".freeze.dup
       end
 
       # What the lemma of a call states of its arguments, in the state of the scope
@@ -4063,6 +4076,11 @@ module Parfe
         end
         node = definition.node
         name = node.name
+        statement = node.statement
+        unless statement
+          # The lemma has the error
+          return nil
+        end
         parameters = node.parameters
         arguments = call.arguments
         unless parameters.size == arguments.size
@@ -4091,37 +4109,40 @@ module Parfe
           variables[parameter.name] = ::Parfe::TypeChecker::Bound.new(term: bound.term, type: read_type(bound.type, declared))
         end
         called = ::Parfe::TypeChecker::SpecScope.new(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}.freeze, called: true)
-        preconditions = ::Array.new()
-        postconditions = ::Array.new()
+        required = ::Array.new()
+        preconditions(statement).each do |precondition|
+          term = formula(precondition, called, ::Parfe::Shared::Table.new())
+          unless term
+            return nil
+          end
+          required << [precondition, term].freeze
+          called = narrow(precondition, true, called, ::Parfe::Shared::Table.new())
+        end
+        given = ::Array.new()
+        stated = called
+        postconditions(statement).each do |postcondition|
+          term = formula(postcondition, stated, ::Parfe::Shared::Table.new())
+          unless term
+            return nil
+          end
+          given << term
+          stated = narrow(postcondition, true, stated, ::Parfe::Shared::Table.new())
+        end
+        decreasing = node.decreases
+        least_predicate = decreasing && derivation_predicate(decreasing, definition)
         terms = (nil).freeze
         derivation = nil
-        node.contract.each do |clause|
-          case clause
-          when ::Parfe::AST::RequiresNode, ::Parfe::AST::EnsuresNode
-            term = formula(clause.formula, called, ::Parfe::Shared::Table.new())
-            unless term
-              return nil
-            end
-            if clause.is_a?(::Parfe::AST::RequiresNode)
-              preconditions << [clause, term].freeze
-            else
-              postconditions << term
-            end
-          when ::Parfe::AST::DecreasesNode
-            least_predicate = derivation_predicate(clause, definition)
-            if least_predicate
-              # A predicate that does not call itself has no derivations of heights, which the proof of the lemma reports
-              derived = @measure_calls.group(least_predicate) ? derivation_arguments(least_predicate, clause.terms.fetch(0), called, ::Parfe::Shared::Table.new()) : nil
-              if derived && derivation.nil?
-                derivation = ::Parfe::TypeChecker::Verifier::Derivation.new(predicate: least_predicate, arguments: derived, height: nil)
-              end
-            elsif terms.nil?
-              found = decreases_terms(clause.terms, called, "a lemma".freeze)
-              terms = found ? found.freeze : nil
-            end
+        if decreasing && least_predicate
+          # A predicate that does not call itself has no derivations of heights, which the proof of the lemma reports
+          derived = @measure_calls.group(least_predicate) ? derivation_arguments(least_predicate, decreasing.terms.fetch(0), called, ::Parfe::Shared::Table.new()) : nil
+          if derived
+            derivation = ::Parfe::TypeChecker::Verifier::Derivation.new(predicate: least_predicate, arguments: derived, height: nil)
           end
+        elsif decreasing
+          found = decreases_terms(decreasing.terms, called, "a lemma".freeze)
+          terms = found ? found.freeze : nil
         end
-        ::Parfe::TypeChecker::Verifier::Stated.new(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, terms: terms, derivation: derivation)
+        ::Parfe::TypeChecker::Verifier::Stated.new(definition: definition, refined: refined, requires: required, ensures: given, terms: terms, derivation: derivation)
       end
 
       # --- Methods with formulas

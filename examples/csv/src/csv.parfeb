@@ -1,20 +1,16 @@
 module Csv
   # A text with one more character
-  lemma snoc(t :: text, c :: text)
-    requires c.size = 1
-    ensures  (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
+  lemma snoc: ∀ t, c :: text.
+    c.size = 1 ⇒ (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
   end
 
   # A text that is not empty is one with one more character
-  lemma split(t :: text)
-    requires t.size > 0
-    ensures  t = t.first(t.size - 1) + t[t.size - 1] ∧ t[t.size - 1].size = 1
+  lemma split: ∀ t :: text.
+    t.size > 0 ⇒ t = t.first(t.size - 1) + t[t.size - 1] ∧ t[t.size - 1].size = 1
   end
 
   # The reader after one more character
-  lemma after_snoc(t :: text, c :: text)
-    requires c.size = 1
-    ensures  after(t + c) = step(after(t), c)
+  lemma after_snoc: ∀ t, c :: text. c.size = 1 ⇒ after(t + c) = step(after(t), c)
     assert (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by snoc(t, c)
     show after(t + c) = step(after(t), c)
   end
@@ -27,9 +23,8 @@ module Csv
     Reader(rows, row, t, if t ≠ "" ∧ plain(t) then :plain else :closed)
 
   # Reads the characters of a field that is written as it is
-  lemma read_plain(p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text)
-    requires  after(p) = at(rows, row) ∧ plain(t) ∧ t ≠ ""
-    ensures   after(p + t) = Reader(rows, row, t, :plain)
+  lemma read_plain: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text.
+    after(p) = at(rows, row) ∧ plain(t) ∧ t ≠ "" ⇒ after(p + t) = Reader(rows, row, t, :plain)
     decreases t.size
     let before = t.first(t.size - 1)
     let c = t[t.size - 1]
@@ -45,9 +40,9 @@ module Csv
   end
 
   # Reads the characters of a field in quotes
-  lemma read_doubled(p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text)
-    requires  after(p) = Reader(rows, row, "", :quoted)
-    ensures   after(p + doubled(t)) = Reader(rows, row, t, :quoted)
+  lemma read_doubled: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text.
+    after(p) = Reader(rows, row, "", :quoted) ⇒
+      after(p + doubled(t)) = Reader(rows, row, t, :quoted)
     decreases t.size
     if t.size = 0
       show after(p + doubled(t)) = after(p) = Reader(rows, row, t, :quoted)
@@ -74,9 +69,8 @@ module Csv
   end
 
   # Reads a field
-  lemma read_field(p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text)
-    requires after(p) = at(rows, row)
-    ensures  after(p + field(t)) = past(rows, row, t)
+  lemma read_field: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, t :: text.
+    after(p) = at(rows, row) ⇒ after(p + field(t)) = past(rows, row, t)
     if t ≠ "" ∧ plain(t)
       show after(p + field(t)) = past(rows, row, t) by read_plain(p, rows, row, t)
     else
@@ -91,9 +85,9 @@ module Csv
   end
 
   # Reads the fields of a line
-  lemma read_fields(p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩)
-    requires  after(p) = at(rows, []) ∧ row.size > 0
-    ensures   after(p + fields(row)) = past(rows, row.first(row.size - 1), row[row.size - 1])
+  lemma read_fields: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩.
+    after(p) = at(rows, []) ∧ row.size > 0 ⇒
+      after(p + fields(row)) = past(rows, row.first(row.size - 1), row[row.size - 1])
     decreases row.size
     let before = row.first(row.size - 1)
     let t = row[row.size - 1]
@@ -115,9 +109,8 @@ module Csv
   end
 
   # Reads a line
-  lemma read_line(p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩)
-    requires after(p) = at(rows, [])
-    ensures  after(p + fields(row) + "\n") = at(rows + [row], [])
+  lemma read_line: ∀ p :: text, rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩.
+    after(p) = at(rows, []) ⇒ after(p + fields(row) + "\n") = at(rows + [row], [])
     let q = p + fields(row)
     assert after(q + "\n") = step(after(q), "\n") by after_snoc(q, "\n")
     if row.size = 0
@@ -133,8 +126,7 @@ module Csv
   end
 
   # Reads the lines
-  lemma read_written(rows :: seq⟨seq⟨text⟩⟩)
-    ensures   after(written(rows)) = at(rows, [])
+  lemma read_written: ∀ rows :: seq⟨seq⟨text⟩⟩. after(written(rows)) = at(rows, [])
     decreases rows.size
     if rows.size = 0
       show after(written(rows)) = at(rows, [])
@@ -155,9 +147,7 @@ module Csv
   end
 
   # Where a reader cannot be after a part of the text, it cannot be after the text
-  lemma stuck(t :: text, i :: Integer)
-    requires  0 ≤ i ≤ t.size ∧ after(t.first(i)) = nil
-    ensures   after(t) = nil
+  lemma stuck: ∀ t :: text, i :: Integer. 0 ≤ i ≤ t.size ∧ after(t.first(i)) = nil ⇒ after(t) = nil
     decreases t.size - i
     if i = t.size
       show after(t) = after(t.first(i)) = nil
@@ -168,46 +158,41 @@ module Csv
   end
 
   # The reader after the first `i + 1` characters
-  lemma after_next(t :: text, i :: Integer)
-    requires 0 ≤ i < t.size
-    ensures  after(t.first(i + 1)) = step(after(t.first(i)), t[i])
+  lemma after_next: ∀ t :: text, i :: Integer.
+    0 ≤ i < t.size ⇒ after(t.first(i + 1)) = step(after(t.first(i)), t[i])
     assert t.first(i + 1) = t.first(i) + t[i] by first_next(t, i)
     show after(t.first(i + 1)) = step(after(t.first(i)), t[i]) by after_snoc(t.first(i), t[i])
   end
 
   # The reader `r` after the first `i` characters reads the next one
-  lemma read_next(t :: text, i :: Integer, r :: Reader)
-    requires 0 ≤ i < t.size ∧ after(t.first(i)) = r
-    ensures  after(t.first(i + 1)) = step(r, t[i])
+  lemma read_next: ∀ t :: text, i :: Integer, r :: Reader.
+    0 ≤ i < t.size ∧ after(t.first(i)) = r ⇒ after(t.first(i + 1)) = step(r, t[i])
     show after(t.first(i + 1)) = step(r, t[i]) by after_next(t, i)
   end
 
   # Where it cannot read the next one, the text is not of a table
-  lemma refused(t :: text, i :: Integer)
-    requires 0 ≤ i < t.size ∧ after(t.first(i + 1)) = nil
-    ensures  read(t) = nil
+  lemma refused: ∀ t :: text, i :: Integer.
+    0 ≤ i < t.size ∧ after(t.first(i + 1)) = nil ⇒ read(t) = nil
     assert after(t) = nil by stuck(t, i + 1)
     show read(t) = whole(nil) = nil
   end
 
   # The first `i + 1` characters are the first `i` and the one at `i`
-  lemma first_next(t :: text, i :: Integer)
-    requires 0 ≤ i < t.size
-    ensures  t.first(i + 1) = t.first(i) + t[i] ∧ t.first(i).size = i ∧ t[i].size = 1
+  lemma first_next: ∀ t :: text, i :: Integer.
+    0 ≤ i < t.size ⇒ t.first(i + 1) = t.first(i) + t[i] ∧ t.first(i).size = i ∧ t[i].size = 1
   end
 
   # The characters of a field with one more
-  lemma field_snoc(t :: text, c :: text)
-    requires c.size = 1
-    ensures  doubled(t + c) = doubled(t) + (if c = "\"" then "\"\"" else c)
-    ensures  plain(t + c) ⇔ plain(t) ∧ c ≠ "," ∧ c ≠ "\"" ∧ c ≠ "\n" ∧ c ≠ "\r"
+  lemma field_snoc: ∀ t, c :: text.
+    c.size = 1 ⇒
+      doubled(t + c) = doubled(t) + (if c = "\"" then "\"\"" else c) ∧
+      (plain(t + c) ⇔ plain(t) ∧ c ≠ "," ∧ c ≠ "\"" ∧ c ≠ "\n" ∧ c ≠ "\r")
     assert (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by snoc(t, c)
     show doubled(t + c) = doubled(t) + (if c = "\"" then "\"\"" else c) ∧
       (plain(t + c) ⇔ plain(t) ∧ c ≠ "," ∧ c ≠ "\"" ∧ c ≠ "\n" ∧ c ≠ "\r")
   end
 
-  lemma texts_size(fields :: seq⟨frozen String⟩)
-    ensures   texts(fields).size = fields.size
+  lemma texts_size: ∀ fields :: seq⟨frozen String⟩. texts(fields).size = fields.size
     decreases fields.size
     if fields.size = 0
       show texts(fields).size = fields.size
@@ -219,29 +204,29 @@ module Csv
   end
 
   # One more field
-  lemma texts_snoc(fields :: seq⟨frozen String⟩, field :: frozen String)
-    ensures texts(fields + [field]) = texts(fields) + [field.text]
+  lemma texts_snoc: ∀ fields :: seq⟨frozen String⟩, field :: frozen String.
+    texts(fields + [field]) = texts(fields) + [field.text]
     assert (fields + [field]).first(fields.size) = fields
     show texts(fields + [field]) = texts(fields) + [field.text]
   end
 
   # One more row
-  lemma table_snoc(rows :: seq⟨row⟩, row :: row)
-    ensures table(rows + [row]) = table(rows) + [texts(row.elements)]
+  lemma table_snoc: ∀ rows :: seq⟨row⟩, row :: row.
+    table(rows + [row]) = table(rows) + [texts(row.elements)]
     assert (rows + [row]).first(rows.size) = rows
     show table(rows + [row]) = table(rows) + [texts(row.elements)]
   end
 
   # One more field in a line
-  lemma fields_snoc(row :: seq⟨text⟩, t :: text)
-    ensures fields(row + [t]) = (if row.size = 0 then "" else fields(row) + ",") + field(t)
+  lemma fields_snoc: ∀ row :: seq⟨text⟩, t :: text.
+    fields(row + [t]) = (if row.size = 0 then "" else fields(row) + ",") + field(t)
     assert (row + [t]).first(row.size) = row ∧ (row + [t])[row.size] = t
     show fields(row + [t]) = (if row.size = 0 then "" else fields(row) + ",") + field(t)
   end
 
   # One more line
-  lemma written_snoc(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩)
-    ensures written(rows + [row]) = written(rows) + fields(row) + "\n"
+  lemma written_snoc: ∀ rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩.
+    written(rows + [row]) = written(rows) + fields(row) + "\n"
     assert (rows + [row]).first(rows.size) = rows ∧ (rows + [row])[rows.size] = row
     show written(rows + [row]) = written(rows) + fields(row) + "\n"
   end
@@ -291,11 +276,11 @@ module Csv
   end
 
   # The lines of the first `i + 1` rows
-  lemma written_next(rows :: seq⟨row⟩, i :: Integer)
-    requires 0 ≤ i < rows.size
-    ensures  written(table(rows.first(i + 1))) = written(table(rows.first(i))) + fields(
-      texts(rows[i].elements)
-    ) + "\n"
+  lemma written_next: ∀ rows :: seq⟨row⟩, i :: Integer.
+    0 ≤ i < rows.size ⇒
+      written(table(rows.first(i + 1))) = written(table(rows.first(i))) + fields(
+        texts(rows[i].elements)
+      ) + "\n"
     let before = rows.first(i)
     let row = rows[i]
     assert rows.first(i + 1) = before + [row]
@@ -328,11 +313,11 @@ module Csv
   end
 
   # The first `i + 1` fields of a line
-  lemma fields_next(cells :: seq⟨frozen String⟩, i :: Integer)
-    requires 0 ≤ i < cells.size
-    ensures  fields(texts(cells.first(i + 1))) = (if i = 0
-      then ""
-      else fields(texts(cells.first(i))) + ",") + field(cells[i].text)
+  lemma fields_next: ∀ cells :: seq⟨frozen String⟩, i :: Integer.
+    0 ≤ i < cells.size ⇒
+      fields(texts(cells.first(i + 1))) = (if i = 0
+        then ""
+        else fields(texts(cells.first(i))) + ",") + field(cells[i].text)
     let before = cells.first(i)
     let cell = cells[i]
     assert cells.first(i + 1) = before + [cell]

@@ -80,8 +80,7 @@ class SignaturesTest < Minitest::Test
 
           measure total_of(items :: seq⟨Integer⟩) → Integer ≜ Σ item ∈ items. item
 
-          lemma total_of_none(n :: Integer)
-            ensures total_of([n]) = n
+          lemma total_of_none: ∀ n :: Integer. total_of([n]) = n
 
           type items = seq⟨Integer⟩
 

@@ -147,7 +147,7 @@ module Parfe
         bound.dup
       end
 
-      # The formulas that the premises of a rule join with `∧`, in their order
+      # The formulas that the premises of a rule, or those of a lemma, join with `∧`, in their order
       def self.conjuncts(node)
 
         if node.is_a?(::Parfe::AST::Spec::Binary) && node.operator == :"∧"

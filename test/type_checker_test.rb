@@ -35,8 +35,7 @@ class TypeCheckerTest < Minitest::Test
       measure up(n :: Integer) → Integer ≜ if n > 10 then 0 else up(n + 1)
         decreases n
 
-      lemma sum_to_positive(n :: Integer)
-        ensures sum_to(n) > 0
+      lemma sum_to_positive: ∀ n :: Integer. sum_to(n) > 0
       end
 
       class Counter
@@ -76,15 +75,15 @@ class TypeCheckerTest < Minitest::Test
       end
     PARFE
     errors = [
-      "37:21: cannot find the type `Missing`",
+      "36:21: cannot find the type `Missing`",
       "4:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
       "7:6: the proof of `sum_to_positive` does not show `sum_to(n) > 0`, when n = -1, sum_to(n) = 0",
-      "17:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
-      "27:12: `@missing` is not declared in the class",
-      "24:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
-      "24:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
-      "34:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
-      "43:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
+      "16:4: the postcondition `@count′ = 0` of `initialize` does not hold, when @count′ = 1",
+      "26:12: `@missing` is not declared in the class",
+      "23:4: the postcondition `result = sum_to(step)` of `bump` does not hold, when result = -19177, step = -19177, sum_to(step) = 0",
+      "23:4: the invariant `@count ≥ 0` does not hold when `bump` returns, when @count = -13324",
+      "33:4: the postcondition `@count′ = 1` of `reset` does not hold, when @count′ = 0",
+      "42:4: the postcondition `result = @count * 3` of `twice` does not hold, when result = 56202, @count = 28101"
     ]
     assert_equal errors, check(text)
     assert_equal errors, check(text, jobs: 2)
@@ -93,8 +92,8 @@ class TypeCheckerTest < Minitest::Test
     # with their values, when the body of a method changes
     changed = text.sub("    @count = 1\n") { "    @count = 0\n" }.sub("    @count = @count + step\n") { "    @count = step * step\n" }
     assert_equal(
-      errors.reject { |error| error.start_with?("17:4:", "24:4:") },
-      check(changed).reject { |error| error.start_with?("24:4:") }
+      errors.reject { |error| error.start_with?("16:4:", "23:4:") },
+      check(changed).reject { |error| error.start_with?("23:4:") }
     )
   end
 
@@ -11586,26 +11585,20 @@ class TypeCheckerTest < Minitest::Test
   # each call, as the rest of the term is
   def test_recursive_measures_with_quantifiers_of_ranges
     assert_errors(
-      ["16:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 12330, s[1] = 0"],
+      ["12:6: the proof of `unsorted` does not show `s[0] ≤ s[1]`, when s.size = 2, sorted_from(s, 1) = true, s[0] = 14098, s[1] = 0"],
       <<~PARFE
         # The elements of `s` from `i` are each at most those after it
         measure sorted_from(s :: seq⟨Integer⟩, i :: Integer) → bool ≜
           i ≥ s.size ∨ ((∀ k ∈ i...s.size. s[i] ≤ s[k]) ∧ sorted_from(s, i + 1))
           decreases s.size - i
 
-        lemma first_two(s :: seq⟨Integer⟩)
-          requires s.size > 1 ∧ sorted_from(s, 0)
-          ensures  s[0] ≤ s[1]
+        lemma first_two: ∀ s :: seq⟨Integer⟩. s.size > 1 ∧ sorted_from(s, 0) ⇒ s[0] ≤ s[1]
         end
 
-        lemma second_two(s :: seq⟨Integer⟩)
-          requires s.size > 2 ∧ sorted_from(s, 0)
-          ensures  s[1] ≤ s[2]
+        lemma second_two: ∀ s :: seq⟨Integer⟩. s.size > 2 ∧ sorted_from(s, 0) ⇒ s[1] ≤ s[2]
         end
 
-        lemma unsorted(s :: seq⟨Integer⟩)
-          requires s.size > 1 ∧ sorted_from(s, 1)
-          ensures  s[0] ≤ s[1]
+        lemma unsorted: ∀ s :: seq⟨Integer⟩. s.size > 1 ∧ sorted_from(s, 1) ⇒ s[0] ≤ s[1]
         end
       PARFE
     )
@@ -11705,19 +11698,17 @@ class TypeCheckerTest < Minitest::Test
   def test_lemmas
     assert_errors(
       [
-        "16:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
-        "29:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
-        "33:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1",
-        "38:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
-        "45:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"
+        "14:6: the proof of `no_proof` does not show `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
+        "25:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1",
+        "29:4: the precondition `n ≥ 0` of `sum_to_nonnegative` does not hold, when n = -1",
+        "34:4: cannot prove `sum_to(n) ≥ 1` by `sum_to_nonnegative(n)`, when n = 0, sum_to(n) = 0",
+        "41:4: cannot prove `sum_to(n) ≥ 0`, when n = 14682, sum_to(n) = -1"
       ],
       <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
-        lemma sum_to_nonnegative(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ 0
+        lemma sum_to_nonnegative: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
           decreases n
           if n > 0
             assert sum_to(n - 1) ≥ 0 by sum_to_nonnegative(n - 1)
@@ -11727,9 +11718,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma no_proof(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ 0
+        lemma no_proof: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
         end
 
         class Sums
@@ -11776,15 +11765,12 @@ class TypeCheckerTest < Minitest::Test
 
   # A goal of a lemma that does not read every parameter is proved without them
   def test_lemma_goals_without_every_parameter
-    assert_errors(["6:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~PARFE)
-      lemma texts(t :: text, u :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol)
-        ensures (m + {k => 1})[k] = 1
-        ensures (t + u).size = t.size + u.size
+    assert_errors(["5:6: the proof of `parts` does not show `m[k] = 2`, when m[k] = nil"], <<~PARFE)
+      lemma texts: ∀ t, u :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol.
+        (m + {k => 1})[k] = 1 ∧ (t + u).size = t.size + u.size
       end
 
-      lemma parts(t :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol)
-        ensures t.size ≥ 0
-        ensures m[k] = 2
+      lemma parts: ∀ t :: text, m :: map⟨Symbol, Integer⟩, k :: Symbol. t.size ≥ 0 ∧ m[k] = 2
       end
     PARFE
   end
@@ -11801,9 +11787,7 @@ class TypeCheckerTest < Minitest::Test
           if s = [] then 0 else total(s.first(s.size - 1)) + s[s.size - 1]
           decreases s.size
 
-        lemma at_least(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ n
+        lemma at_least: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ n
           decreases n
           if n = 0
             show sum_to(n) = 0 = n
@@ -11815,9 +11799,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma nonnegative_total(s :: seq⟨Integer⟩)
-          requires ∀ i ∈ 0...s.size. s[i] ≥ 0
-          ensures total(s) ≥ 0
+        lemma nonnegative_total: ∀ s :: seq⟨Integer⟩. (∀ i ∈ 0...s.size. s[i] ≥ 0) ⇒ total(s) ≥ 0
           decreases s.size
           if s ≠ []
             assert total(s.first(s.size - 1)) ≥ 0 by nonnegative_total(s.first(s.size - 1))
@@ -11828,8 +11810,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A refinement of a parameter is proved of the argument as a precondition is
-        lemma refined(n :: Integer where n ≥ 0)
-          ensures sum_to(n) ≥ 0
+        lemma refined: ∀ n :: Integer where n ≥ 0. sum_to(n) ≥ 0
           decreases n
           if n > 0
             assert sum_to(n - 1) ≥ 0 by refined(n - 1)
@@ -11849,9 +11830,7 @@ class TypeCheckerTest < Minitest::Test
           end
 
           # A lemma of a class is called by its name in the class, and reads the models of its parameters
-          lemma counted(counter :: Counter)
-            requires counter.count ≥ 0
-            ensures sum_to(counter.count) ≥ 0
+          lemma counted: ∀ counter :: Counter. counter.count ≥ 0 ⇒ sum_to(counter.count) ≥ 0
             show sum_to(counter.count) ≥ 0 by refined(counter.count)
           end
 
@@ -11888,19 +11867,17 @@ class TypeCheckerTest < Minitest::Test
   def test_names_in_proofs
     assert_errors(
       [
-        "35:6: `n` is already a parameter or a name of the proof",
-        "39:9: `m` is not a parameter or a variable",
-        "44:9: `v` can be nil, which is not an integer: write `v ≠ nil ⇒` before it",
-        "49:10: `missing` is not a parameter or a variable"
+        "32:6: `n` is already a parameter or a name of the proof",
+        "36:7: `m` is not a parameter or a variable",
+        "41:7: `v` can be nil, which is not an integer: write `v ≠ nil ⇒` before it",
+        "46:10: `missing` is not a parameter or a variable"
       ],
       <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
         # The facts after the case where a name is written are of its term
-        lemma at_least(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ n
+        lemma at_least: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ n
           decreases n
           if n ≥ 2
             let m = n - 1
@@ -11912,9 +11889,8 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A name has the type of its term, which a condition narrows
-        lemma narrowed(a :: map⟨Symbol, Integer⟩, k :: Symbol)
-          requires ∀ j ∈ a. a[j] ≥ 0
-          ensures k ∈ a ⇒ a[k] + 1 > 0
+        lemma narrowed: ∀ a :: map⟨Symbol, Integer⟩, k :: Symbol.
+          (∀ j ∈ a. a[j] ≥ 0) ⇒ k ∈ a ⇒ a[k] + 1 > 0
           let v = a[k]
           if v ≠ nil
             assert v + 1 > 0
@@ -11927,23 +11903,23 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A name is not written again, and is not known after the case where it is written
-        lemma names(n :: Integer)
+        lemma names: ∀ n :: Integer. n = n
           let n = 3
           if n > 0
             let m = n
           end
-          assert m = n
+          show m = n
         end
 
-        lemma nullable(a :: map⟨Symbol, Integer⟩, k :: Symbol)
+        lemma nullable: ∀ a :: map⟨Symbol, Integer⟩, k :: Symbol. a = a
           let v = a[k]
-          assert v ≥ 0
+          show v ≥ 0
         end
 
         # The statements after a name whose term has an error are not checked
-        lemma failing(n :: Integer)
+        lemma failing: ∀ n :: Integer. n = n
           let m = missing + 1
-          assert false
+          show false
         end
       PARFE
     )
@@ -11952,26 +11928,24 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_proofs
     assert_errors(
       [
-        "12:4: cannot prove `sum_to(n) ≥ n`, when n = 28883, sum_to(n) = 28882",
-        "17:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
-        "31:18: `refined` takes 1 argument",
-        "32:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
-        "33:26: `n - 1` may not be `{ n :: Integer where n ≥ 0 }`, when n = 0",
-        "34:18: `sum_to` is not a lemma",
-        "35:18: `missing` is not a lemma",
-        "39:10: `self` is not an object of a class here",
-        "43:10: `result` is only in `ensures`",
-        "47:10: `′` is only in `ensures`",
-        "50:14: the parameter `n` of `untyped` has no type",
-        "55:4: a lemma is declared at the top of a file, or in the body of a module or a class"
+        "10:4: cannot prove `sum_to(n) ≥ n`, when n = 28883, sum_to(n) = 28882",
+        "15:2: cannot prove `sum_to(n) = 0`, when n = 1, sum_to(n) = 1",
+        "28:18: `refined` takes 1 argument",
+        "29:26: `:a` is `:a`, and `n` of `refined` is `{ n :: Integer where n ≥ 0 }`",
+        "30:26: `n - 1` may not be `{ n :: Integer where n ≥ 0 }`, when n = 0",
+        "31:18: `sum_to` is not a lemma",
+        "32:18: `missing` is not a lemma",
+        "36:35: `self` is not an object of a class here",
+        "39:37: `result` is only in `ensures`",
+        "42:36: `′` is only in `ensures`",
+        "45:6: `unstated` is not a lemma of the specification: one that only the implementation has is stated here, as `lemma unstated: ∀ n :: Integer. φ`",
+        "50:4: a lemma is declared at the top of a file, or in the body of a module or a class"
       ],
       <<~PARFE
         measure sum_to(n :: Integer) → Integer ≜ if n ≤ 0 then 0 else sum_to(n - 1) + n
           decreases n
 
-        lemma one_branch(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ n
+        lemma one_branch: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ n
           if n = 0
             show sum_to(n) = 0 = n
           elsif n = 1
@@ -11981,12 +11955,11 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma failing(n :: Integer)
-          assert sum_to(n) = 0
+        lemma failing: ∀ n :: Integer. sum_to(n) = 0
+          show sum_to(n) = 0
         end
 
-        lemma refined(n :: Integer where n ≥ 0)
-          ensures sum_to(n) ≥ 0
+        lemma refined: ∀ n :: Integer where n ≥ 0. sum_to(n) ≥ 0
           decreases n
           if n > 0
             show sum_to(n - 1) ≥ 0 ∧ sum_to(n) = sum_to(n - 1) + n ≥ 0 by refined(n - 1)
@@ -11995,33 +11968,67 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma wrong_calls(n :: Integer)
+        lemma wrong_calls: ∀ n :: Integer. n = n
           assert n = n by refined(n, n)
           assert n = n by refined(:a)
           assert n = n by refined(n - 1)
           assert n = n by sum_to(n)
           assert n = n by missing(n)
+          show n = n
         end
 
-        lemma with_self(n :: Integer)
-          ensures self = self
+        lemma with_self: ∀ n :: Integer. self = self
         end
 
-        lemma with_result(n :: Integer)
-          ensures result = 1
+        lemma with_result: ∀ n :: Integer. result = 1
         end
 
-        lemma with_prime(n :: Integer)
-          ensures n′ = n
+        lemma with_prime: ∀ n :: Integer. n′ = n
         end
 
-        lemma untyped(n)
+        lemma unstated(n)
         end
 
         class Sums
           def inside → void
-            lemma nested(n :: Integer)
+            lemma nested: ∀ n :: Integer. n = n
             end
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A part of the statement of a lemma narrows the types of the parts after it, and each part of the left of `⇒` is
+  # proved, and reported, by itself
+  def test_statements_of_lemmas
+    assert_errors(
+      [
+        "2:31: `n` can be nil, which is not an integer: write `n ≠ nil ⇒` before it",
+        "2:6: the proof of `late` does not show `n ≠ nil`, when n = nil",
+        "10:59: `n` can be nil, which is not an integer: write `n ≠ nil ⇒` before it",
+        "19:4: the precondition `a < 10` of `within` does not hold, when b = 21248, a = 21248"
+      ],
+      <<~PARFE
+        # The conclusion is before what narrows it
+        lemma late: ∀ n :: Integer?. n + 1 > 0 ∧ n ≠ nil
+        end
+
+        # `k ∈ m` narrows `m[k]`, and `j ∈ m`, which is concluded, narrows `m[j]`
+        lemma narrowed: ∀ m :: map⟨Symbol, Integer⟩, j, k :: Symbol. k ∈ m ∧ m[k] > 0 ∧ j = k ⇒ j ∈ m ∧ m[j] + m[k] > 0
+        end
+
+        # The right of an `⇒` in a part of the left holds only with its left, so it narrows nothing
+        lemma nested: ∀ n :: Integer?. (n ≠ nil ⇒ n > 0) ∧ n > 1 ⇒ true
+        end
+
+        lemma within: ∀ a, b :: Integer. 0 ≤ a ∧ a < 10 ∧ a ≤ b ⇒ b ≥ 0 ∧ a + b < b + 10
+        end
+
+        class Probe
+          pure def run(a :: Integer, b :: Integer) → void
+            requires 0 ≤ a ≤ b
+            assert b ≥ 0 by within(a, b)
           end
         end
       PARFE
@@ -12035,9 +12042,7 @@ class TypeCheckerTest < Minitest::Test
       [],
       <<~PARFE
         # The induction on a sequence
-        lemma sum_at_least_size(s :: seq⟨Integer⟩)
-          requires ∀ a ∈ s. a > 0
-          ensures (Σ a ∈ s. a) ≥ s.size
+        lemma sum_at_least_size: ∀ s :: seq⟨Integer⟩. (∀ a ∈ s. a > 0) ⇒ (Σ a ∈ s. a) ≥ s.size
           decreases s.size
           case s
           when []
@@ -12052,9 +12057,7 @@ class TypeCheckerTest < Minitest::Test
           decreases n
 
         # On an integer, which the precondition says is not negative
-        lemma sum_to_nonnegative(n :: Integer)
-          requires n ≥ 0
-          ensures sum_to(n) ≥ 0
+        lemma sum_to_nonnegative: ∀ n :: Integer. n ≥ 0 ⇒ sum_to(n) ≥ 0
           decreases n
           case n
           when 0
@@ -12075,8 +12078,7 @@ class TypeCheckerTest < Minitest::Test
           if t = nil then 0 else (if t is Leaf then 1 else (if t is Pair ∧ t.right = nil then 1 else 2))
 
         # A pattern in a pattern, and a value that the clauses before it leave
-        lemma small(t :: Leaf | Pair | nil, s :: seq⟨Integer⟩)
-          ensures 0 ≤ size(t) ≤ 2
+        lemma small: ∀ t :: Leaf | Pair | nil, s :: seq⟨Integer⟩. 0 ≤ size(t) ≤ 2
           case t
           when nil
             show size(t) = 0
@@ -12090,8 +12092,8 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A sequence of many elements at either end, and a term that is not a variable, whose name is not nil
-        lemma parts(s :: seq⟨Integer⟩, a :: map⟨Symbol, Integer⟩, k :: Symbol)
-          ensures s.size ≥ 0 ∧ (k ∈ a ⇒ a[k] = a[k] + 0)
+        lemma parts: ∀ s :: seq⟨Integer⟩, a :: map⟨Symbol, Integer⟩, k :: Symbol.
+          s.size ≥ 0 ∧ (k ∈ a ⇒ a[k] = a[k] + 0)
           case s
           when []
             show s.size = 0 ∧ (k ∈ a ⇒ a[k] = a[k] + 0)
@@ -12112,9 +12114,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # `show φ by` ends a proof with what a lemma states, and a class of a value is that of its case
-        lemma ends(t :: Leaf | Pair, n :: Integer)
-          requires n ≥ 1
-          ensures sum_to(n) ≥ 0
+        lemma ends: ∀ t :: Leaf | Pair, n :: Integer. n ≥ 1 ⇒ sum_to(n) ≥ 0
           if t is Leaf
             show sum_to(n) ≥ 0 by sum_to_nonnegative(n)
           else
@@ -12130,31 +12130,30 @@ class TypeCheckerTest < Minitest::Test
   def test_errors_of_cases_of_proofs
     assert_errors(
       [
-        "6:2: the `case` has no `when` for some value of `s`, when s.size = 2",
-        "16:2: the `case` has no `when` for some value of `t`",
-        "27:2: `n > 0` of `not_alone` does not follow from the formula of `show` alone, when n = 0",
-        "32:2: cannot prove `n > 0`, when n = 0",
-        "38:2: the proof of `ends_with_assert` does not say what it concludes here: end it with `show φ`, which gives the postconditions",
-        "44:2: the proof of `ends_without_else` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`",
-        "52:2: the proof of `empty_cases` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`",
-        "54:4: this case of the proof of `empty_cases` does not say what it concludes: write `show φ`, or `show false` of a case that is not possible",
-        "56:6: the proof of `empty_cases` does not say what it concludes here: end it with `show φ`, which gives the postconditions",
-        "65:2: `show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end",
-        "67:4: `show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end",
-        "75:7: `n` is already a parameter or a name of the proof: a name of a pattern is of a part of the value",
-        "77:12: `x` is already a parameter or a name of the proof: a name of a pattern is of a part of the value",
-        "79:7: a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`",
-        "81:7: a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`",
-        "85:7: `Leaf` has 1 field: `value`",
-        "100:24: `rest` is not a parameter or a variable",
-        "111:4: `decreases s.size` of `not_smaller` does not decrease at `by not_smaller(s)`, when s.size = 1, last = 5"
+        "5:2: the `case` has no `when` for some value of `s`, when s.size = 2",
+        "14:2: the `case` has no `when` for some value of `t`",
+        "23:2: `n > 0` of `not_alone` does not follow from the formula of `show` alone, when n = 0",
+        "27:2: cannot prove `n > 0`, when n = 0",
+        "31:2: the proof of `ends_with_assert` does not say what it concludes here: end it with `show φ`, which gives the postconditions",
+        "35:2: the proof of `ends_without_else` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`",
+        "41:2: the proof of `empty_cases` ends with an `if` that says nothing of the other case: write `else` with what it shows, or `show φ` after the `if`",
+        "43:4: this case of the proof of `empty_cases` does not say what it concludes: write `show φ`, or `show false` of a case that is not possible",
+        "45:6: the proof of `empty_cases` does not say what it concludes here: end it with `show φ`, which gives the postconditions",
+        "52:2: `show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end",
+        "54:4: `show` ends a proof, or each case of the `if` or the `case` that ends it: write `assert` of a step before the end",
+        "61:7: `n` is already a parameter or a name of the proof: a name of a pattern is of a part of the value",
+        "63:12: `x` is already a parameter or a name of the proof: a name of a pattern is of a part of the value",
+        "65:7: a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`",
+        "67:7: a pattern of `when` is a name, `nil`, a literal, `[]`, `rest + [last]`, `[first] + rest`, `n + 1`, or a value of a `data` with its fields, as `Entry(kind, amount)`",
+        "71:7: `Leaf` has 1 field: `value`",
+        "85:24: `rest` is not a parameter or a variable",
+        "95:4: `decreases s.size` of `not_smaller` does not decrease at `by not_smaller(s)`, when s.size = 1, last = 5"
       ],
       <<~PARFE
         data Leaf(value :: Integer)
         end
 
-        lemma left_out(s :: seq⟨Integer⟩, t :: Leaf?)
-          ensures s.size ≥ 0
+        lemma left_out: ∀ s :: seq⟨Integer⟩, t :: Leaf?. s.size ≥ 0
           case s
           when []
             show s.size = 0
@@ -12163,8 +12162,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma left_out_of_a_step(t :: Leaf?)
-          ensures t = t
+        lemma left_out_of_a_step: ∀ t :: Leaf?. t = t
           case t
           when nil
             assert t = nil
@@ -12173,34 +12171,25 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # What the facts give is not enough
-        lemma not_alone(n :: Integer)
-          requires n > 0
-          ensures n > 0
+        lemma not_alone: ∀ n :: Integer. n > 0 ⇒ n > 0
           show n ≥ 0
         end
 
-        lemma not_true(n :: Integer)
-          ensures n > 0
+        lemma not_true: ∀ n :: Integer. n > 0
           show n > 0
         end
 
-        lemma ends_with_assert(n :: Integer)
-          requires n > 0
-          ensures n > 0
+        lemma ends_with_assert: ∀ n :: Integer. n > 0 ⇒ n > 0
           assert n > 0
         end
 
-        lemma ends_without_else(n :: Integer)
-          requires n > 0
-          ensures n > 0
+        lemma ends_without_else: ∀ n :: Integer. n > 0 ⇒ n > 0
           if n > 1
             show n > 0
           end
         end
 
-        lemma empty_cases(n :: Integer, s :: seq⟨Integer⟩)
-          requires n > 0
-          ensures n > 0
+        lemma empty_cases: ∀ n :: Integer, s :: seq⟨Integer⟩. n > 0 ⇒ n > 0
           if n > 1
             case s
             when []
@@ -12211,9 +12200,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma show_before_the_end(n :: Integer)
-          requires n > 0
-          ensures n > 0
+        lemma show_before_the_end: ∀ n :: Integer. n > 0 ⇒ n > 0
           show n > 0
           if n > 1
             show n > 0
@@ -12221,8 +12208,7 @@ class TypeCheckerTest < Minitest::Test
           show n > 0
         end
 
-        lemma patterns(n :: Integer, s :: seq⟨Integer⟩, t :: Leaf?)
-          ensures n = n
+        lemma patterns: ∀ n :: Integer, s :: seq⟨Integer⟩, t :: Leaf?. n = n
           case s
           when n + [x]
             show n = n
@@ -12241,8 +12227,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A name of a pattern is not known after its case
-        lemma names(s :: seq⟨Integer⟩)
-          ensures s.size ≥ 0
+        lemma names: ∀ s :: seq⟨Integer⟩. s.size ≥ 0
           case s
           when []
             assert s.size = 0
@@ -12253,8 +12238,7 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # The induction is of a smaller value in a case too
-        lemma not_smaller(s :: seq⟨Integer⟩)
-          ensures s.size ≥ 0
+        lemma not_smaller: ∀ s :: seq⟨Integer⟩. s.size ≥ 0
           decreases s.size
           case s
           when []
@@ -12271,13 +12255,13 @@ class TypeCheckerTest < Minitest::Test
   def test_measures_and_lemmas_that_decrease_values_of_data
     assert_errors(
       [
-        "41:4: `decreases t` of `swapped` does not decrease at the call `swapped(Pair(t.right, t.left))`",
-        "45:35: `decreases t` of `tall` and `decreases n` of `wide` have terms of different kinds, at the call `wide(t.left, 0)`",
-        "49:25: `decreases n` of `wide` and `decreases t` of `tall` have terms of different kinds, at the call `tall(t)`",
-        "55:2: `decreases t` of `itself` does not decrease at `by itself(t)`",
+        "38:4: `decreases t` of `swapped` does not decrease at the call `swapped(Pair(t.right, t.left))`",
+        "42:35: `decreases t` of `tall` and `decreases n` of `wide` have terms of different kinds, at the call `wide(t.left, 0)`",
+        "46:25: `decreases n` of `wide` and `decreases t` of `tall` have terms of different kinds, at the call `tall(t)`",
+        "51:2: `decreases t` of `itself` does not decrease at `by itself(t)`",
+        "56:2: the lemmas that call each other have terms of the same kinds in `decreases`",
         "61:2: the lemmas that call each other have terms of the same kinds in `decreases`",
-        "67:2: the lemmas that call each other have terms of the same kinds in `decreases`",
-        "73:2: `decreases s` of `grows` does not decrease at `by grows(s ∪ {1})`"
+        "66:2: `decreases s` of `grows` does not decrease at `by grows(s ∪ {1})`"
       ],
       <<~PARFE
         type tree = Leaf | Pair
@@ -12294,8 +12278,7 @@ class TypeCheckerTest < Minitest::Test
         measure sum(t :: tree) → Integer ≜ if t is Pair then sum(t.left) + sum(t.right) else if t is Leaf then t.value else 0
           decreases t
 
-        lemma summed(t :: tree)
-          ensures   sum(t) = Σ x ∈ leaves(t). x
+        lemma summed: ∀ t :: tree. sum(t) = (Σ x ∈ leaves(t). x)
           decreases t
           if t is Pair
             assert sum(t.left) = Σ x ∈ leaves(t.left). x by summed(t.left)
@@ -12306,9 +12289,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma taken(s :: set⟨Integer⟩, x :: Integer)
-          requires x ∈ s
-          ensures  s - {x} ≠ s
+        lemma taken: ∀ s :: set⟨Integer⟩, x :: Integer. x ∈ s ⇒ s - {x} ≠ s
           decreases s
           if x + 1 ∈ s
             assert (s - {x}) - {x + 1} ≠ s - {x} by taken(s - {x}, x + 1)
@@ -12331,26 +12312,22 @@ class TypeCheckerTest < Minitest::Test
           if n ≤ 0 then 0 else tall(t)
           decreases n
 
-        lemma itself(t :: tree)
-          ensures   sum(t) = 0
+        lemma itself: ∀ t :: tree. sum(t) = 0
           decreases t
           show sum(t) = 0 by itself(t)
         end
 
-        lemma of_tree(t :: tree, n :: Integer)
-          ensures   n = n
+        lemma of_tree: ∀ t :: tree, n :: Integer. n = n
           decreases t
           show n = n by of_number(t, n)
         end
 
-        lemma of_number(t :: tree, n :: Integer)
-          ensures   n = n
+        lemma of_number: ∀ t :: tree, n :: Integer. n = n
           decreases n
           show n = n by of_tree(t, n)
         end
 
-        lemma grows(s :: set⟨Integer⟩)
-          ensures   s = s
+        lemma grows: ∀ s :: set⟨Integer⟩. s = s
           decreases s
           show s = s by grows(s ∪ {1})
         end
@@ -12362,15 +12339,13 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_lemmas
     assert_errors(
       [
-        "28:2: `none` does not call itself, and has no `decreases`",
-        "31:6: `again` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
-        "38:2: `decreases n` of `same` does not decrease at `by same(n)`, when n = 0",
-        "44:4: `decreases n` of `negative` does not decrease at `by negative(n - 1)`, when n = -1",
-        "60:2: the lemmas that call each other have as many terms in `decreases`",
-        "65:2: the lemmas that call each other have as many terms in `decreases`",
-        "70:2: a lemma has one `decreases`",
-        "71:2: `decreases n` of `twice` does not decrease at `by twice(n - 1)`, when n = -1",
-        "75:12: `decreases` of a lemma takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`"
+        "24:2: `none` does not call itself, and has no `decreases`",
+        "27:6: `again` calls itself: write `decreases` with the integers, the sets, or the values of `data` that its calls make smaller",
+        "33:2: `decreases n` of `same` does not decrease at `by same(n)`, when n = 0",
+        "39:4: `decreases n` of `negative` does not decrease at `by negative(n - 1)`, when n = -1",
+        "56:2: the lemmas that call each other have as many terms in `decreases`",
+        "61:2: the lemmas that call each other have as many terms in `decreases`",
+        "65:12: `decreases` of a lemma takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`"
       ],
       <<~PARFE
         measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
@@ -12379,9 +12354,7 @@ class TypeCheckerTest < Minitest::Test
         measure odd(n :: Integer) → bool ≜ if n ≤ 0 then false else even(n - 1)
           decreases n
 
-        lemma even_or_odd(n :: Integer)
-          requires n ≥ 0
-          ensures even(n) ∨ odd(n)
+        lemma even_or_odd: ∀ n :: Integer. n ≥ 0 ⇒ even(n) ∨ odd(n)
           decreases n
           if n > 0
             assert odd(n - 1) ∨ even(n - 1) by odd_or_even(n - 1)
@@ -12389,9 +12362,7 @@ class TypeCheckerTest < Minitest::Test
           show even(n) ∨ odd(n)
         end
 
-        lemma odd_or_even(n :: Integer)
-          requires n ≥ 0
-          ensures odd(n) ∨ even(n)
+        lemma odd_or_even: ∀ n :: Integer. n ≥ 0 ⇒ odd(n) ∨ even(n)
           decreases n
           if n > 0
             assert even(n - 1) ∨ odd(n - 1) by even_or_odd(n - 1)
@@ -12399,56 +12370,50 @@ class TypeCheckerTest < Minitest::Test
           show odd(n) ∨ even(n)
         end
 
-        lemma none(n :: Integer)
+        lemma none: ∀ n :: Integer. n = n
           decreases n
         end
 
-        lemma again(n :: Integer)
-          assert n = n by again(n)
+        lemma again: ∀ n :: Integer. n = n
+          show n = n by again(n)
         end
 
-        lemma same(n :: Integer)
-          requires n ≥ 0
+        lemma same: ∀ n :: Integer. n ≥ 0 ⇒ n = n
           decreases n
-          assert n = n by same(n)
+          show n = n by same(n)
         end
 
-        lemma negative(n :: Integer)
+        lemma negative: ∀ n :: Integer. n = n
           decreases n
           if n ≤ 0
             assert n = n by negative(n - 1)
           end
+          show n = n
         end
 
-        lemma pair(a :: Integer, b :: Integer)
-          requires a ≥ 0 ∧ b ≥ 0
+        lemma pair: ∀ a, b :: Integer. a ≥ 0 ∧ b ≥ 0 ⇒ a = a
           decreases a, b
           if b > 0
             assert a = a by pair(a, b - 1)
           elsif a > 0
             assert a = a by pair(a - 1, 10)
           end
+          show a = a
         end
 
-        lemma ping(n :: Integer)
+        lemma ping: ∀ n :: Integer. n = n
           decreases n, 0
-          assert n = n by pong(n - 1)
+          show n = n by pong(n - 1)
         end
 
-        lemma pong(n :: Integer)
+        lemma pong: ∀ n :: Integer. n = n
           decreases n
-          assert n = n by ping(n - 1)
+          show n = n by ping(n - 1)
         end
 
-        lemma twice(n :: Integer)
-          decreases n
-          decreases n
-          assert n = n by twice(n - 1)
-        end
-
-        lemma label(n :: Integer)
+        lemma label: ∀ n :: Integer. n = n
           decreases :a
-          assert n = n by label(n - 1)
+          show n = n by label(n - 1)
         end
       PARFE
     )
@@ -14605,7 +14570,7 @@ class TypeCheckerTest < Minitest::Test
   # that call each other, and a loop whose rounds a lemma proves
   def test_lemmas_of_walks
     assert_errors(
-      ["93:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
+      ["98:6: the loop invariant `same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements))` does not hold at the end of the loop, when i = 2, fuel = 3, same(walk(names, aliases, start.elements, rest.elements.first(i), fuel), Res(true, current.elements)) = false"],
       <<~PARFE
         data Alias(name :: seq⟨Symbol⟩, old :: seq⟨Symbol⟩)
         end
@@ -14637,8 +14602,12 @@ class TypeCheckerTest < Minitest::Test
         measure same(r :: Res, t :: Res) → bool ≜ r.found = t.found ∧ (r.found ⇒ r.path = t.path)
 
         # One name more after a walk is one step more, by induction on the names
-        lemma walk_snoc(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, c :: seq⟨Symbol⟩, s :: seq⟨Symbol⟩, x :: Symbol, f :: Integer)
-          ensures same(walk(names, aliases, c, s + [x], f), step(names, aliases, walk(names, aliases, c, s, f), x, f))
+        lemma walk_snoc: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, c, s :: seq⟨Symbol⟩,
+            x :: Symbol, f :: Integer.
+          same(
+            walk(names, aliases, c, s + [x], f),
+            step(names, aliases, walk(names, aliases, c, s, f), x, f)
+          )
           decreases s.size
           if s ≠ [] ∧ denote(names, aliases, c + s.first(1), f).found
             assert same(walk(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1) + [x], f), step(names, aliases, walk(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1), f), x, f)) by walk_snoc(names, aliases, denote(names, aliases, c + s.first(1), f).path, s.last(s.size - 1), x, f)
@@ -14647,12 +14616,13 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # One round of the loop of `resolve`
-        lemma round(names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩, start :: seq⟨Symbol⟩, rest :: seq⟨Symbol⟩, current :: seq⟨Symbol⟩, found :: seq⟨Symbol⟩, i :: Integer, fuel :: Integer)
-          requires 0 ≤ i < rest.size
-          requires same(walk(names, aliases, start, rest.first(i), fuel), Res(true, current))
-          requires denote(names, aliases, current + [rest[i]], fuel).found
-          requires found = denote(names, aliases, current + [rest[i]], fuel).path
-          ensures same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
+        lemma round: ∀ names :: seq⟨seq⟨Symbol⟩⟩, aliases :: seq⟨Alias⟩,
+            start, rest, current, found :: seq⟨Symbol⟩, i, fuel :: Integer.
+          0 ≤ i < rest.size ∧
+          same(walk(names, aliases, start, rest.first(i), fuel), Res(true, current)) ∧
+          denote(names, aliases, current + [rest[i]], fuel).found ∧
+          found = denote(names, aliases, current + [rest[i]], fuel).path ⇒
+            same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
           assert same(walk(names, aliases, start, rest.first(i) + [rest[i]], fuel), step(names, aliases, walk(names, aliases, start, rest.first(i), fuel), rest[i], fuel)) by walk_snoc(names, aliases, start, rest.first(i), rest[i], fuel)
           assert rest.first(i + 1) = rest.first(i) + [rest[i]]
           show same(walk(names, aliases, start, rest.first(i + 1), fuel), Res(true, found))
@@ -14720,10 +14690,10 @@ class TypeCheckerTest < Minitest::Test
   def test_least_predicates
     assert_errors(
       [
-        "21:6: the proof of `wrong` does not show `n ∈ d`, when means(d, a, n, t) = true",
-        "37:6: the proof of `six` does not show `even(6)`, when even(6) = false",
-        "51:4: the postcondition `even(result)` of `odd` does not hold, when result = 1, even(result) = false",
-        "66:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
+        "18:6: the proof of `wrong` does not show `n ∈ d`, when means(d, a, n, t) = true",
+        "32:6: the proof of `six` does not show `even(6)`, when even(6) = false",
+        "45:4: the postcondition `even(result)` of `odd` does not hold, when result = 1, even(result) = false",
+        "60:4: a least predicate is declared at the top of a file, or in the body of a module or a class"
       ],
       <<~PARFE
         # The names that mean a declared name, through aliases
@@ -14731,39 +14701,33 @@ class TypeCheckerTest < Minitest::Test
           | n ∈ d ⟹ means(d, a, n, n)
           | n ∈ a ∧ means(d, a, a[n], t) ⟹ means(d, a, n, t)
 
-        lemma declared_means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
-          requires n ∈ d
-          ensures means(d, a, n, n)
+        lemma declared_means: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol.
+          n ∈ d ⇒ means(d, a, n, n)
         end
 
-        lemma through_alias(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
-          requires a = {:B => :A} ∧ d = {:A}
-          ensures means(d, a, :B, :A)
+        lemma through_alias: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩.
+          a = {:B => :A} ∧ d = {:A} ⇒ means(d, a, :B, :A)
         end
 
-        lemma declared_or_alias(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
-          requires means(d, a, n, t) ∧ n ∉ d
-          ensures n ∈ a
+        lemma declared_or_alias: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n, t :: Symbol.
+          means(d, a, n, t) ∧ n ∉ d ⇒ n ∈ a
         end
 
-        lemma wrong(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
-          requires means(d, a, n, t)
-          ensures n ∈ d
+        lemma wrong: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n, t :: Symbol.
+          means(d, a, n, t) ⇒ n ∈ d
         end
 
         least predicate even(n :: Integer)
           | even(0)
           | even(n) ⟹ even(n + 2)
 
-        lemma four
-          ensures even(4)
+        lemma four: even(4)
           assert even(2)
           show even(4)
         end
 
         # A proof has the rules of the calls that its facts and its goal write, and of the calls in their formulas
-        lemma six
-          ensures even(6)
+        lemma six: even(6)
         end
 
         class Steps
@@ -14804,16 +14768,16 @@ class TypeCheckerTest < Minitest::Test
   def test_rules_of_least_predicates
     assert_errors(
       [
-        "26:6: the proof of `inner` does not show `full = [:h]`, when found(known, [[:A]], :h, full) = true",
-        "56:6: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
-        "57:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
-        "58:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
-        "59:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
-        "60:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
-        "64:19: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
-        "69:16: `mixed` and `size_of` call each other: a least predicate or function and a measure do not call each other",
-        "73:18: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
-        "76:4: `arity` takes 1 argument"
+        "23:6: the proof of `inner` does not show `full = [:h]`, when found(known, [[:A]], :h, full) = true",
+        "47:6: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "48:5: a rule of `negated` reads `negated` where it does not hold, as under `¬` or on the left of `⇒`: a rule derives what holds from what holds",
+        "49:5: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
+        "50:8: a rule of `negated` reads `negated` in `⇔` or in the condition of `if`, where it holds and does not: a rule derives what holds from what holds",
+        "51:5: a rule of `negated` reads `negated` in a term: a rule derives what holds from what holds",
+        "55:19: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`: a name that only a premise reads, which would be a witness, is not supported yet",
+        "60:16: `mixed` and `size_of` call each other: a least predicate or function and a measure do not call each other",
+        "64:18: `all_of` reads `all_of` in a quantifier, a sum, or a comprehension, which is not supported yet",
+        "67:4: `arity` takes 1 argument"
       ],
       <<~PARFE
         data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
@@ -14825,49 +14789,40 @@ class TypeCheckerTest < Minitest::Test
           | m + [head] ∈ known ⟹ found(known, ctx + [m], head, m + [head])
           | m + [head] ∉ known ∧ found(known, ctx, head, full) ⟹ found(known, ctx + [m], head, full)
 
-        lemma innermost(known :: set⟨seq⟨Symbol⟩⟩)
-          requires [:A, :h] ∈ known ∧ [:h] ∈ known
-          ensures found(known, [[:A]], :h, [:A, :h])
-          ensures found(known, [], :h, [:h])
+        lemma innermost: ∀ known :: set⟨seq⟨Symbol⟩⟩.
+          [:A, :h] ∈ known ∧ [:h] ∈ known ⇒
+            found(known, [[:A]], :h, [:A, :h]) ∧ found(known, [], :h, [:h])
         end
 
-        lemma outer(known :: set⟨seq⟨Symbol⟩⟩)
-          requires [:A, :h] ∉ known ∧ [:h] ∈ known
-          ensures found(known, [[:A]], :h, [:h])
+        lemma outer: ∀ known :: set⟨seq⟨Symbol⟩⟩.
+          [:A, :h] ∉ known ∧ [:h] ∈ known ⇒ found(known, [[:A]], :h, [:h])
         end
 
-        lemma not_inner(known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩)
-          requires found(known, [[:A]], :h, full) ∧ [:A, :h] ∉ known
-          ensures full = [:h]
+        lemma not_inner: ∀ known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩.
+          found(known, [[:A]], :h, full) ∧ [:A, :h] ∉ known ⇒ full = [:h]
         end
 
-        lemma inner(known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩)
-          requires found(known, [[:A]], :h, full)
-          ensures full = [:h]
+        lemma inner: ∀ known :: set⟨seq⟨Symbol⟩⟩, full :: seq⟨Symbol⟩.
+          found(known, [[:A]], :h, full) ⇒ full = [:h]
         end
 
         least predicate first(s :: seq⟨Integer⟩)
           | first([0] + s)
           | first(s) ⟹ first([x] + s)
 
-        lemma second
-          ensures first([1, 0])
-          ensures ¬first([])
+        lemma second: first([1, 0]) ∧ ¬first([])
         end
 
         least predicate placed(n :: Name, ns :: seq⟨Symbol⟩)
           | placed(Name(ns, x), ns)
 
-        lemma placed_of(n :: Name)
-          ensures placed(n, n.namespace)
+        lemma placed_of: ∀ n :: Name. placed(n, n.namespace)
         end
 
         least predicate same(a :: Integer, b :: Integer)
           | same(a, a)
 
-        lemma same_of(a :: Integer, b :: Integer)
-          requires same(a, b)
-          ensures a = b
+        lemma same_of: ∀ a, b :: Integer. same(a, b) ⇒ a = b
         end
 
         least predicate negated(n :: Integer)
@@ -14901,15 +14856,15 @@ class TypeCheckerTest < Minitest::Test
   def test_least_functions
     assert_errors(
       [
-        "45:12: the preconditions of `unshown` do not show that `means(d, a, n)` has a value, whose derivation `decreases` is, when means(d, a, n) = nil",
-        "47:4: `decreases means(d, a, n)` of `unshown` does not decrease at `by unshown(d, a, a[n])`",
-        "49:2: cannot prove `n ∈ d`",
-        "71:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = nil",
-        "77:2: this rule and the one on line 76 can give `overlapping` two values of the same arguments",
-        "79:39: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
-        "83:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
-        "86:35: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
-        "106:4: the postcondition `result ≠ nil ⇒ result = means(d.elements, a.entries, n)` of `declared_only` does not hold"
+        "37:12: the preconditions of `unshown` do not show that `means(d, a, n)` has a value, whose derivation `decreases` is, when means(d, a, n) = nil",
+        "39:4: `decreases means(d, a, n)` of `unshown` does not decrease at `by unshown(d, a, a[n])`",
+        "41:2: cannot prove `n ∈ d`",
+        "61:6: the proof of `three` does not show `size([3, 4, 5]) = 3`, when size([3, 4, 5]) = nil",
+        "66:2: this rule and the one on line 65 can give `overlapping` two values of the same arguments",
+        "68:39: `total` is nil of the arguments that its rules do not derive, so its type is one with nil, as `Integer?`",
+        "72:16: `symbol` is `Integer | nil`, and the value of the rule is `:a`",
+        "75:35: `k` is not a variable of the rule, which are the names of its conclusion and of the equations of its premises, as `full` of `placed(n) = full`",
+        "95:4: the postcondition `result ≠ nil ⇒ result = means(d.elements, a.entries, n)` of `declared_only` does not hold"
       ],
       <<~PARFE
         # What a name means, through aliases
@@ -14917,21 +14872,16 @@ class TypeCheckerTest < Minitest::Test
           | n ∈ d ⟹ means(d, a, n) = n
           | n ∉ d ∧ n ∈ a ⟹ means(d, a, n) = means(d, a, a[n])
 
-        lemma declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
-          requires :A ∈ d
-          ensures means(d, a, :A) = :A
+        lemma declared: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩. :A ∈ d ⇒ means(d, a, :A) = :A
         end
 
-        lemma through(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
-          requires d = {:A} ∧ a = {:B => :A}
-          ensures means(d, a, :B) = :A
-          ensures means(d, a, :C) = nil
+        lemma through: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩.
+          d = {:A} ∧ a = {:B => :A} ⇒ means(d, a, :B) = :A ∧ means(d, a, :C) = nil
         end
 
         # The name that a name means is declared
-        lemma in_declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
-          requires means(d, a, n) ≠ nil
-          ensures means(d, a, n) ∈ d
+        lemma in_declared: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol.
+          means(d, a, n) ≠ nil ⇒ means(d, a, n) ∈ d
           decreases means(d, a, n)
           if n ∉ d ∧ n ∈ a
             assert means(d, a, a[n]) ∈ d by in_declared(d, a, a[n])
@@ -14942,10 +14892,8 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A cycle of two aliases means nothing
-        lemma cycle(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
-          requires d = ∅ ∧ a = {:A => :B, :B => :A}
-          requires means(d, a, n) ≠ nil
-          ensures false
+        lemma cycle: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol.
+          d = ∅ ∧ a = {:A => :B, :B => :A} ∧ means(d, a, n) ≠ nil ⇒ false
           decreases means(d, a, n)
           if n ∈ a
             show false by cycle(d, a, a[n])
@@ -14954,8 +14902,7 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma unshown(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
-          ensures n ∈ d
+        lemma unshown: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol. n ∈ d
           decreases means(d, a, n)
           if n ∈ a
             assert a[n] ∈ d by unshown(d, a, a[n])
@@ -14967,23 +14914,20 @@ class TypeCheckerTest < Minitest::Test
         least predicate reaches(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol)
           | means(d, a, n) = t ∧ t ≠ nil ⟹ reaches(d, a, n)
 
-        lemma reaches_declared(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩)
-          requires :A ∈ d
-          ensures reaches(d, a, :A)
+        lemma reaches_declared: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩.
+          :A ∈ d ⇒ reaches(d, a, :A)
         end
 
         least function size(s :: seq⟨Integer⟩) → Integer?
           | size([]) = 0
           | size(s + [x]) = size(s) + 1
 
-        lemma two
-          ensures size([3, 4]) = 2
+        lemma two: size([3, 4]) = 2
           assert size([3]) = 1
           show size([3, 4]) = 2
         end
 
-        lemma three
-          ensures size([3, 4, 5]) = 3
+        lemma three: size([3, 4, 5]) = 3
         end
 
         least function overlapping(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol) → Symbol?
@@ -15032,8 +14976,8 @@ class TypeCheckerTest < Minitest::Test
   def test_least_functions_that_call_each_other
     assert_errors(
       [
-        "29:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
-        "46:2: this rule and the one on line 45 can give `first` two values of the same arguments"
+        "27:6: the proof of `deeper` does not show `means(d, a, Name([], :C), []) = [:A]`",
+        "43:2: this rule and the one on line 42 can give `first` two values of the same arguments"
       ],
       <<~PARFE
         data Name(namespace :: seq⟨Symbol⟩, name :: Symbol)
@@ -15050,28 +14994,25 @@ class TypeCheckerTest < Minitest::Test
           | placed(d, a, n) = full ∧ full ∈ d ⟹ means(d, a, n, ctx) = full
           | placed(d, a, n) = full ∧ full ∉ d ∧ a[full] = Alias(old, actx) ⟹ means(d, a, n, ctx) = means(d, a, old, actx)
 
-        lemma declared(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
-          requires [:A] ∈ d ∧ [:A, :B] ∈ d
-          ensures placed(d, a, Name([:A], :B)) = [:A, :B]
+        lemma declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
+          [:A] ∈ d ∧ [:A, :B] ∈ d ⇒ placed(d, a, Name([:A], :B)) = [:A, :B]
           assert means(d, a, Name([], :A), []) = [:A]
           show placed(d, a, Name([:A], :B)) = [:A, :B]
         end
 
-        lemma aliased(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
-          requires d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])}
-          ensures means(d, a, Name([], :C), []) = [:A]
+        lemma aliased: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
+          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
           assert means(d, a, Name([], :A), []) = [:A]
           show means(d, a, Name([], :C), []) = [:A]
         end
 
-        lemma deeper(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩)
-          requires d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])}
-          ensures means(d, a, Name([], :C), []) = [:A]
+        lemma deeper: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩.
+          d = {[:A]} ∧ a = {[:C] => Alias(Name([], :A), [])} ⇒ means(d, a, Name([], :C), []) = [:A]
         end
 
-        lemma result_declared(d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name, ctx :: seq⟨seq⟨Symbol⟩⟩)
-          requires means(d, a, n, ctx) ≠ nil
-          ensures means(d, a, n, ctx) ∈ d
+        lemma result_declared: ∀ d :: set⟨seq⟨Symbol⟩⟩, a :: map⟨seq⟨Symbol⟩, Alias⟩, n :: Name,
+            ctx :: seq⟨seq⟨Symbol⟩⟩.
+          means(d, a, n, ctx) ≠ nil ⇒ means(d, a, n, ctx) ∈ d
           decreases means(d, a, n, ctx)
           if placed(d, a, n) ≠ nil ∧ placed(d, a, n) ∉ d ∧ placed(d, a, n) ∈ a
             assert means(d, a, a[placed(d, a, n)].old, a[placed(d, a, n)].context) ∈ d by result_declared(d, a, a[placed(d, a, n)].old, a[placed(d, a, n)].context)
@@ -15090,27 +15031,26 @@ class TypeCheckerTest < Minitest::Test
   # calls in them
   def test_calls_that_quantifiers_write
     assert_errors(
-      ["12:6: the proof of `two_up` does not show `n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)`"],
+      ["11:6: the proof of `two_up` does not show `∀ x ∈ v. ¬reach(a, a[a[n]], x)`"],
       <<~PARFE
         least predicate reach(a :: map⟨Symbol, Symbol⟩, n :: Symbol, x :: Symbol)
           | n ∈ a ∧ a[n] = x ⟹ reach(a, n, x)
           | n ∈ a ∧ a[n] = m ∧ reach(a, m, x) ⟹ reach(a, n, x)
 
         # What the next name reaches, the name reaches
-        lemma up(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
-          requires n ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
-          ensures n ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[n], x)
+        lemma up: ∀ a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩.
+          n ∈ a ∧ (∀ x ∈ v. ¬reach(a, n, x)) ⇒ n ∈ a ∧ (∀ x ∈ v. ¬reach(a, a[n], x))
         end
 
         # The call that a quantifier writes is unfolded once
-        lemma two_up(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
-          requires n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
-          ensures n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)
+        lemma two_up: ∀ a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩.
+          n ∈ a ∧ a[n] ∈ a ∧ (∀ x ∈ v. ¬reach(a, n, x)) ⇒
+            n ∈ a ∧ a[n] ∈ a ∧ (∀ x ∈ v. ¬reach(a, a[a[n]], x))
         end
 
-        lemma two_up_by_steps(a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩)
-          requires n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, n, x)
-          ensures n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x)
+        lemma two_up_by_steps: ∀ a :: map⟨Symbol, Symbol⟩, n :: Symbol, v :: set⟨Symbol⟩.
+          n ∈ a ∧ a[n] ∈ a ∧ (∀ x ∈ v. ¬reach(a, n, x)) ⇒
+            n ∈ a ∧ a[n] ∈ a ∧ (∀ x ∈ v. ¬reach(a, a[a[n]], x))
           if n ∈ a ∧ a[n] ∈ a
             assert ∀ x ∈ v. ¬reach(a, a[n], x) by up(a, n, v)
             show n ∈ a ∧ a[n] ∈ a ∧ ∀ x ∈ v. ¬reach(a, a[a[n]], x) by up(a, a[n], v)
@@ -15127,12 +15067,12 @@ class TypeCheckerTest < Minitest::Test
   def test_induction_on_derivations
     assert_errors(
       [
-        "54:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = -20537, even(n) = true",
-        "59:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = -32285, even(n) = false",
-        "60:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
-        "68:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
-        "78:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
-        "114:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers, sets, or values of `data`"
+        "45:2: `decreases even(n)` of `same` does not decrease at `by same(n)`, when n = -20537, even(n) = true",
+        "49:12: the preconditions of `unshown` do not show `even(n)`, whose derivation `decreases` is, when n = -32285, even(n) = false",
+        "50:2: `decreases even(n)` of `unshown` does not decrease at `by unshown(n - 2)`, when n = 0, even(n) = true",
+        "56:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
+        "64:4: the lemmas that call each other decrease the derivations of the least predicates that call each other, or integers",
+        "94:12: `zero` does not call itself, so a lemma does not decrease its derivations: write `decreases` with integers, sets, or values of `data`"
       ],
       <<~PARFE
         least predicate means(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t :: Symbol)
@@ -15140,10 +15080,8 @@ class TypeCheckerTest < Minitest::Test
           | n ∈ a ∧ means(d, a, a[n], t) ⟹ means(d, a, n, t)
 
         # A name means one name at most
-        lemma only_one(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n :: Symbol, t1 :: Symbol, t2 :: Symbol)
-          requires ∀ x ∈ a. x ∉ d
-          requires means(d, a, n, t1) ∧ means(d, a, n, t2)
-          ensures t1 = t2
+        lemma only_one: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, n, t1, t2 :: Symbol.
+          (∀ x ∈ a. x ∉ d) ∧ (means(d, a, n, t1) ∧ means(d, a, n, t2)) ⇒ t1 = t2
           decreases means(d, a, n, t1)
           if n ∈ a
             show t1 = t2 by only_one(d, a, a[n], t1, t2)
@@ -15153,10 +15091,8 @@ class TypeCheckerTest < Minitest::Test
         end
 
         # A cycle of two aliases means nothing
-        lemma cycle(d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, t :: Symbol)
-          requires a[:A] = :B ∧ a[:B] = :A ∧ :A ∉ d ∧ :B ∉ d
-          requires means(d, a, :A, t)
-          ensures false
+        lemma cycle: ∀ d :: set⟨Symbol⟩, a :: map⟨Symbol, Symbol⟩, t :: Symbol.
+          a[:A] = :B ∧ a[:B] = :A ∧ :A ∉ d ∧ :B ∉ d ∧ means(d, a, :A, t) ⇒ false
           decreases means(d, a, :A, t)
           show false by cycle(d, a, t)
         end
@@ -15165,9 +15101,7 @@ class TypeCheckerTest < Minitest::Test
           | even(0)
           | even(n) ⟹ even(n + 2)
 
-        lemma even_mod(n :: Integer)
-          requires even(n)
-          ensures n % 2 = 0
+        lemma even_mod: ∀ n :: Integer. even(n) ⇒ n % 2 = 0
           decreases even(n)
           if n ≠ 0
             assert (n - 2) % 2 = 0 by even_mod(n - 2)
@@ -15175,8 +15109,7 @@ class TypeCheckerTest < Minitest::Test
           show n % 2 = 0
         end
 
-        lemma not_three
-          ensures ¬even(3)
+        lemma not_three: ¬even(3)
           if even(3)
             show false by even_mod(3)
           else
@@ -15184,22 +15117,17 @@ class TypeCheckerTest < Minitest::Test
           end
         end
 
-        lemma same(n :: Integer)
-          requires even(n)
-          ensures n % 2 = 0
+        lemma same: ∀ n :: Integer. even(n) ⇒ n % 2 = 0
           decreases even(n)
           show n % 2 = 0 by same(n)
         end
 
-        lemma unshown(n :: Integer)
-          ensures n % 2 = 0
+        lemma unshown: ∀ n :: Integer. n % 2 = 0
           decreases even(n)
           show n % 2 = 0 by unshown(n - 2)
         end
 
-        lemma ping(n :: Integer)
-          requires even(n)
-          ensures n ≥ 0
+        lemma ping: ∀ n :: Integer. even(n) ⇒ n ≥ 0
           decreases even(n)
           if n ≠ 0
             assert n - 2 ≥ 0 by pong(n - 2)
@@ -15207,9 +15135,7 @@ class TypeCheckerTest < Minitest::Test
           show n ≥ 0
         end
 
-        lemma pong(n :: Integer)
-          requires even(n)
-          ensures n ≥ 0
+        lemma pong: ∀ n :: Integer. even(n) ⇒ n ≥ 0
           decreases n
           if n ≠ 0
             assert n - 2 ≥ 0 by ping(n - 2)
@@ -15225,9 +15151,7 @@ class TypeCheckerTest < Minitest::Test
         least predicate od(n :: Integer)
           | ev(n - 1) ⟹ od(n)
 
-        lemma ev_nonnegative(n :: Integer)
-          requires ev(n)
-          ensures n ≥ 0
+        lemma ev_nonnegative: ∀ n :: Integer. ev(n) ⇒ n ≥ 0
           decreases ev(n)
           if n ≠ 0
             assert n - 1 ≥ 1 by od_positive(n - 1)
@@ -15235,9 +15159,7 @@ class TypeCheckerTest < Minitest::Test
           show n ≥ 0
         end
 
-        lemma od_positive(n :: Integer)
-          requires od(n)
-          ensures n ≥ 1
+        lemma od_positive: ∀ n :: Integer. od(n) ⇒ n ≥ 1
           decreases od(n)
           show n - 1 ≥ 0 by ev_nonnegative(n - 1)
         end
@@ -15245,9 +15167,7 @@ class TypeCheckerTest < Minitest::Test
         least predicate zero(n :: Integer)
           | zero(0)
 
-        lemma nothing_smaller(n :: Integer)
-          requires zero(n)
-          ensures n = 0
+        lemma nothing_smaller: ∀ n :: Integer. zero(n) ⇒ n = 0
           decreases zero(n)
           show n = 0 by nothing_smaller(n)
         end
@@ -18177,13 +18097,13 @@ class TypeCheckerTest < Minitest::Test
         end
       end
 
-      lemma size_nonnegative(loc :: Loc)
-        ensures loc.end_pos - loc.start_pos ≥ 0
+      lemma size_nonnegative: ∀ loc :: Loc. loc.end_pos - loc.start_pos ≥ 0
       end
 
-      lemma used(source :: Src)
+      lemma used: ∀ source :: Src. source = source
         assert Loc(source, 0, 0).end_pos ≥ 0 by size_nonnegative(Loc(source, 0, 0))
         assert Loc(source, 1, 0).end_pos - Loc(source, 1, 0).start_pos ≥ 0 by size_nonnegative(Loc(source, 1, 0))
+        show source = source
       end
     PARFE
     assert_equal(
@@ -18193,7 +18113,7 @@ class TypeCheckerTest < Minitest::Test
         "39:4: the invariant `0 ≤ start_pos ∧ start_pos ≤ end_pos ∧ end_pos ≤ source.content.bytesize` of `Loc` does not hold of the value that `with` makes",
         "47:6: `with` of a `data` with invariants is called on a receiver of the `data` only, and not of `Loc | Other`",
         "61:8: the invariant `∀ i ∈ 1...items.size. items.elements[i - 1] < items.elements[i]` of `Ascending` does not hold of the value that `new` makes",
-        "71:91: `Loc(source, 1, 0)` may not be `Loc`"
+        "70:91: `Loc(source, 1, 0)` may not be `Loc`"
       ],
       errors.map { |error| error.sub(/, when .*\z/, "") }
     )
@@ -19706,14 +19626,14 @@ class TypeCheckerTest < Minitest::Test
   def test_parts_of_texts
     assert_errors(
       [
-        "47:4: cannot prove `\"abc\"[1] = \"a\"`, when \"abc\"[1] = \"b\"",
-        "48:4: cannot prove `t.first(1) = t[0] + \"!\"`, when t = \"\", t.first(1) = \"\", t[0] = \"\"",
-        "49:4: cannot prove `t[0].size = 1`, when t = \"\", t[0] = \"\", t[0].size = 0",
-        "50:4: cannot prove `t.last(2).size = 2`, when t = \"\", t.last(2) = \"\", t.last(2).size = 0",
-        "55:13: `first` of a text takes the number of the characters, as `t.first(2)`",
-        "56:13: `last` of a text takes the number of the characters, as `t.last(2)`",
-        "57:13: `\"a\"` is `text`, which is not an integer",
-        "58:19: `\"a\"` is `text`, which is not an integer"
+        "44:4: cannot prove `\"abc\"[1] = \"a\"`, when \"abc\"[1] = \"b\"",
+        "45:4: cannot prove `t.first(1) = t[0] + \"!\"`, when t = \"\", t.first(1) = \"\", t[0] = \"\"",
+        "46:4: cannot prove `t[0].size = 1`, when t = \"\", t[0] = \"\", t[0].size = 0",
+        "47:4: cannot prove `t.last(2).size = 2`, when t = \"\", t.last(2) = \"\", t.last(2).size = 0",
+        "52:13: `first` of a text takes the number of the characters, as `t.first(2)`",
+        "53:13: `last` of a text takes the number of the characters, as `t.last(2)`",
+        "54:13: `\"a\"` is `text`, which is not an integer",
+        "55:19: `\"a\"` is `text`, which is not an integer"
       ],
       <<~'PARFE'
         measure reversed(t :: text) → text ≜
@@ -19725,14 +19645,11 @@ class TypeCheckerTest < Minitest::Test
           decreases t.size
 
         # The characters before one that is added
-        lemma added(t :: text, c :: text)
-          requires c.size = 1
-          ensures  (t + c).first(t.size) = t ∧ (t + c)[t.size] = c ∧ (t + c).last(1) = c
+        lemma added: ∀ t, c :: text.
+          c.size = 1 ⇒ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c ∧ (t + c).last(1) = c
         end
 
-        lemma reversed_added(t :: text, c :: text)
-          requires c.size = 1
-          ensures  reversed(t + c) = c + reversed(t)
+        lemma reversed_added: ∀ t, c :: text. c.size = 1 ⇒ reversed(t + c) = c + reversed(t)
           assert (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by added(t, c)
           show reversed(t + c) = c + reversed(t)
         end
@@ -19826,14 +19743,11 @@ class TypeCheckerTest < Minitest::Test
           if t.size = 0 then Reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
           decreases t.size
 
-        lemma snoc(t :: text, c :: text)
-          requires c.size = 1
-          ensures  (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
+        lemma snoc: ∀ t, c :: text.
+          c.size = 1 ⇒ (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
         end
 
-        lemma after_snoc(t :: text, c :: text)
-          requires c.size = 1
-          ensures  after(t + c) = step(after(t), c)
+        lemma after_snoc: ∀ t, c :: text. c.size = 1 ⇒ after(t + c) = step(after(t), c)
           assert (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by snoc(t, c)
           show after(t + c) = step(after(t), c)
         end
@@ -19867,17 +19781,15 @@ class TypeCheckerTest < Minitest::Test
         decreases rows.size
 
       #{lemmas.map { |name, formula| <<~LEMMA }.join("\n")}
-        lemma #{name}(numbers :: seq⟨seq⟨Integer⟩⟩, words :: seq⟨seq⟨text⟩⟩)
-          requires numbers.size > 0 ∧ numbers[0].size > 0 ∧ words.size > 0 ∧ words[0].size > 0
-          requires (#{formula})
-          ensures  false
+        lemma #{name}: ∀ numbers :: seq⟨seq⟨Integer⟩⟩, words :: seq⟨seq⟨text⟩⟩.
+          numbers.size > 0 ∧ numbers[0].size > 0 ∧ words.size > 0 ∧ words[0].size > 0 ∧ (#{formula}) ⇒ false
         end
       LEMMA
 
       # What the measures say of a row without elements
-      lemma empty(rows :: seq⟨seq⟨text⟩⟩)
-        requires rows.size > 0 ∧ rows[0].size = 0
-        ensures  rows[0] = [] ∧ joined(rows) = joined(rows.last(rows.size - 1))
+      lemma empty: ∀ rows :: seq⟨seq⟨text⟩⟩.
+        rows.size > 0 ∧ rows[0].size = 0 ⇒
+          rows[0] = [] ∧ joined(rows) = joined(rows.last(rows.size - 1))
       end
     PARFE
     assert_equal lemmas.keys.map { |name| "the proof of `#{name}` does not show `false`" }, found.map { |error| error[/the proof.*?`false`/] }
@@ -20201,11 +20113,8 @@ class TypeCheckerTest < Minitest::Test
 
       measure total(entries :: seq⟨Entry⟩) → Integer ≜ Σ entry :: Entry ∈ entries. entry.amount
 
-      lemma member(s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, a :: Symbol)
-        requires ∀ x :: Symbol ∈ s. x ∈ m
-        requires ∀ k :: Symbol ∈ m. m[k] > 0
-        requires a ∈ s
-        ensures m[a] ≠ nil
+      lemma member: ∀ s :: set⟨Symbol⟩, m :: map⟨Symbol, Integer⟩, a :: Symbol.
+        (∀ x :: Symbol ∈ s. x ∈ m) ∧ (∀ k :: Symbol ∈ m. m[k] > 0) ∧ a ∈ s ⇒ m[a] ≠ nil
       end
 
       class Probe
@@ -20727,7 +20636,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "20:6: the proof of `wrong` does not show `m[k] = v`, when m[k] = nil",
-        "24:6: the proof of `wrong_update` does not show `m + {k => v} = m`"
+        "23:6: the proof of `wrong_update` does not show `m + {k => v} = m`"
       ],
       <<~PARFE
         data Alias(old :: Symbol)
@@ -20735,34 +20644,32 @@ class TypeCheckerTest < Minitest::Test
 
         measure known(m :: map⟨Symbol, Alias⟩, k :: Symbol) → bool ≜ k ∈ m
 
-        lemma lookups(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer, j :: Symbol)
-          requires k ≠ j
-          ensures (m + {k => v})[k] = v
-          ensures (m + {k => v})[j] = m[j]
-          ensures k ∈ m + {k => v}
-          ensures {}[k] = nil
-          ensures k ∉ {}
-          ensures {k => v, j => 2}[j] = 2
-          ensures m + {k => v} + {k => v} = m + {k => v}
-          ensures k ∉ m + {k => nil}
-          ensures {k => v} = {k => v, j => nil}
+        lemma lookups: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer, j :: Symbol.
+          k ≠ j ⇒
+            (m + {k => v})[k] = v ∧
+            (m + {k => v})[j] = m[j] ∧
+            k ∈ m + {k => v} ∧
+            {}[k] = nil ∧
+            k ∉ {} ∧
+            {k => v, j => 2}[j] = 2 ∧
+            m + {k => v} + {k => v} = m + {k => v} ∧
+            k ∉ m + {k => nil} ∧
+            {k => v} = {k => v, j => nil}
         end
 
         # Nothing says what `m` has
-        lemma wrong(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
-          ensures m[k] = v
+        lemma wrong: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer. m[k] = v
         end
 
-        lemma wrong_update(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
-          ensures m + {k => v} = m
+        lemma wrong_update: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer. m + {k => v} = m
         end
 
         # `k ∈ m` narrows `m[k]` to the type of the values
-        lemma values(m :: map⟨Symbol, Alias⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
-          ensures k ∈ n ⇒ n[k] + 1 > n[k]
-          ensures k ∈ n ∧ n[k] > 0 ⇒ n[k] ≥ 1
-          ensures known(m, k) ⇒ m[k] ≠ nil
-          ensures k ∈ m ∧ m[k].old = :b ⇒ m[k].old ≠ :c
+        lemma values: ∀ m :: map⟨Symbol, Alias⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol.
+          (k ∈ n ⇒ n[k] + 1 > n[k]) ∧
+          (k ∈ n ∧ n[k] > 0 ⇒ n[k] ≥ 1) ∧
+          (known(m, k) ⇒ m[k] ≠ nil) ∧
+          (k ∈ m ∧ m[k].old = :b ⇒ m[k].old ≠ :c)
         end
       PARFE
     )
@@ -20771,18 +20678,18 @@ class TypeCheckerTest < Minitest::Test
   def test_maps_that_are_not_written
     assert_errors(
       [
-        "2:14: `+` of a map takes the entries written in a map, as `m + {k => v}`",
-        "3:12: `size` is not of a map, which has `[k]` and `keys`",
-        "4:10: `m[k]` can be nil, which is not an integer: write `m[k] ≠ nil ⇒` before it",
-        "5:21: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
+        "2:6: `+` of a map takes the entries written in a map, as `m + {k => v}`",
+        "3:4: `size` is not of a map, which has `[k]` and `keys`",
+        "4:2: `m[k]` can be nil, which is not an integer: write `m[k] ≠ nil ⇒` before it",
+        "5:13: `+` of a map takes the entries written in a map, as `{k => 1} + {k => v}`",
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~PARFE
-        lemma errors(m :: map⟨Symbol, Integer⟩, n :: map⟨Symbol, Integer⟩, k :: Symbol)
-          ensures m + n = n
-          ensures m.size ≥ 0
-          ensures m[k] + 1 > 0
-          ensures {k => 1} + m = m
+        lemma errors: ∀ m, n :: map⟨Symbol, Integer⟩, k :: Symbol.
+          m + n = n ∧
+          m.size ≥ 0 ∧
+          m[k] + 1 > 0 ∧
+          {k => 1} + m = m
         end
 
         class Probe
@@ -21211,58 +21118,51 @@ class TypeCheckerTest < Minitest::Test
   def test_sets
     assert_errors(
       [
-        "42:6: the proof of `wrong` does not show `a ∈ s ∪ t ⇒ a ∈ s`",
-        "46:6: the proof of `wrong_forall` does not show `∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0`"
+        "37:6: the proof of `wrong` does not show `a ∈ s`",
+        "40:6: the proof of `wrong_forall` does not show `∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0`"
       ],
       <<~PARFE
         data Decl(name :: Symbol, depth :: Integer)
         end
 
-        lemma sets(s :: set⟨Symbol⟩, t :: set⟨Symbol⟩, a :: Symbol, b :: Symbol)
-          ensures a ∈ {a, b}
-          ensures a ∉ ∅
-          ensures s ∪ t = t ∪ s
-          ensures a ∈ s ⇒ a ∈ s ∪ t
-          ensures a ∈ s ∩ t ⇔ a ∈ s ∧ a ∈ t
-          ensures a ∉ s - {a}
-          ensures s ⊆ s ∪ t
-          ensures s - t ⊆ s
-          ensures s ∩ ∅ = ∅
-          ensures {a, b} = {b, a}
+        lemma sets: ∀ s, t :: set⟨Symbol⟩, a, b :: Symbol.
+          a ∈ {a, b} ∧
+          a ∉ ∅ ∧
+          s ∪ t = t ∪ s ∧
+          (a ∈ s ⇒ a ∈ s ∪ t) ∧
+          (a ∈ s ∩ t ⇔ a ∈ s ∧ a ∈ t) ∧
+          a ∉ s - {a} ∧
+          s ⊆ s ∪ t ∧
+          s - t ⊆ s ∧
+          s ∩ ∅ = ∅ ∧
+          {a, b} = {b, a}
         end
 
         # The keys of a map are a set, and `m - s` is the map without the keys of `s`
-        lemma keys(m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer)
-          ensures k ∈ (m + {k => v}).keys
-          ensures (m + {k => v}).keys = m.keys ∪ {k}
-          ensures k ∉ m - {k}
-          ensures (m - {k}).keys = m.keys - {k}
-          ensures {}.keys = ∅
+        lemma keys: ∀ m :: map⟨Symbol, Integer⟩, k :: Symbol, v :: Integer.
+          k ∈ (m + {k => v}).keys ∧
+          (m + {k => v}).keys = m.keys ∪ {k} ∧
+          k ∉ m - {k} ∧
+          (m - {k}).keys = m.keys - {k} ∧
+          {}.keys = ∅
         end
 
-        lemma quantifiers(s :: set⟨Decl⟩, a :: Decl)
-          requires ∀ x ∈ s. x.depth > 0
-          requires a ∈ s
-          ensures  a.depth > 0
-          ensures  ∀ x ∈ s ∪ {Decl(:b, 1)}. x.depth > 0
-          ensures  ∃ x ∈ s. x.depth ≥ 1
+        lemma quantifiers: ∀ s :: set⟨Decl⟩, a :: Decl.
+          (∀ x ∈ s. x.depth > 0) ∧ a ∈ s ⇒
+            a.depth > 0 ∧ (∀ x ∈ s ∪ {Decl(:b, 1)}. x.depth > 0) ∧ (∃ x ∈ s. x.depth ≥ 1)
         end
 
         # `∀ j ∈ m` is of the keys of `m`, whose values are not nil
-        lemma map_quantifiers(m :: map⟨Symbol, Decl⟩, k :: Symbol, d :: Decl)
-          requires ∀ j ∈ m. m[j].depth ≥ 0
-          requires d.depth = 3
-          ensures  ∀ j ∈ m + {k => d}. (m + {k => d})[j].depth ≥ 0
-          ensures  k ∈ m ⇒ m[k].depth ≥ 0
+        lemma map_quantifiers: ∀ m :: map⟨Symbol, Decl⟩, k :: Symbol, d :: Decl.
+          (∀ j ∈ m. m[j].depth ≥ 0) ∧ d.depth = 3 ⇒
+            (∀ j ∈ m + {k => d}. (m + {k => d})[j].depth ≥ 0) ∧ (k ∈ m ⇒ m[k].depth ≥ 0)
         end
 
-        lemma wrong(s :: set⟨Symbol⟩, t :: set⟨Symbol⟩, a :: Symbol)
-          ensures a ∈ s ∪ t ⇒ a ∈ s
+        lemma wrong: ∀ s, t :: set⟨Symbol⟩, a :: Symbol. a ∈ s ∪ t ⇒ a ∈ s
         end
 
-        lemma wrong_forall(s :: set⟨Decl⟩)
-          requires ∀ x ∈ s. x.depth > 0
-          ensures  ∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0
+        lemma wrong_forall: ∀ s :: set⟨Decl⟩.
+          (∀ x ∈ s. x.depth > 0) ⇒ (∀ x ∈ s ∪ {Decl(:b, 0)}. x.depth > 0)
         end
       PARFE
     )
@@ -21271,18 +21171,18 @@ class TypeCheckerTest < Minitest::Test
   def test_sets_that_are_not_written
     assert_errors(
       [
-        "2:16: `1` is `1`, which is not a set",
-        "3:20: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
-        "4:14: `k` is `Symbol`, which is not a set",
-        "5:10: `[1]` is `seq⟨1⟩`, which is not a set",
+        "2:8: `1` is `1`, which is not a set",
+        "3:13: `n` is `Integer`, which is not a sequence, a set, a map, or a range of integers",
+        "4:6: `k` is `Symbol`, which is not a set",
+        "5:2: `[1]` is `seq⟨1⟩`, which is not a set",
         "10:4: `check!` runs its formula, and the program does not have the models, the measures, the sequences, the texts, the maps, the sets, and the values of `data` written with their fields: use `assert`"
       ],
       <<~PARFE
-        lemma errors(s :: set⟨Integer⟩, m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer)
-          ensures s ∪ 1 = s
-          ensures ∀ x ∈ n. x > 0
-          ensures m - k = m
-          ensures [1] ⊆ s
+        lemma errors: ∀ s :: set⟨Integer⟩, m :: map⟨Symbol, Integer⟩, k :: Symbol, n :: Integer.
+          s ∪ 1 = s ∧
+          (∀ x ∈ n. x > 0) ∧
+          m - k = m ∧
+          [1] ⊆ s
         end
 
         class Probe
@@ -27216,11 +27116,11 @@ class TypeCheckerTest < Minitest::Test
             | step(m, n) = next_one ∧ next_one ≠ nil ∧ reaches(m, next_one, last) ⟹ reaches(m, n, last)
 
           # Nothing outside a set that `step` does not leave is reached from it
-          lemma inside(m :: map⟨Symbol, Symbol⟩, seen :: set⟨Symbol⟩, n :: Symbol, last :: Symbol)
-            requires reaches(m, n, last)
-            requires n ∈ seen
-            requires ∀ k ∈ seen. k ≠ last ∧ step(m, k) ≠ nil ∧ step(m, k) ∈ seen
-            ensures false
+          lemma inside: ∀ m :: map⟨Symbol, Symbol⟩, seen :: set⟨Symbol⟩, n, last :: Symbol.
+            reaches(m, n, last) ∧
+            n ∈ seen ∧
+            (∀ k ∈ seen. k ≠ last ∧ step(m, k) ≠ nil ∧ step(m, k) ∈ seen) ⇒
+              false
             decreases reaches(m, n, last)
             let after = step(m, n)
             if after ≠ nil
@@ -27230,9 +27130,7 @@ class TypeCheckerTest < Minitest::Test
             end
           end
 
-          lemma total(m :: map⟨Symbol, Symbol⟩, n :: Symbol)
-            requires n ≠ :stop
-            ensures step(m, n) ≠ nil
+          lemma total: ∀ m :: map⟨Symbol, Symbol⟩, n :: Symbol. n ≠ :stop ⇒ step(m, n) ≠ nil
           end
         end
       PARFE

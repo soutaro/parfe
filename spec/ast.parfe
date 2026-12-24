@@ -756,21 +756,24 @@ module Parfe
     )
     end
 
-    # `lemma total_append(s :: seq⟨Entry⟩, t :: seq⟨Entry⟩)`, with `requires`, `ensures`, and `decreases` in the
-    # lines after it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)`
-    # uses. `parameters` are `LemmaParameterNode`s, and `contract` the clauses. `body` is the statements of the proof,
-    # before its `end`, and nil in a specification, where it has none.
+    # `lemma total_append: ∀ s, t :: seq⟨Entry⟩. total(s + t) = total(s) + total(t)`, with `decreases` in the line after
+    # it: a statement of the specifications that its body proves, and that `assert φ by total_append(a, b)` uses.
+    # `parameters` are the variables of `∀`, and `statement` the formula after them, `φ ⇒ ψ` of a lemma that requires
+    # `φ`, and nil in `lemma total_append(s, t)`, the proof of a lemma of a specification. `body` is the statements of
+    # the proof, before its `end`, and nil in a specification, where it has none.
     data LemmaNode(
       name :: Symbol,
       name_location :: Location,
       parameters :: frozen Array⟨LemmaParameterNode⟩,
-      contract :: frozen Array⟨clause⟩,
+      statement :: Spec::node?,
+      decreases :: DecreasesNode?,
       body :: ElidedNode | frozen Array⟨proof_statement⟩ | nil,
       location :: Location
     )
     end
 
-    # `s :: seq⟨Entry⟩` of a lemma, and `s` of a lemma of an implementation, whose types are in the specification
+    # `s :: seq⟨Entry⟩` of a lemma, and `s` of the proof of a lemma of a specification, which has the types. The variables
+    # of `s, t :: seq⟨Entry⟩` have the one type that is written.
     data LemmaParameterNode(
       name :: Symbol,
       type :: Types::node?,
