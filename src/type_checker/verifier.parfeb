@@ -3480,28 +3480,38 @@ module Parfe
       data Derivation(predicate :: MeasureDefinition, arguments :: frozen Array⟨SMT::term⟩, height :: SMT::term?)
       end
 
-      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, the `EnsuresNode`s with their
+      # What the end of a proof, or of a case of it, shows: the postconditions of the lemma, their formulas with their
       # terms. `types` has what the cases around it say of the types of the values, with which `φ` of `show φ` is read, as
       # `t.length` where `t` is a `Copy`. `location` is where the proof or the case is written.
       data Conclusion(
         lemma :: Symbol,
-        postconditions :: frozen Array⟨[AST::EnsuresNode, SMT::term]⟩,
+        postconditions :: frozen Array⟨[AST::Spec::node, SMT::term]⟩,
         types :: frozen Array⟨SMT::term⟩,
         location :: Location
       )
       end
 
       # What a lemma states of the arguments of a call: the arguments of parameters with refinements, with the facts
-      # that they are of them, the `RequiresNode`s with their terms, the terms of its postconditions, and the terms of
+      # that they are of them, its preconditions with their terms, the terms of its postconditions, and the terms of
       # its `decreases`, or nil, or the `Derivation` of its `decreases`, without a height
       data Stated(
         definition :: LemmaDefinition,
         refined :: frozen Array⟨[AST::Spec::node, Types::ty, SMT::term]⟩,
-        requires :: frozen Array⟨[AST::RequiresNode, SMT::term]⟩,
+        requires :: frozen Array⟨[AST::Spec::node, SMT::term]⟩,
         ensures :: frozen Array⟨SMT::term⟩,
         terms :: frozen Array⟨Ordered⟩ | nil,
         derivation = nil :: Derivation?
       )
+      end
+
+      # The preconditions of a lemma, the formulas that `∧` joins on the left of the `⇒` of its statement, and its
+      # postconditions, those on the right, or of the statement without `⇒`
+      private pure def preconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
+        MeasureCalls.conjuncts(statement.is_a?(AST::Spec::Binary) && statement.operator == :"⇒" ? statement.left : nil)
+      end
+
+      private pure def postconditions(statement :: AST::Spec::node) → frozen Array⟨AST::Spec::node⟩
+        MeasureCalls.conjuncts(statement.is_a?(AST::Spec::Binary) && statement.operator == :"⇒" ? statement.right : statement)
       end
 
       # Reports the errors of a lemma and of its proof, whose statements are written in `scopes`. `group` is the names
@@ -3511,38 +3521,45 @@ module Parfe
         modifies self
         let node = definition.node
         let name = node.name
+        let statement = node.statement
+        unless statement
+          error("`#{name}` is not a lemma of the specification: one that only the implementation has is stated here, as `lemma #{name}: ∀ n :: Integer. φ`", node.name_location)
+          return
+        end
         let context = new TypeContext(scopes: definition.scopes, variables: [])
         let variables = new Hash⟨Symbol, Bound⟩()
         node.parameters.each do |parameter|
           if variables.key?(parameter.name)
-            error("the parameter `#{parameter.name}` is already declared", parameter.location)
+            error("the variable `#{parameter.name}` is already declared", parameter.location)
           end
           let ty = parameter.type
           unless ty
-            error("the parameter `#{parameter.name}` of `#{name}` has no type", parameter.location)
-            return
+            raise "a variable of the statement of a lemma has a type"
           end
           let declared = @definitions.resolve(ty, context)
           variables[parameter.name] = new Bound(term: fresh(parameter.name.to_s, declared), type: declared)
         end
-        let scope = new SpecScope(variables: variables.dup, receiver: nil, state: Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {})
+        # Each of the formulas narrows the types of those after it, as the left of `∧` and of `⇒` does
+        var scope = new SpecScope(variables: variables.dup, receiver: nil, state: Locals.empty(@values), post: nil, result: nil, type_context: context, narrowed: {})
         let labels = new Shared::Table⟨frozen String, SMT::term⟩()
         variables.each { |variable, bound| labels[variable.to_s] = bound.term }
         let facts = new Array⟨SMT::term⟩()
-        let postconditions = new Array⟨[AST::EnsuresNode, SMT::term]⟩()
-        node.contract.each do |clause|
-          case clause
-          when AST::RequiresNode
-            let term = formula(clause.formula, scope, labels)
-            if term
-              facts << term
-            end
-          when AST::EnsuresNode
-            let term = formula(clause.formula, scope, labels)
-            if term
-              postconditions << [clause, term]
-            end
+        preconditions(statement).each do |precondition|
+          let term = formula(precondition, scope, labels)
+          if term
+            facts << term
           end
+          scope = narrow(precondition, true, scope, labels)
+        end
+        let shown = new Array⟨[AST::Spec::node, SMT::term]⟩()
+        # The proof is of the scope of the preconditions, as it shows the postconditions
+        var stated = scope
+        postconditions(statement).each do |postcondition|
+          let term = formula(postcondition, stated, labels)
+          if term
+            shown << [postcondition, term]
+          end
+          stated = narrow(postcondition, true, stated, labels)
         end
         let proving = lemma_proving(definition, scope, facts, labels, group)
         let derivation = proving && proving.derivation
@@ -3564,13 +3581,13 @@ module Parfe
           end
         unless statements.empty?
           # A proof that is written says what it concludes, by `show`
-          let conclusion = new Conclusion(lemma: name, postconditions: postconditions, types: [], location: node.name_location)
+          let conclusion = new Conclusion(lemma: name, postconditions: shown, types: [], location: node.name_location)
           proof(statements, scope.with(type_context: new TypeContext(scopes: scopes, variables: [])), facts, labels, proving, conclusion)
           return
         end
         # The errors are of the proof, which is where the lemma is written with its body
-        postconditions.each do |clause, term|
-          let message = "the proof of `#{name}` does not show `#{clause.formula.location.text.gsub(/\s+/, " ")}`"
+        shown.each do |postcondition, term|
+          let message = "the proof of `#{name}` does not show `#{postcondition.location.text.gsub(/\s+/, " ")}`"
           report(prove(facts, term, labels), message, node.name_location, labels)
         end
       end
@@ -3580,11 +3597,7 @@ module Parfe
       private def lemma_proving(definition :: LemmaDefinition, scope :: SpecScope, facts :: view Array⟨SMT::term⟩, labels :: Shared::Table⟨frozen String, SMT::term⟩, group :: frozen Array⟨frozen Array⟨Symbol⟩⟩ | nil) → Proving?
         modifies self
         let node = definition.node
-        let clauses = node.contract.filter_map { |clause| clause.is_a?(AST::DecreasesNode) ? clause : nil }
-        if clauses.size > 1
-          error("a lemma has one `decreases`", clauses.fetch(1).location)
-        end
-        let decreasing = clauses[0]
+        let decreasing = node.decreases
         unless group
           if decreasing
             error("`#{node.name}` does not call itself, and has no `decreases`", decreasing.location)
@@ -3861,11 +3874,11 @@ module Parfe
       private def conclude(node :: AST::ShowNode, term :: SMT::term, conclusion :: Conclusion, labels :: Shared::Table⟨frozen String, SMT::term⟩) → void
         modifies self
         let shown = SMT.conjuncts(term)
-        conclusion.postconditions.each do |clause, postcondition|
+        conclusion.postconditions.each do |formula, postcondition|
           if SMT.conjuncts(postcondition).all? { |conjunct| shown.include?(conjunct) }
             next
           end
-          let message = "`#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
+          let message = "`#{formula.location.text.gsub(/\s+/, " ")}` of `#{conclusion.lemma}` does not follow from the formula of `show` alone"
           report(prove(conclusion.types + [term], postcondition, labels), message, node.location, labels)
         end
       end
@@ -3969,8 +3982,8 @@ module Parfe
           let text = argument.location.text.gsub(/\s+/, " ")
           report(prove(facts, term, labels), "`#{text}` may not be `#{declared}`", argument.location, labels)
         end
-        stated.requires.each do |clause, term|
-          let message = "the precondition `#{clause.formula.location.text.gsub(/\s+/, " ")}` of `#{name}` does not hold"
+        stated.requires.each do |precondition, term|
+          let message = "the precondition `#{precondition.location.text.gsub(/\s+/, " ")}` of `#{name}` does not hold"
           report(prove(facts, term, labels), message, location, labels)
         end
         if proving && proving.group.include?(stated.definition.name) && (proving.derivation || stated.derivation)
@@ -4015,8 +4028,8 @@ module Parfe
 
       # The terms of `decreases` of the lemma, as they are written
       private pure def decreases_text(definition :: LemmaDefinition) → fresh String
-        let clause = definition.node.contract.filter_map { |each| each.is_a?(AST::DecreasesNode) ? each : nil }.first
-        clause ? clause.terms.map { |term| term.location.text }.join(", ") : "".dup
+        let decreasing = definition.node.decreases
+        decreasing ? decreasing.terms.map { |term| term.location.text }.join(", ") : "".dup
       end
 
       # What the lemma of a call states of its arguments, in the state of the scope
@@ -4029,6 +4042,11 @@ module Parfe
         end
         let node = definition.node
         let name = node.name
+        let statement = node.statement
+        unless statement
+          # The lemma has the error
+          return nil
+        end
         let parameters = node.parameters
         let arguments = call.arguments
         unless parameters.size == arguments.size
@@ -4056,38 +4074,41 @@ module Parfe
           end
           variables[parameter.name] = new Bound(term: bound.term, type: read_type(bound.type, declared))
         end
-        let called = new SpecScope(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}, called: true)
-        let preconditions = new Array⟨[AST::RequiresNode, SMT::term]⟩()
-        let postconditions = new Array⟨SMT::term⟩()
+        var called = new SpecScope(variables: variables.dup, receiver: nil, state: scope.state, post: nil, result: nil, type_context: context, narrowed: {}, called: true)
+        let required = new Array⟨[AST::Spec::node, SMT::term]⟩()
+        preconditions(statement).each do |precondition|
+          let term = formula(precondition, called, new Shared::Table⟨frozen String, SMT::term⟩())
+          unless term
+            return nil
+          end
+          required << [precondition, term]
+          called = narrow(precondition, true, called, new Shared::Table⟨frozen String, SMT::term⟩())
+        end
+        let given = new Array⟨SMT::term⟩()
+        var stated = called
+        postconditions(statement).each do |postcondition|
+          let term = formula(postcondition, stated, new Shared::Table⟨frozen String, SMT::term⟩())
+          unless term
+            return nil
+          end
+          given << term
+          stated = narrow(postcondition, true, stated, new Shared::Table⟨frozen String, SMT::term⟩())
+        end
+        let decreasing = node.decreases
+        let least_predicate = decreasing && derivation_predicate(decreasing, definition)
         var terms = nil :: frozen Array⟨Ordered⟩ | nil
         var derivation = nil :: Derivation?
-        node.contract.each do |clause|
-          case clause
-          when AST::RequiresNode, AST::EnsuresNode
-            let term = formula(clause.formula, called, new Shared::Table⟨frozen String, SMT::term⟩())
-            unless term
-              return nil
-            end
-            if clause.is_a?(AST::RequiresNode)
-              preconditions << [clause, term]
-            else
-              postconditions << term
-            end
-          when AST::DecreasesNode
-            let least_predicate = derivation_predicate(clause, definition)
-            if least_predicate
-              # A predicate that does not call itself has no derivations of heights, which the proof of the lemma reports
-              let derived = @measure_calls.group(least_predicate) ? derivation_arguments(least_predicate, clause.terms.fetch(0), called, new Shared::Table⟨frozen String, SMT::term⟩()) : nil
-              if derived && derivation.nil?
-                derivation = new Derivation(predicate: least_predicate, arguments: derived, height: nil)
-              end
-            elsif terms.nil?
-              let found = decreases_terms(clause.terms, called, "a lemma")
-              terms = found ? found.freeze : nil
-            end
+        if decreasing && least_predicate
+          # A predicate that does not call itself has no derivations of heights, which the proof of the lemma reports
+          let derived = @measure_calls.group(least_predicate) ? derivation_arguments(least_predicate, decreasing.terms.fetch(0), called, new Shared::Table⟨frozen String, SMT::term⟩()) : nil
+          if derived
+            derivation = new Derivation(predicate: least_predicate, arguments: derived, height: nil)
           end
+        elsif decreasing
+          let found = decreases_terms(decreasing.terms, called, "a lemma")
+          terms = found ? found.freeze : nil
         end
-        new Stated(definition: definition, refined: refined, requires: preconditions, ensures: postconditions, terms: terms, derivation: derivation)
+        new Stated(definition: definition, refined: refined, requires: required, ensures: given, terms: terms, derivation: derivation)
       end
 
       # --- Methods with formulas
