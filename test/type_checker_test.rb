@@ -12823,7 +12823,7 @@ class TypeCheckerTest < Minitest::Test
         "1:63: `decreases n` of `up` does not decrease at the call `up(n + 1)`, when n = 0",
         "4:64: `decreases n` of `down` does not decrease at the call `down(n - 1)`, when n = -1",
         "8:2: `same` does not call itself, and has no `decreases`",
-        "11:12: `decreases` of a measure takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`",
+        "11:12: `decreases` of a measure takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `:a` is `:a`",
         "13:64: `inside` calls `inside` in a quantifier, a sum, or a comprehension, which is not supported yet",
         "17:2: the measures that call each other have as many terms in `decreases`",
         "20:2: the measures that call each other have as many terms in `decreases`",
@@ -13524,7 +13524,7 @@ class TypeCheckerTest < Minitest::Test
         "39:4: `decreases n` of `negative` does not decrease at `by negative(n - 1)`, when n = -1",
         "56:2: the lemmas that call each other have as many terms in `decreases`",
         "61:2: the lemmas that call each other have as many terms in `decreases`",
-        "65:12: `decreases` of a lemma takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`"
+        "65:12: `decreases` of a lemma takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `:a` is `:a`"
       ],
       <<~PARFE
         measure even(n :: Integer) → bool ≜ if n ≤ 0 then n = 0 else odd(n - 1)
@@ -13604,7 +13604,7 @@ class TypeCheckerTest < Minitest::Test
     assert_errors(
       [
         "59:4: the postcondition `result = 42` of `loops` does not hold, when result = 1",
-        "78:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `:a` is `:a`",
+        "78:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `:a` is `:a`",
         "84:4: a method has one `decreases`",
         "137:2: `Walker` needs `count` of `Visitor`",
         "133:4: `count` has no body, and has no `decreases`",
@@ -13802,7 +13802,7 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_data_and_sets
     assert_errors(
       [
-        "46:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `name` is `view String`",
+        "46:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `name` is `view String`",
         "23:4: `decreases name` of `same` does not decrease at the call `same(name)`",
         "28:4: `decreases name` of `made` does not decrease at the call `made(new Name(namespace: name, name: :x))`",
         "42:11: `decreases pair` of `pair` does not decrease at the call `pair(new Pair(left: left, right: left))`",
@@ -13987,7 +13987,7 @@ class TypeCheckerTest < Minitest::Test
   def test_decreases_of_frozen_arrays
     assert_errors(
       [
-        "52:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays of them, and `xs` is `Array⟨tree⟩`",
+        "52:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `xs` is `Array⟨tree⟩`",
         "25:20: `decreases t` of `again` does not decrease at the call `again_all([t])`"
       ],
       <<~PARFE
@@ -14044,6 +14044,151 @@ class TypeCheckerTest < Minitest::Test
           def self.loose(xs :: Array⟨tree⟩) → Integer
             decreases xs
             xs.size > 1 ? loose(xs) : 0
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A value of a frozen hash of a field of a `data` is smaller than the value of the `data`, as an element of a frozen
+  # array is, and so is a member of a tuple that is one: the methods of `Hash` say what they give their blocks, which
+  # is known of a hash that is frozen, as the block of another can change it
+  def test_decreases_of_frozen_hashes
+    assert_errors(
+      [
+        "81:14: `decreases` of a method takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `others` is `Hash⟨Symbol, tree⟩`",
+        "119:4: `yield` gives the block of `wrong` a value that is not of `fields->entries`, as `blk takes` says",
+        "125:28: `yield` gives the block of `loose` a value that is not of `fields->entries`, as `blk takes` says",
+        "65:17: `decreases t` of `paired` does not decrease at the call `paired(x)`",
+        "75:37: `decreases t` of `other` does not decrease at the call `other(x, others)`",
+        "95:39: `decreases t` of `count` does not decrease at the call `count(x)`"
+      ],
+      <<~PARFE
+        data Leaf(value :: Integer)
+        end
+
+        data Record(fields :: frozen Hash⟨Symbol, tree⟩)
+        end
+
+        data Options(fields :: frozen Hash⟨Symbol | String, [tree, bool]⟩)
+        end
+
+        type tree = Leaf | Record | Options
+
+        module Walk
+          def self.count(t :: tree) → Integer
+            decreases t
+            var total = 1
+            case t
+            when Record
+              t.fields.each_value { |x| total += count(x) }
+            when Options
+              t.fields.each do |name, pair|
+                let x, required = pair
+                total += count(x)
+              end
+            end
+            total
+          end
+
+          def self.leafy?(t :: tree) → bool
+            decreases t
+            case t
+            when Record then t.fields.all? { |name, x| leafy?(x) }
+            when Options
+              t.fields.any? do |name, pair|
+                let x, required = pair
+                leafy?(x)
+              end
+            else
+              true
+            end
+          end
+
+          def self.sizes(t :: tree) → frozen Hash⟨Symbol, Integer⟩
+            decreases t
+            t.is_a?(Record) ? t.fields.transform_values { |x| sizes(x).size } : {}
+          end
+
+          # The value of a key
+          def self.named(t :: tree, name :: Symbol) → Integer
+            decreases t
+            if t.is_a?(Record)
+              let x = t.fields[name]
+              x ? named(x, name) : 0
+            else
+              1
+            end
+          end
+
+          # A block that takes the key and the value as one is given the pair, which is not a value of the hash
+          def self.paired(t :: tree) → Integer
+            decreases t
+            var total = 1
+            if t.is_a?(Record)
+              t.fields.each do |pair|
+                let name, x = pair
+                total += paired(x)
+              end
+            end
+            total
+          end
+
+          # A value of another hash
+          def self.other(t :: tree, others :: frozen Hash⟨Symbol, tree⟩) → Integer
+            decreases t
+            var total = 0
+            others.each_value { |x| total += other(x, others) }
+            total
+          end
+
+          # A hash that is not frozen can have the value that has it
+          def self.loose(t :: tree, others :: Hash⟨Symbol, tree⟩) → Integer
+            decreases others
+            var total = 0
+            others.each_value { |x| total += loose(x, others) }
+            total
+          end
+        end
+
+        data Loose(fields :: Hash⟨Symbol, Loose⟩)
+        end
+
+        module Loosely
+          def self.count(t :: Loose) → Integer
+            decreases t
+            var total = 1
+            t.fields.each_value { |x| total += count(x) }
+            total
+          end
+        end
+
+        class Fields
+          def through(t :: tree) → Integer
+            decreases t
+            var total = 1
+            if t.is_a?(Record)
+              each_field(t.fields) { |x| total += through(x) }
+            end
+            total
+          end
+
+          # A method of the program says that it gives its block the values of a hash
+          private def each_field(fields :: frozen Hash⟨Symbol, tree⟩, &blk :: λ(tree) → void) → void
+            blk takes fields->entries
+            fields.each_value { |x| yield(x) }
+          end
+
+          # A value that is not of the hash
+          private def wrong(fields :: frozen Hash⟨Symbol, tree⟩, t :: tree, &blk :: λ(tree) → void) → void
+            blk takes fields->entries
+            yield(t)
+          end
+
+          # A hash that is not frozen, whose block can change its values
+          private def loose(fields :: Hash⟨Symbol, tree⟩, &blk :: λ(tree) → void) → void
+            blk takes fields->entries
+            fields.each_value { |x| yield(x) }
           end
         end
       PARFE

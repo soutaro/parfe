@@ -812,8 +812,8 @@ module Parfe
       end
 
       # That `given` is what the block of a method of the program is given, as its `blk takes` says, of the term of the
-      # state of the scope, where the method begins: an element of a sequence, a member of a set, or the value of
-      # another term, or nil after reporting an error. A value of a map is not supported.
+      # state of the scope, where the method begins: an element of a sequence, a member of a set, the value of a key
+      # that a map has, or the value of another term, or nil after reporting an error.
       def given_goal(node :: AST::Spec::node, scope :: SpecScope, given :: SMT::term) → SMT::term?
         modifies self
         let bound = value(node, scope, new Shared::Table⟨frozen String, SMT::term⟩())
@@ -836,9 +836,14 @@ module Parfe
           let array, _member_type = found
           return SMT.apply("select", [array, given])
         end
-        if map_types(bound.type)
-          error("`#{node.location.text}` is a map, whose values the block of a method of the program is not given", node.location)
-          return nil
+        let mapped = map_types(bound.type)
+        if mapped
+          let key_type, _value_type = mapped
+          let map = SMT.map_of(bound.term)
+          let keys = SMT.apply("map.keys", [map])
+          let key = SMT.named("?#{@binding}")
+          @set_members[keys.to_s] = key_type
+          return new SMT::Quantifier(kind: :exists, variable: key, set: keys, body: SMT.equality(SMT.apply("select", [map, key]), given))
         end
         SMT.equality(bound.term, given)
       end
@@ -2963,13 +2968,15 @@ module Parfe
 
       # --- Terms of `decreases`
       #
-      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is smaller and is not negative where
-      # it is compared, a set, which is smaller where it is a subset that is not the same set, as a set is finite, or a
-      # value of a `data` or a frozen array of them, which is smaller where it is the value of a field of it, or an
-      # element of a frozen array, as a value of a `data` is made after the values of its fields, and an array is
-      # frozen after its elements are made. Z3 reads the order of these values as `rank.of`, an integer of the values,
-      # which a query says is smaller of the value of a field of a `data`, of the type of a `data` or of a frozen array
-      # of them, than of the value that has it, and of an element of a frozen array than of the array.
+      # A term of `decreases` of a method, a loop, a measure, or a lemma is an integer, which is smaller where it is
+      # smaller and is not negative where it is compared, a set, which is smaller where it is a subset that is not the
+      # same set, as a set is finite, or a value of a `data`, a tuple, or a frozen array or a frozen hash of them,
+      # which is smaller where it is the value of a field of it, an element of a frozen array or of a tuple, or a value
+      # of a frozen hash, as a value of a `data` is made after the values of its fields, and an array or a hash is
+      # frozen after its elements or its values are made. Z3 reads the order of these values as `rank.of`, an integer
+      # of the values, which a query says is smaller of the value of a field of a `data`, of the type of a `data` or of
+      # a frozen array or a frozen hash of them, than of the value that has it, of an element of a frozen array than of
+      # the array, and of a value of a frozen hash than of the hash.
 
       # A term of `decreases` of the `kind`, `:integer`, `:set`, or `:data`, with its term: the number of an integer,
       # and the members of a set
@@ -2994,7 +3001,7 @@ module Parfe
           elsif ranked_values?(bound.type)
             new Ordered(kind: :data, term: bound.term)
           else
-            error("`decreases` of #{kind} takes integers, sets, values of `data`, and frozen arrays of them, and `#{term.location.text}` is `#{bound.type}`", term.location)
+            error("`decreases` of #{kind} takes integers, sets, values of `data`, and frozen arrays and hashes of them, and `#{term.location.text}` is `#{bound.type}`", term.location)
             return nil
           end
         end
@@ -3025,27 +3032,25 @@ module Parfe
       end
 
       # Whether the values of the type are values of `data`, or nil
-      private def data_values?(subject :: Types::ty) → bool
-        let found = @subtyping.opened(subject).reject { |member| member.is_a?(Types::Nil) }
-        !found.empty? && found.all? { |member| member.is_a?(Types::ClassInstance) && data_path?(member.name) }
-      end
-
       private def data_path?(path :: view Array⟨Symbol⟩) → bool
         let definition = @definitions.class_definition(path)
         definition ? definition.kind == :data : false
       end
 
       # What the query says of `rank.of`, where it reads it: that it is smaller of the value of each field of a `data`
-      # that it reads, whose values are values of `data`, frozen arrays of them, or nil, than of the value of the
-      # `data` that has it, and of each element that it reads of a frozen array of such values than of the array, and
-      # than of the value of the `data` whose field the array is. Of nil, it is the smallest, of a frozen array, larger
-      # than of its elements, and of a value of a `data`, larger than of those of its fields and of the elements of
-      # its arrays.
+      # that it reads, whose values are values of `data`, frozen arrays or frozen hashes of them, or nil, than of the
+      # value of the `data` that has it, of each element that it reads of a frozen array of such values, or of a tuple,
+      # than of the array, and of each value that it reads of a frozen hash of such values than of the hash, and than
+      # of the value of the `data` whose field the array or the hash is. Of nil, it is the smallest, of a frozen array
+      # or a frozen hash, larger than of its elements or its values, and of a value of a `data`, larger than of those
+      # of its fields and of the elements and the values of its arrays and its hashes.
       #
-      # A frozen array of a field is frozen where the value of the `data` is made, which it was before, and it does
-      # not change: it does not have the value, which a field of `Array⟨T⟩` could be given after. A frozen array has
-      # the elements that it had where it was frozen, which were made before, and its elements are values of `data`,
-      # which are not arrays: it does not have itself.
+      # A frozen array or a frozen hash of a field is frozen where the value of the `data` is made, which it was
+      # before, and it does not change: it does not have the value, which a field of `Array⟨T⟩` or of `Hash⟨K, V⟩`
+      # could be given after. A frozen array has the elements that it had where it was frozen, which were made before,
+      # and its elements are values of `data` or tuples, which are not arrays or hashes that change: it does not have
+      # itself, and neither does a frozen hash, of its values. The value of a key that a hash does not have is nil,
+      # which is not smaller.
       private def rank_facts(given :: view Array⟨SMT::term⟩) → fresh Array⟨SMT::term⟩
         modifies self
         let assertions = given.dup.freeze
@@ -3073,16 +3078,36 @@ module Parfe
             next
           end
           let within = [SMT.apply("<=", [SMT.number(0), index]), SMT.apply("<", [index, SMT.apply("seq.len", [sequence])])]
+          # A tuple has as many elements as its type has members
+          let tuple = written_type(array)
+          if tuple.is_a?(Types::Tuple)
+            facts << SMT.equality(SMT.apply("seq.len", [sequence]), SMT.number(tuple.types.size))
+          end
           if ranked_array?(array)
             facts << SMT.implication(SMT.conjunction(within), SMT.apply("<", [SMT.apply("rank.of", [element]), SMT.apply("rank.of", [array])]))
           end
           array_facts(array, element, within, facts)
         end
+        # A value of a frozen hash, which is not nil, as that of a key that the hash does not have is
+        let values = new Array⟨SMT::Apply⟩()
+        assertions.each { |assertion| collect_selects(assertion, values) }
+        values.uniq.freeze.each do |value|
+          let map = value.arguments[0]
+          let hash = map ? frozen_entries(map) : nil
+          unless hash
+            next
+          end
+          let found = SMT.negation(SMT.equality(value, nil_value))
+          if ranked_array?(hash)
+            facts << SMT.implication(found, SMT.apply("<", [SMT.apply("rank.of", [value]), SMT.apply("rank.of", [hash])]))
+          end
+          array_facts(hash, value, [found], facts)
+        end
         facts.dup
       end
 
-      # That the element of the array is smaller than the value of the `data` whose field the array is, with what
-      # holds where it is an element. A field that each class of a union has is `ite` of those of the classes.
+      # That the element of the array, or the value of the hash, is smaller than the value of the `data` whose field the
+      # array or the hash is, with what holds where it is one. A field that each class of a union has is `ite` of those of the classes.
       private def array_facts(array :: SMT::term, element :: SMT::Apply, holding :: frozen Array⟨SMT::term⟩, facts :: Array⟨SMT::term⟩) → void
         modifies facts
         decreases array
@@ -3102,23 +3127,38 @@ module Parfe
         end
       end
 
-      # Whether the value, where it is an array, is a frozen array of values of `data`, by the type of its name or of its
-      # field
-      private def ranked_array?(value :: SMT::term) → bool
-        let subject =
-          case value
-          when SMT::Name
-            @values.type_of(value.name)
-          when SMT::Apply
-            let family = @values.family(value.function)
-            let version = @values.version(value.function)
-            family ? family.type : (version ? version.type : nil)
+      private def collect_selects(subject :: SMT::term, values :: Array⟨SMT::Apply⟩) → void
+        modifies values
+        decreases subject
+        if subject.is_a?(SMT::Apply)
+          if subject.function == "select" && subject.arguments.size == 2
+            values << subject
           end
+          subject.arguments.each { |argument| collect_selects(argument, values) }
+        end
+      end
+
+      # Whether the value, where it is an array or a hash, is a frozen array or a frozen hash of values of `data`, or a
+      # tuple, by the type of its name or of its field
+      private def ranked_array?(value :: SMT::term) → bool
+        let subject = written_type(value)
         subject ? ranked_values?(subject) : false
       end
 
+      # The type of the name or of the field that the value is written as, or nil
+      private def written_type(value :: SMT::term) → Types::ty?
+        case value
+        when SMT::Name
+          @values.type_of(value.name)
+        when SMT::Apply
+          let family = @values.family(value.function)
+          let version = @values.version(value.function)
+          family ? family.type : (version ? version.type : nil)
+        end
+      end
+
       # The path of the `data` whose field the application reads, where the field does not change and its values are
-      # values of `data`, frozen arrays of them, or nil, or nil
+      # values of `data`, frozen arrays or frozen hashes of them, or nil, or nil
       private def data_field(application :: SMT::Apply) → fresh Array⟨Symbol⟩ | nil
         let family = @values.family(application.function)
         let path, _, _field = application.function.rpartition(".")
@@ -3146,13 +3186,46 @@ module Parfe
         state.arguments.fetch(0)
       end
 
-      # Whether the values of the type are values of `data`, frozen arrays of values of `data` or nil, or nil
+      # Whether the values of the type are values of `data`, frozen arrays or frozen hashes whose elements or values
+      # are values of `data`, tuples, or nil, tuples, or nil
       private def ranked_values?(subject :: Types::ty) → bool
         let found = @subtyping.opened(subject).reject { |member| member.is_a?(Types::Nil) }
         !found.empty? && found.all? do |member|
-          member.is_a?(Types::ClassInstance) &&
-            (data_path?(member.name) || (member.name == [:Array] && frozen_ownership?(member.ownership) && data_values?(member.arguments.fetch(0))))
+          case member
+          when Types::Tuple
+            true
+          when Types::ClassInstance
+            data_path?(member.name) ||
+              (member.name == [:Array] && frozen_ownership?(member.ownership) && contained_values?(member.arguments.fetch(0))) ||
+              (member.name == [:Hash] && frozen_ownership?(member.ownership) && contained_values?(member.arguments.fetch(1)))
+          else
+            false
+          end
         end
+      end
+
+      # Whether the values of the type are values of `data`, tuples, or nil: what a frozen array or a frozen hash has,
+      # which were made before it was frozen, and are not arrays or hashes that could have it
+      private def contained_values?(subject :: Types::ty) → bool
+        let found = @subtyping.opened(subject).reject { |member| member.is_a?(Types::Nil) }
+        !found.empty? && found.all? { |member| member.is_a?(Types::Tuple) || (member.is_a?(Types::ClassInstance) && data_path?(member.name)) }
+      end
+
+      # The hash that the entries of a map are of, where they are those of a frozen `Hash` in it, as the field
+      # `(Record.fields t)` of `(map.of (|Hash#entries| (|Hash#frozen| (Record.fields t))))`, or nil
+      private def frozen_entries(map :: SMT::term) → SMT::term?
+        unless map.is_a?(SMT::Apply) && map.function == "map.of"
+          return nil
+        end
+        let observed = map.arguments.fetch(0)
+        unless observed.is_a?(SMT::Apply) && observed.function == "Hash#entries"
+          return nil
+        end
+        let state = observed.arguments.fetch(0)
+        unless state.is_a?(SMT::Apply) && @values.frozen_version?(state.function)
+          return nil
+        end
+        state.arguments.fetch(0)
       end
 
       # --- Least predicates and least functions

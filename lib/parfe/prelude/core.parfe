@@ -783,20 +783,36 @@ extern
       ensures result ⇔ size = 0
       ensures result ⇒ entries = {}
       ensures result ⇔ keys = []
+    # The methods that call their blocks for the entries give them a value of the hash where they begin, or nil, the
+    # value of a key that `entries` does not have, `blk takes _, entries`, which a call knows of a hash that is
+    # frozen: a block can change the values of another while the method runs, as the methods do not say
+    # `blk keeps self`. They say nothing of the key, `_`.
     def any?(&blk :: λ([K, V]) → unknown) → bool
+      blk takes _, entries
     def all?(&blk :: λ([K, V]) → unknown) → bool
+      blk takes _, entries
     def count(&blk :: λ([K, V]) → unknown) → Integer
+      blk takes _, entries
     def each(&blk :: λ([K, V]) → void) → self
+      blk takes _, entries
     def each_key(&blk :: λ(K) → void) → self
     def each_value(&blk :: λ(V) → void) → self
+      blk takes entries
     def map⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨U⟩
+      blk takes _, entries
     def filter_map⟨U⟩(&blk :: λ([K, V]) → U?) → fresh Array⟨U⟩
+      blk takes _, entries
     def select(&blk :: λ(K, V) → unknown) → fresh Hash⟨K, V⟩
+      blk takes _, entries
     def reject(&blk :: λ(K, V) → unknown) → fresh Hash⟨K, V⟩
+      blk takes _, entries
     def find(&blk :: λ([K, V]) → unknown) → [K, V]?
+      blk takes _, entries
     def sort_by⟨U⟩(&blk :: λ([K, V]) → U) → fresh Array⟨[K, V]⟩
+      blk takes _, entries
       calls <=> of blk
     def transform_values⟨U⟩(&blk :: λ(V) → U) → fresh Hash⟨K, U⟩
+      blk takes entries
     def merge(other :: view Hash⟨K, V⟩) → fresh Hash⟨K, V⟩
       calls hash, eql? of other->entries.keys
     # A key of `other` whose value is nil is kept with nil, which `entries` does not have
