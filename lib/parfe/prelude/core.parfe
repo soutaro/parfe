@@ -255,6 +255,11 @@ extern
       ensures result ∧ other is String ⇒ text = other.text
       ensures other is String ∧ coding = other.coding ⇒ (result ⇔ text = other.text)
       calls == of other with to_str
+    final pure def !=(other :: unknown) → bool
+      ensures ¬result ∧ other is String ⇒ text = other.text
+      ensures other is String ∧ coding = other.coding ⇒ (result ⇔ text ≠ other.text)
+      calls == of self
+      calls == of other with to_str
     pure def +(other :: view String) → fresh String
       ensures result.text = text + other.text
     pure def *(count :: Integer) → fresh String
