@@ -1,0 +1,125 @@
+# Comma-separated values: a table of texts written as one text, and read back
+module Csv
+  # The text that is read is not a table
+  class Malformed < StandardError
+  end
+
+  type row = frozen Array⟨frozen String⟩
+
+  # Whether the text has no comma, quote, newline, or carriage return, which a field without quotes cannot have
+  measure plain(t :: text) → bool ≜
+    if t.size = 0
+      then true
+      else plain(t.first(t.size - 1)) ∧
+        t[t.size - 1] ≠ "," ∧
+        t[t.size - 1] ≠ "\"" ∧
+        t[t.size - 1] ≠ "\n" ∧
+        t[t.size - 1] ≠ "\r"
+    decreases t.size
+
+  # The text with each quote written twice
+  measure doubled(t :: text) → text ≜
+    if t.size = 0
+      then ""
+      else doubled(t.first(t.size - 1)) + (if t[t.size - 1] = "\"" then "\"\"" else t[t.size - 1])
+    decreases t.size
+
+  # How a field is written
+  measure field(t :: text) → text ≜ if t ≠ "" ∧ plain(t) then t else "\"" + doubled(t) + "\""
+
+  # The fields with a comma between two
+  measure fields(row :: seq⟨text⟩) → text ≜
+    if row.size = 0
+      then ""
+      else (if row.size = 1 then "" else fields(row.first(row.size - 1)) + ",") + field(
+        row[row.size - 1]
+      )
+    decreases row.size
+
+  # How a table is written: each row in a line
+  measure written(rows :: seq⟨seq⟨text⟩⟩) → text ≜
+    if rows.size = 0
+      then ""
+      else written(rows.first(rows.size - 1)) + fields(rows[rows.size - 1]) + "\n"
+    decreases rows.size
+
+  # Where a reader is: before a field, in one without quotes, in quotes, after a quote in quotes, which ends them or
+  # is the first of two, or after a carriage return, which a newline follows
+  type place = :start | :plain | :quoted | :closed | :returned
+
+  # What a reader has read: the rows, the fields of the row that it is in, and the characters of the field
+  data Reader(rows :: seq⟨seq⟨text⟩⟩, row :: seq⟨text⟩, field :: text, place :: place)
+  end
+
+  # The row that ends at the reader: a line without characters is a row without fields
+  measure ended(r :: Reader) → seq⟨text⟩ ≜
+    if r.place = :start ∧ r.row.size = 0 then [] else r.row + [r.field]
+
+  # The reader after one more character `c`, or nil where it cannot be there
+  measure step(r :: Reader?, c :: text) → Reader? ≜
+    if r = nil
+      then nil
+      else if r.place = :quoted
+        then if c = "\""
+          then Reader(r.rows, r.row, r.field, :closed)
+          else Reader(r.rows, r.row, r.field + c, :quoted)
+        else if r.place = :returned
+          then if c = "\n" then Reader(r.rows + [r.row], [], "", :start) else nil
+          else if c = "\n"
+            then Reader(r.rows + [ended(r)], [], "", :start)
+            else if c = "\r"
+              then Reader(r.rows, ended(r), "", :returned)
+              else if c = ","
+                then Reader(r.rows, r.row + [r.field], "", :start)
+                else if c = "\""
+                  then if r.place = :start
+                    then Reader(r.rows, r.row, "", :quoted)
+                    else if r.place = :closed
+                      then Reader(r.rows, r.row, r.field + "\"", :quoted)
+                      else nil
+                  else if r.place = :closed then nil else Reader(r.rows, r.row, r.field + c, :plain)
+
+  # The reader after the text, or nil where the text cannot be of a table, whatever is after it
+  measure after(t :: text) → Reader? ≜
+    if t.size = 0
+      then Reader([], [], "", :start)
+      else step(after(t.first(t.size - 1)), t[t.size - 1])
+    decreases t.size
+
+  # The table of a reader at the end of the text, or nil where it cannot end: the last line can have no newline
+  measure whole(r :: Reader?) → seq⟨seq⟨text⟩⟩? ≜
+    if r = nil
+      then nil
+      else if r.place = :quoted ∨ r.place = :returned
+        then nil
+        else if r.place = :start ∧ r.row.size = 0 then r.rows else r.rows + [ended(r)]
+
+  # The table that a text is read as, or nil where it is not one
+  measure read(t :: text) → seq⟨seq⟨text⟩⟩? ≜ whole(after(t))
+
+  # A table that is written is read back as it was
+  lemma round_trip: ∀ rows :: seq⟨seq⟨text⟩⟩. read(written(rows)) = rows
+
+  # The texts of the fields of a row
+  measure texts(fields :: seq⟨frozen String⟩) → seq⟨text⟩ ≜
+    if fields.size = 0
+      then []
+      else texts(fields.first(fields.size - 1)) + [fields[fields.size - 1].text]
+    decreases fields.size
+
+  # The texts of the fields of the rows
+  measure table(rows :: seq⟨row⟩) → seq⟨seq⟨text⟩⟩ ≜
+    if rows.size = 0
+      then []
+      else table(rows.first(rows.size - 1)) + [texts(rows[rows.size - 1].elements)]
+    decreases rows.size
+
+  # The table as a text
+  pure def self.encode(rows :: view Array⟨row⟩) → fresh String
+    ensures result.text = written(table(rows.elements))
+
+  # The table that the text is read as
+  pure def self.decode(source :: view String) → fresh Array⟨row⟩
+    raises  Malformed when read(source.text) = nil
+    ensures table(result.elements) = read(source.text)
+end

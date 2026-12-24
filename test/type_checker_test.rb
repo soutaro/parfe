@@ -19584,7 +19584,7 @@ class TypeCheckerTest < Minitest::Test
         "6:12: `memo` is `String`, which is not a text: write `memo.text`",
         "7:32: `n` is `Integer`, which is not a text: write `n.to_s`",
         "8:30: `n + 1` is `Integer`, which is not a text: write `(n + 1).to_s`",
-        "9:21: `upcase` is not of a text, which has `size`",
+        "9:21: `upcase` is not of a text, which has `size`, `[i]`, `first(n)`, and `last(n)`",
         "10:21: `size` of a text takes no arguments",
         "11:11: `memo.text` is `text`, which is not an integer",
         "11:23: `\"b\"` is `text`, which is not an integer",
@@ -19619,6 +19619,180 @@ class TypeCheckerTest < Minitest::Test
         end
       PARFE
     )
+  end
+
+  # The parts of a text are texts: a character, `""` where the index is not within the size, and the first and the last
+  # characters
+  def test_parts_of_texts
+    assert_errors(
+      [
+        "44:4: cannot prove `\"abc\"[1] = \"a\"`, when \"abc\"[1] = \"b\"",
+        "45:4: cannot prove `t.first(1) = t[0] + \"!\"`, when t = \"\", t.first(1) = \"\", t[0] = \"\"",
+        "46:4: cannot prove `t[0].size = 1`, when t = \"\", t[0] = \"\", t[0].size = 0",
+        "47:4: cannot prove `t.last(2).size = 2`, when t = \"\", t.last(2) = \"\", t.last(2).size = 0",
+        "52:13: `first` of a text takes the number of the characters, as `t.first(2)`",
+        "53:13: `last` of a text takes the number of the characters, as `t.last(2)`",
+        "54:13: `\"a\"` is `text`, which is not an integer",
+        "55:19: `\"a\"` is `text`, which is not an integer"
+      ],
+      <<~'PARFE'
+        measure reversed(t :: text) → text ≜
+          if t.size = 0 then "" else t[t.size - 1] + reversed(t.first(t.size - 1))
+          decreases t.size
+
+        measure count(t :: text, c :: text) → Integer ≜
+          if t.size = 0 then 0 else (if t[0] = c then 1 else 0) + count(t.last(t.size - 1), c)
+          decreases t.size
+
+        # The characters before one that is added
+        lemma added: ∀ t, c :: text.
+          c.size = 1 ⇒ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c ∧ (t + c).last(1) = c
+        end
+
+        lemma reversed_added: ∀ t, c :: text. c.size = 1 ⇒ reversed(t + c) = c + reversed(t)
+          assert (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by added(t, c)
+          show reversed(t + c) = c + reversed(t)
+        end
+
+        class Probe
+          pure def parts(t :: text) → void
+            assert "abc"[0] = "a" ∧ "abc"[2] = "c"
+            # There is no character out of the text
+            assert "abc"[3] = "" ∧ "abc"[-1] = ""
+            assert "aé√".first(2) = "aé" ∧ "aé√".last(2) = "é√"
+            # All of a shorter text
+            assert "ab".first(5) = "ab" ∧ "ab".last(5) = "ab"
+            assert "ab".first(0) = "" ∧ "ab".last(0) = ""
+            assert t.first(t.size) = t ∧ t.last(t.size) = t
+            assert t.size ≥ 3 ⇒ t = t.first(2) + t.last(t.size - 2)
+            assert t.size ≥ 3 ⇒ t.first(2)[1] = t[1]
+            # The parts of the texts that are written are computed
+            assert reversed("abc") = "cba"
+            assert count("banana", "a") = 3
+          end
+
+          pure def characters(source :: view String) → void
+            let found = source.chars
+            assert found.size = source.text.size
+            assert found.size > 1 ⇒ found.elements[1].text = source.text[1]
+            assert found.size > 1 ⇒ source.text.first(2) = found.elements[0].text + found.elements[1].text
+          end
+
+          pure def wrong(t :: text) → void
+            assert "abc"[1] = "a"
+            assert t.first(1) = t[0] + "!"
+            assert t[0].size = 1
+            assert t.last(2).size = 2
+          end
+
+          pure def errors(t :: text) → void
+            # What is not a number of characters
+            assert t.first = "a"
+            assert t.last(1, 2) = "a"
+            assert t["a"] = "a"
+            assert t.first("a") = "a"
+          end
+        end
+      PARFE
+    )
+  end
+
+  # A string of the size of another is in it where it is the other, whatever `==` of the two is
+  def test_texts_of_strings_in_strings
+    assert_errors(
+      ["17:4: the postcondition `result ⇔ c.text = \"ab\"` of `wrong` does not hold, when result = true, c.text = \"\""],
+      <<~'PARFE'
+        class Probe
+          pure def comma?(c :: view String) → bool
+            requires c.text.size = 1
+            ensures  result ⇔ c.text = ","
+            c.include?(",")
+          end
+
+          def cleared(out :: String) → void
+            modifies out
+            ensures  out.text′ = "" ∧ out.size′ = 0
+            out << "a"
+            out.clear
+          end
+
+          pure def wrong(c :: view String) → bool
+            ensures result ⇔ c.text = "ab"
+            c.include?("ab")
+          end
+        end
+      PARFE
+    )
+  end
+
+  # The values that an error shows are of the functions that the query declares, where no assertion reads the sequence
+  # of one, as the size of a row in a field of a `data`
+  def test_values_shown_of_sequences_in_data
+    assert_errors(
+      [],
+      <<~'PARFE'
+        data Reader(row :: seq⟨text⟩, field :: text)
+        end
+
+        measure step(r :: Reader?, c :: text) → Reader? ≜
+          if r = nil
+            then nil
+            else if c = "," then Reader(if r.row.size = 0 then [] else r.row, r.field) else Reader(r.row, r.field + c)
+
+        measure after(t :: text) → Reader? ≜
+          if t.size = 0 then Reader([], "") else step(after(t.first(t.size - 1)), t[t.size - 1])
+          decreases t.size
+
+        lemma snoc: ∀ t, c :: text.
+          c.size = 1 ⇒ (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c
+        end
+
+        lemma after_snoc: ∀ t, c :: text. c.size = 1 ⇒ after(t + c) = step(after(t), c)
+          assert (t + c).size = t.size + 1 ∧ (t + c).first(t.size) = t ∧ (t + c)[t.size] = c by snoc(t, c)
+          show after(t + c) = step(after(t), c)
+        end
+      PARFE
+    )
+  end
+
+  # The elements of two sequences that a query writes with the same term, as `r[0]` of the variable of a quantifier, a
+  # comprehension, or a parameter of a measure, are of their own types: the facts of the types do not contradict
+  def test_elements_of_two_types
+    lemmas = {
+      members: "∀ r ∈ {numbers[0]}. r[0] = 1) ∧ (∀ r ∈ {words[0]}. r[0] = \"a\"",
+      elements: "∀ r ∈ numbers. r[0] = 1) ∧ (∀ r ∈ words. r[0] = \"a\"",
+      comprehensions: "[r[0] | r ∈ numbers][0] = 1) ∧ ([r[0] | r ∈ words][0] = \"a\"",
+      sequences: "[r | r ∈ numbers][0] = [1]) ∧ ([r | r ∈ words][0] = [\"a\"]",
+      measures: "total(numbers) = 1 ∧ numbers[0] = [1]) ∧ (joined(words) = \"a\" ∧ words[0] = [\"a\"]"
+    }
+    found = check(<<~PARFE)
+      measure sum(row :: seq⟨Integer⟩) → Integer ≜ if row.size = 0 then 0 else row[0] + sum(row.last(row.size - 1))
+        decreases row.size
+
+      measure total(rows :: seq⟨seq⟨Integer⟩⟩) → Integer ≜
+        if rows.size = 0 then 0 else sum(rows[0]) + total(rows.last(rows.size - 1))
+        decreases rows.size
+
+      measure join(row :: seq⟨text⟩) → text ≜ if row.size = 0 then "" else row[0] + join(row.last(row.size - 1))
+        decreases row.size
+
+      measure joined(rows :: seq⟨seq⟨text⟩⟩) → text ≜
+        if rows.size = 0 then "" else join(rows[0]) + joined(rows.last(rows.size - 1))
+        decreases rows.size
+
+      #{lemmas.map { |name, formula| <<~LEMMA }.join("\n")}
+        lemma #{name}: ∀ numbers :: seq⟨seq⟨Integer⟩⟩, words :: seq⟨seq⟨text⟩⟩.
+          numbers.size > 0 ∧ numbers[0].size > 0 ∧ words.size > 0 ∧ words[0].size > 0 ∧ (#{formula}) ⇒ false
+        end
+      LEMMA
+
+      # What the measures say of a row without elements
+      lemma empty: ∀ rows :: seq⟨seq⟨text⟩⟩.
+        rows.size > 0 ∧ rows[0].size = 0 ⇒
+          rows[0] = [] ∧ joined(rows) = joined(rows.last(rows.size - 1))
+      end
+    PARFE
+    assert_equal lemmas.keys.map { |name| "the proof of `#{name}` does not show `false`" }, found.map { |error| error[/the proof.*?`false`/] }
   end
 
   # Two texts are the same value where Z3 computes the same characters for them
@@ -19660,7 +19834,7 @@ class TypeCheckerTest < Minitest::Test
         "126:4: cannot prove `[x + 1 | x ∈ s].size = s.size + 1`, when [x + 1 | x ∈ s].size = 0, s.size = 0",
         "127:4: cannot prove `[x + 1 | x ∈ s] = [x + 1 | x ∈ s + [5]]`",
         "128:4: cannot prove `[x + 1 | x ∈ s + [5]] = [x + 1 | x ∈ s]`",
-        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 14",
+        "129:4: cannot prove `amounts(entries + [e]) = [e.amount] + amounts(entries)`, when e.amount = 15",
         "130:4: cannot prove `[x | x ∈ s] = [nil | x ∈ s]`",
         "131:4: cannot prove `(∀ x ∈ s. x > 0) ⇒ ∀ y ∈ [x + 1 | x ∈ s]. y > 2`",
         "141:4: the postcondition `[c.count′ | c ∈ [a, b]] = [c.count | c ∈ [a, b]]` of `states` does not hold"

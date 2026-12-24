@@ -66,13 +66,18 @@ module Parfe
         @named = ::Hash.new()
       end
 
-      # The name of the function of the term `body` of the element `variable`, which is a name
+      # The name of the function of the term `body` of the element `variable`, which is a name. The comprehensions of a
+      # term are of one function where their sequences are of different types too, as `[r[0] | r ∈ s]`, whose elements
+      # are of one of them.
       def function(variable, body, elements, ty)
         written = ::Parfe::TypeChecker::SMT.substituted(body, variable.name, ::Parfe::TypeChecker::SMT.named(::Parfe::TypeChecker::Maps::VARIABLE))
         term = written.term
         key = term.to_s.freeze
         known = @functions[key]
         if known
+          widened = known.with(elements: ::Parfe::TypeChecker::Types.union([known.elements, elements].freeze), type: ::Parfe::TypeChecker::Types.union([known.type, ty].freeze))
+          @functions[key] = widened
+          @named[known.name] = widened
           return (known.name).freeze
         end
         found = ::Parfe::TypeChecker::Maps::Function.new(name: "map.#{@functions.size}", body: term, elements: elements, type: ty, origins: written.origins)
